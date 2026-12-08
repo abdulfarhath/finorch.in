@@ -99,7 +99,7 @@ test("after next, the same page is re-read until the new page shows (slow load)"
 });
 
 test("after next, a read that fails while the page loads is retried", async () => {
-  const bad: ReadResult = { ok: false, error: "no_page", missing: [], rows: [], next: "absent", page_key: key(0) };
+  const bad: ReadResult = { ok: false, error: "read_failed", missing: [], rows: [], next: "absent", page_key: key(0) };
   const { p } = port([page(1, "enabled"), new Error("no receiver"), bad, page(2, "disabled")]);
   const o = await runExtract(p, map(), { settleMs: 0 });
   assert.equal(o.stop, "end");
@@ -112,8 +112,8 @@ test("after next, a page that never changes is repeat after SETTLE_TRIES reads; 
   const o = await runExtract(same, map(), { settleMs: 0 });
   assert.equal(o.stop, "repeat");
   assert.equal(reads, 1 + SETTLE_TRIES);
-  const bad: ReadResult = { ok: false, error: "no_page", missing: [], rows: [], next: "absent", page_key: key(0) };
+  const bad: ReadResult = { ok: false, error: "read_failed", missing: [], rows: [], next: "absent", page_key: key(0) };
   const o2 = await runExtract(port([page(1, "enabled"), bad]).p, map(), { settleMs: 0 });
-  assert.equal(o2.stop, "no_page" as never);
+  assert.equal(o2.stop, "read_failed");
   assert.equal(o2.pages, 1);
 });
