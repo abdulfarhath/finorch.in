@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DOWNLOADS_PER_RUN, type DownloadHeaders, type RunMode, type RunStatus } from "@orchesh/shared";
 import {
-  addFileNote, downloadBlobKey, downloadNameOf, evidenceRowView, FILE_NOTES_KEEP, filesNote, headerName, saveDownload, type DownloadDeps,
+  addFileNote, downloadBlobKey, downloadNameOf, evidenceRowView, FILE_NOTES_KEEP, filesNote, headerName, saveDownload, trainingSlot, type DownloadDeps,
 } from "./evidence-download";
 import { KIND_LABEL, MISSING_REASON_TEXT, zMissingReason } from "./evidence";
 
@@ -15,8 +15,8 @@ const RUN = "0190a000-0000-7000-8000-000000000051";
 const PDF = Buffer.from("%PDF-1.7 the receipt with PAN ABCDE1234F");
 const h: DownloadHeaders = { contentType: "application/pdf", type: "pdf", name: "Challan ABCDE1234F.pdf", stepId: "s04", length: PDF.length };
 
-function fake(run: { status: RunStatus; endedAt?: Date | null; mode?: RunMode } | null, count = 0, failInsert = false) {
-  const log = { blobs: new Map<string, { body: Buffer; mime: string }>(), rows: [] as Parameters<DownloadDeps["insert"]>[0][], audits: [] as string[], ai: [] as string[] };
+function fake(run: { status: RunStatus; endedAt?: Date | null; mode?: RunMode } | null, count = 0, failInsert = false, slot: string | null = null) {
+  const log = { blobs: new Map<string, { body: Buffer; mime: string }>(), rows: [] as Parameters<DownloadDeps["insert"]>[0][], audits: [] as string[], ai: [] as string[], files: [] as Parameters<DownloadDeps["insertFile"]>[0][] };
   const deps: DownloadDeps = {
     run: async () => run && { status: run.status, endedAt: run.endedAt ?? null, mode: run.mode ?? "training" },
     countDownloads: async () => count,
@@ -24,6 +24,8 @@ function fake(run: { status: RunStatus; endedAt?: Date | null; mode?: RunMode } 
     remove: async (key) => { log.blobs.delete(key); },
     insert: async (row) => { if (failInsert) throw new Error("db down"); log.rows.push(row); return "ev-1"; },
     audit: async (id) => { log.audits.push(id); },
+    slotFor: async () => slot,
+    insertFile: async (row) => { if (failInsert) throw new Error("db down"); log.files.push(row); },
     noteForAi: async (line) => { log.ai.push(line); },
   };
   return { deps, log };
@@ -102,4 +104,25 @@ test("AI file notes: newest last, at most FILE_NOTES_KEEP, no repeats", () => {
   assert.deepEqual(addFileNote(["a", "b"], "a"), ["b", "a"]);
   assert.equal(filesNote(undefined), undefined);
   assert.match(filesNote(["x.pdf (PDF) saved as evidence for step 2."])!, /content never shown to you\):\nx\.pdf/);
+});
+
+test("feature #8: the same transaction also stores a file row with the slot, size, type, sha256 and evidence id; the AI line names the slot", async () => {
+  const { deps, log } = fake({ status: "running" }, 0, false, "file.challan");
+  await saveDownload(deps, { userId: USER, runId: RUN, h, body: PDF });
+  assert.equal(log.files.length, 1);
+  const f = log.files[0]!;
+  assert.deepEqual([f.stepId, f.slot, f.name, f.size, f.mime, f.type, f.evidenceId], ["s04", "file.challan", h.name, PDF.length, "application/pdf", "pdf", "ev-1"]);
+  assert.equal(f.sha256, log.rows[0]!.sha256);
+  assert.equal(f.s3Key, log.rows[0]!.s3Key);
+  assert.deepEqual(log.ai, ["Challan #.pdf (PDF) saved as file.challan for step 4."]);
+  assert.ok(!log.ai.join("").includes("%PDF"));
+});
+
+test("trainingSlot: from a saved step's label, else the act in flight; no step = no slot", () => {
+  const step = { id: "s02", op: "CLICK", target: { role: "button", label: ["Download GSTR-2B"] } };
+  const tr = { steps: [step], inFlight: { id: "s03", op: "CLICK", reason: "x" }, seen: { target: { role: "button", label: "Get challan" } } } as never;
+  assert.equal(trainingSlot(tr, "s02"), "file.download_gstr_2b");
+  assert.equal(trainingSlot(tr, "s03"), "file.get_challan");
+  assert.equal(trainingSlot(tr, "s09"), null);
+  assert.equal(trainingSlot(tr, null), null);
 });

@@ -8,13 +8,13 @@
  * The server never reads the file for the AI: the AI gets the name (digit parts masked) and type only (R2/R3).
  */
 import { z } from "zod";
-import { and, eq, evidence, runs, updateTraining, withUser } from "@orchesh/db";
+import { and, eq, evidence, insertStoredFile, loadVerifiedSkill, runs, updateTraining, withUser } from "@orchesh/db";
 import { DOWNLOAD_MAX_BYTES, zDownloadHeaders } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
-import { addFileNote, headerName, saveDownload } from "@/lib/evidence-download";
+import { addFileNote, headerName, saveDownload, trainingSlot } from "@/lib/evidence-download";
 
 const zRunId = z.uuid();
 
@@ -60,6 +60,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
       const [r] = await tx.insert(evidence).values({ userId, runId, ...row }).returning({ id: evidence.id });
       return r!.id;
     },
+    slotFor: async (stepId) => {
+      if (!stepId) return null;
+      const [r] = await tx.select({ mode: runs.mode, skillId: runs.skillId, loopState: runs.loopState }).from(runs)
+        .where(and(eq(runs.id, runId), eq(runs.userId, userId))).limit(1);
+      if (!r) return null;
+      if (r.mode === "training") return r.loopState.training ? trainingSlot(r.loopState.training, stepId) : null;
+      if (!r.skillId) return null;
+      // Replay: the saved step's own slot (feature #8 d). A skill that does not verify gives no slot; the file is still kept.
+      try {
+        const skillId = r.skillId;
+        const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, skillId)).recipe);
+        return recipe.steps.find((x) => x.id === stepId)?.saves_file ?? null;
+      } catch {
+        return null;
+      }
+    },
+    insertFile: async (row) => { await insertStoredFile(tx, { ...row, userId, runId, source: "download" }); },
     audit: (evidenceId) => auditAs(tx, { userId, actor: "extension" }, "run.evidence.add", evidenceId, "download"),
     noteForAi: (line) => updateTraining(tx, runId, (tr) => { tr.files = addFileNote(tr.files, line); }),
   }, { userId, runId, h: h.data, body })).finally(() => body.fill(0));

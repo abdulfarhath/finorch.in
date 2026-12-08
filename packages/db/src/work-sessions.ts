@@ -14,6 +14,7 @@ import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
+import { keysInStoredFiles } from "./stored-files.ts";
 import {
   SESSION_RETENTION_DAYS, aiUsage, chatTaskState, chatValues, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
@@ -232,7 +233,9 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
     }
     const ev = await tx.delete(evidence).where(inArray(evidence.runId, runIds)).returning({ key: evidence.s3Key });
     nEvidence = ev.length;
-    keys.push(...ev.map((e) => e.key));
+    // Feature #8 (D-dl-a-2): a stored file keeps its blob when the run's evidence goes (the file is the owner's, per client).
+    const kept = await keysInStoredFiles(tx, ev.map((e) => e.key));
+    keys.push(...ev.map((e) => e.key).filter((k) => !kept.has(k)));
     await tx.delete(gateEvents).where(inArray(gateEvents.runId, runIds));
     await tx.delete(runSteps).where(inArray(runSteps.runId, runIds));
     await tx.delete(runFeedback).where(inArray(runFeedback.runId, runIds));
