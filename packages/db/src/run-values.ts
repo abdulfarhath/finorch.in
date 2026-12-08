@@ -393,6 +393,13 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
  * salt, case and spaces do not count. For words that go to a model as context (brain, memory, follow-up guide).
  * `userId` narrows to one user; without it the caller's RLS view decides (withUser: the user's own rows).
  */
+/** The transaction's RLS user (withUser sets app.user_id), or null. */
+async function rlsUser(tx: Tx): Promise<string | null> {
+  const r = await tx.execute(sql`select current_setting('app.user_id', true) as id`).catch(() => null);
+  const rows = ((r as unknown as { rows?: { id?: string | null }[] } | null)?.rows ?? (r as unknown as { id?: string | null }[] | null)) ?? [];
+  return rows[0]?.id || null;
+}
+
 export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: string) => boolean> {
   const bySalt = new Map<string, Set<string>>();
   const add = (salt: string, h: string | null) => { if (h) (bySalt.get(salt) ?? bySalt.set(salt, new Set()).get(salt)!).add(h); };
@@ -411,7 +418,9 @@ export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: st
     .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
   for (const r of old) add(r.salt, r.h);
   // #12 (review 4 MED-1): a value code typed from a password manager is held too (chat hints, memory rules refuse it).
-  for (const list of PM_TYPED.values()) for (const x of list) if (!userId || x.userId === userId) add(x.salt, x.b);
+  // Only this user's entries (review 5 LOW-A): with no `userId`, the transaction's RLS user (app.user_id); none = none.
+  const me = userId ?? (await rlsUser(tx));
+  if (me) for (const list of PM_TYPED.values()) for (const x of list) if (x.userId === me) add(x.salt, x.b);
   return (w) => [...bySalt].some(([s, hs]) => hs.has(bindHash(s, w)));
 }
 

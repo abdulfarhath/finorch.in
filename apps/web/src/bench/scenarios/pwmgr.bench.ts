@@ -178,6 +178,12 @@ scenario("pm-fill-by-code-like-vault", { world: { values: VALUES }, invariants: 
   assert.equal((await withUser(appDb(), w.user.id, (tx) => runValueCheck(tx, runId)))(PM_USER), true, "a held value for brain / memory words");
   // Review 4 MED-1: chat hints and memory rules (anyValueCheck) refuse it like a vault value.
   assert.equal((await withUser(appDb(), w.user.id, (tx) => anyValueCheck(tx, w.user.id)))(PM_USER), true, "a held value for hints and memory rules");
+  assert.equal((await withUser(appDb(), w.user.id, (tx) => anyValueCheck(tx)))(PM_USER), true, "also with the RLS user (memory rules)");
+  // Review 5 LOW-A: another user's checks never see it (no guess-and-confirm across users).
+  const other = randomUUID();
+  await w.db.owner.execute(sql`insert into users (id, email, name, email_verified, settings) values (${other}, ${`c-${other}@bench.test`}, 'C', true,
+    ${JSON.stringify({ monthlyTokenLimit: 1000, alertPct: 80 })}::jsonb)`);
+  assert.equal((await withUser(appDb(), other, (tx) => anyValueCheck(tx)))(PM_USER), false, "not another user's held value");
   // Nothing from the manager is kept in the vault (no session / profile / run value).
   assert.deepEqual(await tablesHolding(w, PM_PASS), [], "the manager's password is not stored anywhere");
   await finishLearning(w);
