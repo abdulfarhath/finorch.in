@@ -164,6 +164,9 @@ function attr(tag: string, name: string): string | undefined {
   return m ? unescapeXml(m[1] ?? m[2] ?? "") : undefined;
 }
 
+/** The most a workbook.xml or its .rels may hold (a real one is a few KB). */
+const PART_MAX = 1024 * 1024;
+
 const TAG_END = new Set([">", "/", " ", "\t", "\n", "\r"]);
 
 /**
@@ -234,13 +237,15 @@ export function parseXlsx(bytes: Buffer): Sheet {
   };
   const wb = read("xl/workbook.xml");
   if (wb === null) throw new SheetError("This is not a valid XLSX file.");
-  const sheetTag = /<sheet\b[^>]*>/.exec(wb)?.[0];
-  const rid = sheetTag ? /\s[\w.-]+:id\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(sheetTag) : null;
+  const rels = read("xl/_rels/workbook.xml.rels") ?? "";
+  // Review 2 MED-1: the workbook and its rels are small; a huge one is refused, and both are read by the linear walker (no regex scan).
+  if (wb.length > PART_MAX || rels.length > PART_MAX) throw new SheetError("This is not a valid XLSX file.");
+  const sheetTag = elements(wb, "sheet").next().value?.[0];
+  const rid = sheetTag !== undefined ? /\s[\w.-]+:id\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(` ${sheetTag}`) : null;
   const ridText = rid ? (rid[1] ?? rid[2]) : undefined;
   if (!ridText) throw new SheetError("The workbook has no sheet.");
-  const rels = read("xl/_rels/workbook.xml.rels") ?? "";
   let target: string | undefined;
-  for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) if (attr(m[0], "Id") === ridText) target = attr(m[0], "Target");
+  for (const [head] of elements(rels, "Relationship")) if (attr(head, "Id") === ridText) target = attr(head, "Target");
   if (!target) throw new SheetError("The workbook has no sheet.");
   const sheetXml = read(resolvePart(target));
   if (sheetXml === null) throw new SheetError("The workbook has no sheet.");

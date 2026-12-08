@@ -21,9 +21,16 @@ const AGAIN_MS = 20_000;
 export function ListCard({ listId, f, onAction }: { listId: string; f: Facts | undefined; onAction: (a: TemplateAction) => void }) {
   const key = f ? nextAskKey(listId, f) : null;
   useEffect(() => {
-    if (!key || (asked.get(key) ?? -Infinity) + AGAIN_MS > Date.now()) return;
-    asked.set(key, Date.now());
-    onAction({ type: "list_next", listId });
+    if (!key) return;
+    const ask = () => {
+      if ((asked.get(key) ?? -Infinity) + AGAIN_MS > Date.now()) return;
+      asked.set(key, Date.now());
+      onAction({ type: "list_next", listId });
+    };
+    ask();
+    // Review 2 LOW-2: while the facts still want a row (a refused or dropped ask, a resume within 20 s), ask again every 20 s.
+    const t = setInterval(ask, AGAIN_MS);
+    return () => clearInterval(t);
   }, [key, listId, onAction]);
   if (!f) return null;
   const href = resultHref(listId, f);

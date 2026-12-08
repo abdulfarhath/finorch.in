@@ -161,3 +161,17 @@ test("xlsx (review M2): many unclosed tags parse in linear time; an empty or sel
   const e = parseXlsx(book('<row r="1"><c r="A1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v/></c><c r="B2" t="inlineStr"><is><t>y</t></is></c></row><row r="3"><c r="A3" t="s"><v></v></c><c r="B3" t="inlineStr"><is><t>z</t></is></c></row>', shared));
   assert.deepEqual(e.rows.map((r) => r[0]), ["", ""]);
 });
+
+test("xlsx (review 2 MED-1): a workbook or rels full of unclosed tags is refused or parsed in linear time", () => {
+  const row = '<row r="1"><c r="A1" t="inlineStr"><is><t>H</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c></row>';
+  const sheet = { name: "xl/worksheets/sheet1.xml", data: `<worksheet><sheetData>${row}</sheetData></worksheet>` };
+  for (const [wb, rels] of [
+    ["<workbook>" + "<sheet".repeat(80_000), RELS],
+    [WB, "<Relationships>" + "<Relationship".repeat(40_000)],
+    ["<workbook>" + "<sheet".repeat(400_000), RELS],
+  ] as const) {
+    const t0 = Date.now();
+    assert.throws(() => parseXlsx(zip([{ name: "xl/workbook.xml", data: wb }, { name: "xl/_rels/workbook.xml.rels", data: rels }, sheet])), SheetError);
+    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  }
+});
