@@ -37,6 +37,7 @@ export function askCard(a: { candidate: RouteSkillEntry; second?: RouteSkillEntr
   return { t: "text", v: 1, data: { markdown: FIND_TERMS.ask(name), pick: offer } };
 }
 
+// shortcut: the ask card does not carry the extend / repeat count — upgrade: store fit, extra and repeatCount on the card and route [Yes] through the extend offer
 export type PickChoice = { choice: "yes" | "other" | "new"; subagentId?: string };
 export type PickResolved =
   | { ok: true; run: string | null; offer: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; subagentId: string } }

@@ -43,6 +43,7 @@ export async function mergeSkills(
     keywords: [...new Set([...keep.keywords, ...drop.keywords])].slice(0, 20),
   }).where(eq(subagents.id, keepId));
 
+  // shortcut: no check for a live run of the dropped skill (it goes on with the version it loaded) — upgrade: refuse while one is active
   // 3. The dropped skill is retired, never deleted: its live version becomes `retired` (hash and signature stay as they were).
   await tx.update(skills).set({ status: "retired" }).where(and(eq(skills.subagentId, dropId), eq(skills.status, "approved")));
   await tx.update(subagents).set({ mergedInto: keepId }).where(eq(subagents.id, dropId));

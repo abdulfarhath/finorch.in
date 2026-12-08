@@ -98,6 +98,7 @@ async function routeLocal(
 ): Promise<RouteSkillResult | null> {
   const f = await findLocal(tx, text, list);
   if (f.kind === "none") return null;
+  // shortcut: a local hit is checked with the skill's own action as the order's action — upgrade: store order_action on order_phrasings and compare it
   const action = await actionOf(tx, f.skill.id);
   if (f.kind === "ask") return { skill: null, site: null, ...(action ? { action } : {}), layer: f.layer, ask: { candidate: f.skill, second: f.second, list } };
   if (!action) return null; // a skill with no stored action cannot be checked here: the model reads the order

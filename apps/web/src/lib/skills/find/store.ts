@@ -50,6 +50,7 @@ export async function notePhrasing(
     const v = await readRunValueForTyping(tx, o.runId, r.name);
     if (v?.value) held.push(v.value);
   }
+  // shortcut: a value the order holds that the skill has no slot for (and the user holds nowhere) stays as plain words — upgrade: model-marked values, masked output only
   const template = buildTemplate(order, o.quotes, held);
   if (!template) return { stored: false, why: "value-left" };
   // Backstop: no word, and no two next words, of the literal text equals a value the user holds anywhere (hash check).
