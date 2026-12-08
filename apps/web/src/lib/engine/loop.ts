@@ -64,6 +64,8 @@ import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
+import { extractOnce } from "../extract/step";
+import { gatewayExtractPort } from "../ws/extract-port";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
 import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
@@ -708,6 +710,10 @@ async function steps(st: RunState): Promise<void> {
       return handToHuman(st, want, step.id);
     }
 
+    // Feature #7: an extract step reads the page with its saved map: no AI call while the page still fits. Prepare mode
+    // (no acts: the next-page click is one) leaves it to the owner like any step it cannot do.
+    if (step.extract && st.mode === M.replay) { await replayExtract(st, step, snap, behind); return; }
+
     if (st.mode === M.prepare) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
       if (await retakeWithSet(st, snap)) return;
@@ -876,6 +882,59 @@ function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
   st.planDone = planDoneAfter(st.plan, st.planDone ?? 0, step.intent, { aiStep: by === "code" });
 }
 
+/**
+ * Feature #7 (D-ext1): replays one extract step. Code scans the page, fits the saved map (same headers, any order) and
+ * reads every page: no AI call. When the page changed, the map is repaired from labels only (one AI call, purpose
+ * repair), the repaired map becomes a repair note (the next version, signed) and the run goes on. A page that has no
+ * such table is handed to the owner. The loop stops after it (the page moved on): `poll` takes a fresh look.
+ */
+async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, behind: boolean): Promise<void> {
+  const map = step.extract!.map;
+  if (behind) {
+    if (st.offPage?.stepId !== step.id) st.offPage = { stepId: step.id, polls: 0 };
+    if (st.offPage.polls++ < OFF_PAGE_POLLS) {
+      await tx(st, (t) => saveState(t, st));
+      return poll(st, WATCH_POLL_MS);
+    }
+    return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" } });
+  }
+  const pageSig = snap.page_sig;
+  if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; }
+  const t0 = Date.now();
+  const r = await extractOnce({
+    port: gatewayExtractPort(st.runId, { alive: async () => states.get(st.runId) === st }),
+    db: (fn) => tx(st, fn), userId: st.userId, runId: st.runId, sessionId: st.sessionId ?? "", goal: st.recipe.name, map,
+  });
+  const ms = Date.now() - t0;
+  if (r.ok) {
+    const method = r.repaired ? zStepMethod.enum.repair : zStepMethod.enum.replay;
+    tick(st, step, "code");
+    await tx(st, async (t) => {
+      await rec(t, st, step.id, { pageSig, method, ms, aiTurns: 0, ok: true, failureClass: null });
+      await confirmStep(t, st.runId, step.id);
+      if (st.inFlight === step.id) st.inFlight = undefined;
+      await saveState(t, st);
+      if (st.sessionId) await writeReplayCard(t, st.userId, st.sessionId, r.card);
+    });
+    if (r.repaired) await noteChange(st, { kind: "extract_map", before: step.id, map: r.map });
+    return poll(st, 0);
+  }
+  const cap = r.aiError?.code;
+  const base = { pageSig, method: zStepMethod.enum.repair, ms, aiTurns: st.stepTurns };
+  if (cap === "cap_run" || cap === "cap_month") {
+    return pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
+      rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { runCap: cap === "cap_run" });
+  }
+  if (cap === "no_key") {
+    return pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
+      rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
+  }
+  // No table like the saved one (or the page would not answer): the run needs repair; the owner does this step.
+  st.needsRepair = step.id;
+  await tx(st, (t) => saveState(t, st));
+  await handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" }, repair: true });
+}
+
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
 async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; } // same step again (pause, reconnect, restart): the count goes on (R4)
@@ -990,12 +1049,12 @@ async function upgradeVersion(st: RunState) {
 async function draftVersion(st: RunState) {
   const before: SkillContent = { recipe: st.base ?? st.recipe, fieldmap: st.fieldmap, gates: st.gates };
   // EXT: notes name a step of an expanded loop (`s03.r2`): the draft is of the recipe as saved, so they name its own step.
-  const notes = st.repairs.map((n) => (n.kind === "gate" || n.kind === "field" || n.kind === "target" ? { ...n, before: baseId(n.before) } : n));
+  const notes = st.repairs.map((n) => (n.kind === "gate" || n.kind === "field" || n.kind === "target" || n.kind === "extract_map" ? { ...n, before: baseId(n.before) } : n));
   try {
     await tx(st, async (t) => {
       // CORE2-3 (RC-8): a format 4 run that ended after self-heals only (new target labels) saves them as the next
       // version, hashed and signed; any other change stays a draft the user saves and signs.
-      const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target");
+      const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target" || n.kind === "extract_map");
       const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes, sign: healed });
       st.drafted = id ?? "none";
       await saveState(t, st);

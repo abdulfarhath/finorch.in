@@ -938,6 +938,9 @@ export const EXTRACT_TERMS = {
   problems: "Please check these before you use the file:",
   repaired: "The page had changed, so I matched the columns again by their names.",
   cut: "The page had more rows than I can read; the rest was left out.",
+  nextFailed: "I could not press the next-page button, so later pages may be missing.",
+  maxPages: "I stopped at the page limit; later pages may be missing.",
+  limit: "The file reached the row limit; the rest was left out.",
 } as const;
 
 export const CONTROL_TERMS = {
