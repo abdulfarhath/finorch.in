@@ -134,7 +134,12 @@ export function fitMap(map: ExtractionMap, s: PageStructure): { ok: true; map: E
   const caption = map.source.caption ? norm(map.source.caption) : undefined;
   const fits = caption === undefined ? cands : cands.filter((c) => c.src.caption !== undefined && norm(c.src.caption) === caption);
   const top = Math.max(0, ...fits.map((c) => c.n));
-  const best = fits.filter((c) => c.n === top);
+  let best = fits.filter((c) => c.n === top);
+  // A tie (same kind, same headers) is not ambiguous when exactly one of them is at the place the skill saved (its index).
+  if (best.length > 1) {
+    const there = best.filter((c) => c.src.index === map.source.index);
+    if (there.length === 1) best = there;
+  }
   // Two or more sources fit equally well: code cannot tell which one the skill meant.
   if (best.length !== 1) return { ok: false, missing: map.columns.map((c) => c.header) };
   const pick = best[0]!;
