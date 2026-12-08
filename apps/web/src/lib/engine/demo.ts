@@ -10,7 +10,7 @@
  */
 import { AiError, call } from "@orchesh/ai-proxy";
 import { eq, runs, withUser, type Tx } from "@orchesh/db";
-import { fileSlotFromLabel, slotGuard, slotHoldsValue, type ValueCheck } from "../file-slot-name";
+import { fileSlotFromLabel, slotGuard, slotHoldsValue, withoutAiSavesFile, type ValueCheck } from "../file-slot-name";
 import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "../db";
 import { fieldmapVar, traceVar } from "../teach-check";
@@ -84,7 +84,7 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
       if (!(e instanceof AiError)) throw e;
       note = "The recipe writer failed, so the steps are named after what you clicked and typed.";
     }
-    const raw = recipe?.steps ?? stepsFromTrace(trace);
+    const raw = withoutAiSavesFile(recipe?.steps ?? stepsFromTrace(trace)); // round 6 L2: code alone sets saves_file
     const hosts = trace.events.flatMap((e) => (e.type === "NAVIGATE" ? [e.host.replace(/:\d+$/, "")] : []));
     const domains = [...(recipe?.domains ?? []), ...hosts, ...(run.ls.training?.domains ?? [])];
     // CORE2-3 follow-up (RC-5): the recording's value-blind snapshots name its pages (URL pattern + landmarks).

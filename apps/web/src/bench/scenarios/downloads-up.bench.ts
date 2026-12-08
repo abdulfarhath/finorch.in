@@ -209,6 +209,9 @@ scenario("downloads-up:upload-picked-file", { invariants: false }, async (w) => 
   }), { params: Promise.resolve({ id }) }));
   const bad = await pick(run.id, randomUUID());
   assert.equal(bad.status, 404, "an unknown file is refused");
+  // Round 6 M1: a slot this run does not use is refused (a pick never adds arbitrary slot names to the listing).
+  const unused = await pick(run.id, original, "file.not_in_this_skill");
+  assert.equal(unused.status, 404, "a slot the run does not use is refused");
   const ok = await pick(run.id, original);
   assert.equal(ok.status, 200, await ok.clone().text());
   await withUser(appDb(), w.user.id, (tx) => softDeleteStoredFile(tx, original)); // the original is deleted at once
@@ -416,4 +419,29 @@ scenario("downloads-up:picked-slot-with-value-not-listed", { invariants: false }
   const listed = names.map((n) => n.name);
   assert.ok(!listed.some((n) => /ramesh|corp|sharma/.test(n)), `no picked slot holding a value is listed: ${listed.join(",")}`);
   assert.ok(listed.includes("file.download_gstr_2b"), `a download slot stays listed: ${listed.join(",")}`);
+});
+
+// Round 6 M1 (D-dl-fix8-3): the full check on picked slots has a budget per listing (UNGUARDED_LIST_MAX slots of at most
+// UNGUARDED_PARTS_MAX parts); the rest are not listed (fail closed), and download slots keep their cheap check.
+scenario("downloads-up:picked-slot-listing-is-bounded", { invariants: false }, async (w) => {
+  const { fileSlotNames, UNGUARDED_LIST_MAX } = await import("@/lib/file-slots");
+  await setup(w, [UPLOAD_STEP]);
+  const run = (await w.allRuns())[0]!;
+  const row = (slot: string, source: "picked" | "download") => ({
+    userId: w.user.id, runId: run.id, stepId: null, clientRef: null, slot, source, name: "statement.pdf", size: NEW.length,
+    mime: "application/pdf", type: "pdf", sha256: createHash("sha256").update(NEW).digest("hex"), s3Key: `u/${w.user.id}/r/${run.id}/p/${uuidv7()}`,
+  });
+  let calls = 0;
+  const names = await withUser(appDb(), w.user.id, async (tx) => {
+    for (let i = 0; i < 30; i++) await insertStoredFile(tx, row(`file.picked_${"abcdefghijklmnopqrstuvwxyzab".slice(i % 26, i % 26 + 1)}_${"x".repeat(1 + (i % 5))}_statement`, "picked"));
+    await insertStoredFile(tx, row("file.a_b_c_d_e_f_g_h_i_j", "picked")); // 10 parts: never fully checked
+    await insertStoredFile(tx, row("file.download_gstr_2b", "download"));
+    return fileSlotNames(tx, (await userSession(tx, w.user.id)).id, (t: string) => { calls++; return t.length < 0; });
+  });
+  const listed = names.map((n) => n.name);
+  const picked = listed.filter((n) => n.startsWith("file.picked_"));
+  assert.ok(picked.length <= UNGUARDED_LIST_MAX, `at most ${UNGUARDED_LIST_MAX} picked slots are fully checked and listed: ${picked.length}`);
+  assert.ok(!listed.includes("file.a_b_c_d_e_f_g_h_i_j"), "a long picked slot is not listed");
+  assert.ok(listed.includes("file.download_gstr_2b"), "the download slot is still listed (cheap check)");
+  assert.ok(calls < 20000, `the listing stays bounded: ${calls} checks`);
 });

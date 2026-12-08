@@ -206,3 +206,15 @@ export function manualUploadSlot(files: readonly { name: string }[], label: stri
   if (files.length === 1 && !slotHoldsValue(files[0]!.name, guard)) return files[0]!.name;
   return fileSlotFromLabel(label ?? "upload", guard, position);
 }
+
+/**
+ * Round 6 L2: `saves_file` is set by code only (training finish(), from download rows named by the guarded builder). A
+ * recipe the AI writer returns (Teach, demo) never carries one: it is dropped here.
+ */
+export function withoutAiSavesFile<T extends { saves_file?: string }>(steps: readonly T[]): T[] {
+  return steps.map((st) => {
+    if (st.saves_file === undefined) return st;
+    const { saves_file: _drop, ...rest } = st;
+    return rest as T;
+  });
+}

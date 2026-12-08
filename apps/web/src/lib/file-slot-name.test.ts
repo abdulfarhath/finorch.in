@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LIST_CHECK_CAP, fileSlotFromLabel, manualUploadSlot, memoCheck, slotHoldsValue, slotListSafe, valueFreeWords } from "./file-slot-name";
+import { LIST_CHECK_CAP, fileSlotFromLabel, manualUploadSlot, memoCheck, withoutAiSavesFile, slotHoldsValue, slotListSafe, valueFreeWords } from "./file-slot-name";
 
 // The real check (anyValueCheck) ignores case and runs of spaces: this stand-in does the same over plain values.
 const norm = (w: string) => w.toLowerCase().replace(/\s+/g, " ").trim();
@@ -122,4 +122,9 @@ test("round 5 MED-A: a hand-done upload's slot is the owner's file name only whe
     assert.equal(slot, "file.upload_statement");
   }
   assert.equal(manualUploadSlot([], "Upload statement", vals, 4), "file.upload_statement", "no file: named from the label");
+});
+
+test("round 6 L2: a recipe the AI writer returns never keeps saves_file (code alone sets it)", () => {
+  const out = withoutAiSavesFile([{ id: "s1", saves_file: "file.ramesh_kumar" }, { id: "s2" }]);
+  assert.deepEqual(out, [{ id: "s1" }, { id: "s2" }]);
 });

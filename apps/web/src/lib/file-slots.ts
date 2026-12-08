@@ -17,7 +17,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-  STORED_FILE_SLOT_RE, anyValueCheck, insertStoredFile, isTerminal, liveSlots, runSlotFiles, runs, sessionFile, storedFileForRead,
+  STORED_FILE_SLOT_RE, anyValueCheck, insertStoredFile, isTerminal, liveSlots, loadVerifiedSkill, runSlotFiles, runs, sessionFile, storedFileForRead,
   and, eq, type Tx,
 } from "@orchesh/db";
 import { DOWNLOAD_MAX_BYTES, DOWNLOAD_TYPES, aiFileName } from "@orchesh/shared";
@@ -58,6 +58,10 @@ export const hasFileSlot = async (tx: Tx, o: { runId: string; sessionId: string 
  * Slot names the explorer may name for an UPLOAD (R2): the session's files (labelled with the owner's file name, as
  * before) and the user's stored slots (labelled with the newest file's name, masked by aiFileName). Names only.
  */
+/** Round 6 M1: bounds of the full value check in one listing (picked slots; download slots use the cheap check). */
+export const UNGUARDED_LIST_MAX = 10;
+export const UNGUARDED_PARTS_MAX = 6;
+
 export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueCheck, build?: () => Promise<ValueCheck>): Promise<{ name: string; label: string }[]> {
   const rows = await sessionFileNames(tx, sessionId);
   const have = new Set(rows.map((f) => f.name));
@@ -76,11 +80,30 @@ export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueChec
   const budget = { left: LIST_CHECK_CAP };
   // round 5 MED-A (D-dl-fix8-1): only a slot that only downloads made (the guarded builder) gets the cheap check; a slot of a
   // picked or uploaded row (its name came from a recipe or the owner's file name) gets the full check. Few such slots exist.
-  const safe = (s: { slot: string; guarded: boolean }) => (s.guarded ? slotListSafe(s.slot, holds, budget) : !slotHoldsValue(s.slot, holds));
+  // Round 6 M1 (D-dl-fix8-3): the full check is costly, so it has its own budget: at most UNGUARDED_LIST_MAX slots per call,
+  // each of at most UNGUARDED_PARTS_MAX parts; any other unguarded slot is not listed (fail closed: the run asks instead).
+  let full = UNGUARDED_LIST_MAX;
+  const safe = (s: { slot: string; guarded: boolean }) => {
+    if (s.guarded) return slotListSafe(s.slot, holds, budget);
+    if (full <= 0 || s.slot.split("_").length > UNGUARDED_PARTS_MAX) return false;
+    full -= 1;
+    return !slotHoldsValue(s.slot, holds);
+  };
   return [...session, ...stored.filter(safe).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
 }
 
 export class PickFileError extends Error {}
+
+/** Does this run use file slot `slot`: a step of its saved skill uploads it, or the learning run asks for / acts with it. */
+export async function runNeedsSlot(
+  tx: Tx, run: { skillId: string | null; loopState: { training?: { ask?: string[]; inFlight?: { file?: string }; manual?: { file?: string } } } }, slot: string,
+): Promise<boolean> {
+  const tr = run.loopState.training;
+  if (tr && ((tr.ask ?? []).includes(slot) || tr.inFlight?.file === slot || tr.manual?.file === slot)) return true;
+  if (!run.skillId) return false;
+  const recipe = await loadVerifiedSkill(tx, run.skillId).then((k) => k.recipe).catch(() => null); // fail closed
+  return !!recipe?.steps.some((st) => st.file === slot);
+}
 
 /** Cleanups for side effects outside the database (blobs). The caller runs them when its transaction does not commit (L2). */
 export type Undo = (() => Promise<void>)[];
@@ -96,9 +119,13 @@ export const runUndo = async (undo: Undo): Promise<void> => {
  */
 export async function pickStoredFile(tx: Tx, user: { id: string }, i: { runId: string; slot: string; fileId: string }, undo: Undo = []): Promise<{ id: string }> {
   if (!STORED_FILE_SLOT_RE.test(i.slot)) throw new PickFileError("That file slot is not known.");
-  const [run] = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(and(eq(runs.id, i.runId), eq(runs.userId, user.id))).limit(1);
+  const [run] = await tx.select({ id: runs.id, status: runs.status, skillId: runs.skillId, loopState: runs.loopState }).from(runs)
+    .where(and(eq(runs.id, i.runId), eq(runs.userId, user.id))).limit(1);
   if (!run) throw new PickFileError("This run is not yours.");
   if (isTerminal(run.status)) throw new PickFileError("This run has ended.");
+  // Round 6 M1: only a slot this run needs (its saved steps' files, or what the learning run asks / has in hand) can be
+  // picked: a pick never adds arbitrary slot names to the user's listing.
+  if (!(await runNeedsSlot(tx, run, i.slot))) throw new PickFileError("That file slot is not known.");
   const src = await storedFileForRead(tx, i.fileId);
   if (!src || src.userId !== user.id) throw new PickFileError("This file is not available.");
   if (src.size > DOWNLOAD_MAX_BYTES || !UPLOAD_MIME.has(src.mime)) throw new PickFileError("This file cannot be uploaded.");

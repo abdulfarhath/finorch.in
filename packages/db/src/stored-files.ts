@@ -213,11 +213,12 @@ export async function evidenceTwinDeleted(tx: Tx, evidenceId: string): Promise<b
 }
 
 /**
- * Round 5 L1: the database clock in ms (Postgres `now()`, the transaction start: the same clock `created_at` uses), so a
+ * Round 5 L1: the database clock in ms (`clock_timestamp()`: the same clock as `created_at`'s `now()`, read at this
+ * moment, so it is the tightest bound below the send's commit; round 6 L1), so a
  * training act's `sentAt` and a file's `created_at` compare on one clock (no app/DB clock skew).
  */
 export async function dbNowMs(tx: Tx): Promise<number> {
-  const [r] = await tx.select({ ms: sql<number>`(extract(epoch from now()) * 1000)::float8` }).from(sql`(select 1) as one`);
+  const [r] = await tx.select({ ms: sql<number>`(extract(epoch from clock_timestamp()) * 1000)::float8` }).from(sql`(select 1) as one`);
   const ms = Number(r?.ms);
   return Number.isFinite(ms) ? ms : Date.now();
 }

@@ -9,6 +9,7 @@ import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
   agents, and, desc, eq, inArray, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
+import { withoutAiSavesFile } from "./file-slot-name";
 import { type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
@@ -101,6 +102,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
         await auditAs(tx, { userId, actor: "user" }, "teach.draft", sessionId, `failed:${e.code}`);
         return "failed" as const;
       }
+      recipe = { ...recipe, steps: withoutAiSavesFile(recipe.steps) }; // round 6 L2: code alone sets saves_file
       // shortcut: checker failures are not sent back to the writer for one more try (only schema failures are, in ai-proxy) — upgrade: one re-ask with the problem list in a `{{checker}}` prompt slot (needs a prompt change + eval run)
       const aligned = alignSteps(recipe.steps, trace.events);
       const check = checkRecipe(recipe, trace, aligned);
