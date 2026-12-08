@@ -321,6 +321,8 @@ export interface UserSettings {
   sessionRetentionDays?: number;
   /** D-free: free mode (lib/policy.ts). Absent = the default (ON, unless FINORCH_FREE_DEFAULT=off). */
   freeMode?: boolean;
+  /** Feature #12: which login source wins at a site login: the FINORCH vault (default) or a password manager. */
+  loginSource?: "vault" | "password_manager";
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */
@@ -910,6 +912,23 @@ export const connections = pgTable("connections", {
   config: jsonb("config").$type<Record<string, unknown>>(),
   lastUsedAt: ts("last_used_at"),
 }, (t) => [uniqueIndex("connections_user_provider").on(t.userId, t.provider)]);
+
+/**
+ * Feature #12 (migration 0034): a password manager the user connected as a login source (Bitwarden, 1Password). The
+ * credentials are a vault envelope (aad = row id), opened only by packages/db/src/password-sources.ts openPmSecret for
+ * the login fill in code (R2: never logged, never in a prompt). `config`: non-secret settings only. RLS owner_only.
+ */
+export const passwordSources = pgTable("password_sources", {
+  ...base(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").$type<"bitwarden" | "1password">().notNull(),
+  status: text("status").$type<"connected" | "error">().notNull().default("connected"),
+  accountLabel: text("account_label"),
+  tokenCiphertext: text("token_ciphertext").notNull(),
+  config: jsonb("config").$type<Record<string, string>>().notNull().default({}),
+  lastUsedAt: ts("last_used_at"),
+  lastCheckedAt: ts("last_checked_at"),
+}, (t) => [uniqueIndex("password_sources_user_provider").on(t.userId, t.provider)]);
 
 /**
  * C1 (D-conn1, D-cc2): a connector "send" call the brain asked for, waiting for the user's Yes on its approve card.
