@@ -44,7 +44,7 @@ const FIELDS =
   'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]):not([type=checkbox i]):not([type=radio i]),' +
   'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],iframe,frame,embed,object';
 // Q6: for a model's screenshot EVERY input is covered (checkbox and radio too), plus canvases (drawn inputs) and role widgets.
-const VISION_FIELDS =
+export const VISION_FIELDS =
   'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]),' +
   'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],[role=spinbutton],' +
   'iframe,frame,embed,object,canvas';
@@ -95,7 +95,7 @@ function closedShadowHosts(): Element[] {
 }
 
 /** Boxes (viewport px) to cover, sorted so two calls can be compared. `vision`: the wider set for a model's screenshot. */
-function boxes(ids: readonly number[], vision = false): Box[] {
+export function boxes(ids: readonly number[], vision = false): Box[] {
   const els = new Set<Element>(queryDeep(document, vision ? VISION_FIELDS : FIELDS));
   if (vision) for (const e of closedShadowHosts()) els.add(e);
   for (const id of ids) {
