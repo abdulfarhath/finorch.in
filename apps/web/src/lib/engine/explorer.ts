@@ -68,6 +68,8 @@ export interface ExplorerInput {
   role?: "page" | "heal";
   /** Q6: the extension's masked screenshot frame of this page, UNCHECKED: explore() runs it through acceptShot; a failed one is dropped. */
   shot?: unknown;
+  /** Q6: the epoch of the snapshot frame `snap` came in; the shot must carry the same one (acceptShot). */
+  shotEpoch?: number;
 }
 
 /** Q6: one line after the table when a masked screenshot is attached (it never replaces the table: ids come from the table). */
@@ -327,7 +329,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const taught = await rulesFor(tx, { site: input.site ?? null });
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
-  const verdict = quality && input.shot && input.snap ? acceptShot(input.shot, input.snap, tags) : undefined;
+  const verdict = quality && input.shot && input.snap ? acceptShot(input.shot, input.snap, tags, input.shotEpoch === undefined ? {} : { epoch: input.shotEpoch }) : undefined;
   const shot = verdict?.ok ? verdict.shot : undefined;
   if (verdict && !verdict.ok) console.warn(`explore: screenshot dropped (${verdict.reason})`); // a code word only
   if (shot) vars.snapshot += `\n${SHOT_NOTE}`; // Q6: static text only; the table above stays the source of ids

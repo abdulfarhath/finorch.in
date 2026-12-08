@@ -45,6 +45,7 @@ import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay
 import { cleanLabel, fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
+import { isGatePage } from "../ai/shot";
 import { checkEffect, qualityPlan } from "./quality";
 import { shotIds } from "../ai/shot";
 import { qualityFirst } from "../policy";
@@ -486,7 +487,7 @@ async function advance(l: Live): Promise<void> {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
-          ...(qualityFirst() && l.shot ? { shot: l.shot } : {}),
+          ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -517,7 +518,7 @@ async function advance(l: Live): Promise<void> {
 
 /** Q6: ask the extension for a look with a masked screenshot. True = asked (advance() returns; the snapshot frame brings it back). */
 async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
-  if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2) return false;
+  if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2 || isGatePage(snap)) return false; // a gate page is never photographed for a model (R4)
   const tags = await db(l, (t) => sessionValueTags(t, l.runId));
   l.shotTries = (l.shotTries ?? 0) + 1;
   l.shotLook = true;
@@ -545,7 +546,7 @@ async function quickPlan(l: Live, tr: TrainingLoopState) {
 async function stepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }) {
   const cur = await current(l);
   if (!cur) return;
-  const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot }));
+  const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
   if (v.happened !== "no") return;
   await db(l, (t) => updateTraining(t, l.runId, (tr) => {
     if (!tr.steps.some((s) => s.id === job.stepId)) return;
@@ -768,7 +769,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
       if (qualityFirst()) {
-        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot }));
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
           await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
           return "again";

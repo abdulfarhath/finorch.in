@@ -29,6 +29,12 @@ test("M4: a decompression bomb (tiny file, 300 MB inflated, small header) is ref
 });
 
 test("M4: a header above the pixel cap is refused before decoding", () => {
-  const side = 3000; assert.ok(side * side > 8_000_000 && MAX_PIXELS === 8_000_000);
+  const side = 3200; assert.ok(side * side > MAX_PIXELS);
   assert.equal(decodePng(png(side, side, Buffer.alloc((side * 4 + 1) * side))), null);
+});
+
+test("L-a: the pixel cap covers a 3840x2160 screenshot", () => {
+  assert.ok(3840 * 2160 <= MAX_PIXELS);
+  const d = decodePng(encodePng(3840, 2160, new Uint8Array(3840 * 2160 * 4).fill(255)));
+  assert.equal(d?.w, 3840);
 });

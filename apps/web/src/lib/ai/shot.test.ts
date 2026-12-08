@@ -4,13 +4,13 @@ import { afterEach, test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
 import { setQualityFirst } from "../policy";
 import { encodePng } from "./png";
-import { acceptShot, dynamicIds, shotIds } from "./shot";
+import { acceptShot, dynamicIds, isGatePage, shotIds } from "./shot";
 
 afterEach(() => setQualityFirst(null));
 const SIG = "0123456789abcdef";
 const snap = (els: Record<string, unknown>[]) => ({ page_sig: SIG, els }) as unknown as Snapshot;
 const tags = { exact: new Map<string, string>() };
-const S = snap([{ id: 0, role: "textbox", label: "Name" }, { id: 1, role: "textbox", secret: true, label: "Password" }, { id: 2, role: "button", label: "Go" }]);
+const S = snap([{ id: 0, role: "textbox", label: "Name" }, { id: 1, role: "textbox", label: "Notes" }, { id: 2, role: "button", label: "Go" }]);
 
 function frame(o: { black?: boolean; ids?: number[]; sig?: string; epoch?: number; w?: number } = {}) {
   const W = 100, H = 60;
@@ -30,7 +30,7 @@ test("refuses, with a reason and no image, in every other case", () => {
   setQualityFirst(true);
   const why = (raw: unknown, o?: { epoch?: number }) => { const v = acceptShot(raw, S, tags, o); assert.equal(v.ok, false); return v.ok ? "" : v.reason; };
   assert.equal(why(frame({ black: false })), "not_black");
-  assert.equal(why(frame({ ids: [0] })), "field_not_covered", "a secret field not named covered");
+  assert.equal(why(frame({ ids: [0] })), "field_not_covered", "a text box not named covered");
   assert.equal(why(frame({ sig: "fedcba9876543210" })), "other_page");
   assert.equal(why(frame(), { epoch: 4 }), "other_page");
   assert.equal(why(frame({ w: 99 })), "size_mismatch");
@@ -60,4 +60,24 @@ test("H1: dynamic text (shape only, no label: a sent bubble) must be covered eve
   assert.deepEqual(v1.ok ? "ok" : v1.reason, "echo_not_covered", "a bubble the snapshot kept only as a shape is visible in the picture: refused");
   assert.equal(acceptShot(frame({ ids: [0, 4] }), dyn, tags).ok, true);
   assert.deepEqual(shotIds(dyn, tags), [4], "the server asks the extension for the dynamic element");
+});
+
+test("NEW-3 (R4): a gate page (captcha, OTP, payment, login, fill-first) gets no screenshot to a model, even a fully masked one", () => {
+  setQualityFirst(true);
+  const gate = (extra: Record<string, unknown>[]) => snap([{ id: 0, role: "textbox", label: "Name" }, ...extra]);
+  const cap = gate([{ id: 1, role: "textbox", label: "Enter captcha" }]);
+  const pay = gate([{ id: 1, role: "button", label: "Proceed to Payment" }]);
+  const otp = gate([{ id: 1, role: "textbox", label: "Enter OTP" }]);
+  for (const sn of [cap, pay, otp]) {
+    const v = acceptShot(frame({ ids: [0, 1] }), sn, tags, { epoch: 3 });
+    assert.deepEqual(v.ok ? "ok" : v.reason, "gate_page");
+  }
+  assert.equal(isGatePage(S), false, "an ordinary form is not a gate page");
+});
+
+test("L-d: a shot whose epoch differs from the snapshot's epoch is refused (same page_sig)", () => {
+  setQualityFirst(true);
+  const v = acceptShot(frame({ epoch: 2 }), S, tags, { epoch: 3 });
+  assert.deepEqual(v.ok ? "ok" : v.reason, "other_page");
+  assert.equal(acceptShot(frame({ epoch: 3 }), S, tags, { epoch: 3 }).ok, true);
 });
