@@ -84,11 +84,11 @@ function iso(y: number, m: number, d: number): string | undefined {
 /** dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy (day first, India), yyyy-mm-dd, d Mon yyyy, dd-Mon-yyyy. Real calendar dates only. */
 export function parseDate(raw: string): string | undefined {
   const s = raw.trim();
-  let m = /^(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})$/.exec(s);
+  let m = /^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/.exec(s);
   if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
-  m = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})$/.exec(s);
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s);
   if (m) return iso(year4(m[3]!), Number(m[2]), Number(m[1]));
-  m = /^(\d{1,2})(?:st|nd|rd|th)?[\s/.\-]+(\p{L}+)\.?,?[\s/.\-]+(\d{2}|\d{4})$/u.exec(s);
+  m = /^(\d{1,2})(?:st|nd|rd|th)?[\s/.-]+(\p{L}+)\.?,?[\s/.-]+(\d{2}|\d{4})$/u.exec(s);
   if (m) {
     const mo = monthOf(m[2]!);
     return mo ? iso(year4(m[3]!), mo, Number(m[1])) : undefined;

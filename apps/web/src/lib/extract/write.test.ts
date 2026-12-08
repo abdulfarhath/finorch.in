@@ -80,7 +80,7 @@ test("XLSX: valid zip, parts, inline strings, numbers, date serials, escaping", 
   assert.deepEqual([...files.keys()].sort(), [
     "[Content_Types].xml", "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml",
   ]);
-  assert.match(files.get("xl/workbook.xml")!, /<sheet name="My  Sheet 1"/);
+  assert.match(files.get("xl/workbook.xml")!, /<sheet name="My {2}Sheet 1"/);
   const sh = files.get("xl/worksheets/sheet1.xml")!;
   assert.match(sh, /<c r="A1" s="1" t="inlineStr"><is><t xml:space="preserve">inv<\/t><\/is><\/c>/);
   assert.match(sh, /<c r="B2" s="2"><v>46117<\/v><\/c>/); // 2026-04-05
@@ -97,7 +97,7 @@ test("XLSX: XML escaping and illegal control chars", () => {
   const v = validateRows([col("t", "text")], [["a<b>&\"c'\u0001\u0008d\ud800"], ["ok"]]);
   const sh = unzip(toXlsx(v)).get("xl/worksheets/sheet1.xml")!;
   assert.match(sh, /a&lt;b&gt;&amp;&quot;c'd�?/);
-  assert.ok(!/[\u0000-\u0008]/.test(sh));
+  assert.ok(![...sh].some((ch) => ch.charCodeAt(0) < 9));
 });
 
 test("XLSX: more than 26 columns get AA.. references; an empty table still opens", () => {

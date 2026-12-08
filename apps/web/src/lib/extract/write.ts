@@ -110,8 +110,9 @@ export function zip(files: { name: string; data: Buffer }[]): Buffer {
 /** Characters XML 1.0 cannot hold, and lone surrogates. */
 // eslint-disable-next-line no-control-regex
 const XML_ILLEGAL = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/g;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const esc = (s: string) =>
-  s.toWellFormed().replace(XML_ILLEGAL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  s.replace(LONE_SURROGATE, "\uFFFD").replace(XML_ILLEGAL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** 0 -> A, 25 -> Z, 26 -> AA. */
 function colRef(i: number): string {
