@@ -40,10 +40,10 @@ export const PROOFS: Proof[] = [
   { row: "replay-wrong-page-is-not-acted-on", break: "confirm skipped", patches: [P(LOOP, "if (qualityFirst() && isAction(step) && !gateOf(st, step)", "if (false && isAction(step) && !gateOf(st, step)")] },
   { row: "repair-gets-3-tries-then-asks", break: "repair gets 1 look", patches: [P(REPLAY, "QUALITY_HEAL_TURNS = 3;", "QUALITY_HEAL_TURNS = 1;")] },
   { row: "repair-gets-3-tries-then-asks", break: "repair looks on the page model (Sonnet), not heal (Opus)", patches: [P(EXPLORER, 'modelFor(input.role ?? "page")', 'modelFor("page")')] },
-  { row: "screenshot-fields-masked-black", break: "no screenshot is ever asked for", patches: [P(TRAINING, "if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2) return false;", "return false;")] },
+  { row: "screenshot-fields-masked-black", break: "no screenshot is ever asked for", patches: [P(TRAINING, "if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2 || isGatePage(snap)) return false;", "return false;")] },
   { row: "screenshot-fields-masked-black", break: "call() drops the image blocks", patches: [P(CALL, "[...user, ...imageBlocks]", "user")] },
   { row: "unmasked-screenshot-never-sent:unmasked", break: "acceptShot skips the black-pixel check", patches: [P(SHOT, "if (!v.ok ||", "if (false ||")] },
-  { row: "unmasked-screenshot-never-sent:unmasked", break: "acceptShot returns ok at once (any image passes)", patches: [P(SHOT, "  if (!qualityFirst()) return { ok: false, reason: \"off\" };\n  const p = zShot.safeParse(raw);", "  const p = zShot.safeParse(raw);\n  if (p.success) return { ok: true, shot: { png: p.data.png, w: p.data.w, h: p.data.h, tokens: 1, boxes: 0, __verified: true } };")] },
+  { row: "unmasked-screenshot-never-sent:unmasked", break: "acceptShot returns ok at once (any image passes)", patches: [P(SHOT, "  if (isGatePage(snap)) return { ok: false, reason: \"gate_page\" };\n  const p = zShot.safeParse(raw);", "  if (isGatePage(snap)) return { ok: false, reason: \"gate_page\" };\n  const p = zShot.safeParse(raw);\n  if (p.success) return { ok: true, shot: { png: p.data.png, w: p.data.w, h: p.data.h, tokens: 1, boxes: 0, __verified: true } };")] },
   { row: "unmasked-screenshot-never-sent:partial", break: "acceptShot skips the black-pixel check", patches: [P(SHOT, "if (!v.ok ||", "if (false ||")] },
   { row: "unmasked-screenshot-never-sent:echo-skipped", break: "acceptShot skips the echoed-value cover check", patches: [P(SHOT, "if (shotIds(snap, tags).some((id) => !covered.has(id)))", "if (false)")] },
   { row: "unmasked-screenshot-never-sent:no-boxes", break: "acceptShot accepts covered ids with no rectangle", patches: [P(SHOT, "s.masked_ids.length > 0 && s.rects.length === 0", "false")] },
@@ -133,6 +133,10 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const md: string[] = [];
 let bad = 0;
 
+// Every break must still match its code exactly once (a stale break would prove nothing): checked before any run.
+const stale = PROOFS.flatMap((p) => p.patches.filter((x) => { const c = readFileSync(abs(x.file), "utf8"); const i = c.indexOf(x.find); return i < 0 || c.indexOf(x.find, i + 1) >= 0; }).map((x) => `${p.row}: ${x.file}: ${x.find.slice(0, 80)}`));
+if (stale.length) { console.log(`STALE break(s):\n${stale.join("\n")}`); process.exit(1); }
+if (process.argv.includes("--check")) { console.log(`all ${PROOFS.length} breaks match`); process.exit(0); }
 console.log("== targeted breaks ==");
 md.push("| Row | Break applied | Result | Failing assertion |", "|---|---|---|---|");
 for (const p of PROOFS.filter((x) => !only || x.row.includes(only))) {
