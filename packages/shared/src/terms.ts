@@ -457,6 +457,39 @@ export const SUBAGENT_TERMS = {
   runFailed: "The run did not start.",
 } as const;
 
+/** Rules section of the skill page (lane rules #9, #10): the owner's failure and check rules for one skill. */
+export const SKILL_RULES_TERMS = {
+  title: "rules",
+  note: "Code checks these on the page after each step and at the end. It looks at labels, roles and states only, never at what was typed.",
+  failureTitle: "stop rules",
+  failureNote: "If the page shows this, the run stops with the outcome you name.",
+  checkTitle: "end checks",
+  checkNote: "At the end, the page must show each of these before the run says done.",
+  none: "No rules yet.",
+  addFailure: "add a stop rule",
+  addCheck: "add an end check",
+  remove: (n: number, kind: string) => `remove ${kind} ${n}`,
+  kindFailure: "stop rule",
+  kindCheck: "end check",
+  text: (kind: string, n: number) => `${kind} ${n}: text on the page`,
+  textFailure: "If the page shows",
+  textCheck: "At the end, confirm it shows",
+  role: (kind: string, n: number) => `${kind} ${n}: kind of item`,
+  state: (kind: string, n: number) => `${kind} ${n}: state`,
+  outcome: (n: number) => `stop rule ${n}: outcome`,
+  outcomeLabel: "stop with",
+  anyRole: "any kind",
+  anyState: "any state",
+  save: "save rules",
+  saving: "saving",
+  saved: (v: number) => `Saved as copy ${v}. Runs use it from now on.`,
+  noLive: "Rules can be set once the skill is saved.",
+  tooMany: (max: number) => `At most ${max} rules of each kind.`,
+  failed: "The rules were not saved.",
+  nothingLive: "This skill has no saved copy in use.",
+  checkFailed: "The saved copy failed its check, so rules cannot be changed now.",
+} as const;
+
 /** History page of one subagent (loop 9.9, brief 2.8): runs, files, usage, steps. */
 export const HISTORY_TERMS = {
   pageTitle: "history",

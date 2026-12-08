@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { agents, and, desc, eq, inArray, isNotNull, rules, runs, skills, sql, subagents } from "@orchesh/db";
-import { HISTORY_TERMS, SUBAGENT_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
+import { HISTORY_TERMS, SKILL_RULES_TERMS as RT, SUBAGENT_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
 import { Avatar, StatusChip } from "@/components/Avatar";
 import { RunsTable } from "@/components/lists/RunsTable";
 import { SkillDiff } from "@/components/SkillDiff";
@@ -15,6 +15,7 @@ import { loadAgents } from "@/lib/shell-data";
 import { liveFiles, versionFiles } from "@/lib/skill-pages";
 import { extensionId } from "@/lib/extension-id";
 import { RunSubagentButton } from "./RunSubagentButton";
+import { RulesEditor } from "./RulesEditor";
 
 // shortcut: the subagent page keeps the old `/skills/[subagentId]` route — upgrade: move it to `/subagents/[subagentId]` and redirect `/skills/*`
 export const metadata: Metadata = { title: TERMS.subagent };
@@ -190,6 +191,13 @@ export default async function SubagentPage({
             )}
           </section>
         </div>
+      )}
+
+      {live && (
+        <section className="panel" aria-labelledby="subagent-rules">
+          <div className="section-head"><h2 id="subagent-rules">{RT.title}</h2></div>
+          <RulesEditor key={live.skill.id} subagentId={sub.id} rules={files?.rules} />
+        </section>
       )}
 
       <section className="panel" aria-labelledby="subagent-runs">

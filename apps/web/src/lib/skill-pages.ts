@@ -25,7 +25,7 @@ export async function liveFiles(tx: Tx, subagentId: string): Promise<{ skill: Sk
   const row = await liveSkillRow(tx, subagentId);
   if (!row) return null;
   const v = await loadVerifiedSkill(tx, row.id).catch(() => null);
-  return v ? { skill: v.skill, files: { recipe: v.recipe, fieldmap: v.fieldmap, gates: v.gates } } : null;
+  return v ? { skill: v.skill, files: { recipe: v.recipe, fieldmap: v.fieldmap, gates: v.gates, ...(v.rules ? { rules: v.rules } : {}) } } : null;
 }
 
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
