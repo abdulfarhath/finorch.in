@@ -131,8 +131,10 @@ export const zRecipeStep = z
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
     const isGate = s.gate != null;
     const isAction = s.op !== undefined && s.target !== undefined && s.expect !== undefined;
-    const isExtract = s.extract !== undefined && s.op === undefined && s.target === undefined && !isGate;
-    if (Number(isGate) + Number(isAction) + Number(isExtract) !== 1)
+    // An extract step carries only its map: no gate, op or target. Every other step is a gate xor an action step.
+    const isExtract = s.extract !== undefined;
+    const ok = isExtract ? !isGate && s.op === undefined && s.target === undefined : isGate !== isAction;
+    if (!ok)
       ctx.addIssue({ code: "custom", message: "step must be either a gate step, an op+target+expect step or an extract step" });
   });
 export type RecipeStep = z.infer<typeof zRecipeStep>;
