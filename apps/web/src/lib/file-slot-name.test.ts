@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileSlotFromLabel, slotHoldsValue, valueFreeWords } from "./file-slot-name";
+import { fileSlotFromLabel, memoCheck, slotHoldsValue, valueFreeWords } from "./file-slot-name";
 
 // The real check (anyValueCheck) ignores case and runs of spaces: this stand-in does the same over plain values.
 const norm = (w: string) => w.toLowerCase().replace(/\s+/g, " ").trim();
@@ -43,4 +43,56 @@ test("H-A probe labels: case, punctuation, possessives, double spaces and short 
   assert.equal(slotHoldsValue("file.get_challan_ab12", user), true);
   assert.equal(slotHoldsValue("file.download_statement_of", user), false, "creation and check agree: a made slot passes");
   assert.equal(slotHoldsValue("file.get_challan", user), false);
+});
+
+// fix5 H-1: values with punctuation, underscores, @, apostrophes or more than 6 words leaked with the old check.
+const PROBES: [value: string, label: string][] = [
+  ["R. K. Sharma", "Download R. K. Sharma GSTR-2B"],
+  ["A.B. Traders", "Download A.B. Traders GSTR-2B"],
+  ["ramesh@corp.in", "Download ramesh@corp.in GSTR-2B"],
+  ["Fakecorp Testing Pvt. Ltd.", "Download Fakecorp Testing Pvt. Ltd. GSTR-2B"],
+  ["Sharma-Verma Associates", "Download Sharma-Verma Associates GSTR-2B"],
+  ["O'Brien", "Download O'Brien GSTR-2B"],
+  ["Fakecorp Testing", "Download Fakecorp_Testing_GSTR2B.pdf"],
+  ["Alpha Beta Gamma Delta Epsilon Zeta Eta Theta", "Download Alpha Beta Gamma Delta Epsilon Zeta Eta Theta GSTR-2B"],
+];
+const leaks = (value: string, slot: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1).some((w) => slot.includes(w));
+
+test("fix5 H-1: every probe value is out of the slot made from its label, and a stored slot with it is refused", () => {
+  for (const [value, label] of PROBES) {
+    const slot = fileSlotFromLabel(label, checkOf(value), 2);
+    assert.ok(!leaks(value, slot), `${label} -> ${slot}`);
+    assert.ok(/gstr/.test(slot), `the form name stays: ${label} -> ${slot}`);
+    // a slot an older version made from the same label (punctuation turned into _):
+    const old = `file.${label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").replace(/_pdf$/, "")}`;
+    assert.equal(slotHoldsValue(old, checkOf(value)), true, `old slot ${old} holds ${value}`);
+    assert.equal(slotHoldsValue(slot, checkOf(value)), false, `creation and check agree: ${slot}`);
+  }
+});
+
+test("fix5 H-1: the explorer's masking runs first; masked parts are dropped even when the hash check does not know them", () => {
+  const masked = Object.assign(checkOf(), { mask: (l: string) => l.replace(/Ramesh K\.? Kumar/i, "[session.client]") });
+  assert.equal(fileSlotFromLabel("Download Ramesh K. Kumar statement", masked, 2), "file.download_statement");
+});
+
+test("fix5 M-1: memoCheck asks once per distinct text; 50 slots x long labels stay under a bounded number of check calls", () => {
+  let calls = 0;
+  const counting = (w: string) => { calls++; return w === "never"; };
+  const m = memoCheck(counting);
+  for (let i = 0; i < 5; i++) { m("Abc Def"); m("abc def"); }
+  assert.equal(calls, 1, "case-insensitive memo: one call");
+  calls = 0;
+  const memo = memoCheck(counting);
+  const long = Array.from({ length: 30 }, (_, i) => `word${String.fromCharCode(97 + (i % 26))}`).join(" ");
+  for (let i = 0; i < 50; i++) valueFreeWords(`${long} ${i}`, memo);
+  assert.ok(calls <= 1500, `label windows are capped: ${calls} calls for 50 long labels`);
+  calls = 0;
+  const slotMemo = memoCheck(counting);
+  for (let i = 0; i < 50; i++) slotHoldsValue(`file.download_statement_gstr_${i % 5}`, slotMemo);
+  assert.ok(calls < 20000, `stored slots stay bounded: ${calls}`);
+});
+
+test("fix5 M-1: past the window cap the rest of a label is dropped (fail closed)", () => {
+  const label = Array.from({ length: 80 }, (_, i) => `w${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i / 26) | 0))}`).join(" ");
+  assert.ok(valueFreeWords(label, checkOf()).length < 80);
 });

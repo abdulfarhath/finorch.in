@@ -9,8 +9,8 @@
  * PRIVACY: the trace holds element ids, roles, labels, bind names and value-blind snapshots only (zTrace).
  */
 import { AiError, call } from "@orchesh/ai-proxy";
-import { anyValueCheck, eq, runs, withUser, type Tx } from "@orchesh/db";
-import { fileSlotFromLabel, type ValueCheck } from "../file-slot-name";
+import { eq, runs, withUser, type Tx } from "@orchesh/db";
+import { fileSlotFromLabel, slotGuard, slotHoldsValue, type ValueCheck } from "../file-slot-name";
 import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "../db";
 import { fieldmapVar, traceVar } from "../teach-check";
@@ -44,12 +44,13 @@ function stepsFromTrace(trace: Trace): RecipeStep[] {
 }
 
 /** Unbound / unknown names become asked session names; returns the asks for the missing_data card. */
-async function bindLeniently(tx: Tx, userId: string, runId: string, steps: RecipeStep[], keepBy = false) {
+export async function bindLeniently(tx: Tx, userId: string, runId: string, steps: RecipeStep[], keepBy = false) {
   const asks = new Map<string, string>();
   const have = new Map((await runValueNames(tx, runId)).map((v) => [v.name, v.filled])); // CORE2-1: the run's values
   // fix3 L-b: an upload slot is made from the control's label, so it gets the user-wide value check (built only when needed).
-  const needsSlot = steps.some((s) => s.op === "UPLOAD" && !(s.file && isSessionFileName(s.file)));
-  const userCheck: ValueCheck = needsSlot ? await anyValueCheck(tx, userId) : () => false;
+  // fix5 L-1: a step that already has a valid slot is re-slotted when that slot holds a value of the user.
+  const needsSlot = steps.some((s) => s.op === "UPLOAD");
+  const userCheck: ValueCheck = needsSlot ? await slotGuard(tx, userId, runId) : () => false;
   const out = steps.map((s): RecipeStep => {
     if (s.gate) return { ...s, by: "gate" };
     let step: RecipeStep = { ...s, by: keepBy && s.by ? s.by : "you" };
@@ -59,7 +60,7 @@ async function bindLeniently(tx: Tx, userId: string, runId: string, steps: Recip
       step = { ...step, value: name };
       if (!have.get(name)) asks.set(name, label);
     } else if (s.value && isSessionValueName(s.value) && !have.get(s.value)) asks.set(s.value, s.target?.label[0] ?? labelOfName(s.value));
-    if (s.op === "UPLOAD" && !(s.file && isSessionFileName(s.file))) step = { ...step, file: fileSlotFromLabel(s.target?.label[0] ?? "upload", userCheck, Number(/(\d+)$/.exec(s.id)?.[1]) || 1) };
+    if (s.op === "UPLOAD" && !(s.file && isSessionFileName(s.file) && !slotHoldsValue(s.file, userCheck))) step = { ...step, file: fileSlotFromLabel(s.target?.label[0] ?? "upload", userCheck, Number(/(\d+)$/.exec(s.id)?.[1]) || 1) };
     if (!step.target || step.target.label.length === 0) step = { ...step, target: { role: step.target?.role ?? "button", label: [`${step.target?.role ?? "button"} 1`] } };
     return step;
   });

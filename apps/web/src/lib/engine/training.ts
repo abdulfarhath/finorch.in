@@ -54,7 +54,7 @@ import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import { hasFileSlot } from "../file-slots";
-import { fileSlotFromLabel, slotHoldsValue } from "../file-slot-name";
+import { fileSlotFromLabel, memoCheck, slotGuard, slotHoldsValue } from "../file-slot-name";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
@@ -2088,8 +2088,8 @@ async function onManualStep(l: Live, step: ManualStep) {
   }
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
-    const userCheck = await db(l, (t) => anyValueCheck(t, l.userId));
-    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", userCheck, cur.tr.nextNo); // H1 / fix3 H-A: no value of the user in the slot name
+    // fix5 M-1: the guard (user-wide check + the explorer's label masking) is built only when a slot is made from the label.
+    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", await db(l, (t) => slotGuard(t, l.userId, l.runId)), cur.tr.nextNo); // H1 / fix3 H-A: no value of the user in the slot name
     const slot = file;
     if (!(await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })))) ask.push({ name: file, label: labels[0] ?? "File" });
   }
@@ -2534,9 +2534,9 @@ async function finish(l: Live, note?: string) {
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
   // Feature #8: a step whose click the site answered with a download is saved with the file slot (`saves_file`) its file was stored under.
   const slots = await db(l, async (t) => {
-    const check = await anyValueCheck(t, l.userId);
     const all = await runFileSlots(t, l.runId);
-    for (const [id, slot] of all) if (slotHoldsValue(slot, check)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
+    const check = all.size ? memoCheck(await anyValueCheck(t, l.userId)) : undefined; // fix5 M-1: only when a download slot exists
+    for (const [id, slot] of all) if (check && slotHoldsValue(slot, check)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
     return all;
   });
   const all = normaliseSteps(collapseRepeats(slots.size ? tr.steps.map((s) => (slots.has(s.id) ? { ...s, saves_file: slots.get(s.id) } : s)) : tr.steps), tagOf);

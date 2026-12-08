@@ -23,7 +23,7 @@ import {
 import { DOWNLOAD_MAX_BYTES, DOWNLOAD_TYPES, aiFileName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
-import { slotHoldsValue, type ValueCheck } from "./file-slot-name";
+import { memoCheck, slotHoldsValue, textHoldsValue, type ValueCheck } from "./file-slot-name";
 import { sessionFileNames } from "./sessions";
 
 export type SlotVia = "session" | "run" | "picked";
@@ -58,14 +58,21 @@ export const hasFileSlot = async (tx: Tx, o: { runId: string; sessionId: string 
  * Slot names the explorer may name for an UPLOAD (R2): the session's files (labelled with the owner's file name, as
  * before) and the user's stored slots (labelled with the newest file's name, masked by aiFileName). Names only.
  */
-export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueCheck): Promise<{ name: string; label: string }[]> {
-  const session = await sessionFileNames(tx, sessionId);
-  const have = new Set(session.map((f) => f.name));
+export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueCheck, build?: () => Promise<ValueCheck>): Promise<{ name: string; label: string }[]> {
+  const rows = await sessionFileNames(tx, sessionId);
+  const have = new Set(rows.map((f) => f.name));
+  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot));
+  // fix5 M-1: the user-wide check is built only when a name needs it (a session file or a stored slot), once, and memoised
+  // for every name of this call (50 slots x their windows hash each distinct text once).
+  if (!rows.length && !stored.length) return [];
+  const holds = memoCheck(check ?? (await (build ?? (() => anyValueCheck(tx)))()));
+  // L-3: a session file's name is the owner's own file name: masked like a stored slot's (aiFileName), dropped from the
+  // label when it holds a value of the user; a session name that holds a value is not listed at all.
+  const session = rows.filter((f) => !slotHoldsValue(f.name, holds))
+    .map((f) => ({ name: f.name, label: textHoldsValue(f.label, holds) ? "" : aiFileName(f.label) }));
   // H1: a stored slot whose name looks like it holds a value (an older version saved it) is never listed to the AI.
   // fix3 H-A: slots come from ALL the user's runs, so they are checked against ALL the user's values (the caller's RLS view).
-  const holds = check ?? (await anyValueCheck(tx));
-  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot) && !slotHoldsValue(s.slot, holds)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }));
-  return [...session, ...stored];
+  return [...session, ...stored.filter((s) => !slotHoldsValue(s.slot, holds)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
 }
 
 export class PickFileError extends Error {}

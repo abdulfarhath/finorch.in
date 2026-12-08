@@ -163,7 +163,17 @@ scenario("downloads:slot-name-holds-no-value-any-case", { world: { values: VALUE
   await w.human.say("register my business on the portal");
   const run = (await lastRun(w))!;
   const step = run.loopState.training!.steps[0]!;
+  // fix5 H-1: values with punctuation, underscores and many words (user-wide, held in the user's own runs).
+  await forUser(w, w.user.id, async (tx) => {
+    for (const [i, v] of ["R. K. Sharma", "Sharma-Verma Associates", "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta"].entries()) {
+      await putRunValue(tx, { userId: w.user.id, runId: run.id, name: `session.client_${i}`, value: v, source: "you", label: "Client" });
+    }
+  });
   for (const [label, bad] of [
+    ["Download R. K. Sharma GSTR-2B", /sharma/],
+    ["Download Sharma-Verma Associates GSTR-2B", /sharma|verma|associates/],
+    ["Download Fakecorp_Testing_GSTR2B.pdf", /fakecorp|testing/],
+    ["Download Alpha Beta Gamma Delta Epsilon Zeta Eta Theta GSTR-2B", /alpha|theta|epsilon/],
     ["Download statement of FAKECORP TESTING", /fakecorp|testing/],
     ["Get challan of fakecorp-testing (PAN)", /fakecorp|testing/],
     ["Return of Fakecorp  Testing,Testcity", /fakecorp|testing|testcity/],

@@ -13,7 +13,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  approveAndSign, extensionSessions, insertStoredFile, rules, runs, softDeleteStoredFile, storedFiles, subagents, transition, users, uuidv7, withUser, writeSkillVersion,
+  approveAndSign, extensionSessions, insertStoredFile, putRunValue, rules, runs, softDeleteStoredFile, storedFiles, subagents, transition, users, uuidv7, withUser, writeSkillVersion,
 } from "@orchesh/db";
 import type { Recipe, RecipeStep } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
@@ -345,4 +345,51 @@ scenario("downloads-up:training-run-served-only-its-inflight-slot", { invariants
   // another run's file in the slot is never served to this one (H2)
   const lone = await trainingRun(w, { op: "UPLOAD", file: SLOT });
   assert.equal((await getFile(w, lone, SLOT)).status, 404, "a file of another run is not served");
+});
+
+// fix5 L-1: a demo step that already carries a valid slot holding a value of the user is re-slotted (not kept as it is).
+scenario("downloads-up:demo-reslots-a-slot-that-holds-a-value", { invariants: false }, async (w) => {
+  await setup(w, [UPLOAD_STEP]);
+  const run = (await w.allRuns())[0]!;
+  const { bindLeniently } = await import("@/lib/engine/demo");
+  const out = await withUser(appDb(), w.user.id, async (tx) => {
+    await putRunValue(tx, { userId: w.user.id, runId: run.id, name: "session.client_name", value: "R. K. Sharma", source: "you", label: "Client" });
+    const bad = step("s05", "UPLOAD", "Statement file", "file", { file: "file.download_r_k_sharma_statement" });
+    const ok = step("s06", "UPLOAD", "Statement file", "file", { file: "file.gstr2b" });
+    return bindLeniently(tx, w.user.id, run.id, [bad, ok]);
+  });
+  assert.equal(out.steps[0]!.file, "file.statement_file", `re-slotted: ${out.steps[0]!.file}`);
+  assert.equal(out.steps[1]!.file, "file.gstr2b", "a safe slot is kept");
+});
+
+// fix5 L-3: the explorer is told a session file's label masked like a stored slot's, and without the owner's value.
+scenario("downloads-up:session-file-label-is-masked", { invariants: false }, async (w) => {
+  const { fileSlotNames } = await import("@/lib/file-slots");
+  const { putSessionBytes } = await import("@/lib/sessions-api");
+  await setup(w, [UPLOAD_STEP]);
+  const run = (await w.allRuns())[0]!;
+  const names = await withUser(appDb(), w.user.id, async (tx) => {
+    await putRunValue(tx, { userId: w.user.id, runId: run.id, name: "session.client_name", value: "Fakecorp Testing", source: "you", label: "Client" });
+    const sessionId = (await userSession(tx, w.user.id)).id;
+    await putSessionBytes(tx, { id: w.user.id }, { sessionId, name: "file.gstr2b", fileName: "Fakecorp_Testing_GSTR2B_27ABCDE1234F1Z5.pdf", mime: "application/pdf", bytes: NEW });
+    return fileSlotNames(tx, sessionId);
+  });
+  assert.deepEqual(names.map((n) => n.name), ["file.gstr2b"], "the slot name passes and stays");
+  assert.ok(!/fakecorp|testing|27abcde/i.test(names[0]!.label), `no value in the label: ${names[0]!.label}`);
+});
+
+// fix5 M-1: the user-wide value check (every hash of the user) is built only when a name needs it, once per call.
+scenario("downloads-up:explorer-check-built-lazily", { invariants: false }, async (w) => {
+  const { fileSlotNames } = await import("@/lib/file-slots");
+  const { anyValueCheck } = await import("@orchesh/db");
+  let built = 0;
+  const build = (tx: Parameters<typeof anyValueCheck>[0]) => () => { built++; return anyValueCheck(tx, w.user.id); };
+  const sid = (tx: Parameters<typeof anyValueCheck>[0]) => userSession(tx, w.user.id).then((s) => s.id);
+  await withUser(appDb(), w.user.id, async (tx) => { await fileSlotNames(tx, await sid(tx), undefined, build(tx)); });
+  assert.equal(built, 0, "no file, no slot: the check is not built");
+  await store(w, { runId: null, bytes: NEW });
+  await store(w, { runId: null, bytes: NEW, slot: "file.other_statement" });
+  const names = await withUser(appDb(), w.user.id, async (tx) => fileSlotNames(tx, await sid(tx), undefined, build(tx)));
+  assert.equal(built, 1, "two slots: built once");
+  assert.equal(names.length, 2);
 });
