@@ -31,7 +31,8 @@ export interface Pre { step: RecipeStep; snap: Snapshot; key?: string; missed: b
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot): Promise<Pre> {
+/** `noProbe`: the readiness back-off (loop.ts loadWait) already waited for this page: no second wait here, only the learned element. */
+export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot, o: { noProbe?: boolean } = {}): Promise<Pre> {
   const key = stepKeyOf(step);
   const base: Pre = { step, snap, missed: false, waited: 0, found: true, learnedWait: 0 };
   if (!c.site || !key || step.gate) return base;
@@ -39,6 +40,8 @@ export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot): P
   let cur = snap;
   let s2 = preferStep(step, mem.prefer, cur.els);
   if (targetOnPage(s2, cur.els)) return { ...base, step: s2, key, learnedWait: mem.waitMs }; // ready now: no wait
+  // The readiness back-off (loop.ts loadWait) owns the wait: only the learned element preference is used here.
+  if (o.noProbe) return { ...base, step: s2, key, learnedWait: mem.waitMs };
   // The element is not on the page yet. Wait the learned time once, or take a short ladder of looks.
   let waited = 0;
   const waits = mem.waitMs > 0 ? [mem.waitMs] : [...PROBE_MS];

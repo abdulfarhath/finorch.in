@@ -760,6 +760,7 @@ async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise
   const controls = actionableCount(snap);
   const n = st.loadWaits ?? 0;
   const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+  // ONE owner of the wait: this back-off (learnPre only prefers an element and never waits, L2).
   if (d === "go") { st.loadWaits = undefined; return "go"; }
   if (d === "few_ok") { st.loadedSig = snap.page_sig; st.loadWaits = undefined; return "go"; }
   if (d === "wait") {
@@ -882,7 +883,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   st.aiError = undefined;
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
-  const pre = await learnPre(learnCtx(st), step, snap); // L2: the element that worked last time, the learned wait
+  const pre = await learnPre(learnCtx(st), step, snap, { noProbe: true }); // L2: the element that worked last time, the learned wait
   snap = pre.snap;
   const t0 = Date.now();
   const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));

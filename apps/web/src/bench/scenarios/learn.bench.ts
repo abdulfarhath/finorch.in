@@ -6,7 +6,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eq, resolverCache, runSteps, siteStepMemory, skills, skillVectors, subagents, withUser } from "@orchesh/db";
+import { eq, sql, resolverCache, runSteps, siteStepMemory, skills, skillVectors, subagents, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { embed, cosine, LIKELY } from "@/lib/skills/similar-core";
@@ -73,10 +73,12 @@ scenario("learn:learn-end-offers-update-not-duplicate", { world: { wa: { rotate:
   const sub = await learned(w);
   // The same task learned again under other words in a new chat: the result card offers [Update <skill>].
   // Tonight's slip: the same task is learned again in a new chat ([learn it again] on "I know this one"), under other words.
+  // Merged with lane/fixg: ONE update path, fixg's (same site AND same order action; no meaning match).
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{orderAction}', '"send_message"'::jsonb) where skill_id in (select id from skills where subagent_id = ${sub.id})`);
   await w.human.newChat();
   const ORDER = "send hi to chinnu on whatsapp";
   await w.human.say(ORDER);
-  await w.human.action({ type: "teach_start", mode: "training", taskText: ORDER, startUrl: "https://whatsapp.test/" });
+  await w.human.action({ type: "teach_start", mode: "training", taskText: ORDER, startUrl: "https://whatsapp.test/", orderAction: "send_message" });
   await approveSend(w);
   const card = await lastCard(w, "result");
   const save = card?.data.save as { draftSkillId: string; similar?: { subagentId: string; name: string } } | undefined;
@@ -134,14 +136,14 @@ scenario("learn:replay-uses-learned-wait", { invariants: false, world: { wa: { r
   const sub = await learned(w);
   slow(w, 3000); // the page shows its chats only after 3 s (tonight: WhatsApp acted on before it was loaded)
   const first = await runSkill(w, sub.id, WA, { approve: true });
-  assert.notEqual(first?.status, "done", "the first replay on the slow page needed help (it waited 1.5 s, not enough)");
-  assert.equal((await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs, 3000, "code learned: twice what it tried");
-  await w.human.action({ type: "run_stop", runId: first!.id }).catch(() => undefined);
-  // The same replay again: one look of the learned wait before step 1, no probes, no heal, the saved steps do it.
+  // Merged with lane/fixg: the readiness back-off (0.5 + 1 + 2 s looks) owns the wait; learnPre never waits. The first replay
+  // succeeds by itself and no heal runs.
+  assert.equal(first?.status, "done", "the first replay waited for the page with the back-off");
+  // The same replay again: the same back-off, no learnPre probes (the 0.5 s + 1 s pair), no heal, the saved steps do it.
   const n = w.ext.waits.length, explored = heals(w);
   const second = (await runSkill(w, sub.id, WA, { approve: true }))!;
   assert.equal(second.status, "done", "the second replay succeeds on the slow page");
-  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3000], "it waited the learned 3 s once, never the 0.5 s + 1 s probes");
+  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [500, 1000, 2000], "one owner of the wait: the back-off ladder, no second probe ladder");
   assert.equal(heals(w), explored, "no heal: no explorer turn");
   assert.ok((await methodsOf(w, second.id)).every((m) => /^(rule|cache|human):true$/.test(m)), `every step by the saved steps: ${(await methodsOf(w, second.id)).join(", ")}`);
 });

@@ -21,8 +21,6 @@ import { loadAgents } from "./shell-data";
 import { liveFiles, versionFiles } from "./skill-pages";
 import { keywordTokens, recipeTexts } from "./teach-check";
 import { similarSkill } from "./similar-skill";
-import { sameSkillAs, textsOf } from "./skills/similar";
-import { savedSkillList } from "./route-skill";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -122,13 +120,7 @@ export async function updateFromDraft(
   // The server decides, never the client's id: the target must be the skill of the same site AND the same action as the draft's run.
   const [from] = await tx.select({ ls: runs.loopState }).from(runs).where(and(eq(runs.skillId, draft.id), eq(runs.userId, userId))).orderBy(desc(runs.createdAt)).limit(1);
   const same = await similarSkill(tx, { userId, domains: files.recipe.domains, action: from?.ls?.orderAction, excludeSubagentId: draft.subagentId, only: target.id });
-  if (same?.subagentId !== target.id) {
-    // L1: or the draft means the same as the target (code's meaning match on the same site: lib/skills/similar.ts).
-    const list = textsOf((await savedSkillList(tx)).filter((e) => e.id === target.id));
-    const [dsub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, draft.subagentId));
-    const meant = await sameSkillAs(tx, userId, { name: dsub?.name ?? target.name, sites: files.recipe.domains, steps: files.recipe.steps }, list);
-    if (meant?.id !== target.id) throw new SaveRefused(T.notSimilar);
-  }
+  if (same?.subagentId !== target.id) throw new SaveRefused(T.notSimilar);
   const next = await writeSkillVersion(tx, {
     userId, subagentId: target.id,
     files: { "recipe.json": { ...files.recipe, name: target.name.slice(0, 40) }, "fieldmap.json": files.fieldmap, "gates.json": files.gates },

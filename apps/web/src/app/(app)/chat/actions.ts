@@ -50,7 +50,6 @@ import { extendCard, knownCard } from "@/lib/known-subagent";
 import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
 import { REPEAT_COUNT_NAME, REPEAT_MAX } from "@/lib/engine/extend-types";
 import { repeatCountOf } from "@/lib/engine/repeat";
-import { freeMode } from "@/lib/policy";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";

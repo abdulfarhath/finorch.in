@@ -3,6 +3,8 @@
  * card kinds, step intents, value NAMES and labels only: no session value is selected or decrypted (the value check
  * is by bind hash, lib/memory/server valueCheck).
  */
+import { freeModeHere } from "../policy";
+import { asksBeforeSend } from "../memory/memory";
 import { and, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
 import { NOT_KEPT } from "../chat-turn";
@@ -78,7 +80,9 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
   const task = await chatTaskStateOf(tx, chatId);
   const run = task?.runId ? await brainRun(tx, task.runId) : null;
   const site = siteKey(task?.site);
-  const rules = (await rulesFor(tx, { site })).map((m) => m.text).slice(0, 12);
+  // D-free: with free mode ON the rules that ask before a send are not shown to the brain (nothing is deleted).
+  const free = await freeModeHere(tx);
+  const rules = (await rulesFor(tx, { site })).filter((m) => !(free && asksBeforeSend(m.text))).map((m) => m.text).slice(0, 12);
   const goal = task?.goal && task.goal !== NOT_KEPT ? task.goal : null;
   // M12 J7: the parked run's goal (paused for a side task); J9: the rolling summary of the older turns.
   const parked = await parkedRunOf(tx, chatId);
