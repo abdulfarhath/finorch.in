@@ -145,7 +145,8 @@ export interface TrainingLoopState {
   /** Feature #7: sources already copied into a file in this run (page signature + the table's place, caption and headers): the same one again is refused, another table on the same page is not. */
   extractedOn?: string[];
   /** Feature #7 (W6): the EXTRACT being retried after a lost connection. `key` = next step id + intent; another step or intent starts again. Page keys are hashes, never a value. */
-  extractTry?: { key: string; lost: number; firstKey?: string };
+  /** `source`: which table `firstKey` belongs to (kind, caption, headers): another table of the same step starts clean. */
+  extractTry?: { key: string; lost: number; firstKey?: string; source?: string };
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
   /**

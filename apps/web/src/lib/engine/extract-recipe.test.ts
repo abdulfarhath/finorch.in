@@ -66,6 +66,8 @@ test("D-ext8: the EXTRACT rule rides on the goal of an extract or download order
   const { withExtract } = await import("./training");
   assert.match(withExtract("g", "extract"), /use op `EXTRACT`/);
   assert.match(withExtract("g", "download"), /use op `EXTRACT`/);
+  assert.match(withExtract("g", "download"), /If the site gives the asked file itself/, "a download order prefers the site's own file (round-5 MED-1)");
+  assert.doesNotMatch(withExtract("g", "extract"), /If the site gives/);
   assert.equal(withExtract("g", "send_message"), "g");
   assert.equal(withExtract("g", undefined), "g");
 });

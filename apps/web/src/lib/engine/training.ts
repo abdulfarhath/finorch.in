@@ -926,7 +926,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
   // a reopened socket does not reset it, and neither does the explorer wording its reason another way on the retry.
   const key = stepIdOf(cur.tr.nextNo);
   const prev = cur.tr.extractTry?.key === key ? cur.tr.extractTry : { key, lost: 0 };
-  const progress: { firstKey?: string } = prev.firstKey ? { firstKey: prev.firstKey } : {};
+  const progress: { firstKey?: string; source?: string } = prev.firstKey ? { firstKey: prev.firstKey, ...(prev.source ? { source: prev.source } : {}) } : {};
   const copied = cur.tr.extractedOn ?? [];
   const r = await extractOnce({
     port: gatewayExtractPort(l.runId, { alive }), alive, db: (fn) => db(l, fn), progress,
@@ -948,7 +948,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
     if (r.why === "lost") {
       const lost = prev.lost + 1;
       if (lost < EXTRACT_LOST_MAX) {
-        await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.extractTry = { key, lost, ...(progress.firstKey ? { firstKey: progress.firstKey } : {}) }; }));
+        await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.extractTry = { key, lost, ...(progress.firstKey ? { firstKey: progress.firstKey } : {}), ...(progress.source ? { source: progress.source } : {}) }; }));
         l.snap = undefined;
         askSnapshot(l, 2_000);
         return "done";
@@ -1604,7 +1604,9 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
  * before (core3-b2 cost rows).
  */
 export const withExtract = (goal: string, orderAction: string | undefined) =>
-  orderAction === "extract" || orderAction === "download"
+  orderAction === "download"
+    ? `${goal}\n\nIf the site gives the asked file itself (its own download or export button), use that. Only to copy data the page shows that the site gives no file for: use op \`EXTRACT\` on that page (code reads the data and writes the file; you never see it), then \`DONE\`.`
+    : orderAction === "extract"
     ? `${goal}\n\nTo get data the page shows (a table, list or fields) into a file, use op \`EXTRACT\` on the page that shows it (code reads the data and writes the file; you never see it), then \`DONE\`.`
     : goal;
 

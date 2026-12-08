@@ -43,7 +43,7 @@ export interface ExtractIn {
    * step (and saves it). The first page's key of the first attempt is set here. A later attempt whose first read has
    * another key started on a later page (a next click had already happened): the file gets the "starts later" problem.
    */
-  progress?: { firstKey?: string };
+  progress?: { firstKey?: string; /** The source `firstKey` belongs to (`sourceIdOf`); another source starts clean. */ source?: string };
   /** Learning run: refuse (no read, no file) a map whose source was already copied in this run. Asked after the map is made. */
   refuse?: (map: ExtractionMap) => boolean;
   /** The order (PII-masked before any prompt) or the skill's goal. */
@@ -120,6 +120,9 @@ const STOP_NOTE: Partial<Record<ExtractOutcome["stop"], string>> = {
   first_page: EXTRACT_TERMS.firstPage, next_failed: EXTRACT_TERMS.nextFailed, max_pages: EXTRACT_TERMS.maxPages, limit: EXTRACT_TERMS.limit,
 };
 
+/** A source's identity across reads of one step (kind, caption, headers; not the page or its place). Labels only. */
+export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.caption ?? ""}|${m.source.headers.join("\u0001")}`;
+
 export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
   try {
     return await extractRun(i);
@@ -143,10 +146,14 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
   // Only the first read of this attempt is compared with the saved first key (a map repair re-reads from where the tab is).
   let late = false;
   let firstRun = true;
+  const src = sourceIdOf(got.map);
   const onPage = (n: number, _rows: number, key: string) => {
     if (n !== 1 || !firstRun || !i.progress) return;
-    if (i.progress.firstKey === undefined) i.progress.firstKey = key;
-    else if (i.progress.firstKey !== key) late = true;
+    // Round-5 LOW-1: a saved first key of ANOTHER table (the explorer chose another source after a lost read) is not this one's.
+    if (i.progress.firstKey === undefined || (i.progress.source !== undefined && i.progress.source !== src)) {
+      i.progress.firstKey = key;
+      i.progress.source = src;
+    } else if (i.progress.firstKey !== key) late = true;
   };
   const run = (m: ExtractionMap) => runExtract(i.port, m, { onPage, ...(i.alive ? { alive: i.alive } : {}), ...(i.firstPageOnly ? { firstPageOnly: true } : {}) });
   let out = await run(got.map);

@@ -54,7 +54,7 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
       const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, r.skillId)).recipe);
       const sites = recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
       const params = [...new Set(recipe.steps.map((s) => ("value" in s ? s.value : undefined)).filter((v): v is string => !!v && v !== "UNBOUND"))];
-      out.push({ id: r.id, agentId: r.agentId, name: r.name, agent: r.agent, sites, params, ...(recipe.repeat ? { repeats: true } : {}), skillId: r.skillId, doc: skillDoc({ name: r.name, sites, steps: recipe.steps }) });
+      out.push({ id: r.id, agentId: r.agentId, name: r.name, agent: r.agent, sites, params, ...(recipe.repeat ? { repeats: true } : {}), ...(recipe.steps.some((x) => x.extract) ? { extract: true } : {}), skillId: r.skillId, doc: skillDoc({ name: r.name, sites, steps: recipe.steps }) });
     } catch { /* a skill that does not verify is not offered */ }
   }
   return out;

@@ -247,3 +247,14 @@ test("prepare (noRepair): a map the code cannot fit asks no AI and is 'no_source
   assert.deepEqual(r, { ok: false, why: "no_source" });
   assert.equal(asks.length, 0);
 });
+
+test("round-5 LOW-1: a saved first key of ANOTHER table does not flag this one as 'starts later'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  // the first key was saved while reading another table (the explorer chose this one after a lost read)
+  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(7), source: "table|Credit notes|Note No\u0001Amount" };
+  const r = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.ok(!r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
+  assert.equal(progress.firstKey, KEY(1), "this table's first key replaces the other table's");
+});
