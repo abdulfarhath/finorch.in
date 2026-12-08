@@ -80,7 +80,7 @@ import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
-import { PM_USERNAME_NAME, loginValue, type PmRunner } from "../pwmgr/source";
+import { PM_USERNAME_NAME, hasPmSource, loginValue, type PmRunner } from "../pwmgr/source";
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
@@ -806,7 +806,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     if (name === RUN_ID_NAME && !l.prefix) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
-    const usable = !!known?.filled && known.valid;
+    // #12: a connected password manager may hold the login's user name: code reads it when it types (a miss asks then).
+    const usable = (!!known?.filled && known.valid) || (name === PM_USERNAME_NAME && (await db(l, (t) => hasPmSource(t))));
     // CORE2-1 (V-3): the run's own value first. A name the run does not hold yet is looked for in THIS run's order
     // before a profile value is used; a value the run lacks altogether is an ASK, never a block (CARRY_OVER §3).
     if (known?.scope !== "run" && known?.scope !== "built_in") {

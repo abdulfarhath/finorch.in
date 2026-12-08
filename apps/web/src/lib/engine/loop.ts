@@ -18,7 +18,7 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
-import { PM_USERNAME_NAME } from "../pwmgr/source";
+import { PM_USERNAME_NAME, hasPmSource } from "../pwmgr/source";
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
@@ -1021,11 +1021,14 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
   const out: MissingItem[] = [];
   const seen = new Set<string>();
   const list = st.recipe.steps;
+  // #12: with a password manager connected, the login's user name is read from it at typing time (a miss asks then).
+  const pmUser = await hasPmSource(t);
   for (const s of list.slice(Math.max(0, list.indexOf(from)))) {
     if (st.off.has(s.id) || gateOf(st, s)) continue;
     const name = stepName(s);
     if (!name || seen.has(name)) continue;
     seen.add(name);
+    if (pmUser && name === PM_USERNAME_NAME) continue;
     const file = name.startsWith("file.");
     // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
     const lacks = file ? !files.includes(name) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
