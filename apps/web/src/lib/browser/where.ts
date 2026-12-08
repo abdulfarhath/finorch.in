@@ -2,6 +2,9 @@
 export type Where = "local" | "server";
 const KEY = "finorch.where";
 
+/** The chat's and the skill page's start paths honour "server" (lib/browser/start-run.ts): the Where select and the "run it here" button show. */
+export const SERVER_START_HOOK = true;
+
 export function getWhere(): Where {
   try {
     return globalThis.localStorage?.getItem(KEY) === "server" ? "server" : "local";

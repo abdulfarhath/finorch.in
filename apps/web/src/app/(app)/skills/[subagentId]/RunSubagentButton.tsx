@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { SUBAGENT_TERMS as T } from "@orchesh/shared";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { getWhere, startServerRun } from "@/lib/browser/where";
+import { startRun } from "@/lib/browser/start-run";
 import { endUnstartedRun, runAction } from "../../chat/actions";
 
 /**
@@ -33,10 +34,7 @@ export function RunSubagentButton({ subagentId, extensionId, label, onStarted }:
         setError(r.error ?? T.runFailed);
         return;
       }
-      const s = getWhere() === "server"
-        ? await startServerRun({ run_id: r.start.run_id, mode: r.start.mode, ...(r.start.start_url ? { start_url: r.start.start_url } : {}), ...(r.start.title ? { title: r.start.title } : {}), ...(r.start.who ? { who: r.start.who } : {}) })
-            .then((x) => ({ ok: x.ok, said: x.ok ? "" : (x.error ?? "") }))
-        : await startInExtension(extensionId, r.start);
+      const s = await startRun({ where: getWhere, server: startServerRun, extension: (id, st) => startInExtension(id, st) }, extensionId, r.start, undefined, "");
       if (!s.ok) {
         await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
         setError(s.said);

@@ -219,7 +219,7 @@ export function makeChrome(o: ShimOptions) {
     /** The side panel's message: take_over, resume, continue, approve, stop. */
     panel: (msg: unknown) => dispatch(onMessage, msg, { id: extId, url: chrome.runtime.getURL("sidepanel.html") }),
     /** A content script's message (trusted: it came from our isolated world). */
-    fromTab: (tab: Tab, msg: unknown) => dispatch(onMessage, msg, { id: extId, tab: tabView(tab), frameId: 0, url: tab.url }),
+    fromTab: (tab: Tab, msg: unknown, frameId = 0) => dispatch(onMessage, msg, { id: extId, tab: tabView(tab), frameId, url: tab.url }),
     session,
     fireAlarm: (name: string) => onAlarm.fire({ name }),
   };

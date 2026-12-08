@@ -1,7 +1,7 @@
 /** D-srv: the :3100 server's calls to the browser-host (internal network, shared secret). */
 export interface HostClient {
   start(o: { userId: string; start: Record<string, unknown>; pairCode?: string }): Promise<{ ok: boolean; error?: string }>;
-  takeover(o: { userId: string; on: boolean }): Promise<boolean>;
+  takeover(o: { userId: string; runId: string; on: boolean }): Promise<boolean>;
   end(o: { userId: string; runId: string }): Promise<void>;
   streamUrl(o: { userId: string; runId: string }): string;
   headers(): Record<string, string>;

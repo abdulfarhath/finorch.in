@@ -17,8 +17,12 @@ RUN pnpm install --frozen-lockfile --filter "@orchesh/browser-host..." --filter 
 RUN APP_URL="$APP_URL" ORCHESH_EXT_SITE_ACCESS=all EXT_OUT_DIR=/app/ext-dist node apps/extension/build.mjs
 
 FROM base AS runtime
-ENV NODE_ENV=production CHROME_BIN=/usr/bin/chromium CHROME_NO_SANDBOX=1 PROFILE_ROOT=/data/profiles EXT_DIST=/app/ext-dist \
-    HOST_BIND=0.0.0.0 HOST_PORT=4300
+# No CHROME_NO_SANDBOX: Chrome's own sandbox is ON. It needs user namespaces: docker-compose.yml gives the container
+# cap_add SYS_ADMIN for that (see the comment there); an environment that cannot (ECS Fargate) sets CHROME_NO_SANDBOX=1 on purpose.
+# HOST_BIND defaults to loopback: a deployment that must listen on the network (compose publishes 127.0.0.1 only, ECS has
+# a security group) sets HOST_BIND=0.0.0.0 itself.
+ENV NODE_ENV=production CHROME_BIN=/usr/bin/chromium PROFILE_ROOT=/data/profiles EXT_DIST=/app/ext-dist \
+    HOST_BIND=127.0.0.1 HOST_PORT=4300
 # Chromium and the fonts a portal needs. No GUI, no X server: headless=new.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-core ca-certificates \
     && rm -rf /var/lib/apt/lists/*

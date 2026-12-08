@@ -7,6 +7,7 @@ import WebSocket from "ws";
 import { Browser } from "./browser.ts";
 import type { CdpLike } from "./cdp.ts";
 import { makeChrome } from "./chrome-shim.ts";
+import { membraneContext } from "./membrane.ts";
 
 export interface Dist {
   extId: string;
@@ -34,20 +35,39 @@ export interface Worker {
   close(): void;
 }
 
-export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string }): Promise<Worker> {
-  const browser = new Browser(cdp, { extId: dist.extId, content: dist.content, hook: dist.hook });
+/**
+ * Where the worker really connects. The extension bundle only allows plain http for `localhost`, so a dev container on a
+ * bridge network (no `network_mode: host`) keeps APP_URL = http://localhost:PORT in the bundle and reaches the engine at
+ * `engineUrl` (http://host.docker.internal:PORT). Only requests to the app's own origin are moved; nothing else is.
+ */
+export function engineRewrite(appOrigin: string, engineUrl: string | undefined): (url: string | URL) => string {
+  return (url) => {
+    const u = new URL(String(url));
+    const app = new URL(appOrigin);
+    const web = u.protocol === "ws:" || u.protocol === "wss:";
+    if (!engineUrl || u.host !== app.host || u.protocol.replace(/^ws/, "http") !== app.protocol) return u.href; // ws(s) of the app counts as the app
+    const to = new URL(engineUrl);
+    u.protocol = web ? to.protocol.replace(/^http/, "ws") : to.protocol;
+    u.host = to.host;
+    return u.href;
+  };
+}
+
+export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string; allowPrivate?: boolean; engineUrl?: string }): Promise<Worker> {
+  const toEngine = engineRewrite(o.appOrigin, o.engineUrl);
+  const browser = new Browser(cdp, { extId: dist.extId, content: dist.content, hook: dist.hook }, { ...(o.allowPrivate ? { allowPrivate: true } : {}) });
   const shim = makeChrome({ extId: dist.extId, version: dist.version, browser });
-  browser.onContentMessage = (tab, msg) => shim.fromTab(tab, msg);
+  browser.onContentMessage = (tab, msg, frameId) => shim.fromTab(tab, msg, frameId);
 
   // The engine checks `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade (CONTRACT.md).
   const hostFetch = (input: string | URL, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     headers.set("origin", o.extOrigin);
-    return fetch(input, { ...init, headers });
+    return fetch(toEngine(input), { ...init, headers });
   };
   class HostWebSocket extends WebSocket {
     constructor(url: string) {
-      super(url, { headers: { Origin: o.extOrigin } });
+      super(toEngine(url), { headers: { Origin: o.extOrigin } });
     }
   }
   // Every timer the worker makes is cleared when the session closes (its reconnect timers must not outlive it).
@@ -65,9 +85,8 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
     // The device label in the app's device list: "FINORCH browser" (device.ts browserLabel reads the user-agent brands).
     navigator: { userAgent: "FINORCH-browser", userAgentData: { brands: [{ brand: "FINORCH" }] } },
   };
-  sandbox.self = sandbox;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  // Every value goes in behind the membrane (membrane.ts): nothing in the context reaches the host's `Function` or `process`.
+  const ctx = membraneContext(sandbox);
   await browser.start();
   new vm.Script(dist.background, { filename: "background.js" }).runInContext(ctx);
   return {

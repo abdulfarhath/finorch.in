@@ -3,36 +3,32 @@ import { test } from "node:test";
 import { takeOver } from "./takeover";
 import { watchRunEnd } from "./stream-rules";
 
-function deps(o: { pauseFails?: boolean } = {}) {
+function deps(o: { hostRefuses?: boolean } = {}) {
   const log: string[] = [];
   return {
     log,
     d: {
-      pauseAgent: async () => {
-        log.push("pause");
-        if (o.pauseFails) throw new Error("no");
-      },
-      resumeAgent: async () => void log.push("resume"),
-      hostInput: async (on: boolean) => (log.push(`input:${on}`), true),
+      hostTakeover: async (on: boolean) => (log.push(`host:${on}`), !o.hostRefuses),
+      audit: async (on: boolean) => void log.push(`audit:${on}`),
     },
   };
 }
 
-// takeover-pauses-agent
-test("take over pauses the agent BEFORE input is allowed; give back stops input BEFORE the agent resumes", async () => {
+// takeover-one-pause: the web route asks the host once; the host owns the pause / resume (host.test: order), so there is no second one
+test("take over and give back are ONE host call each (no second pause or resume from the web route)", async () => {
   const a = deps();
   assert.deepEqual(await takeOver(a.d, true), { ok: true });
-  assert.deepEqual(a.log, ["pause", "input:true"]);
+  assert.deepEqual(a.log, ["host:true", "audit:true"]);
   const b = deps();
   assert.deepEqual(await takeOver(b.d, false), { ok: true });
-  assert.deepEqual(b.log, ["input:false", "resume"]);
+  assert.deepEqual(b.log, ["host:false", "audit:false"]);
 });
 
-test("take over: if the agent cannot be paused, input stays off", async () => {
-  const a = deps({ pauseFails: true });
+test("take over: if the host refuses, nothing is audited and the answer is not ok", async () => {
+  const a = deps({ hostRefuses: true });
   const r = await takeOver(a.d, true);
   assert.equal(r.ok, false);
-  assert.deepEqual(a.log, ["pause"], "no input:true after a failed pause");
+  assert.deepEqual(a.log, ["host:true"]);
 });
 
 test("stream: a finished run ends the relay once", async () => {

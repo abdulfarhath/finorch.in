@@ -1,6 +1,6 @@
 // D-srv: the browser-host process. Env: BROWSER_HOST_SECRET (>= 16 chars), APP_URL (the engine), EXTENSION_ORIGIN,
 // EXT_DIST (built extension, default ./ext-dist), PROFILE_ROOT, HOST_BIND (default 127.0.0.1), HOST_PORT (default 4300).
-import { BrowserHost, createControlServer } from "./host.ts";
+import { BrowserHost, createControlServer, takeSecret } from "./host.ts";
 import { readDist } from "./worker-vm.ts";
 
 const need = (k: string): string => {
@@ -8,14 +8,15 @@ const need = (k: string): string => {
   if (!v) throw new Error(`${k} is not set`);
   return v;
 };
-const secret = need("BROWSER_HOST_SECRET");
-if (secret.length < 16) throw new Error("BROWSER_HOST_SECRET must be at least 16 characters");
+const secret = takeSecret(); // read once, then removed from process.env (Chrome never gets it either: chrome-launch.ts chromeEnv)
 const host = new BrowserHost({
   profileRoot: process.env.PROFILE_ROOT ?? "/data/profiles",
   dist: readDist(process.env.EXT_DIST ?? "./ext-dist", need("EXTENSION_ORIGIN")),
   appOrigin: new URL(need("APP_URL")).origin,
   extOrigin: need("EXTENSION_ORIGIN"),
   secret,
+  ...(process.env.ENGINE_URL ? { engineUrl: new URL(process.env.ENGINE_URL).origin } : {}), // dev container: see worker-vm.ts engineRewrite
+  ...(process.env.BROWSER_ALLOW_PRIVATE === "1" ? { allowPrivate: true } : {}), // dev only: lets Chrome open 127.0.0.1 pages
 });
 host.startSweeper();
 const server = createControlServer(host);

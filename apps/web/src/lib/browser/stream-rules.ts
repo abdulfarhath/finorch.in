@@ -1,5 +1,5 @@
 /** D-srv: the pure rules of the viewer relay (no database, no Next): unit-tested in stream-rules.test.ts. */
-import { verifyViewerToken } from "./viewer-token";
+import { claimViewerToken, verifyViewerToken } from "./viewer-token";
 
 /** Pure: may this upgrade go through? (the checks, in the order that matters) */
 export function mayStream(o: { token: string | null; userId: string | null; secret: string; run: (runId: string, userId: string) => boolean; now?: number }): { ok: true; userId: string; runId: string } | { ok: false; why: string } {
@@ -8,6 +8,7 @@ export function mayStream(o: { token: string | null; userId: string | null; secr
   const t = verifyViewerToken(o.token, { userId: o.userId, secret: o.secret, ...(o.now !== undefined ? { now: o.now } : {}) });
   if (!t.ok) return { ok: false, why: t.reason };
   if (!o.run(t.runId, t.userId)) return { ok: false, why: "not a server run of this user" };
+  if (!claimViewerToken(t.jti, t.exp, o.now)) return { ok: false, why: "token already used" }; // last: only a token that passed everything is spent
   return { ok: true, userId: t.userId, runId: t.runId };
 }
 

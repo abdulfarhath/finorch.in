@@ -24,6 +24,7 @@ import { pollWhileUsed } from "@/lib/poll";
 import { streamRun } from "@/lib/run-stream";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { getWhere, startServerRun } from "@/lib/browser/where";
+import { startRun } from "@/lib/browser/start-run";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
@@ -191,11 +192,8 @@ export function Chat({
     if (r.error) setStatus(r.error, !r.inChat);
     else if (r.start) {
       // loop 7.3: the pick of this order (or of the order the run comes from) goes to the side panel too.
-      // D-srv: where the user chose the FINORCH browser, the server starts the run; otherwise the extension does (unchanged).
-      const s = getWhere() === "server"
-        ? await startServerRun({ run_id: r.start.run_id, mode: r.start.mode, ...(r.start.start_url ? { start_url: r.start.start_url } : {}), ...(r.start.title ? { title: r.start.title } : {}), ...(r.start.who ? { who: r.start.who } : {}) })
-            .then((x) => ({ ok: x.ok, said: x.ok ? T.done : (x.error ?? T.done) }))
-        : await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
+      // D-srv: where the user chose the FINORCH browser the server starts the run, otherwise the extension (lib/browser/start-run.ts).
+      const s = await startRun({ where: getWhere, server: startServerRun, extension: startInExtension }, extensionId, r.start, r.dispatch ?? dispatch?.input, T.done);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
       if (!s.ok) {

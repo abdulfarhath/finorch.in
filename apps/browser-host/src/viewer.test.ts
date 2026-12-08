@@ -91,7 +91,7 @@ test("host: idle sessions close after 15 minutes, busy ones stay; the CDP port i
   let killed = 0;
   const host = new BrowserHost({ profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: "chrome-extension://" + "a".repeat(32), secret: "s".repeat(20) });
   const mk = (id: string, last: number, viewers = 0) => {
-    const s = { userId: id, lastActive: last, viewerCount: viewers, viewers: new Map(), takeover: false, cdp: { close() {} }, worker: { close() {}, browser: {} }, kill: () => void killed++ };
+    const s = { userId: id, lastActive: last, viewerCount: viewers, viewers: new Map(), cdp: { close() {} }, worker: { close() {}, browser: {} }, kill: () => void killed++ };
     host.sessions.set(id, s as never);
   };
   const t = 10_000_000;
@@ -104,7 +104,9 @@ test("host: idle sessions close after 15 minutes, busy ones stay; the CDP port i
   const args = chromeArgs("/d", { noSandbox: false }).join(" ");
   assert.match(args, /--remote-debugging-address=127\.0\.0\.1/);
   assert.match(args, /--remote-debugging-port=0/);
-  assert.equal(profileName("../../etc/passwd"), "______etc_passwd");
+  assert.match(profileName("../../etc/passwd"), /^______etc_passwd-[0-9a-f]{12}$/);
+  assert.notEqual(profileName("a/b"), profileName("a_b"), "two ids that clean to the same text get different profiles");
+  assert.equal(profileName("user-1"), profileName("user-1"));
   assert.equal(secretOk("x".repeat(20), "x".repeat(20)), true);
   assert.equal(secretOk("y".repeat(20), "x".repeat(20)), false);
   assert.equal(secretOk(undefined, "x".repeat(20)), false);

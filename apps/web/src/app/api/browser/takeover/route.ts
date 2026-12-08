@@ -3,7 +3,7 @@ import { z } from "zod";
 import { hostConfig, httpHostClient } from "@/lib/browser/host-client";
 import { serverRuns } from "@/lib/browser/registry";
 import { takeOver } from "@/lib/browser/takeover";
-import { resumeRun, takeOverRun } from "@/lib/run-controls";
+import { auditAs } from "@/lib/audit";
 import { sessionUser, withRequestUser } from "@/lib/session";
 
 const zBody = z.strictObject({ runId: z.uuid(), on: z.boolean() });
@@ -18,9 +18,8 @@ export async function POST(req: Request) {
   const who = { userId: user.id, actor: "user" };
   const r = await takeOver(
     {
-      pauseAgent: () => withRequestUser((tx) => takeOverRun(tx, who, b.data.runId)).then(() => undefined),
-      resumeAgent: () => withRequestUser((tx) => resumeRun(tx, who, b.data.runId)).then(() => undefined),
-      hostInput: (on) => host.takeover({ userId: user.id, on }),
+      hostTakeover: (on) => host.takeover({ userId: user.id, runId: b.data.runId, on }),
+      audit: (on) => withRequestUser((tx) => auditAs(tx, who, on ? "run.take_over" : "run.give_back", b.data.runId, "server browser")),
     },
     b.data.on,
   );

@@ -6,9 +6,11 @@
 import { z } from "zod";
 import { zAgentPalette, zRunMode } from "@orchesh/shared";
 import { autoPairCode } from "@/app/(app)/settings/actions";
+import { startRefusal } from "@/lib/browser/guards";
 import { hostConfig, httpHostClient } from "@/lib/browser/host-client";
 import { serverRuns } from "@/lib/browser/registry";
 import { sessionUser, withRequestUser } from "@/lib/session";
+import { hasSocket } from "@/lib/ws/gateway";
 import { eq, runs } from "@orchesh/db";
 
 const zBody = z.strictObject({
@@ -29,6 +31,9 @@ export async function POST(req: Request) {
   // RLS: only the user's own run is visible.
   const own = await withRequestUser(async (tx) => (await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, b.data.run_id))).length === 1);
   if (!own) return Response.json({ ok: false, error: "run not found" }, { status: 404 });
+  // One device per run: refuse when the run is already in the server browser or a device (the user's extension) holds its socket.
+  const refused = startRefusal({ hasSocket: hasSocket(b.data.run_id), isServerRun: !!serverRuns.get(b.data.run_id, user.id) });
+  if (refused) return Response.json({ ok: false, error: refused }, { status: 409 });
   const host = httpHostClient(cfg);
   const start = { t: "start", ...b.data };
   try {

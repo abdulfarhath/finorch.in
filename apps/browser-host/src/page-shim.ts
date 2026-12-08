@@ -17,3 +17,14 @@ globalThis.__fhDeliver=(m)=>new Promise((res)=>{let done=false;let wait=false;co
 for(const f of ls){try{if(f(m,{id,url:location.href},resp)===true)wait=true}catch(e){}}if(!wait&&!done)res(undefined)});
 })();`;
 }
+
+/**
+ * Runs first in EVERY frame of the page (addScriptToEvaluateOnNewDocument has no frame filter). It throws, so nothing after
+ * it runs, in a frame that is not the top frame and not same-origin with it. This is the real extension's rule
+ * (background.ts inject: the top frame and child frames of the top frame's origin; an opaque origin "null" never matches).
+ * Reading `top.location.origin` from another origin throws a SecurityError: that is also "no".
+ */
+export const FRAME_GUARD = `if(self!==top){let ok=false;try{ok=top.location.origin!=="null"&&top.location.origin===location.origin}catch(e){}if(!ok)throw new Error("finorch: frame skipped")}`;
+
+/** The isolated-world source for a page: the frame guard, the chrome.runtime shim, then the built content script. */
+export const pageSource = (extId: string, content: string): string => `${FRAME_GUARD}\n${pageShim(extId)}\n${content}`;

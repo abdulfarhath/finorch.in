@@ -24,20 +24,40 @@ export async function userOfRequest(req: IncomingMessage): Promise<string | null
   return s?.user.id ?? null;
 }
 
-export async function handleStreamUpgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer, host?: HostClient): Promise<void> {
+/** The app's own origin (https://app.example.in): the only Origin a viewer socket may come from. */
+export function appOrigin(env: Record<string, string | undefined> = process.env): string | null {
+  try {
+    return new URL(env.APP_URL ?? env.BETTER_AUTH_URL ?? "").origin;
+  } catch {
+    return null;
+  }
+}
+
+/** A browser sends `Origin` on every WebSocket upgrade; another site's page must not open a viewer with the user's cookie (CSWSH). */
+export const originOk = (origin: string | undefined, want: string | null): boolean => !!want && origin === want;
+
+export async function handleStreamUpgrade(
+  wss: WebSocketServer,
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  host?: HostClient,
+  deps: { userOf?: (req: IncomingMessage) => Promise<string | null>; appOrigin?: string | null; run?: (runId: string, userId: string) => boolean } = {},
+): Promise<void> {
   const cfg = hostConfig();
   const refuse = (code: number): void => {
     socket.write(`HTTP/1.1 ${code} Refused\r\nConnection: close\r\n\r\n`);
     socket.destroy();
   };
   if (!cfg) return refuse(503);
+  if (!originOk(req.headers.origin, deps.appOrigin !== undefined ? deps.appOrigin : appOrigin())) return refuse(403);
   const client = host ?? httpHostClient(cfg);
   const u = new URL(req.url ?? "/", "http://x");
   const verdict = mayStream({
     token: u.searchParams.get("token"),
-    userId: await userOfRequest(req).catch(() => null),
+    userId: await (deps.userOf ?? userOfRequest)(req).catch(() => null),
     secret: cfg.secret,
-    run: (runId, userId) => !!serverRuns.get(runId, userId),
+    run: deps.run ?? ((runId, userId) => !!serverRuns.get(runId, userId)),
   });
   if (!verdict.ok) return refuse(403);
   const { userId, runId } = verdict;

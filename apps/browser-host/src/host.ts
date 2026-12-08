@@ -17,12 +17,18 @@ export interface HostConfig {
   extOrigin: string;
   secret: string;
   idleMs?: number;
+  /** Dev container only: where the engine really is when APP_URL (localhost) is not reachable from inside it. */
+  engineUrl?: string;
+  /** Dev and tests only: let Chrome load local / private addresses (a test page on 127.0.0.1). Never set in a deployment. */
+  allowPrivate?: boolean;
   /** Tests give a fake or a differently launched Chrome. */
   connect?: (userId: string) => Promise<{ cdp: CdpLike; kill: () => void }>;
 }
 
+/** Takeover is per user AND run: the flag of one run never leaks to the next run or to another user's. */
+export const takeoverKey = (userId: string, runId: string): string => `${userId}:${runId}`;
+
 export class UserSession {
-  takeover = false;
   lastActive = Date.now();
   readonly viewers = new Map<string, Set<Viewer>>();
   constructor(readonly userId: string, readonly cdp: CdpLike, readonly worker: Worker, readonly kill: () => void) {}
@@ -38,6 +44,8 @@ export class UserSession {
 
 export class BrowserHost {
   readonly sessions = new Map<string, UserSession>();
+  /** `${userId}:${runId}` of every run whose user holds the takeover (input allowed). */
+  readonly takeovers = new Set<string>();
   private readonly opening = new Map<string, Promise<UserSession>>();
   private sweeper: NodeJS.Timeout | undefined;
   constructor(readonly cfg: HostConfig) {}
@@ -65,7 +73,7 @@ export class BrowserHost {
           const l = await launchChrome(this.cfg.profileRoot, userId);
           return { cdp: await Cdp.connect(l.wsUrl), kill: l.kill };
         })();
-    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin });
+    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
     const s = new UserSession(userId, c.cdp, worker, c.kill);
     this.sessions.set(userId, s);
     return s;
@@ -75,6 +83,7 @@ export class BrowserHost {
   async startRun(userId: string, start: Record<string, unknown>, pairCode?: string): Promise<unknown> {
     const s = await this.session(userId);
     s.touch();
+    if (typeof start.run_id === "string") this.takeovers.delete(takeoverKey(userId, start.run_id)); // a run always starts with input refused
     if (pairCode) {
       const r = (await s.worker.app({ t: "pair", code: pairCode })) as { ok?: boolean; error?: string } | undefined;
       if (!r?.ok) return { ok: false, error: r?.error ?? "pair_failed" };
@@ -82,22 +91,41 @@ export class BrowserHost {
     return s.worker.app(start);
   }
 
-  setTakeover(userId: string, on: boolean): boolean {
+  /**
+   * [Take over] / [Give back] for one run, in the order the real extension has (background.ts take_over / resume):
+   *  on  = the worker's `take_over` FIRST (trusted input released, `do` refused, the engine told to hold), then input is allowed;
+   *  off = input is refused FIRST, then the worker's `resume` (the engine goes on, a fresh snapshot is taken).
+   * The web route does not pause or resume the run in the engine itself: that was a second pause.
+   */
+  async setTakeover(userId: string, runId: string, on: boolean): Promise<boolean> {
     const s = this.sessions.get(userId);
     if (!s) return false;
-    s.takeover = on;
     s.touch();
-    for (const set of s.viewers.values()) for (const v of set) void v.refresh();
+    const key = takeoverKey(userId, runId);
+    if (on) {
+      const r = (await s.worker.panel({ t: "take_over" }).catch(() => undefined)) as { ok?: boolean } | undefined;
+      if (r?.ok === false) return false;
+      this.takeovers.add(key);
+    } else {
+      this.takeovers.delete(key);
+      this.refreshViewers(s, runId);
+      await s.worker.panel({ t: "resume" }).catch(() => undefined);
+    }
+    this.refreshViewers(s, runId);
     return true;
   }
 
-  /** The run ended: every viewer of it stops its screencast and gets `end`. */
+  private refreshViewers(s: UserSession, runId: string): void {
+    for (const v of s.viewers.get(runId) ?? []) void v.refresh();
+  }
+
+  /** The run ended: its takeover flag goes (even with no viewer), and every viewer of it stops its screencast and gets `end`. */
   async endRun(userId: string, runId: string): Promise<void> {
+    this.takeovers.delete(takeoverKey(userId, runId));
     const s = this.sessions.get(userId);
     const set = s?.viewers.get(runId);
     if (!s || !set) return;
     s.viewers.delete(runId);
-    s.takeover = false;
     await Promise.all([...set].map((v) => v.end("run_ended")));
   }
 
@@ -108,11 +136,11 @@ export class BrowserHost {
     const out = (m: ViewerOut) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     };
-    const v = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => s.takeover });
+    const v = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => this.takeovers.has(takeoverKey(userId, runId)) });
     const set = s.viewers.get(runId) ?? new Set();
     set.add(v);
     s.viewers.set(runId, set);
-    out({ t: "hello", w: 1280, h: 800, takeover: s.takeover });
+    out({ t: "hello", w: 1280, h: 800, takeover: this.takeovers.has(takeoverKey(userId, runId)) });
     await v.refresh();
     const tick = setInterval(() => void v.refresh(), 500);
     ws.on("message", (data) => {
@@ -126,6 +154,8 @@ export class BrowserHost {
     ws.on("close", () => {
       clearInterval(tick);
       set.delete(v);
+      // The user left: input goes off for this run (the next viewer, or the next run, starts with it refused).
+      if (set.size === 0) this.takeovers.delete(takeoverKey(userId, runId));
       void v.end("client_left");
     });
   }
@@ -146,6 +176,7 @@ export class BrowserHost {
     const s = this.sessions.get(userId);
     if (!s) return;
     this.sessions.delete(userId);
+    for (const k of [...this.takeovers]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.takeovers.delete(k); // run ids are uuids: no ":"
     for (const set of s.viewers.values()) for (const v of set) await v.end("browser_closed");
     s.worker.close();
     s.cdp.close();
@@ -159,7 +190,7 @@ export class BrowserHost {
 }
 
 const zStart = z.strictObject({ userId: z.string().min(1).max(100), pairCode: z.string().regex(/^[A-Z0-9]{8}$/).optional(), start: z.record(z.string(), z.unknown()) });
-const zTakeover = z.strictObject({ userId: z.string().min(1).max(100), on: z.boolean() });
+const zTakeover = z.strictObject({ userId: z.string().min(1).max(100), runId: z.uuid(), on: z.boolean() });
 const zEnd = z.strictObject({ userId: z.string().min(1).max(100), runId: z.uuid() });
 
 export function secretOk(given: string | undefined, secret: string): boolean {
@@ -186,7 +217,7 @@ export function createControlServer(host: BrowserHost): Server {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const server = createServer((req, res) => {
     const send = (code: number, o: unknown) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
-    if (req.url === "/health") return send(200, { ok: true, sessions: host.sessions.size });
+    if (req.url === "/health") return send(200, { ok: true }); // no count: this route needs no secret
     if (!secretOk(req.headers["x-host-secret"] as string | undefined, secret)) return send(401, { error: "unauthorized" });
     void (async () => {
       try {
@@ -197,7 +228,7 @@ export function createControlServer(host: BrowserHost): Server {
         }
         if (req.url === "/sessions/takeover") {
           const p = zTakeover.parse(b);
-          return send(200, { ok: host.setTakeover(p.userId, p.on) });
+          return send(200, { ok: await host.setTakeover(p.userId, p.runId, p.on) });
         }
         if (req.url === "/sessions/end") {
           const p = zEnd.parse(b);
@@ -221,4 +252,13 @@ export function createControlServer(host: BrowserHost): Server {
     wss.handleUpgrade(req, socket, head, (ws) => void host.attachViewer(userId, runId, ws).catch(() => ws.close()));
   });
   return server;
+}
+
+/** Read the secret once and take it out of `process.env`, so nothing that copies the env later (a child process, a crash dump) holds it. */
+export function takeSecret(env: NodeJS.ProcessEnv = process.env, key = "BROWSER_HOST_SECRET"): string {
+  const v = env[key];
+  if (!v) throw new Error(`${key} is not set`);
+  if (v.length < 16) throw new Error(`${key} must be at least 16 characters`);
+  delete env[key];
+  return v;
 }
