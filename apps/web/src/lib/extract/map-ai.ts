@@ -57,7 +57,8 @@ export function mapPrompt(goal: string, s: PageStructure, format: ExtractFormat,
   if (old) {
     lines.push(
       "Saved map to repair (keep these fields, types and order; only re-point headers and the next-page control):",
-      `source: ${old.source.kind}, headers ${old.source.headers.map(q).join(", ")}`,
+      `source: ${old.source.kind}${old.source.caption ? `, caption ${q(old.source.caption)}` : ""}, headers ${old.source.headers.map(q).join(", ")}`,
+      ...(old.source.caption ? ["The saved caption names the table the skill reads. If no source on the page is that table, answer none_reason; never pick another table because its headers look alike."] : []),
       ...old.columns.map((c) => `- header ${q(c.header)} -> field ${c.field}, type ${c.type}`),
       old.pagination ? `next-page control: ${old.pagination.next.role} ${q(old.pagination.next.label)}, max_pages ${old.pagination.max_pages}` : "no next-page control",
     );
@@ -120,16 +121,25 @@ export async function mapFromStructure(ask: MapAsk, goal: string, s: PageStructu
  */
 export function fitMap(map: ExtractionMap, s: PageStructure): { ok: true; map: ExtractionMap } | { ok: false; missing: string[]; source?: number } {
   const wanted = new Set(map.source.headers.map(norm));
-  let best: { src: SourceInfo; n: number } | undefined;
+  const cands: { src: SourceInfo; n: number }[] = [];
   for (const src of s.sources) {
     if (src.kind !== map.source.kind) continue;
     const n = new Set(src.headers.map(norm).filter((h) => wanted.has(h))).size;
     if (n * 2 < wanted.size || n === 0) continue;
-    if (!best || n > best.n || (n === best.n && Math.abs(src.index - map.source.index) < Math.abs(best.src.index - map.source.index))) best = { src, n };
+    cands.push({ src, n });
   }
-  if (!best) return { ok: false, missing: map.columns.map((c) => c.header) };
+  // M3: a saved caption names THE table. A source with another (or no) caption is not it, even with the same headers
+  // (a "Credit notes" table with the same columns must not be exported as the "Invoices" table): the AI repair decides,
+  // from both captions. Equality after squashing spaces and case; no synonyms.
+  const caption = map.source.caption ? norm(map.source.caption) : undefined;
+  const fits = caption === undefined ? cands : cands.filter((c) => c.src.caption !== undefined && norm(c.src.caption) === caption);
+  const top = Math.max(0, ...fits.map((c) => c.n));
+  const best = fits.filter((c) => c.n === top);
+  // Two or more sources fit equally well: code cannot tell which one the skill meant.
+  if (best.length !== 1) return { ok: false, missing: map.columns.map((c) => c.header) };
+  const pick = best[0]!;
   const real = new Map<string, string>();
-  for (const h of best.src.headers) if (!real.has(norm(h))) real.set(norm(h), h);
+  for (const h of pick.src.headers) if (!real.has(norm(h))) real.set(norm(h), h);
   const missing: string[] = [];
   const columns = map.columns.map((c) => {
     const h = real.get(norm(c.header));
@@ -142,9 +152,9 @@ export function fitMap(map: ExtractionMap, s: PageStructure): { ok: true; map: E
     if (!next) missing.push(pagination.next.label);
     else pagination = { ...pagination, next: { role: next.role, label: next.label } };
   }
-  if (missing.length) return { ok: false, missing, source: best.src.index };
-  const caption = best.src.caption ?? map.source.caption;
-  return { ok: true, map: { ...map, columns, ...(pagination ? { pagination } : {}), source: { kind: map.source.kind, headers: [...best.src.headers], index: best.src.index, ...(caption ? { caption } : {}) } } };
+  if (missing.length) return { ok: false, missing, source: pick.src.index };
+  const cap = pick.src.caption ?? map.source.caption;
+  return { ok: true, map: { ...map, columns, ...(pagination ? { pagination } : {}), source: { kind: map.source.kind, headers: [...pick.src.headers], index: pick.src.index, ...(cap ? { caption: cap } : {}) } } };
 }
 
 export async function repairMap(ask: MapAsk, goal: string, old: ExtractionMap, s: PageStructure): Promise<{ map?: ExtractionMap; why?: string; turns: number }> {

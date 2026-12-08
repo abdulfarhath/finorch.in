@@ -65,6 +65,7 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { extractOnce } from "../extract/step";
+import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { gatewayExtractPort } from "../ws/extract-port";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
@@ -88,6 +89,7 @@ const WATCH_POLL_MS = 3_000;
 const NO_PAGE_RETRY_MS = 5_000;
 /** Autofill: polls to wait for a step's page while the tab is on another page of the recipe, before the hand-over. */
 const OFF_PAGE_POLLS = 5;
+
 /** Gate rows one extension-reported gate (same step, same kind) may add to a run: Continue with the gate still on the page reports it again. */
 const EXT_GATE_ROWS_MAX = 5;
 
@@ -198,6 +200,8 @@ interface RunState {
   reset?: boolean;
   /** Durable (CORE2-3, RC-9): the step this replay could not do after self-heal. */
   needsRepair?: string;
+  /** Feature #7: the extract step's page calls that got no answer (lost): capped, then the owner does the step. In memory only. */
+  extractLost?: { stepId: string; n: number };
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
   approveLabel?: string;
@@ -711,8 +715,8 @@ async function steps(st: RunState): Promise<void> {
     }
 
     // Feature #7: an extract step reads the page with its saved map: no AI call while the page still fits. Prepare mode
-    // (no acts: the next-page click is one) leaves it to the owner like any step it cannot do.
-    if (step.extract && st.mode === M.replay) { await replayExtract(st, step, snap, behind); return; }
+    // (no acts: the next-page click is one) reads the first page only (D-ext7); it never ticks the step by "done by you".
+    if (step.extract) { await replayExtract(st, step, snap, behind); return; }
 
     if (st.mode === M.prepare) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
@@ -901,11 +905,28 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   const pageSig = snap.page_sig;
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; }
   const t0 = Date.now();
+  const readOnly = st.mode !== M.replay; // prepare (and demo): no acts, so no next-page click
+  const alive = async () => states.get(st.runId) === st && (await tx(st, async (t) => (await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)))[0]?.status === S.running));
   const r = await extractOnce({
-    port: gatewayExtractPort(st.runId, { alive: async () => states.get(st.runId) === st }),
-    db: (fn) => tx(st, fn), userId: st.userId, runId: st.runId, sessionId: st.sessionId ?? "", goal: st.recipe.name, map,
+    port: gatewayExtractPort(st.runId, { alive }), alive, firstPageOnly: readOnly,
+    db: (fn) => tx(st, fn), userId: st.userId, runId: st.runId, sessionId: st.sessionId, goal: st.recipe.name, map,
   });
   const ms = Date.now() - t0;
+  // Paused or stopped meanwhile: no step, no card, no confirm. The resume or the stop owns what comes next.
+  if (!r.ok && r.why === "stopped") return;
+  // The page did not answer (timeout, socket dropped or replaced): not a verdict on the page and not a try (R7). The
+  // resync (onOpen / poll) retries the step; after LOST_MAX answers lost in a row the owner does it (no repair flag).
+  if (!r.ok && r.why === "lost") {
+    const n = (st.extractLost?.stepId === step.id ? st.extractLost.n : 0) + 1;
+    st.extractLost = { stepId: step.id, n };
+    if (n < EXTRACT_LOST_MAX) {
+      await tx(st, (t) => saveState(t, st));
+      return poll(st, WATCH_POLL_MS);
+    }
+    st.extractLost = undefined;
+    return handToHuman(st, G.BLOCKED, step.id, { row: { pageSig, method: zStepMethod.enum.human, ms, aiTurns: st.stepTurns, ok: false, failureClass: "no_match" } });
+  }
+  st.extractLost = undefined;
   if (r.ok) {
     const method = r.repaired ? zStepMethod.enum.repair : zStepMethod.enum.replay;
     tick(st, step, "code");
@@ -916,7 +937,8 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
       await saveState(t, st);
       if (st.sessionId) await writeReplayCard(t, st.userId, st.sessionId, r.card);
     });
-    if (r.repaired) await noteChange(st, { kind: "extract_map", before: step.id, map: r.map });
+    // Prepare mode only looks: the skill is never changed by it.
+    if (r.repaired && !readOnly) await noteChange(st, { kind: "extract_map", before: step.id, map: r.map, by: r.by ?? "ai" });
     return poll(st, 0);
   }
   const cap = r.aiError?.code;
@@ -1054,7 +1076,8 @@ async function draftVersion(st: RunState) {
     await tx(st, async (t) => {
       // CORE2-3 (RC-8): a format 4 run that ended after self-heals only (new target labels) saves them as the next
       // version, hashed and signed; any other change stays a draft the user saves and signs.
-      const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target" || n.kind === "extract_map");
+      // D-ext5 (changed by D-ext7): an extract map is auto-signed only when CODE fitted it (zero AI turns); an AI repair is a draft.
+      const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target" || (n.kind === "extract_map" && n.by === "code"));
       const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes, sign: healed });
       st.drafted = id ?? "none";
       await saveState(t, st);

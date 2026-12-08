@@ -3,7 +3,7 @@
  * next-page control while it is enabled, stop on a repeated page, the page limit, the row limit or a failed click.
  * The rows are values (R2): they stay in the returned object; nothing here logs or throws a cell value.
  */
-import { EXTRACT_LIMITS, type ExtractPort, type ExtractionMap } from "@orchesh/shared";
+import { EXTRACT_LIMITS, PortLost, type ExtractPort, type ExtractionMap } from "@orchesh/shared";
 
 export interface ExtractOutcome {
   rows: string[][];
@@ -12,7 +12,11 @@ export interface ExtractOutcome {
   cut: boolean;
   /** Mapped headers the page did not have (the map needs a repair). */
   missing: string[];
-  stop: "end" | "repeat" | "max_pages" | "limit" | "no_source" | "next_failed" | "bad_map" | "read_failed";
+  stop: "end" | "repeat" | "max_pages" | "limit" | "first_page" | "no_source" | "next_failed" | "bad_map" | "read_failed"
+    /** The page did not answer (no reply, timeout, socket dropped): retry later; says nothing about the page. */
+    | "lost"
+    /** The run was paused or stopped (`alive()` false): the extraction ends with no result. */
+    | "stopped";
 }
 
 /** Reads after a successful next click before the page is called "the same": the new page may still be loading. */
@@ -22,7 +26,7 @@ const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, m
 export async function runExtract(
   port: ExtractPort,
   map: ExtractionMap,
-  o?: { onPage?: (n: number, rows: number) => void; /** Wait between re-reads after a next click (default 500 ms; tests pass 0). */ settleMs?: number },
+  o?: { onPage?: (n: number, rows: number) => void; /** False = the run was paused or stopped: the loop ends as "stopped". */ alive?: () => Promise<boolean>; /** Read one page and never press next (prepare mode: no acts); a next page left is stop "first_page". */ firstPageOnly?: boolean; /** Wait between re-reads after a next click (default 500 ms; tests pass 0). */ settleMs?: number },
 ): Promise<ExtractOutcome> {
   const settleMs = o?.settleMs ?? 500;
   const rows: string[][] = [];
@@ -35,6 +39,7 @@ export async function runExtract(
   let lastKey: string | undefined;
   let afterNext = false;
   for (;;) {
+    if (o?.alive && !(await o.alive())) return done("stopped");
     // After a next click the old page may still be shown (or the new one is loading): re-read until the page differs.
     const tries = afterNext ? SETTLE_TRIES : 1;
     let r: Awaited<ReturnType<ExtractPort["read"]>> | undefined;
@@ -44,8 +49,9 @@ export async function runExtract(
       failed = undefined;
       try {
         r = await port.read(map);
-      } catch {
+      } catch (e) {
         r = undefined;
+        if (e instanceof PortLost) return done("lost");
         failed = "read_failed"; // the error text is dropped: it could carry page content
         continue;
       }
@@ -71,11 +77,14 @@ export async function runExtract(
     o?.onPage?.(pages, rows.length);
 
     if (!map.pagination || r.next !== "enabled") return done("end");
+    if (o?.firstPageOnly) return done("first_page");
     if (pages >= map.pagination.max_pages) return done("max_pages");
+    if (o?.alive && !(await o.alive())) return done("stopped");
     let clicked = false;
     try {
       clicked = await port.next(map);
-    } catch {
+    } catch (e) {
+      if (e instanceof PortLost) return done("lost");
       clicked = false;
     }
     if (!clicked) return done("next_failed");

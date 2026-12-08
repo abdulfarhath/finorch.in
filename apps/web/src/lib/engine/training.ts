@@ -63,6 +63,7 @@ import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
 import { extractOnce } from "../extract/step";
+import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -145,6 +146,8 @@ interface Live {
   /** Failed snapshot WAITs before the first snapshot (the start page did not load: down, or the site blocks the browser). */
   snapFails?: number;
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
+  /** Feature #7: EXTRACT calls on the same step that got no answer from the page (lost) in a row; capped by EXTRACT_LOST_MAX, then a failed try. */
+  extractLost?: number;
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
@@ -917,12 +920,32 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
   const cur = await current(l);
   if (!cur) return "done";
   if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
+  // L4: one copy of a page per run. The same page again would write the same file twice (and the explorer may be looping).
+  if (cur.tr.extractedOn?.includes(snap.page_sig)) {
+    await failTry(l, `"${intent}": this page was already copied into a file in this run. Use DONE, or go on to another page.`);
+    return "again";
+  }
   const alive = async () => (await current(l))?.status === S.running;
   const r = await extractOnce({
-    port: gatewayExtractPort(l.runId, { alive }), db: (fn) => db(l, fn),
+    port: gatewayExtractPort(l.runId, { alive }), alive, db: (fn) => db(l, fn),
     userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, ask: { reason: intent, format: act.format ?? "xlsx" },
   });
   if (!r.ok) {
+    // Paused or stopped meanwhile: nothing is saved, no card, no try used. The resume or the stop owns what comes next.
+    if (r.why === "stopped") return "done";
+    // The page did not answer (timeout, socket dropped or replaced): not a try (R7). A fresh look and the explorer decides
+    // again; capped so a page that never answers cannot loop for ever.
+    if (r.why === "lost") {
+      l.extractLost = (l.extractLost ?? 0) + 1;
+      if (l.extractLost < EXTRACT_LOST_MAX) {
+        l.snap = undefined;
+        askSnapshot(l, 2_000);
+        return "done";
+      }
+      l.extractLost = undefined;
+      await failTry(l, `"${intent}": the page did not answer when I tried to read it.`);
+      return "again";
+    }
     const e = r.aiError;
     if (e && (e.code === "cap_run" || e.code === "cap_month")) {
       return pauseWith(l, e.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: e.code === "cap_run" }).then(() => "done" as const);
@@ -931,9 +954,12 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
     await failTry(l, `"${intent}": no table or list could be read on this page (${r.why}).`);
     return "again";
   }
+  l.extractLost = undefined;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       await saveStep(t, l, tr, ls, { id: stepIdOf(tr.nextNo), intent: intent.slice(0, 80), page: snap.page_sig, extract: { map: r.map }, by: "ai" }, "ai");
+      tr.acts += 1; // L4: an EXTRACT counts toward MAX_ACTS like any act
+      tr.extractedOn = [...(tr.extractedOn ?? []), snap.page_sig].slice(-20);
       tr.tries = 0;
       tr.lastError = undefined;
     });

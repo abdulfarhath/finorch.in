@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtractionMap } from "@orchesh/shared";
+import { PortLost } from "@orchesh/shared";
 import { dropExtractWaits, extractReplied, gatewayExtractPort, type ExtractReply } from "./extract-port";
 
 const RUN = "run-1";
@@ -37,11 +38,18 @@ test("read: sends the map; a result is parsed; a bad reply is read_failed", asyn
   assert.equal(bad.error, "read_failed");
 });
 
-test("timeout: no reply ends the call (scan undefined, read read_failed, next false)", async () => {
+const lost = (e: unknown) => e instanceof PortLost;
+
+test("timeout: no reply ends the call as PortLost (M1: not a verdict on the page)", async () => {
   const r = rig(undefined, { timeoutMs: 10 });
-  assert.equal(await r.port.scan(), undefined);
-  assert.equal((await r.port.read(map)).error, "read_failed");
-  assert.equal(await r.port.next(map), false);
+  await assert.rejects(r.port.scan(), lost);
+  await assert.rejects(r.port.read(map), lost);
+  await assert.rejects(r.port.next(map), lost);
+});
+
+test("a relay timeout reply (error timeout) is lost too; no_page is a page answer (undefined)", async () => {
+  await assert.rejects(rig(() => ({ ok: false, error: "timeout" })).port.scan(), lost);
+  assert.equal(await rig(() => ({ ok: false, error: "no_page" })).port.scan(), undefined);
 });
 
 test("next: clicked true only on ok + clicked; alive() false skips the frame", async () => {
@@ -57,7 +65,7 @@ test("dropExtractWaits ends a waiting call; a late or unknown reply is ignored",
   const p = r.port.scan();
   await new Promise((x) => setImmediate(x));
   dropExtractWaits(RUN);
-  assert.equal(await p, undefined);
+  await assert.rejects(p, lost);
   assert.equal(extractReplied(RUN, { t: "extract_reply", run_id: RUN, seq: 2, req_id: r.sent[0]!.req_id, ok: true }), false);
 });
 
@@ -66,10 +74,16 @@ test("a reply for another run does not resolve this run's call", async () => {
   const p = r.port.scan();
   await new Promise((x) => setImmediate(x));
   assert.equal(extractReplied("other", { t: "extract_reply", run_id: "other", seq: 1, req_id: r.sent[0]!.req_id, ok: true }), false);
-  assert.equal(await p, undefined);
+  await assert.rejects(p, lost);
 });
 
 test("a socket that is gone fails at once", async () => {
   const port = gatewayExtractPort(RUN, { send: (() => false) as never });
-  assert.equal(await port.scan(), undefined);
+  await assert.rejects(port.scan(), lost);
+});
+
+test("server waits are never shorter than the relay's worst case (L2)", async () => {
+  const { EXTRACT_TIMEOUTS } = await import("@orchesh/shared");
+  for (const op of ["scan", "read", "next"] as const) assert.ok(EXTRACT_TIMEOUTS.server[op] > EXTRACT_TIMEOUTS.relay[op]);
+  assert.ok(EXTRACT_TIMEOUTS.server.read >= EXTRACT_TIMEOUTS.relay.read + 5 * 600);
 });

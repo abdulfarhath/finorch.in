@@ -9,7 +9,7 @@
  * A reply holds cell values (R2): they go to the waiting caller and nowhere else (no log, no audit).
  */
 import { randomUUID } from "node:crypto";
-import { zPageStructure, zReadResult, type ClientFrame, type ExtractionMap, type ExtractPort, type ReadResult } from "@orchesh/shared";
+import { EXTRACT_TIMEOUTS, PortLost, zPageStructure, zReadResult, type ClientFrame, type ExtractionMap, type ExtractPort, type ReadResult } from "@orchesh/shared";
 import { sendToRun } from "./gateway";
 
 export type ExtractReply = Extract<ClientFrame, { t: "extract_reply" }>;
@@ -18,8 +18,8 @@ type Wait = { resolve: (f: ExtractReply | undefined) => void; timer: ReturnType<
 const g = globalThis as unknown as { orcheshExtractWaits?: Map<string, Wait> };
 const waits = (g.orcheshExtractWaits ??= new Map());
 
-/** Longest waits: scan and read answer from the page at once; next also waits for the page to settle. */
-export const EXTRACT_TIMEOUT_MS = { scan: 30_000, read: 30_000, next: 45_000 } as const;
+/** Longest waits: never shorter than the relay's worst case (packages/shared EXTRACT_TIMEOUTS), so the server does not give up first. */
+export const EXTRACT_TIMEOUT_MS = EXTRACT_TIMEOUTS.server;
 
 const FAILED: ReadResult = { ok: false, error: "read_failed", missing: [], rows: [], next: "absent", page_key: "0000000000000000" };
 
@@ -34,7 +34,7 @@ export function extractReplied(runId: string, m: ExtractReply): boolean {
   return true;
 }
 
-/** The run's socket closed (or the run ended): every waiting call ends now. */
+/** The run's socket closed or was replaced (or the run ended): every waiting call ends now (as "lost"). */
 export function dropExtractWaits(runId: string): void {
   for (const [k, w] of waits) {
     if (w.run !== runId) continue;
@@ -57,23 +57,27 @@ export function gatewayExtractPort(runId: string, o: { timeoutMs?: Partial<Recor
         resolve(undefined);
       }
     });
+  // No reply, a timeout, a dropped or replaced socket: PortLost (the page was not reached; nothing is known about it).
+  const lost = (r: ExtractReply | undefined): ExtractReply => {
+    if (!r || (!r.ok && r.error === "timeout")) throw new PortLost();
+    return r;
+  };
   return {
     async scan() {
-      const r = await ask("scan");
-      if (!r?.ok) return undefined;
+      const r = lost(await ask("scan"));
+      if (!r.ok) return undefined; // the page said there is nothing to read ("no_page", "gate")
       const s = zPageStructure.safeParse(r.structure);
       return s.success ? s.data : undefined;
     },
     async read(map) {
-      const r = await ask("read", map);
-      if (!r) return FAILED;
+      const r = lost(await ask("read", map));
       const p = zReadResult.safeParse(r.result);
       return p.success ? p.data : FAILED;
     },
     async next(map) {
       if (o.alive && !(await o.alive())) return false;
-      const r = await ask("next", map);
-      return r?.ok === true && r.clicked === true;
+      const r = lost(await ask("next", map));
+      return r.ok === true && r.clicked === true;
     },
   };
 }

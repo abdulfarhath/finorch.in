@@ -1,6 +1,6 @@
 ---
 id: extraction-map
-version: 1.0.0
+version: 1.1.0
 model_class: large
 schema: prompts/schemas/extraction-map.schema.json
 used_by: data extraction (lib/extract/map-ai.ts): a new map, and a repair of a saved map
@@ -34,6 +34,9 @@ Code reads the values with your map. You never read them.
 7. When no source fits the goal, return `none_reason` (one short sentence) and nothing else. Never guess.
 8. When you repair a saved map: keep the same fields, the same types and the same order. Only point each column
    at the header that now shows on the page, and the next-page control at its label now. Do not add or drop a field.
+9. A saved map may name the caption of its table. If no source on the page is that table (another table has the
+   same headers but another caption), return `none_reason`. Never read a different table because its headers look
+   alike. If the same table is there under a clearly renamed caption, use it and copy its new caption.
 
 # Request
 {{request}}
