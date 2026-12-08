@@ -19,7 +19,7 @@ export interface VerifiedShot {
   readonly png: string;
   readonly w: number;
   readonly h: number;
-  /** Image tokens as the API counts them (w * h / 750): for the log line and the bench; ai_usage has the real count (R11). */
+  /** Image tokens as the API counts them (ceil(w/28) * ceil(h/28), platform.claude.com vision docs; an estimate before any downscale): for the log line and the bench; ai_usage has the real count (R11). */
   readonly tokens: number;
   readonly boxes: number;
   readonly __verified: true;
@@ -55,5 +55,5 @@ export function acceptShot(raw: unknown, snap: Snapshot, tags: { exact: Readonly
   const v = verifyBlack(img.rgba, img.w, img.h, s.rects, s.dpr);
   // A page with covered elements but no rectangle in the picture at all was not masked by any box we can see.
   if (!v.ok || (s.masked_ids.length > 0 && s.rects.length === 0)) return { ok: false, reason: "not_black" };
-  return { ok: true, shot: { png: s.png, w: s.w, h: s.h, tokens: Math.ceil((s.w * s.h) / 750), boxes: s.rects.length, __verified: true } };
+  return { ok: true, shot: { png: s.png, w: s.w, h: s.h, tokens: Math.ceil(s.w / 28) * Math.ceil(s.h / 28), boxes: s.rects.length, __verified: true } };
 }

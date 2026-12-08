@@ -61,9 +61,12 @@ test("focused-secret-no-screenshot: no layer drawn and nothing captured while a 
   }
   assert.equal(secretFocus({ tag: "input", type: "password" }), true);
   assert.equal(secretFocus({ tag: "input", type: "text", autocomplete: "cc-number" }), true);
-  assert.equal(secretFocus({ tag: "input", type: "text", name: "otp" }), true);
+  // Owner decision 8 Dec 2026: no word lists. A one-time-code box is known by its autocomplete token or a pin-like numeric shape, not by its name.
+  assert.equal(secretFocus({ tag: "input", type: "text", autocomplete: "one-time-code" }), true);
+  assert.equal(secretFocus({ tag: "input", type: "text", inputmode: "numeric", maxlength: "6" }), true);
+  assert.equal(secretFocus({ tag: "input", type: "text", inputmode: "numeric", maxlength: "30" }), false);
   assert.equal(secretFocus({ tag: "iframe" }), true, "a frame hides its own focus");
-  assert.equal(secretFocus({ tag: "input", type: "text", name: "search" }), false);
+  assert.equal(secretFocus({ tag: "input", type: "text", autocomplete: "off" }), false);
 });
 
 test("rerender-race-no-send: boxes that moved or appeared after the capture drop the image; one more try; then nothing", async () => {

@@ -5,8 +5,11 @@
  */
 import type { Snapshot } from "@orchesh/snapshot";
 import { encodePng } from "@/lib/ai/png";
+import { captureMasked, type Box, type VisionIo } from "../../../../extension/src/page/vision";
 
-export type ShotMode = "ok" | "unmasked" | "partial" | "echo-skipped" | "no-boxes";
+/** `real:*` modes run the REAL extension orchestration (captureMasked, page/vision.ts) over a fake page; the others fake the frame. */
+export type RealShotMode = "real:ok" | "real:focused-secret" | "real:view-moved" | "real:view-moved-once" | "real:boxes-moved" | "real:boxes-moved-once";
+export type ShotMode = RealShotMode | "ok" | "unmasked" | "partial" | "echo-skipped" | "no-boxes";
 const FIELD = new Set(["textbox", "combobox", "file"]);
 
 export function fakeShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: readonly number[]) {
@@ -19,4 +22,24 @@ export function fakeShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: r
   for (const [x, y, w, h] of black) for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) { const o = (j * W + i) * 4; px[o] = px[o + 1] = px[o + 2] = 0; }
   const png = encodePng(W, H, px).toString("base64");
   return { png, w: W, h: H, dpr: 1, rects: mode === "no-boxes" ? [] : rects, masked_ids: covered, epoch, page_sig: snap.page_sig };
+}
+
+/** The screenshot frame the real worker logic (captureMasked) would send for a page in this situation, or undefined (no frame). */
+export async function realShot(snap: Snapshot, epoch: number, mode: RealShotMode, asked: readonly number[]): Promise<ReturnType<typeof fakeShot> | undefined> {
+  const frame = fakeShot(snap, epoch, "ok", asked);
+  const boxes: Box[] = frame.rects.map((r) => [...r] as unknown as Box);
+  let probes = 0;
+  const once = mode.endsWith("-once");
+  const io: VisionIo<string> = {
+    focus: async () => (mode === "real:focused-secret" ? "secret" : "none"),
+    draw: async () => boxes,
+    probe: async () => { probes++; return mode.startsWith("real:boxes-moved") && (!once || probes === 1) ? [...boxes, [0, 0, 5, 5]] : boxes; },
+    remove: async () => {},
+    capture: async () => frame.png,
+    verify: async () => true,
+    viewDrawn: () => "v0",
+    viewProbed: () => (mode.startsWith("real:view-moved") && (!once || probes === 1) ? "v1" : "v0"),
+  };
+  const r = await captureMasked(io);
+  return r.ok ? frame : undefined;
 }

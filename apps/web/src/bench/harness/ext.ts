@@ -22,7 +22,7 @@ import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
-import { fakeShot, type ShotMode } from "./shot";
+import { fakeShot, realShot, type ShotMode } from "./shot";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
@@ -439,14 +439,16 @@ export class FakeExtension {
     const check = expectCheck(before, after, acted, act.target_id);
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
     this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
-    this.afterSnapshot(tab, after);
+    await this.afterSnapshot(tab, after);
   }
 
-  private afterSnapshot(tab: Tab, at: Look): void {
+  private async afterSnapshot(tab: Tab, at: Look): Promise<void> {
     this.lastLook = at;
     const asked = this.shotReq;
     this.shotReq = undefined;
-    const shot = this.shotMode && asked && asked.sig === at.snapshot.page_sig ? fakeShot(at.snapshot, at.epoch, this.shotMode, asked.ids) : undefined;
+    const mode = this.shotMode;
+    const want = mode && asked && asked.sig === at.snapshot.page_sig;
+    const shot = !want ? undefined : mode.startsWith("real:") ? await realShot(at.snapshot, at.epoch, mode as Parameters<typeof realShot>[2], asked.ids) : fakeShot(at.snapshot, at.epoch, mode, asked.ids);
     if (shot) this.shotsSent.push({ mode: this.shotMode!, ids: shot.masked_ids, asked: asked!.ids, rects: shot.rects, png: shot.png });
     this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}), ...(shot ? { shot } : {}) });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
@@ -463,7 +465,7 @@ export class FakeExtension {
     // D-rev23 (background.ts sendFresh): no tab at all for a run that had one is `tab_gone`.
     if (!tab) return this.send({ t: "result", ok: false, failure: this.runId && this.runTabs.has(this.runId) ? "tab_gone" : "no_page" });
     await tab.settle();
-    this.afterSnapshot(tab, look(tab));
+    await this.afterSnapshot(tab, look(tab));
   }
 
   private async continueGate(afterClick = false): Promise<void> {
