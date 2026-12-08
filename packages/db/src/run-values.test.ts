@@ -72,8 +72,9 @@ test("0022 in the journal: last, after 0021 (a lower `when` is skipped by drizzl
   const e = journal.entries.find((x) => x.tag === "0022_order_values_fix");
   assert.ok(e, "0022 is in the journal");
   // idx = position (journal tests): 20 on this lane, 22 once main's 0019 / 0020 land before 0021 (renumbered at merge).
-  assert.equal(e.idx, journal.entries.length - 1);
-  assert.equal(journal.entries.at(-1), e);
+  assert.equal(e.idx, 22);
+  assert.equal(journal.entries[e.idx], e);
   assert.equal(e.when, 1796800000000);
-  for (const x of journal.entries) if (x !== e) assert.ok(x.when < e.when, `${x.tag} runs before 0022`);
+  // Every earlier entry runs before it; every later one (0024 skill_find, FIND) has a greater `when` and the next idx.
+  for (const x of journal.entries) if (x !== e) assert.ok(x.idx < e.idx ? x.when < e.when : x.when > e.when, `${x.tag} is ordered around 0022`);
 });
