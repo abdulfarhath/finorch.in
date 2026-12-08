@@ -12,7 +12,7 @@ import type { World } from "./world";
 
 /** RFC 4180 reader: the BOM is dropped, quoted cells may hold commas, quotes and line breaks. */
 export function parseCsv(bytes: Buffer): string[][] {
-  const text = bytes.toString("utf8").replace(/^﻿/, "");
+  const text = bytes.toString("utf8").replace(/^\u{FEFF}/u, "");
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
