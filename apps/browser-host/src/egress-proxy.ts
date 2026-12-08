@@ -2,6 +2,8 @@
 // loopback / link-local / metadata address, and connects to the address it checked (a pinned IP), so a DNS answer that
 // changes between a check and the connection (rebinding) gives nothing. HTTPS and WebSocket (ws:// and wss://) reach it
 // as CONNECT; plain http as a normal proxy request. ssrf.ts is the first layer (by URL), this is the last (by connected IP).
+// Only ports 80 and 443 (plus EGRESS_EXTRA_PORTS) are allowed: no mail, databases or admin ports. A handler never throws: a
+// bad request from Chrome (a page can make it send odd ones) gets 400 / 403 / 502, and the host process keeps running.
 import { type Server, createServer, request } from "node:http";
 import { type Socket, connect } from "node:net";
 import { type Resolve, dnsResolve, isBlockedIp } from "./ssrf.ts";
@@ -11,8 +13,29 @@ export interface EgressProxy {
   close(): Promise<void>;
 }
 
-export async function startEgressProxy(o: { allowPrivate?: boolean; resolve?: Resolve } = {}): Promise<EgressProxy> {
+export interface EgressOptions {
+  allowPrivate?: boolean;
+  resolve?: Resolve;
+  /** Ports besides 80 and 443 (default: EGRESS_EXTRA_PORTS, a comma list, empty). */
+  extraPorts?: number[];
+  connectMs?: number;
+  idleMs?: number;
+  maxConns?: number;
+}
+
+export const extraPortsFromEnv = (env: NodeJS.ProcessEnv = process.env): number[] =>
+  (env.EGRESS_EXTRA_PORTS ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{1,5}$/.test(x)).map(Number).filter((n) => n >= 1 && n <= 65535);
+
+export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressProxy> {
   const resolve = o.resolve ?? dnsResolve;
+  const ports = new Set([80, 443, ...(o.extraPorts ?? extraPortsFromEnv())]);
+  const connectMs = o.connectMs ?? 10_000;
+  const idleMs = o.idleMs ?? 120_000;
+  const maxConns = o.maxConns ?? 256;
+  const portOk = (p: string | number): number | null => {
+    const n = typeof p === "number" ? p : /^\d{1,5}$/.test(p) ? Number(p) : NaN;
+    return Number.isInteger(n) && ports.has(n) ? n : null;
+  };
   /** The one address to connect to, or null when the target must be refused. */
   const pick = async (host: string): Promise<string | null> => {
     const h = host.replace(/^\[|\]$/g, "");
@@ -23,41 +46,71 @@ export async function startEgressProxy(o: { allowPrivate?: boolean; resolve?: Re
   };
   const server: Server = createServer((req, res) => {
     void (async () => {
-      let u: URL;
       try {
-        u = new URL(req.url ?? "");
+        let u: URL;
+        try {
+          u = new URL(req.url ?? "");
+        } catch {
+          return void res.writeHead(400).end();
+        }
+        if (u.protocol !== "http:") return void res.writeHead(400).end();
+        const port = portOk(u.port || 80);
+        if (port === null) return void res.writeHead(403).end("port not allowed");
+        const ip = await pick(u.hostname);
+        if (!ip) return void res.writeHead(403).end("blocked");
+        const up = request({ host: ip, port, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host }, timeout: connectMs }, (r) => {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          r.pipe(res);
+        });
+        up.on("timeout", () => up.destroy());
+        up.on("error", () => void (res.headersSent ? res.destroy() : res.writeHead(502).end()));
+        req.pipe(up);
       } catch {
-        res.writeHead(400).end();
-        return;
+        if (!res.headersSent) res.writeHead(502).end();
+        else res.destroy();
       }
-      if (u.protocol !== "http:") return void res.writeHead(400).end();
-      const ip = await pick(u.hostname);
-      if (!ip) return void res.writeHead(403).end("blocked");
-      const up = request({ host: ip, port: u.port || 80, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host } }, (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers);
-        r.pipe(res);
-      });
-      up.on("error", () => res.headersSent || res.writeHead(502).end());
-      req.pipe(up);
     })();
   });
+  server.maxConnections = maxConns; // over the cap: the socket is closed at once
+  server.on("connection", (c: Socket) => {
+    c.on("error", () => undefined);
+  });
+  server.on("clientError", (_e, c) => (c.writable ? c.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n") : c.destroy()));
   server.on("connect", (req, client: Socket, head) => {
+    client.on("error", () => client.destroy());
     void (async () => {
-      const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(req.url ?? "");
-      const ip = m ? await pick(m[1]!) : null;
-      if (!m || !ip) {
-        client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-        return;
+      try {
+        const m = /^(\[[^\]]+\]|[^:\s]+):(\d{1,6})$/.exec(req.url ?? "");
+        if (!m) return void client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        const port = portOk(m[2]!);
+        if (port === null) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        const ip = await pick(m[1]!);
+        if (!ip) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        let up: Socket | undefined;
+        let open = false;
+        const fail = () => {
+          if (!open && !client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+          up?.destroy();
+          client.destroy();
+        };
+        up = connect({ port, host: ip });
+        up.setTimeout(connectMs);
+        up.on("timeout", fail);
+        up.on("error", fail);
+        up.on("close", () => client.destroy());
+        client.on("close", () => up?.destroy());
+        up.once("connect", () => {
+          open = true;
+          up!.setTimeout(idleMs); // a tunnel nobody uses for 2 minutes is closed
+          client.setTimeout(idleMs, () => fail());
+          client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          if (head.length) up!.write(head);
+          up!.pipe(client);
+          client.pipe(up!);
+        });
+      } catch {
+        client.destroy();
       }
-      const up = connect(Number(m[2]), ip, () => {
-        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        if (head.length) up.write(head);
-        up.pipe(client);
-        client.pipe(up);
-      });
-      const drop = () => (up.destroy(), client.destroy());
-      up.on("error", drop);
-      client.on("error", drop);
     })();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

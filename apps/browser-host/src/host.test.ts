@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
-import WebSocket from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 import { Browser } from "./browser.ts";
 import type { CdpEvent, CdpLike } from "./cdp.ts";
 import { chmodSync, mkdtempSync as mk, statSync, writeFileSync as wf } from "node:fs";
 import { chromeEnv, chromeIds, launchChrome } from "./chrome-launch.ts";
 import { BrowserHost, createControlServer, takeSecret, takeoverKey } from "./host.ts";
 import { FRAME_GUARD, pageSource } from "./page-shim.ts";
+import * as netMod from "node:net";
 import { engineRewrite } from "./worker-vm.ts";
 
 const RUN1 = "11111111-1111-4111-8111-111111111111";
@@ -348,6 +349,10 @@ test("chrome launch: Chrome is spawned under another uid and gid than the host, 
   assert.equal(c.o.uid, ids.uid);
   assert.equal(c.o.gid, ids.gid);
   assert.ok(c.args.includes("--proxy-server=http://127.0.0.1:9") && c.args.includes("--proxy-bypass-list=<-loopback>"));
+  for (const f of ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]) assert.ok(c.args.includes(f), f);
+  // and without a proxy the flags are absent (so the test above really sees them from `proxy`)
+  await launchChrome(root, "user-2", "/bin/chrome", fakeSpawn, { ids, fsOps: { chown: (() => undefined) as never, chmod: chmodSync } });
+  assert.ok(!calls[1]!.args.some((a) => a.startsWith("--proxy-server")));
   const dir = c.args.find((a) => a.startsWith("--user-data-dir="))!.slice(16);
   assert.equal(statSync(dir).mode & 0o777, 0o700, "profile dir: owner only");
   assert.deepEqual(chowned, [[dir, ids.uid, ids.gid]], "owned by the chrome uid");
@@ -378,4 +383,84 @@ test("host secret: read from a file that only its owner can read; a group- or wo
 test("engine rewrite: another host or another port is NOT rewritten", () => {
   const to = engineRewrite("http://localhost:3100", "http://host.docker.internal:3100");
   for (const u of ["http://localhost:3101/x", "http://127.0.0.1:3100/x", "http://evil.localhost:3100/x", "https://localhost:3100/x", "ws://localhost:3101/ws", "http://localhost.evil.com:3100/x"]) assert.equal(to(u), new URL(u).href, u);
+});
+
+// host-open-passes-proxy
+test("host: opening a user's Chrome starts the egress proxy and hands its URL to the launcher", async () => {
+  // A stand-in DevTools endpoint: answers every command with an empty result.
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await new Promise((r) => wss.on("listening", r));
+  wss.on("connection", (ws) => ws.on("message", (d) => ws.send(JSON.stringify({ id: (JSON.parse(String(d)) as { id: number }).id, result: { targetInfos: [] } }))));
+  const wsUrl = `ws://127.0.0.1:${(wss.address() as { port: number }).port}/devtools`;
+  const seen: { user: string; proxy?: string | undefined }[] = [];
+  const host = new BrowserHost({
+    takeoverGraceMs: 40,
+    profileRoot: "/x",
+    dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" },
+    appOrigin: "http://localhost",
+    extOrigin: `chrome-extension://${"a".repeat(32)}`,
+    secret: SECRET,
+    launch: (async (_root: string, user: string, _bin: unknown, _sp: unknown, o: { proxy?: string }) => (seen.push({ user, proxy: o.proxy }), { proc: {}, wsUrl, kill() {} })) as never,
+  });
+  try {
+    await host.session("u1");
+    assert.equal(seen.length, 1);
+    assert.match(seen[0]!.proxy ?? "", /^http:\/\/127\.0\.0\.1:\d+$/, "the launcher got the proxy URL");
+    const port = Number(new URL(seen[0]!.proxy!).port);
+    // and it is the real proxy: a CONNECT to a metadata address is refused by it
+    const answer = await new Promise<string>((res) => {
+      const c = netMod.connect(port, "127.0.0.1", () => c.write("CONNECT 169.254.169.254:80 HTTP/1.1\r\nHost: x\r\n\r\n"));
+      c.on("data", (d: Buffer) => (res(String(d)), c.destroy()));
+    });
+    assert.match(answer, /^HTTP\/1.1 403/);
+    await host.session("u2");
+    assert.equal(seen[1]!.proxy, seen[0]!.proxy, "one proxy for every Chrome");
+  } finally {
+    await host.closeAll();
+    wss.close();
+  }
+});
+
+// grace-timer-guards
+test("takeover grace: a rejoin cancels the timer; and a timer that fires with a viewer present does nothing", async () => {
+  const r = rig();
+  r.session("u1");
+  await r.host.setTakeover("u1", RUN1, true);
+  const a = r.socket();
+  await r.host.attachViewer("u1", RUN1, a.ws);
+  a.close(); // grace timer (40 ms) starts
+  const b = r.socket();
+  await r.host.attachViewer("u1", RUN1, b.ws); // rejoin
+  assert.equal((r.host as unknown as { graceTimers: Map<string, unknown> }).graceTimers.size, 0, "the rejoin cleared the timer");
+  b.close(); // a new timer
+  // a viewer slips in WITHOUT going through attachViewer (so nothing cleared the timer): the guard in the callback must hold
+  const s = r.host.sessions.get("u1")!;
+  s.viewers.get(RUN1)!.add({ refresh() {}, end: async () => undefined, notify() {} } as never);
+  await new Promise((res) => setTimeout(res, 120));
+  assert.equal(r.host.takeovers.has(takeoverKey("u1", RUN1)), true, "still held: a viewer is present");
+  assert.equal(r.log.filter((l) => l.startsWith("panel:resume")).length, 0);
+});
+
+// takeover-max-hold
+test("takeover: released after the longest hold even while a viewer keeps reconnecting; the viewer is told, and hello shows the time left", async () => {
+  const r = rig();
+  const host = new BrowserHost({ takeoverGraceMs: 10_000, takeoverMaxMs: 80, profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: `chrome-extension://${"a".repeat(32)}`, secret: SECRET });
+  const s = { userId: "u1", lastActive: Date.now(), viewers: new Map(), touch() {}, get viewerCount() { return 1; }, cdp: { send: async () => ({}), on: () => () => undefined, close() {} }, worker: { panel: async (m: { t: string }) => (r.log.push(`panel:${m.t}`), { ok: true }), close() {}, browser: { front: () => ({ sessionId: "S1" }) }, storage: new Map([["run", { runId: RUN1 }]]) }, kill() {} };
+  host.sessions.set("u1", s as never);
+  const v = r.socket();
+  await host.setTakeover("u1", RUN1, true);
+  await host.attachViewer("u1", RUN1, v.ws);
+  const hello = v.out[0] as { takeover: boolean; until?: number };
+  assert.equal(hello.takeover, true);
+  assert.ok(hello.until && hello.until > Date.now() && hello.until <= Date.now() + 80, "hello carries the deadline");
+  // the user keeps the page open and reconnects: the hold is NOT extended
+  v.close();
+  const v2 = r.socket();
+  await host.attachViewer("u1", RUN1, v2.ws);
+  await new Promise((res) => setTimeout(res, 160));
+  assert.equal(host.takeovers.size, 0, "released at the limit");
+  assert.ok(r.log.includes("panel:resume"), "the agent got the run back");
+  assert.ok(v2.out.some((m) => m.t === "takeover" && m.on === false), "the viewer was told");
+  v2.close();
+  await host.closeAll();
 });
