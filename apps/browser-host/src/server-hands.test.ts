@@ -55,3 +55,33 @@ test("server hands: a vault value is typed by code; the AI only names it and nev
     await rig.close();
   }
 });
+
+const HTML2 = `<!doctype html><title>t</title><h1 id=h>Welcome</h1><button id=b onclick="document.getElementById('h').textContent='Clicked'">Go on</button>`;
+
+// takeover-blocks-inflight-do
+test("takeover: a `do` that arrives while the user holds takeover does not land; give back takes a fresh snapshot; one pause and one resume reach the engine", { skip: skipChrome, timeout: 90_000 }, async () => {
+  const rig = await makeRig({ enginePort: 4524, pagePort: 4525, html: HTML2 });
+  try {
+    const look = await rig.look();
+    const btn = look.els.find((e) => e.role === "button" && e.label === "Go on");
+    assert.ok(btn);
+    const pressed = () => rig.sent.filter((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed").length;
+    assert.equal(await rig.host.setTakeover("user-1", RUN, true), true);
+    // The agent's act was already on its way: it arrives AFTER the user took over.
+    const res = rig.engine.next((f) => f.t === "result");
+    rig.engine.send({ t: "do", act: { op: "CLICK", target_id: btn.id, reason: "go on" }, epoch: look.epoch, wait_ms: 200 });
+    const r = await res;
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.failure, "taken_over");
+    assert.equal(await rig.evalMain("document.getElementById('h').textContent"), "Welcome", "the page was NOT clicked");
+    assert.equal(pressed(), 0, "no trusted click was sent");
+    assert.equal(rig.engine.got.filter((f) => f.t === "control" && f.action === "take_over").length, 1, "the engine heard ONE take_over");
+    // Give back: input off, then resume (a fresh snapshot of the page as it is now).
+    const snaps = rig.engine.got.filter((f) => f.t === "snapshot").length;
+    assert.equal(await rig.host.setTakeover("user-1", RUN, false), true);
+    await rig.engine.waitFor((f) => f.t === "snapshot" && rig.engine.got.filter((g) => g.t === "snapshot").length > snaps);
+    assert.equal(rig.engine.got.filter((f) => f.t === "control" && f.action === "resume").length, 1, "and ONE resume");
+  } finally {
+    await rig.close();
+  }
+});

@@ -32,7 +32,7 @@ test("smoke: server hands run a 2-step task on a local page and the viewer gets 
   });
   await new Promise<void>((r) => page.listen(PAGE_PORT, "127.0.0.1", r));
   const engine = await fakeEngine(ENGINE_PORT, { extOrigin: EXT_ORIGIN, hosts: ["localhost"], runId: RUN });
-  const host = new BrowserHost({ profileRoot: join(work, "profiles"), dist: readDist(dist, EXT_ORIGIN), appOrigin: engine.origin, extOrigin: EXT_ORIGIN, secret: "s".repeat(20) });
+  const host = new BrowserHost({ profileRoot: join(work, "profiles"), dist: readDist(dist, EXT_ORIGIN), appOrigin: engine.origin, extOrigin: EXT_ORIGIN, secret: "s".repeat(20), allowPrivate: true });
   try {
     await run(host, engine);
   } finally {
@@ -58,7 +58,7 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
       void viewer.onClient({ k: "ack", seq: m.seq });
     }
   };
-  const viewer: Viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => s.takeover });
+  const viewer: Viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => false });
   await viewer.refresh();
 
   await engine.waitFor((f) => f.t === "hello"); // the worker opened its run socket

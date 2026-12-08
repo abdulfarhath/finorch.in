@@ -2,7 +2,8 @@
 // the content script is installed before the first document runs. The tab ids are small integers (like chrome.tabs).
 import type { CdpEvent, CdpLike } from "./cdp.ts";
 import { VIEW } from "./chrome-launch.ts";
-import { BINDING, WORLD, pageShim } from "./page-shim.ts";
+import { BINDING, WORLD, pageSource } from "./page-shim.ts";
+import { type Resolve, blockedUrl, dnsResolve } from "./ssrf.ts";
 
 export interface Tab {
   id: number;
@@ -30,14 +31,22 @@ export class Browser {
   readonly tabs = new Map<number, Tab>();
   private next = 1;
   private readonly ctxs = new Map<string, number>(); // `${tabId}:${frameId}` -> isolated world context id
+  private readonly frameNums = new Map<string, number>(); // `${tabId}:${frameId}` -> small frame number (0 = the top frame, like chrome's frameId)
+  private readonly frameIds = new Map<string, string>(); // `${tabId}#${number}` -> frameId
+  private nextFrame = 1;
   readonly onUpdated = new Set<Fn<[number, { status?: string; url?: string; title?: string }, Tab]>>();
   readonly onRemoved = new Set<Fn<[number]>>();
   readonly onTabCreated = new Set<Fn<[Tab]>>();
-  /** A message from a content script. The answer goes back to it. */
-  onContentMessage: (tab: Tab, msg: unknown) => Promise<unknown> = async () => undefined;
+  /** A message from a content script, with the number of the frame it came from (0 = top). The answer goes back to that frame. */
+  onContentMessage: (tab: Tab, msg: unknown, frameId: number) => Promise<unknown> = async () => undefined;
   private off: () => void;
 
-  constructor(readonly cdp: CdpLike, private readonly b: BrowserBundles) {
+  /** `allowPrivate`: tests and dev only. By default every request to a private / loopback / metadata address is refused (ssrf.ts). */
+  constructor(
+    readonly cdp: CdpLike,
+    private readonly b: BrowserBundles,
+    private readonly net: { allowPrivate?: boolean; resolve?: Resolve } = {},
+  ) {
     this.off = cdp.on((e) => void this.onEvent(e).catch(() => undefined));
   }
 
@@ -104,12 +113,30 @@ export class Browser {
     });
   }
 
-  /** Runtime.evaluate in the isolated world (`iso`) or the page's own (`main`) of the tab's top frame. */
-  async evaluate(tabId: number, expression: string, world: "iso" | "main" = "iso"): Promise<unknown> {
+  /** The small number of a frame of a tab: the main frame is 0, other frames count up (the real extension's frameId). */
+  private frameNumber(tab: Tab, frameId: string): number {
+    if (frameId === tab.mainFrameId) return 0;
+    const key = `${tab.id}:${frameId}`;
+    let n = this.frameNums.get(key);
+    if (n === undefined) {
+      n = this.nextFrame++;
+      this.frameNums.set(key, n);
+      this.frameIds.set(`${tab.id}#${n}`, frameId);
+    }
+    return n;
+  }
+
+  /** Runtime.evaluate in the isolated world (`iso`, of frame number `frame`) or the page's own (`main`, top frame only). */
+  async evaluate(tabId: number, expression: string, world: "iso" | "main" = "iso", frame = 0): Promise<unknown> {
     const t = this.tabs.get(tabId);
     if (!t) throw new Error("No tab with id");
-    const contextId = world === "iso" ? this.ctxs.get(`${t.id}:${t.mainFrameId}`) : undefined;
+    const frameId = frame === 0 ? t.mainFrameId : this.frameIds.get(`${t.id}#${frame}`);
+    const contextId = world === "iso" ? this.ctxs.get(`${t.id}:${frameId}`) : undefined;
     if (world === "iso" && contextId === undefined) throw new Error(RECEIVER_GONE);
+    return this.run(t, expression, contextId);
+  }
+
+  private async run(t: Tab, expression: string, contextId?: number): Promise<unknown> {
     const r = (await this.cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId !== undefined ? { contextId } : {}) }, t.sessionId)) as {
       result?: { value?: unknown };
       exceptionDetails?: { text?: string; exception?: { description?: string } };
@@ -118,10 +145,9 @@ export class Browser {
     return r.result?.value;
   }
 
-  /** chrome.tabs.sendMessage: top frame only (shortcut, see docs/log/SHORTCUTS.md). */
+  /** chrome.tabs.sendMessage: the top frame (0) or a same-origin child that has the content script (guarded in page-shim.ts). */
   async sendMessage(tabId: number, msg: unknown, frameId = 0): Promise<unknown> {
-    if (frameId !== 0) throw new Error(RECEIVER_GONE);
-    const call = this.evaluate(tabId, `__fhDeliver(${JSON.stringify(msg)})`).catch((e: unknown) => {
+    const call = this.evaluate(tabId, `__fhDeliver(${JSON.stringify(msg)})`, "iso", frameId).catch((e: unknown) => {
       throw e instanceof Error && /Cannot find context|Execution context|__fhDeliver is not defined|not found/i.test(e.message) ? new Error(RECEIVER_GONE) : e;
     });
     return Promise.race([call, new Promise((_, rej) => setTimeout(() => rej(new Error("message timed out")), MESSAGE_MS).unref())]);
@@ -142,9 +168,10 @@ export class Browser {
     await Promise.all([s("Page.enable"), s("Runtime.enable")]);
     const tree = (await s("Page.getFrameTree")) as { frameTree: { frame: { id: string } } };
     tab.mainFrameId = tree.frameTree.frame.id;
-    await s("Page.addScriptToEvaluateOnNewDocument", { source: `${pageShim(this.b.extId)}\n${this.b.content}`, worldName: WORLD });
+    await s("Page.addScriptToEvaluateOnNewDocument", { source: pageSource(this.b.extId, this.b.content), worldName: WORLD });
     await s("Page.addScriptToEvaluateOnNewDocument", { source: this.b.hook });
     await s("Runtime.addBinding", { name: BINDING, executionContextName: WORLD });
+    if (!this.net.allowPrivate) await s("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     await s("Emulation.setDeviceMetricsOverride", { width: VIEW.width, height: VIEW.height, deviceScaleFactor: 1, mobile: false });
     await s("Runtime.runIfWaitingForDebugger").catch(() => undefined);
     for (const f of this.onTabCreated) f(tab);
@@ -155,7 +182,11 @@ export class Browser {
     const p = e.params as Record<string, any>;
     if (e.method === "Target.attachedToTarget") {
       if (p.targetInfo?.type === "page") await this.setup(p.sessionId, p.targetInfo);
-      else void this.cdp.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => undefined);
+      else {
+        // iframes in their own process, workers, ...: no script is installed (no shim, no content), but their requests are checked too.
+        if (!this.net.allowPrivate) await this.cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, p.sessionId).catch(() => undefined);
+        void this.cdp.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => undefined);
+      }
       return;
     }
     if (e.method === "Target.detachedFromTarget" || e.method === "Target.targetDestroyed") {
@@ -166,6 +197,13 @@ export class Browser {
     if (e.method === "Target.targetInfoChanged") {
       const t = [...this.tabs.values()].find((x) => x.targetId === p.targetInfo?.targetId);
       if (t && typeof p.targetInfo.title === "string" && p.targetInfo.title !== t.title) t.title = p.targetInfo.title;
+      return;
+    }
+    if (e.method === "Fetch.requestPaused" && e.sessionId) {
+      const sid = e.sessionId;
+      const blocked = await blockedUrl(String(p.request?.url ?? ""), this.net.resolve ?? dnsResolve).catch(() => true);
+      if (blocked) await this.cdp.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "AccessDenied" }, sid).catch(() => undefined);
+      else await this.cdp.send("Fetch.continueRequest", { requestId: p.requestId }, sid).catch(() => undefined);
       return;
     }
     const tab = e.sessionId ? this.tabBySession(e.sessionId) : undefined;
@@ -194,8 +232,13 @@ export class Browser {
       } catch {
         return;
       }
-      const reply = await this.onContentMessage(tab, m.m).catch(() => undefined);
-      await this.evaluate(tab.id, `__fhReply(${m.k},${JSON.stringify(reply === undefined ? null : JSON.stringify(reply))})`).catch(() => undefined);
+      if (!Number.isInteger(m?.k)) return; // __fhReply(k, ...) is built from k: it must be a whole number, nothing else
+      // Which frame called: the isolated world context of the call. A context that is not one of ours is ignored.
+      let frameId: string | undefined;
+      for (const [k, v] of this.ctxs) if (v === p.executionContextId && k.startsWith(`${tab.id}:`)) frameId = k.slice(String(tab.id).length + 1);
+      if (frameId === undefined) return;
+      const reply = await this.onContentMessage(tab, m.m, this.frameNumber(tab, frameId)).catch(() => undefined);
+      await this.run(tab, `__fhReply(${m.k},${JSON.stringify(reply === undefined ? null : JSON.stringify(reply))})`, p.executionContextId).catch(() => undefined);
     }
   }
 }

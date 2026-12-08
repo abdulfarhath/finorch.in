@@ -15,8 +15,12 @@ services:
       interval: 5s
       retries: 10
   # D-srv: the FINORCH browser host (Chrome for the server browser). Start it with: docker compose --profile browser up -d browser-host
-  # network_mode host: the host reaches the engine as http://localhost:${PORT} (the extension bundle only allows http for localhost);
-  # it binds 127.0.0.1:4300 and Chrome's DevTools port is 127.0.0.1 too, so nothing is reachable from outside this machine.
+  # A normal bridge network (NOT network_mode: host): the container cannot see this machine's loopback services (the app's
+  # database, other dev servers). Only 127.0.0.1:4300 is published, so only this machine's app can call the control port.
+  # The engine runs on the host: the bundle keeps APP_URL=http://localhost:PORT (the extension only allows http for localhost),
+  # and ENGINE_URL tells the host process where that really is from inside the container (worker-vm.ts engineRewrite).
+  # Chrome's own filter (apps/browser-host/src/ssrf.ts) refuses private, loopback and metadata addresses, so a page cannot
+  # reach host.docker.internal or the bridge either.
   browser-host:
     profiles: ["browser"]
     build:
@@ -24,14 +28,23 @@ services:
       dockerfile: apps/browser-host/Dockerfile
       args:
         APP_URL: "http://localhost:${APP_PORT:-3100}"
-    network_mode: host
+    ports:
+      - "127.0.0.1:4300:4300"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces, which Docker's default seccomp profile blocks.
+    # SYS_ADMIN allows them and is the smaller step here; the tighter way is a seccomp profile that only opens clone/unshare
+    # (the widely used chrome.json): security_opt: ["seccomp=./apps/browser-host/chrome.json"], with cap_add removed.
+    cap_add:
+      - SYS_ADMIN
     mem_limit: 1536m
     shm_size: 512m
     environment:
       BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:?set BROWSER_HOST_SECRET (16+ characters) in .env}"
       APP_URL: "http://localhost:${APP_PORT:-3100}"
+      ENGINE_URL: "http://host.docker.internal:${APP_PORT:-3100}"
       EXTENSION_ORIGIN: "${EXTENSION_ORIGIN:?set EXTENSION_ORIGIN in .env}"
-      HOST_BIND: "127.0.0.1"
+      HOST_BIND: "0.0.0.0" # inside the container only; the published port above is 127.0.0.1 on this machine
     volumes:
       - browser_profiles:/data/profiles
 volumes:

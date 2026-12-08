@@ -5,6 +5,11 @@
  * - ECS Fargate, 1 vCPU / 2 GB task (X86_64), in PRIVATE subnets with no public IP.
  * - An EFS file system for the Chrome profiles (logins persist), encrypted with its own KMS key, one access point per user
  *   is made at run time by the host's directory name (`/profiles/<user>`); here: one access point `/profiles`, POSIX uid 1000.
+ * - Egress: ONLY tcp 443 and 80 to the internet (a page may load sites, nothing else). Not deployed: this is the written rule.
+ *   Metadata: the task metadata endpoint (169.254.170.2) and the VPC DNS are link-local and not governed by a security group, and
+ *   0.0.0.0/0 on 80/443 also covers private addresses INSIDE the VPC. So the real block of private ranges is in Chrome
+ *   (apps/browser-host/src/ssrf.ts, every request is checked). Upgrade: AWS Network Firewall or a NAT-side NACL that denies
+ *   10/8, 172.16/12, 192.168/16, 169.254/16 on 80/443, and an egress proxy that checks the connected IP.
  * - The control + viewer port (4300) is open only to the app's security group. Chrome's DevTools port is 127.0.0.1 inside the
  *   task and has no listener on the network: there is no rule for it, and no public route.
  */
@@ -41,7 +46,10 @@ export class BrowserHostStack extends cdk.Stack {
     if (!props.appUrl.startsWith("https://")) throw new Error("appUrl must be https");
 
     const key = new kms.Key(this, "ProfileKey", { enableKeyRotation: true, description: "FINORCH browser profiles (EFS)", removalPolicy: cdk.RemovalPolicy.RETAIN });
-    this.hostSecurityGroup = new ec2.SecurityGroup(this, "HostSg", { vpc: props.vpc, description: "FINORCH browser host", allowAllOutbound: true });
+    this.hostSecurityGroup = new ec2.SecurityGroup(this, "HostSg", { vpc: props.vpc, description: "FINORCH browser host", allowAllOutbound: false });
+    // Egress: web ports only. (The EFS mount rule below adds its own port 2049 egress to the file system.)
+    this.hostSecurityGroup.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "https: sites, ECR, logs, secrets");
+    this.hostSecurityGroup.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(80), "http: sites");
     this.hostSecurityGroup.addIngressRule(props.appSecurityGroup, ec2.Port.tcp(HOST_PORT), "control and viewer relay from the app only");
 
     const fs = new efs.FileSystem(this, "Profiles", {
@@ -72,13 +80,23 @@ export class BrowserHostStack extends cdk.Stack {
       platform: ecrAssets.Platform.LINUX_AMD64,
       buildArgs: { APP_URL: props.appUrl },
     });
+    const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
+    linux.dropCapabilities(ecs.Capability.ALL);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host", logRetention: logs.RetentionDays.SIX_MONTHS }),
-      environment: { APP_URL: props.appUrl, EXTENSION_ORIGIN: props.extensionOrigin, HOST_BIND: "0.0.0.0", HOST_PORT: String(HOST_PORT), PROFILE_ROOT: "/data/profiles" },
+      environment: {
+        APP_URL: props.appUrl,
+        EXTENSION_ORIGIN: props.extensionOrigin,
+        HOST_BIND: "0.0.0.0",
+        HOST_PORT: String(HOST_PORT),
+        PROFILE_ROOT: "/data/profiles",
+        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with a seccomp profile (chrome.json) and the sandbox ON, or one task per user.
+        CHROME_NO_SANDBOX: "1",
+      },
       secrets: { BROWSER_HOST_SECRET: ecs.Secret.fromSecretsManager(props.hostSecret) },
       portMappings: [{ containerPort: HOST_PORT }],
-      linuxParameters: new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 }),
+      linuxParameters: linux,
     });
     container.addMountPoints({ containerPath: "/data/profiles", sourceVolume: "profiles", readOnly: false });
 

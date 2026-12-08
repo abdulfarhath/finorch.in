@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import { test } from "node:test";
+import type { WebSocketServer } from "ws";
+import { appOrigin, handleStreamUpgrade, originOk } from "./stream";
+import { signViewerToken } from "./viewer-token";
+
+const SECRET = "k".repeat(32);
+const RUN = "55555555-5555-4555-8555-555555555555";
+const APP = "https://app.example.in";
+
+function rig() {
+  const written: string[] = [];
+  let destroyed = false;
+  let upgraded = 0;
+  const socket = { write: (s: string) => void written.push(s), destroy: () => void (destroyed = true) } as unknown as Duplex;
+  const wss = { handleUpgrade: () => void upgraded++ } as unknown as WebSocketServer;
+  const host = { start: async () => ({ ok: true }), takeover: async () => true, end: async () => undefined, streamUrl: () => "ws://127.0.0.1:1/x", headers: () => ({}) };
+  const req = (o: { token?: string; origin?: string }) => ({ url: `/api/browser/stream${o.token ? `?token=${o.token}` : ""}`, headers: { ...(o.origin ? { origin: o.origin } : {}) } }) as unknown as IncomingMessage;
+  const go = async (r: IncomingMessage, userOf: () => Promise<string | null>) => {
+    written.length = 0;
+    destroyed = false;
+    await handleStreamUpgrade(wss, r, socket, Buffer.alloc(0), host, { userOf, appOrigin: APP, run: (id, u) => id === RUN && u === "user-a" });
+    return { code: /^HTTP\/1.1 (\d+)/.exec(written[0] ?? "")?.[1], destroyed, upgraded };
+  };
+  return { req, go };
+}
+
+// stream-upgrade-403s
+test("handleStreamUpgrade: no cookie, no token, another user and a bad Origin each give 403", async () => {
+  process.env.BROWSER_HOST_SECRET = SECRET;
+  const { req, go } = rig();
+  const tok = () => signViewerToken({ userId: "user-a", runId: RUN, secret: SECRET });
+  assert.deepEqual(await go(req({ token: tok(), origin: APP }), async () => null), { code: "403", destroyed: true, upgraded: 0 }, "no cookie");
+  assert.deepEqual(await go(req({ origin: APP }), async () => "user-a"), { code: "403", destroyed: true, upgraded: 0 }, "no token");
+  assert.deepEqual(await go(req({ token: tok(), origin: APP }), async () => "user-b"), { code: "403", destroyed: true, upgraded: 0 }, "another user");
+  assert.deepEqual(await go(req({ token: tok(), origin: "https://evil.example" }), async () => "user-a"), { code: "403", destroyed: true, upgraded: 0 }, "bad Origin");
+  assert.deepEqual(await go(req({ token: tok() }), async () => "user-a"), { code: "403", destroyed: true, upgraded: 0 }, "no Origin");
+  const ok = await go(req({ token: tok(), origin: APP }), async () => "user-a");
+  assert.equal(ok.upgraded, 1, "the right user, token and Origin opens the socket");
+});
+
+test("stream origin rule: only the app's own origin", () => {
+  assert.equal(appOrigin({ APP_URL: "https://app.example.in/x" }), APP);
+  assert.equal(appOrigin({}), null);
+  assert.equal(originOk(APP, APP), true);
+  assert.equal(originOk("https://app.example.in.evil.com", APP), false);
+  assert.equal(originOk(undefined, APP), false);
+  assert.equal(originOk(APP, null), false);
+});

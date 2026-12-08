@@ -16,7 +16,7 @@ import {
 import { BROWSER_TERMS as BT, RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
 import { BrowserPane } from "@/components/browser/BrowserPane";
 import { WhereChoice } from "@/components/browser/WhereChoice";
-import { getWhere, startServerRun, type Where } from "@/lib/browser/where";
+import { getWhere, SERVER_START_HOOK, startServerRun, type Where } from "@/lib/browser/where";
 import { useLiveExt } from "@/components/shell/ExtensionLink";
 import { tellExtension } from "@/lib/tell-extension";
 import type { FieldState, RunView, StepState } from "@/lib/run-view";
@@ -236,10 +236,10 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
           <span className="run-dot" aria-hidden />
           {c.head.status}
         </span>
-        {v.run.live && <WhereChoice onChange={setWhereState} />}
+        {SERVER_START_HOOK && v.run.live && <WhereChoice onChange={setWhereState} />}
       </header>
       <BrowserPane key={recheck} runId={v.run.id} live={v.run.live} lastShot={lastShot} onMode={setPaneMode} />
-      {v.run.live && where === "server" && paneMode === "local" && (
+      {SERVER_START_HOOK && v.run.live && where === "server" && paneMode === "local" && (
         <button type="button" className="btn btn--ghost tpl-btn run-here" disabled={pending} onClick={moveHere}>{BT.runHere}</button>
       )}
 

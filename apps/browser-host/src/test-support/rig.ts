@@ -41,6 +41,7 @@ export async function makeRig(o: { enginePort: number; pagePort: number; html: s
     appOrigin: engine.origin,
     extOrigin: EXT_ORIGIN,
     secret: "s".repeat(20),
+    allowPrivate: true, // the test page is on 127.0.0.1
     connect: async (userId) => {
       const l = await launchChrome(join(work, "profiles"), userId, CHROME);
       const real = await Cdp.connect(l.wsUrl);

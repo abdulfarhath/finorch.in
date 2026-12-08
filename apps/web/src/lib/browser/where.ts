@@ -2,6 +2,12 @@
 export type Where = "local" | "server";
 const KEY = "finorch.where";
 
+/**
+ * The chat's start path (chat/actions.ts) does not call startServerRun yet: the hook is added at the merge. Until then the
+ * "Where" select and the "run it here" button stay hidden, so a user cannot pick a mode nothing honours.
+ */
+export const SERVER_START_HOOK = false;
+
 export function getWhere(): Where {
   try {
     return globalThis.localStorage?.getItem(KEY) === "server" ? "server" : "local";
