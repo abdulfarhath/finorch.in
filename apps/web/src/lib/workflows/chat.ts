@@ -9,6 +9,7 @@
 import { desc, eq, workflows, workflowVersions, type Tx } from "@orchesh/db";
 import { WORKFLOW_TERMS as T } from "@orchesh/shared";
 import { cosine, embed } from "../skills/similar-core";
+import { WorkflowError } from "./engine";
 import { workflowStore } from "./store";
 
 // shortcut: the chat match thresholds (0.45, margins 0.1 / 0.05) are fixed and not tuned on real orders — upgrade: tune them on a held-out set of real orders, like the L1 skill match
@@ -51,9 +52,11 @@ export async function tryWorkflowOrder(
   const skillDocs = (await savedSkillList(tx)).map((s) => s.doc ?? s.name);
   const hit = matchWorkflow(order, list, skillDocs);  if (!hit) return false;
   try {
-    await workflowStore.start(tx, user.id, hit.id, { trigger: "chat", chatId });
+    // A savepoint: a start that fails half way leaves nothing behind, and the chat's own transaction stays usable.
+    await tx.transaction((sp) => workflowStore.start(sp, user.id, hit.id, { trigger: "chat", chatId }));
   } catch (e) {
-    await post(tx, T.notStarted(hit.name, e instanceof Error ? e.message.slice(0, 160) : ""));
+    // L1: only our own plain sentences reach the chat; any other error (a driver message, a value) is not shown.
+    await post(tx, T.notStarted(hit.name, e instanceof WorkflowError ? e.message.slice(0, 160) : ""));
     return true;
   }
   await post(tx, T.started(hit.name));

@@ -957,7 +957,7 @@ export const workflowRuns = pgTable("workflow_runs", {
   workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
   versionId: uuid("version_id").notNull().references(() => workflowVersions.id),
   /** The work session whose vault holds this run's values (by name). */
-  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id, { onDelete: "cascade" }),
   chatId: uuid("chat_id"),
   trigger: text("trigger").$type<WorkflowTrigger>().notNull(),
   status: text("status").$type<WorkflowRunStatus>().notNull().default("running"),

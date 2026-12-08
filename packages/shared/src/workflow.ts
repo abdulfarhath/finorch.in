@@ -136,16 +136,39 @@ export const zWorkflowDefinition = z.strictObject({
 }).superRefine((d, ctx) => {
   const ids = new Set<string>();
   const known = new Set(d.startValues);
+  /** What was known when each block started (a condition's skipped blocks are checked against it). */
+  const knownAt: Set<string>[] = [];
+  /** A condition at `from` that jumps to block `to`: blocks from+1..to-1 do not run on that path. */
+  const jumps: { from: number; to: number }[] = [];
   d.blocks.forEach((b, i) => {
+    knownAt[i] = new Set(known);
     if (ids.has(b.id)) ctx.addIssue({ code: "custom", path: ["blocks", i, "id"], message: "block ids must be unique" });
     ids.add(b.id);
-    // By NAME only: a block reads only names made before it (start values or an earlier block's outputs).
-    for (const n of blockReads(b)) if (!known.has(n)) ctx.addIssue({ code: "custom", path: ["blocks", i], message: `${n} is not made by an earlier block` });
+    // By NAME only: a block reads only names made before it (start values or an earlier block's outputs). A loop makes its
+    // item name itself, so the loop's own inputs may map it to the skill's parameter; `over` may not read it.
+    const item = b.kind === "loop" ? b.itemAs : null;
+    for (const n of blockReads(b)) {
+      if (!known.has(n)) {
+        if (!(n === item && !(b.kind === "loop" && n === b.over))) ctx.addIssue({ code: "custom", path: ["blocks", i], message: `${n} is not made by an earlier block` });
+        continue;
+      }
+      // A jump over the block that made the name leaves it unmade, unless it was made before the condition, or from the
+      // jump target on (every path goes through the target).
+      for (const j of jumps) {
+        if (j.to > i) continue;
+        const skipped = d.blocks.slice(j.from + 1, j.to).some((x) => blockOutputs(x).includes(n));
+        const sure = knownAt[j.from]!.has(n) || d.blocks.slice(j.to, i).some((x) => blockOutputs(x).includes(n));
+        if (skipped && !sure) ctx.addIssue({ code: "custom", path: ["blocks", i], message: `${n} may not be made: a condition can jump over the block that makes it` });
+      }
+    }
     if (b.kind === "loop") known.add(b.itemAs);
     if (b.kind === "condition") {
       if (!d.blocks.slice(0, i).some((x) => x.id === b.block)) ctx.addIssue({ code: "custom", path: ["blocks", i, "block"], message: "a condition tests an EARLIER block" });
-      for (const t of [b.then, b.else]) if (typeof t === "object" && !d.blocks.slice(i + 1).some((x) => x.id === t.goto)) {
-        ctx.addIssue({ code: "custom", path: ["blocks", i], message: "goto must name a LATER block" });
+      for (const t of [b.then, b.else]) {
+        if (typeof t !== "object") continue;
+        const to = d.blocks.findIndex((x, k) => k > i && x.id === t.goto);
+        if (to < 0) ctx.addIssue({ code: "custom", path: ["blocks", i], message: "goto must name a LATER block" });
+        else jumps.push({ from: i, to });
       }
     }
     for (const n of blockOutputs(b)) known.add(n);
@@ -184,4 +207,8 @@ export interface WorkflowBlockState {
   endedAt?: string;
   /** wait block: when it ends (ISO). */
   until?: string;
+  /** email / http block (M2): `intent` = decided, nothing sent yet; `sending` = the call was started (a crash now means "not sure"); `sent` = answered. */
+  send?: "intent" | "sending" | "sent";
+  /** When `send` last changed (ISO). */
+  sendAt?: string;
 }

@@ -66,7 +66,8 @@ export function isBlockedIp(ip: string): boolean {
   const [g0, g1, g2, g3, g4, g5, g6, g7] = g as [number, number, number, number, number, number, number, number];
   if (g.every((n) => n === 0) || (g.slice(0, 7).every((n) => n === 0) && g7 === 1)) return true; // :: and ::1
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) return blockedV4(v4In(g6, g7)); // ::ffff:a.b.c.d and ::a.b.c.d
-  if (g0 === 0x64 && g1 === 0xff9b) return blockedV4(v4In(g6, g7)); // 64:ff9b::/96 NAT64
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return blockedV4(v4In(g6, g7)); // ::ffff:0:a.b.c.d IPv4-translated (SIIT, ::ffff:0:0:0/96)
+  if (g0 === 0x64 && g1 === 0xff9b) return g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 ? blockedV4(v4In(g6, g7)) : true; // 64:ff9b::/96 NAT64 reads the IPv4 inside; 64:ff9b:1::/48 (local use) and the rest are refused
   if (g0 === 0x2002) return blockedV4(v4In(g1, g2)); // 2002::/16 6to4 (the IPv4 is in groups 1-2)
   if (g0 === 0x2001 && g1 === 0) return true; // 2001::/32 Teredo
   if (g0 === 0x2001 && g1 === 0xdb8) return true; // documentation

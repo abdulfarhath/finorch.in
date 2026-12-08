@@ -18,6 +18,7 @@ test("targetHash: same input same hash; per user and per kind it differs; the ad
 
 test("normalizing", () => {
   assert.equal(normalizeAddress("  Chinnu@Example.COM "), "chinnu@example.com");
-  assert.equal(normalizeUrl(new URL("https://Hooks.Example.com/a/b/?q=1#f")), "https://hooks.example.com/a/b");
+  assert.equal(normalizeUrl(new URL("https://Hooks.Example.com/a/b/?q=1#f")), "https://hooks.example.com/a/b?q=1");
+  assert.notEqual(normalizeUrl(new URL("https://hooks.example.com/a?token=1")), normalizeUrl(new URL("https://hooks.example.com/a?token=2")), "the query is part of the target (L3)");
   assert.equal(normalizeUrl(new URL("https://h.example.com:8443/")), "https://h.example.com:8443");
 });

@@ -23,9 +23,9 @@ export type TargetKind = "email" | "http";
 /** A recipient as it is compared: trimmed, lower case. */
 export const normalizeAddress = (a: string): string => a.trim().toLowerCase();
 
-/** A URL as it is compared: origin + path (no query, no fragment), host lower case, no trailing slash. */
+/** A URL as it is compared: origin + path + query (the transport sends the query, so it is part of the target; no fragment), host lower case, no trailing slash on the path. */
 export function normalizeUrl(u: URL): string {
-  return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+  return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}${u.search}`;
 }
 
 function secret(env: Record<string, string | undefined>): string {
@@ -57,6 +57,17 @@ export async function storedVerdicts(tx: Tx, workflowId: string, kind: TargetKin
   const rows = await tx.select({ h: workflowTargets.targetHash, v: workflowTargets.verdict }).from(workflowTargets)
     .where(and(eq(workflowTargets.workflowId, workflowId), eq(workflowTargets.kind, kind), inArray(workflowTargets.targetHash, hashes)));
   return new Map(rows.map((r) => [r.h, r.v]));
+}
+
+/**
+ * "Forget answers" (L2): removes what the owner answered for a workflow, so the next send asks again. `verdict` limits it to
+ * the denials (what a changed recipient / URL clears); `kinds` limits it to email or http. Returns how many were removed.
+ */
+export async function forgetAnswers(tx: Tx, userId: string, workflowId: string, o: { verdict?: "allow" | "deny"; kinds?: readonly TargetKind[] } = {}): Promise<number> {
+  const conds = [eq(workflowTargets.userId, userId), eq(workflowTargets.workflowId, workflowId)];
+  if (o.verdict) conds.push(eq(workflowTargets.verdict, o.verdict));
+  if (o.kinds?.length) conds.push(inArray(workflowTargets.kind, [...o.kinds]));
+  return (await tx.delete(workflowTargets).where(and(...conds)).returning({ id: workflowTargets.id })).length;
 }
 
 /**

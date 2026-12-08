@@ -12,7 +12,7 @@
 import type { Tx } from "@orchesh/db";
 import { EMAIL_HTTP_TERMS as T, fillTemplate, isSecretName, templateNames, textHoldsValue, type WorkflowBlock } from "@orchesh/shared";
 import { gateTargets, normalizeAddress, targetHash, type GateDeps } from "./targets";
-import type { BlockExecutor, BlockResult, MailSender, WorkflowScope } from "./types";
+import type { BlockExecutor, BlockResult, MailSender, RunOpts, WorkflowScope } from "./types";
 import { connectedMailSender } from "./mail-senders";
 
 type EmailBlock = Extract<WorkflowBlock, { kind: "email" }>;
@@ -51,7 +51,7 @@ function holds(template: string, value: string, isAddress: boolean): boolean {
 
 export function makeEmailExecutor(deps: EmailDeps): BlockExecutor<EmailBlock> {
   return {
-    async run(tx: Tx, ctx, block, scope: WorkflowScope): Promise<BlockResult> {
+    async run(tx: Tx, ctx, block, scope: WorkflowScope, opts?: RunOpts): Promise<BlockResult> {
       // 1. Recipients (by name).
       const addresses: string[] = [];
       const real: { value: string; address: boolean }[] = [];
@@ -105,7 +105,12 @@ export function makeEmailExecutor(deps: EmailDeps): BlockExecutor<EmailBlock> {
       if (gate.kind === "ask") return gate.result;
 
       // 6. Send. A failure note comes from the sender (a plain word, never a token or an address).
-      const r = await deps.sender.send(tx, ctx.userId, { to, subject, text, attachments });
+      const mail = { to, subject, text, attachments };
+      if (opts?.deferSend) {
+        // M2: the engine commits first and calls this after the commit, in its own transaction (never inside the run's).
+        return { kind: "send", note: T.sending, perform: async (t) => { const r = await deps.sender.send(t, ctx.userId, mail); return r.ok ? { ok: true, note: T.sent } : r; } };
+      }
+      const r = await deps.sender.send(tx, ctx.userId, mail);
       return r.ok ? { kind: "ended", outcome: "done", note: T.sent } : failed(r.note);
     },
   };

@@ -14,13 +14,15 @@
  * R8: the signature is verified before the run and again before EACH block. Audit rows hold ids and names only (R2).
  */
 import {
-  audit, createWorkSession, eq, inArray, isTerminal, liveWorkflowVersion, loadVerifiedWorkflow, readProfileValueForTyping, runs, uuidv7,
-  WorkflowIntegrityError, workflowRuns, workflows, type Tx,
+  afterCommit, audit, createWorkSession, eq, inArray, isTerminal, liveWorkflowVersion, loadVerifiedWorkflow, readProfileValueForTyping, runs, uuidv7,
+  withUser, WorkflowIntegrityError, workflowRuns, workflows, type Tx,
 } from "@orchesh/db";
 import {
-  blockOutputs, blockReads, labelOfName, type WorkflowBlock, type WorkflowBlockState, type WorkflowDefinition, type WorkflowOutcome,
+  blockOutputs, blockReads, EMAIL_HTTP_TERMS, labelOfName, type WorkflowBlock, type WorkflowBlockState, type WorkflowDefinition, type WorkflowOutcome,
   type WorkflowRunStatus, type WorkflowTrigger,
 } from "@orchesh/shared";
+import { appDb } from "../db";
+import { later } from "../later";
 import { guardedScope, ScopeError, sessionScope } from "./scope";
 import type { BlockResult, Executors, WorkflowCtx } from "./types";
 
@@ -151,10 +153,14 @@ export async function advance(tx: Tx, id: string, at?: Date): Promise<WorkflowRu
   return drive(tx, run, at ? { ...d, now: () => at } : d, null);
 }
 
-/** The owner's answer to the current block's question is in: the block runs again. */
-export async function retryBlock(tx: Tx, id: string): Promise<WorkflowRunStatus | null> {
+/**
+ * The owner's answer to the current block's question is in: the block runs again. `blockId` = the block the answered ask
+ * belongs to (L7): an answer for any other block than the current one does nothing.
+ */
+export async function retryBlock(tx: Tx, id: string, blockId?: string): Promise<WorkflowRunStatus | null> {
   const run = await lockRun(tx, id);
   if (!run || run.status !== "waiting_owner") return run?.status ?? null;
+  if (blockId !== undefined && run.blocks[run.cursor]?.id !== blockId) return run.status;
   const states = run.blocks.map((s, i) => (i === run.cursor && s.status === "waiting_owner" ? { id: s.id, status: "pending" as const } : s));
   await tx.update(workflowRuns).set({ status: "running", blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
   return drive(tx, { ...run, status: "running", blocks: states }, await depsOf(), null);
@@ -185,7 +191,9 @@ export async function resumeFromRun(tx: Tx, id: string, runStatus?: string): Pro
   return drive(tx, { ...run, status: "running" }, await depsOf(), { runIds: st.runIds });
 }
 
-async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: string[] } | null): Promise<WorkflowRunStatus> {
+type Finished = { runIds: string[] } | { result: { outcome: WorkflowOutcome; note?: string } };
+
+async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | null): Promise<WorkflowRunStatus> {
   if (run.status !== "running") return run.status;
   const states: WorkflowBlockState[] = run.blocks.map((s) => ({ ...s }));
   let cursor = run.cursor;
@@ -224,7 +232,7 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: str
       const failed = isFailed(outcome);
       states[cursor] = {
         ...st, status: failed ? "failed" : outcome === "skipped" ? "skipped" : "done", outcome, ...(note ? { note: note.slice(0, 300) } : {}),
-        endedAt: d.now().toISOString(), startedAt: st.startedAt ?? d.now().toISOString(),
+        endedAt: d.now().toISOString(), startedAt: st.startedAt ?? d.now().toISOString(), ...(st.send ? { send: "sent" as const } : {}),
       };
       if (failed && b.onFail === "stop") {
         skipRest(states, cursor + 1, "Not run: an earlier block failed.");
@@ -237,15 +245,20 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: str
 
     // A block whose skill run(s) ended (resumeFromRun).
     if (fin && st.status !== "pending") {
-      const runIds = fin.runIds;
+      const f = fin;
       fin = null;
-      const exec = d.executors[b.kind as "skill"] as Executors["skill"] | undefined;
       let r: { outcome: WorkflowOutcome; note?: string };
-      try {
-        if (b.kind === "condition" || b.kind === "wait" || !exec?.finish) r = await outcomeOfRuns(tx, runIds);
-        else r = await tx.transaction((sp) => (exec.finish as NonNullable<typeof exec.finish>)(sp, ctxOf(run, false), b as never, scopeIn(sp), runIds));
-      } catch (e) {
-        r = { outcome: "failed", note: noteOfError(e) };
+      if ("result" in f) {
+        r = f.result; // a send that ended (completeSend) or was given up (recoverSends)
+      } else {
+        const runIds = f.runIds;
+        const exec = d.executors[b.kind as "skill"] as Executors["skill"] | undefined;
+        try {
+          if (b.kind === "condition" || b.kind === "wait" || !exec?.finish) r = await outcomeOfRuns(tx, runIds);
+          else r = await tx.transaction((sp) => (exec.finish as NonNullable<typeof exec.finish>)(sp, ctxOf(run, false), b as never, scopeIn(sp), runIds));
+        } catch (e) {
+          r = { outcome: "failed", note: noteOfError(e) };
+        }
       }
       if (end(r.outcome, r.note) === "stop") break;
       continue;
@@ -307,13 +320,19 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: str
     states[cursor] = { ...st, status: "running", startedAt: d.now().toISOString() };
     let result: BlockResult;
     try {
-      result = await tx.transaction((sp) => (exec as { run: (...a: unknown[]) => Promise<BlockResult> }).run(sp, ctxOf(run, free!), b, scopeIn(sp)));
+      result = await tx.transaction((sp) => (exec as { run: (...a: unknown[]) => Promise<BlockResult> }).run(sp, ctxOf(run, free!), b, scopeIn(sp), { deferSend: true }));
     } catch (e) {
       result = { kind: "ended", outcome: "failed", note: noteOfError(e) };
     }
     if (result.kind === "ended") {
       if (end(result.outcome, result.note) === "stop") break;
       continue;
+    }
+    if (result.kind === "send") {
+      // M2: only the INTENT is committed with this transaction; the real send runs after the commit (performSend).
+      states[cursor] = { ...states[cursor]!, status: "running", send: "intent", sendAt: d.now().toISOString(), note: result.note.slice(0, 300) };
+      scheduleSend(run.userId, run.id, b.id, result.perform);
+      break;
     }
     if (result.kind === "started") {
       states[cursor] = { ...states[cursor]!, status: "running", runIds: result.runIds, ...(result.note ? { note: result.note.slice(0, 300) } : {}) };
@@ -337,6 +356,71 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: str
   }).where(eq(workflowRuns.id, run.id));
   if (ended) await audit(tx, { userId: run.userId, actor: "system", action: "workflow.run.end", target: run.id, detail: status });
   return status;
+}
+
+// ── M2: the send happens AFTER the commit, at most once per (run, block) ──────────────────────────────────────
+
+const SEND_FALLBACK_MS = 300;
+
+/** Runs `performSend` once the open withUser transaction has committed (its row is then visible); with none open, a short timer. */
+function scheduleSend(userId: string, runId: string, blockId: string, perform: (tx: Tx) => Promise<{ ok: true; note?: string } | { ok: false; note: string }>): void {
+  const go = () => later("workflow send", () => performSend(userId, runId, blockId, perform));
+  if (!afterCommit(go)) later("workflow send", () => performSend(userId, runId, blockId, perform), SEND_FALLBACK_MS);
+}
+
+/**
+ * Transaction 1 claims the send (intent -> sending; any other state means it was already claimed, so NOTHING is sent), the
+ * call runs outside any workflow transaction, transaction 2 writes the answer and goes on. A crash between 1 and 2 leaves
+ * "sending": `recoverSends` then fails the block with a note and never sends again.
+ */
+export async function performSend(
+  userId: string, runId: string, blockId: string, perform: (tx: Tx) => Promise<{ ok: true; note?: string } | { ok: false; note: string }>,
+): Promise<boolean> {
+  const claimed = await withUser(appDb(), userId, async (tx) => {
+    const run = await lockRun(tx, runId);
+    const st = run?.blocks[run.cursor];
+    if (!run || run.status !== "running" || !st || st.id !== blockId || st.send !== "intent") return false;
+    const states = run.blocks.map((s, i) => (i === run.cursor ? { ...s, send: "sending" as const, sendAt: new Date().toISOString() } : s));
+    await tx.update(workflowRuns).set({ blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, runId));
+    return true;
+  });
+  if (!claimed) return false;
+  let r: { ok: true; note?: string } | { ok: false; note: string };
+  try {
+    r = await withUser(appDb(), userId, (tx) => perform(tx));
+  } catch {
+    r = { ok: false, note: EMAIL_HTTP_TERMS.notSure }; // thrown after the call may have gone out: not sure
+  }
+  await withUser(appDb(), userId, (tx) => completeSend(tx, runId, blockId, r));
+  return true;
+}
+
+/** The send answered: the block ends (done / failed) and the run goes on. A block not in "sending" is left alone. */
+export async function completeSend(tx: Tx, id: string, blockId: string, r: { ok: true; note?: string } | { ok: false; note: string }): Promise<WorkflowRunStatus | null> {
+  const run = await lockRun(tx, id);
+  const st = run?.blocks[run.cursor];
+  if (!run || run.status !== "running" || !st || st.id !== blockId || st.send !== "sending") return run?.status ?? null;
+  return drive(tx, run, await depsOf(), { result: { outcome: r.ok ? "done" : "failed", ...(r.note ? { note: r.note } : {}) } });
+}
+
+/**
+ * A send that was left half way (the process stopped): "intent" older than `intentMs` was never sent, so the block runs
+ * again; "sending" older than `sendingMs` may have been sent, so it FAILS with a note (never sent twice).
+ */
+export async function recoverSends(tx: Tx, id: string, at: Date, o: { intentMs?: number; sendingMs?: number } = {}): Promise<WorkflowRunStatus | null> {
+  const run = await lockRun(tx, id);
+  const st = run?.blocks[run.cursor];
+  if (!run || run.status !== "running" || !st?.send || st.send === "sent") return run?.status ?? null;
+  const age = at.getTime() - new Date(st.sendAt ?? 0).getTime();
+  if (st.send === "intent" && age >= (o.intentMs ?? 2 * 60_000)) {
+    const states = run.blocks.map((s, i) => (i === run.cursor ? { id: s.id, status: "pending" as const } : s));
+    await tx.update(workflowRuns).set({ blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
+    return drive(tx, { ...run, blocks: states }, { ...(await depsOf()), now: () => at }, null);
+  }
+  if (st.send === "sending" && age >= (o.sendingMs ?? 10 * 60_000)) {
+    return drive(tx, run, { ...(await depsOf()), now: () => at }, { result: { outcome: "failed", note: EMAIL_HTTP_TERMS.notSure } });
+  }
+  return run.status;
 }
 
 /** Default outcome of a block's skill runs when its executor has no `finish`: all done = done, a stop = stopped, else failed. */

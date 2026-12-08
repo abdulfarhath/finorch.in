@@ -7,8 +7,7 @@ import { sql, withUser, workflowRuns } from "@orchesh/db";
 import { appDb, dbFor } from "../db";
 import { later } from "../later";
 import { onRunStatus } from "../runs";
-import { resumeFromRun, retryBlock } from "./engine";
-import { onOwnerAnswered } from "./owner-ask";
+import { resumeFromRun } from "./engine";
 
 /** The workflow run whose current block holds this skill run (owner and id), or null. Jobs pool. */
 async function workflowRunOf(runId: string): Promise<{ id: string; userId: string } | null> {
@@ -32,12 +31,4 @@ if (!hooked.finorchWorkflowListenerHooked) {
   onRunStatus((runId, status) => {
     later("workflow resume", () => onSkillRunStatus(runId, status).catch((e: unknown) => console.error(`workflows: resume for run ${runId} failed:`, e instanceof Error ? e.name : "error")));
   });
-}
-
-// #14: the owner answered a new-recipient / new-URL question (runs inside the Yes / No transaction, the same tx: no nested
-// one). The same block runs again: Yes now sends, No finds the target "deny" and fails the block.
-const askHooked = globalThis as unknown as { finorchWorkflowAskHooked?: boolean };
-if (!askHooked.finorchWorkflowAskHooked) {
-  askHooked.finorchWorkflowAskHooked = true;
-  onOwnerAnswered(async (tx, a) => { await retryBlock(tx, a.workflowRunId); });
 }

@@ -145,13 +145,16 @@ export type LoopExecutor = Executors["loop"];
 /** lane/extract (+ lane/downloads for the file): reads the table or values out of `file.x` and saves them as `as`. */
 export type ExtractExecutor = Executors["extract"];
 
-export const realExecutors: Executors = {
+// On globalThis: the integrator wires loop / extract once at server start (server.ts), and the Next server actions must see
+// the same executors (they load their own module copy).
+const holder = globalThis as unknown as { finorchWorkflowExecutors?: Executors };
+export const realExecutors: Executors = (holder.finorchWorkflowExecutors ??= {
   skill: skillExecutor,
   loop: notBuilt as LoopExecutor,
   extract: notBuilt as ExtractExecutor,
   email: emailExecutor,
   http: httpExecutor,
-};
+});
 
 /** The integrator wires the lanes that are not in this base (listloop, extract) here; the engine does not change. */
 export function wireExecutors(w: Partial<Pick<Executors, "loop" | "extract">>): void {

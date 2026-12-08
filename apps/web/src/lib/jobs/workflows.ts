@@ -4,12 +4,14 @@
  * in its own transaction, so a start that fails (a version that no longer verifies, R8) is not tried again every minute;
  * a server that was down runs a missed workflow once, never once per missed time. (2) A run whose `wake_at` has come (a wait
  * block ended) goes on. Reads on the jobs pool (BYPASSRLS: ids and dates only); every write runs under withUser as the
- * owner. The clock is injected so the bench and the unit tests need no waiting. Logs name counts only.
+ * owner. (3) M3, a sweep: the in-process run-status listener can miss an end (another process, a timer that fired before the
+ * commit), so a running / waiting run whose current block's skill runs are ALL ended is resumed here; and a send left half
+ * way is recovered (engine.recoverSends: not yet sent runs again, maybe sent fails with a note). The clock is injected so the bench and the unit tests need no waiting. Logs name counts only.
  */
-import { and, audit, eq, isNotNull, sql, withUser, workflowRuns, workflows, type Db } from "@orchesh/db";
+import { and, audit, eq, inArray, isNotNull, isTerminal, runs, sql, withUser, workflowRuns, workflows, type Db } from "@orchesh/db";
 import { appDb } from "../db";
 import { nextDue } from "../workflows/cron";
-import { advance, startWorkflowRun } from "../workflows/engine";
+import { advance, recoverSends, resumeFromRun, startWorkflowRun } from "../workflows/engine";
 
 export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Date = () => new Date()): Promise<string> {
   const at = now();
@@ -45,5 +47,25 @@ export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Dat
       console.error(`workflows: waking ${r.id} failed:`, e instanceof Error ? e.name : "error");
     }
   }
-  return `due ${due.length}, started ${started}, refused ${refused}, woke ${woke}`;
+  let swept = 0;
+  const going = await jobs.select({ id: workflowRuns.id, userId: workflowRuns.userId, cursor: workflowRuns.cursor, blocks: workflowRuns.blocks }).from(workflowRuns)
+    .where(inArray(workflowRuns.status, ["running", "waiting_owner"])).limit(200);
+  for (const r of going) {
+    const st = r.blocks[r.cursor];
+    try {
+      if (st?.send && st.send !== "sent") {
+        await withUser(appDb(), r.userId, (tx) => recoverSends(tx, r.id, at));
+        swept++;
+      } else if (st?.runIds?.length && (st.status === "running" || st.status === "waiting_owner")) {
+        const rows = await jobs.select({ status: runs.status }).from(runs).where(inArray(runs.id, st.runIds));
+        if (rows.length > 0 && rows.every((x) => isTerminal(x.status))) {
+          await withUser(appDb(), r.userId, (tx) => resumeFromRun(tx, r.id));
+          swept++;
+        }
+      }
+    } catch (e) {
+      console.error(`workflows: sweeping ${r.id} failed:`, e instanceof Error ? e.name : "error");
+    }
+  }
+  return `due ${due.length}, started ${started}, refused ${refused}, woke ${woke}, swept ${swept}`;
 }

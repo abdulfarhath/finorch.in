@@ -16,7 +16,7 @@ import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
 import {
   SESSION_RETENTION_DAYS, aiUsage, chatTaskState, chatValues, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
-  teachSessions, users, workSessions,
+  teachSessions, users, workSessions, workflowRuns,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -221,6 +221,10 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   const [live] = await tx.select({ id: runs.id }).from(runs)
     .where(and(eq(runs.sessionId, sessionId), sql`${runs.status} not in ('done', 'failed', 'stopped')`)).limit(1);
   if (live) throw new SessionError("live_run", "A run of this session is still open. Stop it first, then delete the session.");
+  // A workflow run that has not ended also holds the session (its runs and values). Ended ones go with it (0038 cascade).
+  const [liveWf] = await tx.select({ id: workflowRuns.id }).from(workflowRuns)
+    .where(and(eq(workflowRuns.sessionId, sessionId), sql`${workflowRuns.status} not in ('done', 'failed', 'stopped')`)).limit(1);
+  if (liveWf) throw new SessionError("live_run", "A workflow of this session is still running. Stop it first, then delete the session.");
 
   const runIds = (await tx.select({ id: runs.id }).from(runs).where(eq(runs.sessionId, sessionId))).map((r) => r.id);
   const keys: string[] = [];

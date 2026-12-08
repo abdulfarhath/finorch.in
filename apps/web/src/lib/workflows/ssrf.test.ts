@@ -14,8 +14,15 @@ test("blocked addresses: IPv6, every spelling of mapped / embedded IPv4", () => 
     "ff02::1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2001:db8::1", "fec0::1", "::127.0.0.1"]) {
     assert.equal(isBlockedIp(ip), true, ip);
   }
-  for (const ip of ["2606:4700:4700::1111", "2001:4860:4860::8888", "::ffff:8.8.8.8"]) assert.equal(isBlockedIp(ip), false, ip);
+  for (const ip of ["2606:4700:4700::1111", "2001:4860:4860::8888", "::ffff:8.8.8.8", "64:ff9b::808:808"]) assert.equal(isBlockedIp(ip), false, ip);
   assert.equal(isBlockedIp("not an ip"), true);
+});
+
+test("blocked addresses: IPv4-translated (::ffff:0:a.b.c.d) and the NAT64 local-use prefix 64:ff9b:1::/48 (L4)", () => {
+  for (const ip of ["::ffff:0:127.0.0.1", "::ffff:0:7f00:1", "0:0:0:0:ffff:0:a00:1", "64:ff9b:1::1", "64:ff9b:1:2:3:4:5:6", "64:ff9b:1::7f00:1", "64:ff9b:0:1::1"]) {
+    assert.equal(isBlockedIp(ip), true, ip);
+  }
+  assert.equal(isBlockedIp("::ffff:0:8.8.8.8"), false, "a public IPv4 inside stays reachable");
 });
 
 const pub = async () => ["93.184.216.34"];

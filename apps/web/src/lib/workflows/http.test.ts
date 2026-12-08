@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tx } from "@orchesh/db";
 import type { WorkflowBlock } from "@orchesh/shared";
-import { makeHttpExecutor, normalizeAllowedHost } from "./http";
+import { drizzle } from "drizzle-orm/pg-proxy";
+import { makeHttpExecutor, normalizeAllowedHost, allowedHosts } from "./http";
 import type { HttpTransport, WorkflowCtx, WorkflowScope } from "./types";
 
 type HttpBlock = Extract<WorkflowBlock, { kind: "http" }>;
@@ -44,4 +45,12 @@ test("normalizeAllowedHost", () => {
   assert.equal(normalizeAllowedHost("https://hooks.example.com:443/path"), "hooks.example.com");
   assert.equal(normalizeAllowedHost("hooks.example.com:8443"), "hooks.example.com:8443");
   for (const bad of ["127.0.0.1", "localhost", "a b", "", "hooks", "http://", "-x.example.com"]) assert.equal(normalizeAllowedHost(bad), null, bad);
+});
+
+test("allowedHosts asks for the caller's own rows by user id, not by RLS alone (L8)", async () => {
+  const seen: string[] = [];
+  const db = drizzle(async (sql, params) => { seen.push(`${sql} ${JSON.stringify(params)}`); return { rows: [] }; });
+  await allowedHosts(db as unknown as Tx, "0190a000-0000-7000-8000-000000000001");
+  assert.match(seen[0]!, /"user_id" = \$1/);
+  assert.match(seen[0]!, /0190a000-0000-7000-8000-000000000001/);
 });
