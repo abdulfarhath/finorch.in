@@ -19,7 +19,7 @@ import { aiUsage, and, approveAndSign, auditLog, eq, loadVerifiedSkill, orderPhr
 import { textHoldsValue } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { savedSkillList, routeSkill } from "@/lib/route-skill";
-import { describeInput } from "@/lib/skills/find/describe";
+import { describeInput, describeMissing } from "@/lib/skills/find/describe";
 import { MergeRefused, mergeSkills } from "@/lib/skills/find/merge";
 import { notePhrasing } from "@/lib/skills/find/store";
 import { world as _w, type World } from "../harness/world";
@@ -44,7 +44,7 @@ const wait = (w: World, id: string) => w.db.owner.select({ n: orderPhrasings.tem
 const phrasingsOf = async (w: World, id: string) => (await wait(w, id)).map((r) => r.n).sort();
 
 /** The newest chat card that carries `key` (known / pick / extend) with its message id. */
-async function newest(w: World, key: "known" | "pick") {
+async function newest(w: World, key: "known" | "pick" | "extend") {
   const m = [...(await w.chatMessages(w.human.chatId!))].reverse().find((x) => x.card.data[key]);
   return m ? { id: m.id, data: m.card.data[key] as Record<string, unknown> } : undefined;
 }
@@ -105,7 +105,7 @@ scenario("past-phrasing-matches-instantly-no-ai", {}, async (w) => {
   w.model.use({ route_skill: picks(NAME, "low") });
   const before = modelCalls(w);
   await w.human.say("msg sunil how are you");
-  assert.equal(modelCalls(w), before, "zero AI calls: layer 1 answered");
+  assert.equal(modelCalls(w), before + 1, "round 2: the model still reads the order once (a local hit only ranks), and its unsure word does not matter: the user's own phrasing agrees with its pick");
   const k = await newest(w, "known");
   assert.equal(k?.data.subagentId, sub.id, "the known card offers the skill");
   assert.equal(await newest(w, "pick"), undefined, "no question: the user's own phrasing is sure");
@@ -125,7 +125,7 @@ scenario("hinglish-phrasing-learned-after-one-pick", {}, async (w) => {
   await w.human.newChat();
   const before = modelCalls(w);
   await w.human.say("whatsapp pe ravi ko hello bhejo");
-  assert.equal(modelCalls(w), before, "the same phrasing never asks and never calls the model again");
+  assert.equal(modelCalls(w), before + 1, "the same phrasing never asks again (the model reads the order once; the user's phrasing confirms its pick)");
   assert.equal((await newest(w, "known"))?.data.subagentId, sub.id);
   assert.equal(await newest(w, "pick"), undefined);
 });
@@ -149,9 +149,11 @@ scenario("description-examples-match-new-skill", {}, async (w) => {
   assert.equal(row?.e.length, 5);
   assert.ok(row?.at);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "medium") });
   const routes = w.model.byTool("route_skill").length;
   await w.human.say("whatsapp pe ravi ko hello bhejo");
-  assert.equal(w.model.byTool("route_skill").length, routes, "layer 2 answered: no route_skill call");
+  assert.equal(w.model.byTool("route_skill").length, routes + 1, "round 2: the model reads the order once; the description only ranks");
+  assert.equal(await newest(w, "pick"), undefined, "the description agrees with the model's pick: no question");
   assert.equal((await newest(w, "known"))?.data.subagentId, sub.id, "found by its description, not its name");
 });
 
@@ -161,7 +163,11 @@ scenario("describe-answer-with-a-value-is-refused", {}, async (w) => {
   const sub = await learn(w);
   const [row] = await w.db.owner.select({ d: skills.description, at: skills.describedAt }).from(skills).where(and(eq(skills.subagentId, sub.id), eq(skills.status, "approved")));
   assert.equal(row?.d, null);
-  assert.equal(row?.at, null, "not described: the first listing tries again");
+  assert.ok(row?.at, "round 2 (LOW-3): the refusal is recorded (described_at set, no description) ...");
+  const tries = w.model.byTool("skill_describe").length;
+  await w.human.newChat();
+  await w.human.say("hello there");
+  assert.equal(w.model.byTool("skill_describe").length, tries, "... and the next listings do not ask the model again within the back-off");
 });
 
 // ── layer 3: the model, checked by code ───────────────────────────────────────────────────────────
@@ -219,10 +225,12 @@ async function tie(w: World) {
 scenario("close-tie-asks-user", {}, async (w) => {
   const [a, b] = await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") });
   const before = modelCalls(w);
   const runs0 = (await w.allRuns()).length;
   await w.human.say("msg ravi hello");
-  assert.equal(modelCalls(w), before, "two skills fit the same: asked by code, no model call");
+  assert.equal(modelCalls(w), before + 1, "two skills fit the same: the model reads the order once, and the tie is still asked");
+  assert.equal((await newest(w, "pick"))?.data.subagentId, a, "the model's pick is the first candidate");
   const ask = await newest(w, "pick");
   assert.ok(ask, "the ask card is shown");
   const others = (ask.data.others as { subagentId: string }[]).map((o) => o.subagentId);
@@ -230,12 +238,13 @@ scenario("close-tie-asks-user", {}, async (w) => {
   assert.equal(await newest(w, "known"), undefined, "nothing runs unasked");
   assert.equal((await w.allRuns()).length, runs0, "no run started");
   const text = String((await w.chatMessages(w.human.chatId!)).find((m) => m.id === ask.id)!.card.data.markdown);
-  assert.match(text, /^Use \*\*.+\*\*\?/);
+  assert.match(text, /^Use \*\*.+\*\* on \S+\?/, "round 2 (LOW-4): the ask card names the site as the known card does");
 });
 
 scenario("user-pick-saved-no-ask-next-time", {}, async (w) => {
   const [a, b] = await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") }); // round 2: the model reads every order; the user's tie is still asked
   await w.human.say("msg ravi hello");
   const ask = (await newest(w, "pick"))!;
   const other = a === ask.data.subagentId ? b : a; // the user picks the skill the finder did NOT put first
@@ -249,7 +258,7 @@ scenario("user-pick-saved-no-ask-next-time", {}, async (w) => {
   await w.human.newChat();
   const before = modelCalls(w);
   await w.human.say("msg sunil how are you");
-  assert.equal(modelCalls(w), before, "no model call");
+  assert.equal(modelCalls(w), before + 1, "the model reads the order once (round 2)");
   assert.equal(await newest(w, "pick"), undefined, "the same phrasing never asks again");
   assert.equal((await newest(w, "known"))?.data.subagentId, other, "and it goes to the skill the user picked");
 });
@@ -257,6 +266,7 @@ scenario("user-pick-saved-no-ask-next-time", {}, async (w) => {
 scenario("pick-refuses-an-id-not-on-the-card", {}, async (w) => {
   await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") }); // round 2: the model reads every order; the user's tie is still asked
   await w.human.say("msg ravi hello");
   const ask = (await newest(w, "pick"))!;
   const runs0 = (await w.allRuns()).length;
@@ -269,6 +279,7 @@ scenario("pick-refuses-an-id-not-on-the-card", {}, async (w) => {
 scenario("learn-new-from-ask-card-starts-training", {}, async (w) => {
   await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") }); // round 2: the model reads every order; the user's tie is still asked
   await w.human.say("msg ravi hello on whatsapp"); // names its site, so [Learn new] starts at once
   const ask = (await newest(w, "pick"))!;
   const runs0 = (await w.allRuns()).length;
@@ -407,6 +418,7 @@ scenario("review-merge-chain-is-repointed", {}, async (w) => {
 scenario("review-ask-card-stays-open-when-the-start-is-refused", {}, async (w) => {
   await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") }); // round 2: the model reads every order; the user's tie is still asked
   await w.human.say("msg ravi hello on whatsapp");
   const ask = (await newest(w, "pick"))!;
   const runs0 = (await w.allRuns()).length;
@@ -437,6 +449,7 @@ scenario("review-local-hit-held-to-the-site-the-order-names", {}, async (w) => {
 scenario("review-pick-after-merge-or-forged-is-refused", {}, async (w) => {
   const [a, b] = await tie(w);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") }); // round 2: the model reads every order; the user's tie is still asked
   await w.human.say("msg ravi hello");
   const ask = (await newest(w, "pick"))!;
   const first = ask.data.subagentId as string;
@@ -476,6 +489,143 @@ scenario("review-rls-order-phrasings-is-owner-only", {}, async (w) => {
   assert.deepEqual(flags, { on_: true, forced: true }, "RLS is enabled and forced on the new table");
   await b.close();
   w.model.install();
+});
+
+// ── round 2 (Opus review): a local hit never skips the model's reading of the order ───────────────────────────────
+
+/** The model (a stand-in) reading an order: the WhatsApp skill, with the given action, site, fit and count. */
+const reads = (o: { action?: string; site?: string; fit?: string; count?: number; confidence?: string; name?: string }) => (req: ModelRequest) => {
+  const line = tagOf(req.text, "skills").split("\n").find((l) => l.includes(`name=${JSON.stringify(o.name ?? NAME)}`));
+  const id = /^- id=(\S+)/.exec(line?.trim() ?? "")?.[1];
+  return { skill_id: id ?? "none", site: o.site ?? "whatsapp.test", order_action: o.action ?? "send_message", skill_action: "send_message", fit: o.fit ?? "same", ...(o.count ? { repeat_count: o.count } : {}), confidence: o.confidence ?? "high" };
+};
+/** The user's own phrasing "msg {contact} {message}" for the WhatsApp skill, as one earlier run left it. */
+async function ownPhrasing(w: World, id: string, template = "msg {contact} {message}") {
+  await w.db.owner.insert(orderPhrasings).values({ userId: w.user.id, subagentId: id, template });
+}
+
+scenario("review2-local-hit-with-a-count-still-offers-extend", {}, async (w) => {
+  const sub = await learn(w);
+  await ownPhrasing(w, sub.id);
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ fit: "extends", count: 5 }) });
+  const runs0 = (await w.allRuns()).length;
+  const calls = w.model.byTool("route_skill").length;
+  await w.human.say("msg chinnu hello 5 times");
+  assert.equal(w.model.byTool("route_skill").length, calls + 1, "the model reads the order although the user's phrasing matches");
+  assert.ok(await newest(w, "extend"), "the extend card is shown (the order asks for more than the skill does)");
+  assert.equal(await newest(w, "known"), undefined, "no plain replay offer that loses the count");
+  assert.equal((await w.allRuns()).length, runs0, "nothing runs by itself");
+});
+
+scenario("review2-local-hit-for-another-action-is-refused", {}, async (w) => {
+  const sub = await learn(w);
+  await ownPhrasing(w, sub.id, "send {message} to {contact}");
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ action: "pay" }) }); // the model reads "send 500 rupees to chinnu" as a payment
+  const runs0 = (await w.allRuns()).length;
+  await w.human.say("send 500 rupees to chinnu");
+  assert.equal(await newest(w, "known"), undefined, "the WhatsApp skill is not offered for a payment");
+  assert.equal(await newest(w, "pick"), undefined);
+  assert.ok((await w.allRuns()).every((r) => r.mode !== "replay"), "no replay of the saved skill");
+  void runs0;
+});
+
+scenario("review2-local-hit-for-another-site-is-refused", {}, async (w) => {
+  const sub = await learn(w);
+  await ownPhrasing(w, sub.id);
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ site: "telegram.test" }) }); // no Telegram skill exists
+  await w.human.say("msg ravi hi on telegram");
+  assert.equal(await newest(w, "known"), undefined, "the WhatsApp skill is not offered for Telegram");
+  assert.equal(await newest(w, "pick"), undefined);
+  assert.ok((await w.allRuns()).every((r) => r.mode !== "replay"));
+});
+
+scenario("review2-ask-card-keeps-the-count-and-yes-offers-extend", {}, async (w) => {
+  await tie(w);
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ count: 10 }) });
+  await w.human.say("msg ravi hello 10 times");
+  const ask = (await newest(w, "pick"))!;
+  assert.ok(ask, "the tie is asked");
+  assert.equal(ask.data.repeatCount, 10, "the card carries the count the model read");
+  assert.equal(ask.data.fit, "extends");
+  const runs0 = (await w.allRuns()).length;
+  await w.human.action({ type: "skill_pick", choice: "yes" }, w.human.chatId, ask.id);
+  assert.ok(await newest(w, "extend"), "[Yes] gives the same extend offer the known card gives");
+  assert.equal((await w.allRuns()).length, runs0, "no plain replay that loses the count");
+});
+
+scenario("review2-merged-away-skill-cannot-come-back", {}, async (w) => {
+  const a = await learn(w);
+  const x = await cloneSkill(w, a.id, { name: "Skill X", description: "Sends a note X.", examples: ["send note x", "note x please", "x note bhejo"] });
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => mergeSkills(tx, w.user.id, { keepId: x, dropId: a.id })));
+  const runs0 = (await w.allRuns()).length;
+  const subs0 = (await w.db.owner.select({ id: subagents.id }).from(subagents).where(eq(subagents.userId, w.user.id))).length;
+  const re = await w.human.action({ type: "teach_start", mode: "training", taskText: WA, relearn: a.id }, w.human.chatId);
+  assert.ok(re.error, "learn again on a merged-away skill is refused");
+  const start = await w.human.action({ type: "run_start", subagentId: a.id, taskText: WA }, w.human.chatId);
+  void start;
+  assert.equal((await w.allRuns()).length, runs0, "nothing started");
+  assert.equal((await w.db.owner.select({ id: subagents.id }).from(subagents).where(eq(subagents.userId, w.user.id))).length, subs0);
+  assert.ok((await w.db.owner.select({ s: skills.status }).from(skills).where(eq(skills.subagentId, a.id))).every((r) => r.s === "retired"), "no new version appeared in the merged skill");
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    assert.ok(!(await savedSkillList(tx)).some((s) => s.id === a.id), "the router never lists it");
+  }));
+  // Defence in depth: even if a signed approved version were left on the merged skill, every door stays shut.
+  await w.db.owner.update(skills).set({ status: "approved" }).where(eq(skills.subagentId, a.id));
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    assert.ok(!(await savedSkillList(tx)).some((s) => s.id === a.id), "the router does not list a merged skill, whatever its versions say");
+  }));
+  await w.human.action({ type: "run_start", subagentId: a.id, taskText: WA }, w.human.chatId);
+  assert.equal((await w.allRuns()).length, runs0, "no run starts on a merged skill");
+});
+
+scenario("review2-merge-refused-while-a-run-of-the-dropped-skill-is-active", {}, async (w) => {
+  const a = await learn(w);
+  const x = await cloneSkill(w, a.id, { name: "Skill X", description: "Sends a note X.", examples: ["send note x", "note x please", "x note bhejo"] });
+  const [sk] = await w.db.owner.select({ id: skills.id }).from(skills).where(and(eq(skills.subagentId, a.id), eq(skills.status, "approved")));
+  const [s] = await w.db.owner.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.userId, w.user.id)).limit(1);
+  const [run] = await w.db.owner.insert(runs).values({ userId: w.user.id, sessionId: s!.sessionId, skillId: sk!.id, mode: "replay" }).returning({ id: runs.id });
+  await w.db.owner.update(runs).set({ status: "running" }).where(eq(runs.id, run!.id));
+  const merge = () => w.as(() => withUser(appDb(), w.user.id, (tx) => mergeSkills(tx, w.user.id, { keepId: x, dropId: a.id })));
+  await assert.rejects(merge(), MergeRefused, "a live run of the dropped skill blocks the merge");
+  assert.equal((await w.db.owner.select({ m: subagents.mergedInto }).from(subagents).where(eq(subagents.id, a.id)))[0]?.m, null);
+  await w.db.owner.update(runs).set({ status: "done" }).where(eq(runs.id, run!.id));
+  await merge(); // after the run ended it is allowed
+});
+
+scenario("review2-describe-backfill-error-does-not-abort-the-transaction", {}, async (w) => {
+  const sub = await learn(w);
+  await w.db.owner.update(skills).set({ describedAt: null, description: null }).where(eq(skills.subagentId, sub.id));
+  w.model.use({ skill_describe: describes });
+  // A database error inside the describe (the write of the description is refused by a trigger).
+  await w.db.owner.execute(sql`create or replace function pg_temp_fail() returns trigger language plpgsql as $$ begin if new.description is not null then raise exception 'describe write refused'; end if; return new; end $$`);
+  await w.db.owner.execute(sql`create trigger describe_fail before update on skills for each row execute function pg_temp_fail()`);
+  try {
+    await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      const n = await describeMissing(tx, { userId: w.user.id });
+      assert.equal(n, 0, "the failed describe counts for nothing");
+      assert.equal((await tx.select({ id: subagents.id }).from(subagents)).length > 0, true, "the caller's transaction still works (the page does not fail)");
+    }));
+  } finally {
+    await w.db.owner.execute(sql`drop trigger describe_fail on skills`);
+    await w.db.owner.execute(sql`drop function pg_temp_fail()`);
+  }
+});
+
+scenario("review2-double-press-learn-new-starts-one-run", {}, async (w) => {
+  await tie(w);
+  await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "high") });
+  await w.human.say("msg ravi hello on whatsapp");
+  const ask = (await newest(w, "pick"))!;
+  const runs0 = (await w.allRuns()).length;
+  const [r1, r2] = await Promise.all([1, 2].map(() => w.human.action({ type: "skill_pick", choice: "new" }, w.human.chatId, ask.id)));
+  assert.equal((await w.allRuns()).length, runs0 + 1, "one learning run, not two");
+  assert.match(String(r1!.error ?? r2!.error), /over/i, "the second press is answered as a closed question (the card row stays locked until the first start commits)");
+  await approveSend(w);
 });
 
 // ── no word lists ──────────────────────────────────────────────────────────────────────────────────
@@ -620,7 +770,9 @@ scenario("accuracy-table", { timeout: 120_000 }, async (w) => {
   if (process.env.FIND_TABLE) writeFileSync(process.env.FIND_TABLE, lines.join("\n")); // the report table (the runner hides stdout)
   assert.ok(rows.length >= 40 && SKILLS.length >= 8);
   const calls = (k: "c1" | "c2") => rows.reduce((t, r) => t + (r[k] ?? 0), 0);
-  assert.ok(calls("c2") < calls("c1"), "one round of picks saves AI calls");
+  assert.equal(calls("c1"), rows.length, "round 2: the model reads every order once, before ...");
+  assert.equal(calls("c2"), rows.length, "... and after the picks (a local hit only ranks)");
+  assert.ok(n((r) => r.r2 === "ask") < n((r) => r.r1 === "ask"), "one round of picks means fewer questions");
   assert.ok(n((r) => r.r2 === "phrasing") > n((r) => r.r1 === "phrasing"), "the user's own phrasings answer more after the picks");
   assert.ok(n((r) => !!r.ok2) >= n((r) => !!r.ok1), "and it is not less right");
   assert.equal(n((r) => r.r2 === "ask" && r.want !== null && !r.ok2), 0);

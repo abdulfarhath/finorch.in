@@ -6,7 +6,7 @@
  * desc_examples). Skills saved before this lane are described lazily, the first time they are listed (`describeMissing`).
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
-import { and, anyValueCheck, asc, desc, eq, isNotNull, isNull, loadVerifiedSkill, readRunValueForTyping, runs, runValues, skills, subagents, type Tx } from "@orchesh/db";
+import { and, anyValueCheck, asc, desc, eq, isNotNull, isNull, lt, loadVerifiedSkill, or, readRunValueForTyping, runs, runValues, skills, subagents, type Tx } from "@orchesh/db";
 import { isSecretName, textHoldsValue, zAiPurpose } from "@orchesh/shared";
 import { checkDescribed, zDescribe, type Description } from "./describe-check";
 import { cleanHost } from "../../site-check";
@@ -14,6 +14,8 @@ import { quoted } from "./text";
 
 /** Skills described at most in one listing (a listing never costs more than this many calls). */
 export const BACKFILL_PER_LIST = 3;
+/** A skill whose description was refused (or whose call failed) is not tried again for this long (round 2, LOW-3). */
+export const DESCRIBE_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const LABELS_MAX = 30;
 const LABEL_CHARS = 60;
 
@@ -90,6 +92,15 @@ export async function holdsAnyValue(tx: Tx, userId: string, texts: readonly stri
 export async function describeSkill(
   tx: Tx, ctx: { userId: string; sessionId?: string }, skillId: string,
 ): Promise<Description | null> {
+  const ok = await describeOnce(tx, ctx, skillId);
+  // A refusal or a failure is remembered: `described_at` is set with no description, and the lazy backfill waits DESCRIBE_BACKOFF_MS.
+  if (!ok) await tx.update(skills).set({ describedAt: new Date() }).where(and(eq(skills.id, skillId), isNull(skills.description)));
+  return ok;
+}
+
+async function describeOnce(
+  tx: Tx, ctx: { userId: string; sessionId?: string }, skillId: string,
+): Promise<Description | null> {
   const skill = await describeInput(tx, skillId, ctx.userId);
   if (!skill) return null;
   let raw: unknown;
@@ -105,7 +116,10 @@ export async function describeSkill(
   const ok = checkDescribed(raw, await heldValues(tx, skillId));
   if (!ok) return null;
   if (await holdsAnyValue(tx, ctx.userId, [ok.description, ...ok.examples])) return null;
-  await tx.update(skills).set({ description: ok.description, descExamples: ok.examples, describedAt: new Date() }).where(eq(skills.id, skillId));
+  // A savepoint for the write alone: a database error here keeps the ai_usage row of the call above (R11) and the caller's transaction.
+  try {
+    await tx.transaction((sp) => sp.update(skills).set({ description: ok.description, descExamples: ok.examples, describedAt: new Date() }).where(eq(skills.id, skillId)));
+  } catch { return null; }
   return ok;
 }
 
@@ -113,7 +127,8 @@ export async function describeSkill(
 export async function undescribed(tx: Tx, limit: number): Promise<string[]> {
   const rows = await tx.select({ id: skills.id, sub: skills.subagentId }).from(skills)
     .innerJoin(subagents, eq(subagents.id, skills.subagentId))
-    .where(and(eq(skills.status, "approved"), isNotNull(skills.kmsSignature), isNull(skills.describedAt), isNull(subagents.mergedInto)))
+    .where(and(eq(skills.status, "approved"), isNotNull(skills.kmsSignature), isNull(subagents.mergedInto),
+      or(isNull(skills.describedAt), and(isNull(skills.description), lt(skills.describedAt, new Date(Date.now() - DESCRIBE_BACKOFF_MS))))))
     .orderBy(asc(skills.createdAt), desc(skills.version));
   return rows.slice(0, limit).map((r) => r.id);
 }
@@ -121,6 +136,7 @@ export async function undescribed(tx: Tx, limit: number): Promise<string[]> {
 /** Lazy backfill: describes up to BACKFILL_PER_LIST saved skills that have none. A failed one is tried again next listing. */
 export async function describeMissing(tx: Tx, ctx: { userId: string; sessionId?: string }): Promise<number> {
   let n = 0;
-  for (const id of await undescribed(tx, BACKFILL_PER_LIST)) if (await describeSkill(tx, ctx, id)) n++;
+  // A savepoint per skill: a database error in one describe never aborts the caller's transaction (round 2, LOW-2).
+  for (const id of await undescribed(tx, BACKFILL_PER_LIST)) if (await tx.transaction((sp) => describeSkill(sp, ctx, id)).catch(() => null)) n++;
   return n;
 }

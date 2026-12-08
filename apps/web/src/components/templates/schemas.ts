@@ -433,6 +433,10 @@ const textBase = withFacts(
       agentId: Id.optional(),
       startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
       orderAction: z.enum(ROUTE_ACTIONS).optional(),
+      /** Round 2: the model read the order as "the skill plus more" (never from the client): [Yes] goes through the extend offer, as on the known card. */
+      fit: z.literal("extends").optional(),
+      extra: z.array(z.enum(ROUTE_EXTRAS)).max(3).optional(),
+      repeatCount: z.number().int().min(1).max(1000).optional(),
       /** An answer was given (or a run started here): the question is over, the buttons are hidden. */
       closed: z.literal(true).optional(),
     }).optional(),

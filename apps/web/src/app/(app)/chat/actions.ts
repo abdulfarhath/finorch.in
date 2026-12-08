@@ -55,7 +55,7 @@ import { repeatCountOf } from "@/lib/engine/repeat";
 import { freeMode } from "@/lib/policy";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
@@ -838,7 +838,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   noted.action = pick.action;
   if (pick.ask) {
     // FIND (layer 4): not sure which saved skill this order means: ask (also in free mode; the owner chose to be asked).
-    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}) }), { chatId });
+    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}), ...askMore(pick) }), { chatId });
     return { chatId, checking: [] as string[] };
   }
   if (pick.skill) {
@@ -949,7 +949,7 @@ async function nextRunRouted(
   noted.action = pick.action;
   if (pick.ask) {
     // FIND (layer 4): not sure which saved skill this order means: ask before anything runs (also in free mode).
-    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}) }), { chatId });
+    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}) , ...askMore(pick) }), { chatId });
     return { chatId, checking: [] as string[] };
   }
   if ((pick.askApp || (pick.failed && n.site)) && !n.newSite) {
@@ -1191,7 +1191,8 @@ async function relearnStart(
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
 async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string): Promise<ExtStart | null> {
-  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
+  // A skill merged into another is retired: no run starts on it (round 2, MED-2).
+  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, subagentId), isNull(subagents.mergedInto))).limit(1);
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   // D-rev25 (2, RC-9): [run it], the skill page's [Run], [run again]: a skill whose last 2 replays needed repair is not
   // replayed a third time. One line with [learn again] (carrying the skill) and [stop]; no run.
@@ -1318,6 +1319,12 @@ async function offerExtend(
   }), { chatId });
   return null;
 }
+
+/** FIND round 2: what the ask card keeps of the model's reading (fit, kinds of "more", count, site), so [Yes] behaves as the known card does. */
+const askMore = (pick: { fit?: RouteFit; extra?: RouteExtra[]; repeatCount?: number; site?: string | null }) => ({
+  ...(pick.fit ? { fit: pick.fit } : {}), ...(pick.extra ? { extra: pick.extra } : {}),
+  ...(pick.repeatCount !== undefined ? { repeatCount: pick.repeatCount } : {}), ...(pick.site ? { site: pick.site } : {}),
+});
 
 /** D-fixg: the known card carries the count the router read (2 or more), so [run it] never loses it. */
 const countOf = (pick: { repeatCount?: number }) => (pick.repeatCount !== undefined && pick.repeatCount > 1 ? { repeatCount: pick.repeatCount } : {});
@@ -1497,6 +1504,12 @@ async function answerSite(tx: Tx, user: { id: string }, chatId: string, reply: s
  */
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
   const demo = t.mode === "demo";
+  // Round 2 (MED-2): a skill merged into another is retired. No re-learn and no extend of it (its next version would come back).
+  for (const id of [t.relearn, t.extend?.extendOf]) {
+    if (!id) continue;
+    const [m] = await tx.select({ into: subagents.mergedInto }).from(subagents).where(eq(subagents.id, id)).limit(1);
+    if (m?.into) throw new RunError("not_found", FIND_TERMS.gone);
+  }
   const named = extractHosts(t.taskText)[0] ?? null;
   const startUrl = t.startUrl ?? urlInOrder(t.taskText) ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
   if (!startUrl) {
@@ -2113,19 +2126,35 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // does (the run writes the phrasing, so the same words never ask again); [Learn new] starts training.
         if (!where.messageId) return { error: "Invalid action." };
         const messageId = where.messageId;
-        const r = await inChat((tx, _u, c) => resolvePick(tx, c, messageId, a));
-        if (!r.ok) return { error: r.why === "closed" ? FIND_TERMS.closed : FIND_TERMS.gone };
-        if (r.run === null) {
-          const started = await inChat((tx, user, c) => startTraining(tx, user, c, {
-            taskText: r.offer.taskText, agentId: r.offer.agentId, startUrl: r.offer.startUrl, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}),
-          }));
-          return paths(started);
-        }
+        // The choice is read (the card row is locked FOR UPDATE) and, for [Learn new] and for "the skill plus more", acted on in the SAME
+        // transaction: a double press waits on the lock and then finds the card closed (round 2, LOW-5). A start that is refused leaves it open.
+        const r = await inChat(async (tx, user, c) => {
+          const p = await resolvePick(tx, c, messageId, a);
+          if (!p.ok) return { error: p.why === "closed" ? FIND_TERMS.closed : FIND_TERMS.gone };
+          if (p.run === null) {
+            return { done: await startTraining(tx, user, c, {
+              taskText: p.offer.taskText, agentId: p.offer.agentId, startUrl: p.offer.startUrl, ...(p.offer.orderAction ? { orderAction: p.offer.orderAction } : {}),
+            }) };
+          }
+          // Round 2 (MED-1): [Yes] on "msg chinnu hi 10 times" does what the known card does: the extend offer (a skill that does not
+          // loop), or a replay with the count (one that does). Read from the STORED card; [Other skill] is a different skill: no count.
+          if (p.run === p.offer.subagentId && p.offer.fit === "extends") {
+            const [sk] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, p.run), isNull(subagents.mergedInto))).limit(1);
+            if (!sk) return { error: FIND_TERMS.gone };
+            if (await skillLoops(tx, p.run)) return { run: p.run, offer: p.offer, count: p.offer.repeatCount };
+            await closeKnownCards(tx, c);
+            const started = await offerExtend(tx, user, c, { skill: { id: p.run, agentId: sk.agentId, name: sk.name }, extra: p.offer.extra ?? [], ...(p.offer.repeatCount !== undefined ? { repeatCount: p.offer.repeatCount } : {}), ...(p.offer.orderAction ? { action: p.offer.orderAction } : {}) }, { taskText: p.offer.taskText, agentId: p.offer.agentId });
+            return { done: started ?? ({} as ChatResult) };
+          }
+          return { run: p.run, offer: p.offer };
+        });
+        if ("error" in r) return { error: r.error };
+        if ("done" in r) return paths(r.done ?? {});
         const run = r.run;
         return controlChat(where, () => ({
           via: "button", id: pressId(messageId, `skill_pick:${run}`),
           intent: { intent: "new_order", order: r.offer.taskText },
-          skill: { subagentId: run, order: r.offer.taskText, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}) },
+          skill: { subagentId: run, order: r.offer.taskText, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}), ...("count" in r && r.count !== undefined && r.count > 1 ? { repeatCount: r.count } : {}) },
         }));
       }
 
@@ -2161,7 +2190,8 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const r = await inChat(async (tx, user, c) => {
           // D-rev25: [learn again] on a skill that stopped working: the user's explicit re-learn (asked or not).
           if (a.relearn && a.mode === "training") {
-            const [s] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, a.relearn)).limit(1);
+            const [s] = await tx.select({ name: subagents.name, merged: subagents.mergedInto }).from(subagents).where(eq(subagents.id, a.relearn)).limit(1);
+            if (s?.merged) throw new RunError("not_found", FIND_TERMS.gone); // a merged-away skill is not learned again (round 2, MED-2)
             if (s) return relearnStart(tx, user, c, a.relearn, s.name, { taskText: a.taskText, agentId: a.agentId, site: a.startUrl ?? null });
           }
           return startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode, ...(a.orderAction ? { orderAction: a.orderAction } : {}) });

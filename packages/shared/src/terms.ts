@@ -1035,7 +1035,7 @@ export const CONTROL_TERMS = {
  */
 export const FIND_TERMS = {
   /** "Use **name**?" asked when the finder is not sure (or two skills fit about the same). */
-  ask: (name: string) => `Use **${name}**? I am not sure this order means it.`,
+  ask: (name: string, site?: string | null) => `Use **${name}**${site ? ` on ${site}` : ""}? I am not sure this order means it.`,
   yes: "Yes",
   other: "Other skill",
   otherPick: "Other skill...",

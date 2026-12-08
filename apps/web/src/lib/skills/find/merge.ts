@@ -5,7 +5,7 @@
  * status of the KEPT skill is touched, and the retired versions keep theirs (R8). Owner check in code (user_id of both rows) on top
  * of RLS; one audit row.
  */
-import { and, desc, eq, inArray, isNotNull, isNull, orderPhrasings, skills, subagents, chats, type Tx } from "@orchesh/db";
+import { and, desc, eq, inArray, isNotNull, isNull, isTerminal, orderPhrasings, runs, skills, sql, subagents, chats, type Tx } from "@orchesh/db";
 import { auditAs } from "../../audit";
 import { EXAMPLES_KEPT } from "./describe-check";
 
@@ -25,6 +25,13 @@ export async function mergeSkills(
   const live = await tx.select().from(skills).where(and(eq(skills.subagentId, keepId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)));
   if (!live[0]) throw new MergeRefused("the skill to keep has no saved version");
 
+  // A live run of the dropped skill (a replay, or a learning run that re-learns or extends it) would write into a retired skill: refused.
+  const open = await tx.select({ status: runs.status }).from(runs).leftJoin(skills, eq(skills.id, runs.skillId)).where(and(
+    eq(runs.userId, userId),
+    sql`(${skills.subagentId} = ${dropId} or ${runs.loopState}->'training'->>'relearnOf' = ${dropId} or ${runs.loopState}->'training'->'extend'->>'subagentId' = ${dropId})`,
+  ));
+  if (open.some((r) => !isTerminal(r.status))) throw new MergeRefused("a run of the skill to drop is still active");
+
   // 1. The dropped skill's phrasings now answer for the kept skill (a template stays one row per user: it is re-pointed).
   const moved = await tx.update(orderPhrasings).set({ subagentId: keepId, updatedAt: new Date() })
     .where(and(eq(orderPhrasings.subagentId, dropId), eq(orderPhrasings.userId, userId))).returning({ id: orderPhrasings.id });
@@ -43,7 +50,6 @@ export async function mergeSkills(
     keywords: [...new Set([...keep.keywords, ...drop.keywords])].slice(0, 20),
   }).where(eq(subagents.id, keepId));
 
-  // shortcut: no check for a live run of the dropped skill (it goes on with the version it loaded) — upgrade: refuse while one is active
   // 3. The dropped skill is retired, never deleted: its live version becomes `retired` (hash and signature stay as they were).
   await tx.update(skills).set({ status: "retired" }).where(and(eq(skills.subagentId, dropId), eq(skills.status, "approved")));
   await tx.update(subagents).set({ mergedInto: keepId }).where(eq(subagents.id, dropId));

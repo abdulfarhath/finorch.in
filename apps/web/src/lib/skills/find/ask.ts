@@ -8,7 +8,7 @@
 import { and, eq, isNotNull, isNull, messages, skills, sql, subagents, type Tx } from "@orchesh/db";
 import { FIND_TERMS } from "@orchesh/shared";
 import type { TemplateCardValue } from "@/components/templates/parse";
-import type { RouteAction, RouteSkillEntry } from "../../route-skill-check";
+import type { RouteAction, RouteExtra, RouteFit, RouteSkillEntry } from "../../route-skill-check";
 
 /** Skills listed under [Other skill] at most. */
 export const OTHERS_MAX = 12;
@@ -21,9 +21,16 @@ export type PickOffer = {
   agentId?: string;
   startUrl?: string;
   orderAction?: RouteAction;
+  /** Round 2: how the order fits the candidate (the model's reading, checked by code), kept so [Yes] behaves as the known card does. */
+  fit?: "extends";
+  extra?: RouteExtra[];
+  repeatCount?: number;
 };
 
-export function askCard(a: { candidate: RouteSkillEntry; second?: RouteSkillEntry; list: readonly RouteSkillEntry[] }, o: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction }): TemplateCardValue {
+export function askCard(
+  a: { candidate: RouteSkillEntry; second?: RouteSkillEntry; list: readonly RouteSkillEntry[] },
+  o: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; fit?: RouteFit; extra?: RouteExtra[]; repeatCount?: number; site?: string | null },
+): TemplateCardValue {
   const name = a.candidate.name.slice(0, 120);
   // The runner-up first, then the rest in the list's order; never the candidate.
   const rest = [...(a.second ? [a.second] : []), ...a.list.filter((s) => s.id !== a.candidate.id && s.id !== a.second?.id)];
@@ -33,14 +40,17 @@ export function askCard(a: { candidate: RouteSkillEntry; second?: RouteSkillEntr
     ...(o.agentId ? { agentId: o.agentId } : {}),
     ...(o.startUrl ? { startUrl: o.startUrl } : {}),
     ...(o.orderAction ? { orderAction: o.orderAction } : {}),
+    ...(o.fit === "extends" ? { fit: "extends" as const, extra: (o.extra ?? []).slice(0, 3) } : {}),
+    ...(o.repeatCount !== undefined && o.repeatCount >= 1 ? { repeatCount: o.repeatCount } : {}),
   };
-  return { t: "text", v: 1, data: { markdown: FIND_TERMS.ask(name), pick: offer } };
+  // The site the skill would run on (as the known card says "on <site>"): the order's own site, else the candidate's first.
+  const site = (o.site ?? a.candidate.sites[0] ?? "").slice(0, 80);
+  return { t: "text", v: 1, data: { markdown: FIND_TERMS.ask(name, site || null), pick: offer } };
 }
 
-// shortcut: the ask card does not carry the extend / repeat count — upgrade: store fit, extra and repeatCount on the card and route [Yes] through the extend offer
 export type PickChoice = { choice: "yes" | "other" | "new"; subagentId?: string };
 export type PickResolved =
-  | { ok: true; run: string | null; offer: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; subagentId: string } }
+  | { ok: true; run: string | null; offer: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; subagentId: string; fit?: "extends"; extra?: RouteExtra[]; repeatCount?: number } }
   | { ok: false; why: "closed" | "gone" };
 
 /**
@@ -57,7 +67,7 @@ export async function resolvePick(tx: Tx, chatId: string, messageId: string, c: 
   if (target !== null && !(await isSaved(tx, target))) return { ok: false, why: "gone" };
   // The card is NOT closed here: a start that is refused (a site rule, a run already open, a skill due for re-learning) leaves the
   // question open. The start itself closes it (closeKnownCards -> closePickCards), as it closes the known card.
-  return { ok: true, run: target, offer: { taskText: k.taskText, subagentId: k.subagentId, ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.startUrl ? { startUrl: k.startUrl } : {}), ...(k.orderAction ? { orderAction: k.orderAction } : {}) } };
+  return { ok: true, run: target, offer: { taskText: k.taskText, subagentId: k.subagentId, ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.startUrl ? { startUrl: k.startUrl } : {}), ...(k.orderAction ? { orderAction: k.orderAction } : {}), ...(k.fit ? { fit: k.fit, extra: k.extra ?? [] } : {}), ...(k.repeatCount !== undefined ? { repeatCount: k.repeatCount } : {}) } };
 }
 
 /** A saved (approved, signed) skill of the caller (RLS) that is not merged away. */

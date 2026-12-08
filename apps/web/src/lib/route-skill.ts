@@ -6,15 +6,15 @@
  * action of the order and of the skill. Code checks it all (route-skill-check.ts) and decides.
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
-import { agents, and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
+import { agents, and, desc, eq, isNotNull, isNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
-import { checkConfidence, checkRoutePick, ROUTE_ACTIONS, ROUTE_CONFIDENCE, ROUTE_EXTRAS, ROUTE_FITS, type RouteAction, type RouteExtra, type RouteFit, type RouteSkillEntry } from "./route-skill-check";
+import { checkConfidence, checkRoutePick, orderHost, sameHost, ROUTE_ACTIONS, ROUTE_CONFIDENCE, ROUTE_EXTRAS, ROUTE_FITS, type RouteAction, type RouteExtra, type RouteFit, type RouteSkillEntry } from "./route-skill-check";
 import { REPEAT_MAX } from "./engine/extend-types";
 import { cleanHost, extractHosts } from "./site-check";
 import { skillOrderAction } from "./order-action";
 import { describeMissing } from "./skills/find/describe";
-import { findLocal } from "./skills/find/find";
+import { findLocal, type Found } from "./skills/find/find";
 import { quoted } from "./skills/find/text";
 
 /** Saved skills listed at most (the newest first). */
@@ -51,6 +51,7 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
   const rows = await tx.select({ id: subagents.id, name: subagents.name, agentId: subagents.agentId, agent: agents.name, skillId: skills.id, description: skills.description, examples: skills.descExamples })
     .from(subagents).innerJoin(agents, eq(agents.id, subagents.agentId))
     .innerJoin(skills, and(eq(skills.subagentId, subagents.id), eq(skills.status, "approved"), isNotNull(skills.approvedAt), isNotNull(skills.kmsSignature)))
+    .where(isNull(subagents.mergedInto)) // a skill merged into another is retired: never offered (round 2, MED-2)
     .orderBy(desc(skills.version), desc(skills.createdAt));
   const out: RouteSkillEntry[] = [];
   for (const r of rows) {
@@ -89,23 +90,16 @@ async function actionOf(tx: Tx, skillId: string): Promise<RouteAction | null> {
 }
 
 /**
- * FIND: layers 1 and 2 (no model call): the user's past orders, then the description written at save. A hit goes through the SAME
- * code check as the model's pick (checkRoutePick: the skill's site, the chat's site, the action), so a local answer is never
- * looser than the model's. Null: no local answer (or the check refused it): layer 3.
+ * FIND (review round 2, MED-1) the model failed. A local hit (layers 1 and 2) is then only ASKED about ("Use X?"), never run:
+ * code has no order action to compare, so the user decides. The skill must still fit the site the order names, or the chat's.
  */
-async function routeLocal(
-  tx: Tx, text: string, list: RouteSkillEntry[], o: { chatSite?: string | null; prev?: RouteAction | null },
-): Promise<RouteSkillResult | null> {
-  const f = await findLocal(tx, text, list);
+function localAskOnFailure(f: Found, text: string, list: RouteSkillEntry[], chatSite?: string | null): RouteSkillResult | null {
   if (f.kind === "none") return null;
-  // shortcut: a local hit is checked with the skill's own action as the order's action — upgrade: store order_action on order_phrasings and compare it
-  const action = await actionOf(tx, f.skill.id);
-  if (f.kind === "ask") return { skill: null, site: null, ...(action ? { action } : {}), layer: f.layer, ask: { candidate: f.skill, second: f.second, list } };
-  if (!action) return null; // a skill with no stored action cannot be checked here: the model reads the order
-  // An order that names a site by address ("on web.telegram.org") is held to it: the skill must be on that host (as the model's pick is).
-  const named = extractHosts(text)[0] ?? "none";
-  const r = checkRoutePick({ skill_id: f.skill.id, site: named, order_action: action, skill_action: action }, list, o.chatSite, o.prev);
-  return r.skill ? { ...r, layer: f.layer } : null;
+  const named = orderHost(extractHosts(text)[0]);
+  const chat = orderHost(chatSite);
+  const fits = (s: RouteSkillEntry) => (named ? s.sites.some((h) => sameHost(h, named)) : !chat || s.sites.some((h) => sameHost(h, chat)));
+  if (!fits(f.skill)) return null;
+  return { skill: null, site: null, layer: f.layer, ask: { candidate: f.skill, ...(f.kind === "ask" && fits(f.second) ? { second: f.second } : {}), list } };
 }
 
 /** One call. No skill and `needSite` false: no call (nothing to pick). An AI failure: no pick, no site. */
@@ -115,10 +109,11 @@ export async function routeSkill(
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
   let list = await savedSkillList(tx);
   if (!text || (!list.length && !o.needSite)) return { skill: null, site: null };
-  const local = list.length ? await routeLocal(tx, text, list, o) : null;
-  if (local) return local;
-  // FIND: skills saved before descriptions existed are described the first time the model is given the list.
+  // FIND: skills saved before descriptions existed are described the first time the list is read (layer 2 reads them).
   if (list.some((s) => !s.description) && (await describeMissing(tx, ctx)) > 0) list = await savedSkillList(tx);
+  // Layers 1 and 2 only RANK: they say which skill the order probably means. The model below always reads the order too (its action,
+  // fit and count are what checkRoutePick holds a replay to), so a local hit never starts or offers a run by itself.
+  const local: Found = list.length ? await findLocal(tx, text, list) : { kind: "none" };
   const allowed = await tx.selectDistinct({ domain: rules.domain }).from(rules).where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt)));
   const q = (s: string) => quoted(s, 80); // data, never a tag: `<` and `>` are escaped
   const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.map((p) => p.replace(/[<>]/g, "")).join(", ") || "-"}${s.description ? `; does: ${q(s.description.slice(0, 140))}` : ""}`).join("\n") || "(none)";
@@ -129,14 +124,34 @@ export async function routeSkill(
       } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
     );
-    const r = checkRoutePick(output, list, o.chatSite, o.prev); // D-rev27: the chat's stored action, never sent to the model
-    // FIND (layer 4): a pick the model is not sure of is asked about, never run (the code-checked skill is the candidate).
-    if (r.skill && checkConfidence(output.confidence) !== "high") {
-      return { skill: null, site: r.site, action: r.action, layer: "ai", ask: { candidate: r.skill, list } };
+    let r = checkRoutePick(output, list, o.chatSite, o.prev); // D-rev27: the chat's stored action, never sent to the model
+    // The user's OWN earlier pick for these words (layer 1) wins over a different pick of the model, but only through the same check:
+    // the model's reading of the order (its action, site, fit, count) against the skill's stored action. A local hit never skips it.
+    let ownPick = false;
+    if (local.kind === "hit" && local.layer === "phrasing" && local.skill.id !== r.skill?.id && local.skill.id !== output.skill_id) {
+      const act = await actionOf(tx, local.skill.id);
+      if (act) {
+        const mine = checkRoutePick({ ...output, skill_id: local.skill.id, skill_action: act }, list, o.chatSite, o.prev);
+        if (mine.skill) { r = mine; ownPick = true; }
+      }
     }
-    return { ...r, ...(r.skill ? { layer: "ai" as const } : {}) };
+    if (!r.skill) return r;
+    const more = { fit: r.fit, extra: r.extra, ...(r.repeatCount !== undefined ? { repeatCount: r.repeatCount } : {}) };
+    const picked = r.skill;
+    // FIND (layer 4): the user's own phrasings tie two skills, and the model picked one of the two: ask, the model's pick first.
+    if (local.kind === "ask" && (local.skill.id === picked.id || local.second.id === picked.id)) {
+      const second = local.skill.id === picked.id ? local.second : local.skill;
+      return { ...r, skill: null, layer: local.layer, ask: { candidate: picked, second, list }, ...more };
+    }
+    // A local hit that the model's checked pick confirms is sure (the user's own words, or the description, and the model agree).
+    const confirmed = ownPick || (local.kind === "hit" && local.skill.id === picked.id);
+    // FIND (layer 4): a pick the model is not sure of is asked about, never run (the code-checked skill is the candidate).
+    if (!confirmed && checkConfidence(output.confidence) !== "high") {
+      return { ...r, skill: null, layer: "ai", ask: { candidate: picked, list }, ...more };
+    }
+    return { ...r, layer: confirmed && local.kind !== "none" ? local.layer : "ai" };
   } catch (e) {
-    if (e instanceof AiError) return { skill: null, site: null, failed: true }; // the ai_usage row stays in the caller's tx
+    if (e instanceof AiError) return localAskOnFailure(local, text, list, o.chatSite) ?? { skill: null, site: null, failed: true }; // the ai_usage row stays in the caller's tx
     throw e;
   }
 }

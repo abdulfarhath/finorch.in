@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import {
-  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skillFiles, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
+  agents, and, approveAndSign, desc, eq, inArray, isNull, ne, runs, skillFiles, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
 } from "@orchesh/db";
 import { ENUMS, SAVE_SUBAGENT_TERMS as T, type Recipe } from "@orchesh/shared";
 // Relative import (not "@/"): the node test runner does not resolve the app alias.
@@ -71,7 +71,7 @@ export async function saveDraft(
   if (!skill) throw new SaveRefused(T.notFound);
   if (skill.status !== "draft") throw new SaveRefused(T.notDraft);
   const [sub] = await tx.select().from(subagents).where(eq(subagents.id, skill.subagentId)).for("update");
-  if (!sub) throw new SaveRefused(T.notFound);
+  if (!sub || sub.mergedInto) throw new SaveRefused(T.notFound); // a skill merged into another takes no new version (round 2, MED-2)
   const others = await tx.select({ id: skills.id, status: skills.status }).from(skills).where(eq(skills.subagentId, sub.id));
   const newVersion = others.some((o) => o.id !== skill.id && o.status !== "draft");
 
@@ -123,8 +123,10 @@ export async function updateFromDraft(
   if (draft.status !== "draft") throw new SaveRefused(T.notDraft);
   if (draft.subagentId === input.subagentId) throw new SaveRefused(T.notFound);
   const [target] = await tx.select({ id: subagents.id, name: subagents.name }).from(subagents)
-    .where(and(eq(subagents.id, input.subagentId), eq(subagents.userId, userId)));
+    .where(and(eq(subagents.id, input.subagentId), eq(subagents.userId, userId), isNull(subagents.mergedInto)));
   if (!target) throw new SaveRefused(T.notFound);
+  const [own] = await tx.select({ m: subagents.mergedInto }).from(subagents).where(eq(subagents.id, draft.subagentId)).limit(1);
+  if (own?.m) throw new SaveRefused(T.notFound);
   const files = await deps.files(tx, draft);
   if (!files) throw new SaveRefused(T.checkFailed);
   // The server decides, never the client's id: the target must be the skill of the same site AND the same action as the draft's run.
