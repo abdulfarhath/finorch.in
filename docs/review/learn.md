@@ -1,4 +1,4 @@
-STATUS: READY ce78750 (code head; this line is the next commit)
+STATUS: READY 6371f3c (code head; this line is the next commit)
 
 # lane/learn - review state (8 Dec 2026)
 
@@ -50,3 +50,10 @@ Findings and fixes (bench rows in `learn.bench.ts`; learn bench now 17/17):
 - LOW-4 `step-learn.ts learnPre`: no probes when waitMs is 0 and memory holds another element (not the saved one) that worked on this page_sig. Row `learn:no-probes-when-the-page-already-gave-another-element` (unknown page still probed). Proof: check removed -> row fails.
 - LOW-5 `step-memory.ts`: `updatedAt` set explicitly on the upserts and the fail update. Row `learn:memory-rows-set-updated-at`. NO fail-without-fix proof possible: drizzle's `$onUpdate` already sets updated_at on these writes (row stays green with the explicit sets removed). The explicit set is belt and braces; the row is a regression guard.
 Gate: pnpm typecheck green; eslint on changed files green; extension build ok; every bench file alone fail 0 (contract 2, controller 24, core3-a2 14, core3-b2 22, core3-b5 18, core3-lows2 18, core3-vals 17, ext-build 6, ext-y 31, extend 26, gates-content 11, learn 17, lite 1, postcond 8, ready 4, recipes 12, recipes-v4b 4, runs 8, runs-hold 1, runs-route 5, runs-setup 4, runs-tab 1, values 27, values-order 6, values-sc 4, values-scope 4, whatsapp 5, words 9, words-matrix 4); unit step-memory 11/11, similar-core 5/5. Note: benches hung when run as background jobs in this harness (not code); run in the foreground they pass.
+
+## Round 5 (Opus delta review of 7b4759f)
+- MED-A: the MED-1 re-entry lost wait learning (a found target changes page_sig; the re-entered step saw missed=false and recorded wait 0). Fix in loop.ts: `st.reenter = {stepId, n, waited}` carries the wait paid before the re-entry; the re-entered step's `pre` is set missed+found+waited so `learnPost` records it. Row `learn:learned-wait-stays-over-three-replays` (3 replays on slowMs=3000, all done, stored wait >= 3000). Proof: carry removed -> "replay 1: the stored wait is still 1200 (>= 3000)".
+- LOW-B: re-entry capped (REENTER_MAX = 2 per step); after it, resolve on the fresh look only if it is the step's page, else hand over with page_left. Row `learn:reentry-is-capped` (a page that adds a control at every look). Proof: cap removed -> "saw 42 looks" (limit 6).
+- LOW-C: D-learn-4 in DECISIONS_LOG updated (real cost and fix).
+- Nit: `learn:route-survives-a-failing-vector-store` deletes the vectors inside the try/finally that drops the trigger.
+Gate (foreground): typecheck green; eslint changed files green; extension build ok; every bench file alone fail 0 (learn 19/19, controller 24, core3-vals 17, ext-y 31, values 27, all others as in round 4); unit step-memory 11/11, similar-core 5/5.
