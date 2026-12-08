@@ -3,7 +3,8 @@
  * a fixed +05:30 (India has no daylight saving), so the math is plain arithmetic: no time-zone library, no new
  * dependency. Numbers, a star, lists (`1,15`), ranges (`1-5`) and steps (a star with `/10`, `0-30/10`, `5/15`);
  * day-of-week 0-7 (0 and 7 are Sunday). Names (MON, JAN) and `@daily` shortcuts are refused: the editor writes numbers.
- * As in the standard cron, when BOTH day-of-month and day-of-week are restricted a day matches if EITHER does.
+ * As in Vixie cron, when BOTH day-of-month and day-of-week are restricted a day matches if EITHER does; a field that
+ * starts with a star (a star alone, or a star with a step) is not "restricted", so then BOTH must match.
  * Pure (no DB, no `@/` imports) so root `tsx --test` runs it.
  */
 export class CronError extends Error {
@@ -31,7 +32,7 @@ const num = (s: string, what: string): number => {
 
 function parseField(src: string, [what, lo, hi]: (typeof RANGES)[number]): Field {
   const values = new Set<number>();
-  let star = false;
+  const star = src.startsWith("*"); // Vixie cron: a field that STARTS with a star (also `*/2`) counts as a star for the day OR rule
   for (const part of src.split(",")) {
     if (!part) throw new CronError(`The ${what} field has an empty item.`);
     const [range, stepText, ...extra] = part.split("/");
@@ -43,7 +44,6 @@ function parseField(src: string, [what, lo, hi]: (typeof RANGES)[number]): Field
     if (range === "*") {
       from = lo;
       to = what === "day of week" ? 6 : hi;
-      if (stepText === undefined) star = true;
     } else if (range!.includes("-")) {
       const [a, b, ...more] = range!.split("-");
       if (more.length || a === undefined || b === undefined) throw new CronError(`The ${what} field has a bad range.`);

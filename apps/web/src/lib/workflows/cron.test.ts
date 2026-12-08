@@ -51,3 +51,13 @@ test("bad lines are refused with a plain sentence", () => {
   }
   assert.deepEqual(checkCron("30 9 * * *"), { ok: true });
 });
+
+test("a day field that starts with a star (also */n) is a star for the OR rule (L5, Vixie)", () => {
+  // 2026-12-08 is a Tuesday. `0 0 */2 * 1`: odd days of the month AND Monday (not "odd days OR Mondays").
+  // Mondays: Dec 14 (even), Dec 21 (odd) -> Dec 21 00:00 IST = Dec 20 18:30 UTC.
+  assert.equal(nextDue("0 0 */2 * 1", at("2026-12-08T00:00:00Z")).toISOString(), "2026-12-20T18:30:00.000Z");
+  // A restricted pair still means OR: day 15 OR Monday (Dec 14 is the first Monday = Dec 13 18:30 UTC).
+  assert.equal(nextDue("0 0 15 * 1", at("2026-12-08T00:00:00Z")).toISOString(), "2026-12-13T18:30:00.000Z");
+  assert.equal(parseCron("0 0 */2 * 1").dom.star, true);
+  assert.equal(parseCron("0 0 1-5 * 1").dom.star, false);
+});

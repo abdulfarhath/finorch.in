@@ -227,7 +227,7 @@ scenario("http-block-ssrf-refused", { invariants: false }, async (w) => {
   for (const h of Object.keys(HOSTS).filter((h) => h !== "unlisted.example.net")) assert.ok((await as(w, (tx) => addAllowedHost(tx, w.user.id, h))).ok);
   // An IP literal cannot be put on the list by the settings code; a row written by hand is still refused by the guard.
   assert.equal((await as(w, (tx) => addAllowedHost(tx, w.user.id, "127.0.0.1"))).ok, false);
-  await w.db.owner.execute(sql`insert into http_allowlist (id, user_id, host) values (${uuidv7()}, ${w.user.id}, '127.0.0.1')`);
+  for (const raw of ["127.0.0.1", "::1"]) await w.db.owner.execute(sql`insert into http_allowlist (id, user_id, host) values (${uuidv7()}, ${w.user.id}, ${raw})`);
   const { calls, ex } = fakeHttp();
   const run = (url: string) => as(w, (tx) => ex.run(tx, { ...ctx, chatId }, httpBlock(url), fakeScope()));
   const refused: [string, RegExp][] = [
@@ -238,7 +238,7 @@ scenario("http-block-ssrf-refused", { invariants: false }, async (w) => {
     ["https://mapped.example.net/in", /private network/],
     ["https://mixed.example.net/in", /private network/],
     ["https://127.0.0.1/in", /private network/],
-    ["https://[::1]/in", /not on your allowed list|private network/],
+    ["https://[::1]/in", /private network/], // on the list by hand: only the guard itself can refuse it
     ["https://unlisted.example.net/in", /not on your allowed list/],
     ["http://hooks.example.net/in", /https/],
     ["https://user:pw@hooks.example.net/in", /user name or password/],

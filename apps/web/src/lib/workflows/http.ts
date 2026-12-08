@@ -22,7 +22,7 @@ export interface HttpDeps extends GateDeps {
   transport: HttpTransport;
   resolve?: Resolver;
   /** Tests: the allowlist without a database. */
-  allowed?: (tx: Tx) => Promise<string[]>;
+  allowed?: (tx: Tx, userId: string) => Promise<string[]>;
 }
 
 const failed = (note: string): BlockResult => ({ kind: "ended", outcome: "failed", note });
@@ -46,14 +46,16 @@ export const nodeHttpTransport: HttpTransport = {
   }),
 };
 
-export async function allowedHosts(tx: Tx): Promise<string[]> {
-  return (await tx.select({ host: httpAllowlist.host }).from(httpAllowlist)).map((r) => r.host);
+/** The user's own allowlist. RLS already narrows the rows to the user; the explicit user id keeps it right for a caller that is not under RLS. */
+export async function allowedHosts(tx: Tx, userId?: string): Promise<string[]> {
+  const q = tx.select({ host: httpAllowlist.host }).from(httpAllowlist);
+  return (await (userId ? q.where(eq(httpAllowlist.userId, userId)) : q)).map((r) => r.host);
 }
 
 export function makeHttpExecutor(deps: HttpDeps): BlockExecutor<HttpBlock> {
   return {
     async run(tx, ctx, block, scope): Promise<BlockResult> {
-      const hosts = await (deps.allowed ?? allowedHosts)(tx);
+      const hosts = await (deps.allowed ?? allowedHosts)(tx, ctx.userId);
       const checked = await checkUrl(block.url, { allowedHosts: hosts, ...(deps.resolve ? { resolve: deps.resolve } : {}) });
       if (!checked.ok) return failed(SSRF_NOTES[checked.why]);
 
@@ -96,7 +98,7 @@ export function normalizeAllowedHost(raw: string): string | null {
   return HOST.test(s) && s.length <= 253 ? s : null;
 }
 
-export const listAllowedHosts = (tx: Tx) => allowedHosts(tx);
+export const listAllowedHosts = (tx: Tx, userId?: string) => allowedHosts(tx, userId);
 
 export async function addAllowedHost(tx: Tx, userId: string, raw: string): Promise<{ ok: true; host: string } | { ok: false }> {
   const host = normalizeAllowedHost(raw);

@@ -23,9 +23,9 @@ export type TargetKind = "email" | "http";
 /** A recipient as it is compared: trimmed, lower case. */
 export const normalizeAddress = (a: string): string => a.trim().toLowerCase();
 
-/** A URL as it is compared: origin + path (no query, no fragment), host lower case, no trailing slash. */
+/** A URL as it is compared: origin + path + query (the transport sends the query, so it is part of the target; no fragment), host lower case, no trailing slash on the path. */
 export function normalizeUrl(u: URL): string {
-  return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+  return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}${u.search}`;
 }
 
 function secret(env: Record<string, string | undefined>): string {

@@ -171,6 +171,14 @@ scenario("workflow-signed-version", { world: NO_ROTATE, invariants: SKIP }, asyn
   const again = await start(w, workflowId, { "session.who": "husn", "session.text": "yo" });
   assert.equal((await view(w, again)).status, "done");
   assert.deepEqual(sent(w), ["chinnu:hi", "husn:yo"]);
+  // Tamper 3 (L6): a stored field is taken away that the parser puts back by default (`onFail`). The parsed copy would hash
+  // like the signed one, so the stored JSON AS WRITTEN is hashed: refused.
+  await w.db.owner.execute(sql`update workflow_versions set definition = definition #- '{blocks,0,onFail}' where id = ${live.id}`);
+  const n3 = await count();
+  await assert.rejects(go(), /did not pass its check/);
+  assert.equal(await count(), n3, "no run was made for a definition that lost a defaulted field");
+  await w.db.owner.update(workflowVersions).set({ definition: live.definition }).where(eq(workflowVersions.id, live.id));
+  assert.equal((await view(w, await start(w, workflowId, { "session.who": "husn", "session.text": "yo" }))).status, "done", "put right: it runs");
 });
 
 scenario("schedule-runs-workflow", {

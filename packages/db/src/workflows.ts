@@ -22,7 +22,8 @@ export class WorkflowIntegrityError extends Error {
   }
 }
 
-export const workflowHash = (d: WorkflowDefinition) => createHash("sha256").update(canonicalJson(d)).digest("hex");
+/** sha256 of the canonical JSON of a definition. A save hashes the parsed definition; a run hashes the stored jsonb AS WRITTEN (so a field the parser would drop or default still changes the hash). */
+export const workflowHash = (d: unknown) => createHash("sha256").update(canonicalJson(d)).digest("hex");
 const signedText = (v: Pick<WorkflowVersionRow, "id" | "workflowId" | "version" | "contentHash">) =>
   `workflow:${v.workflowId}:${v.id}:${v.version}:${v.contentHash}`;
 
@@ -69,8 +70,8 @@ export async function loadVerifiedWorkflow(tx: Tx, versionId: string): Promise<{
   if (!v.kmsSignature) fail("not signed");
   const sigOk = await keyProviderFromEnv().verify(signedText(v), v.kmsSignature!).catch(() => false);
   if (!sigOk) fail("signature does not verify");
+  if (workflowHash(v.definition) !== v.contentHash) fail("definition does not match its hash"); // the stored JSON as written, not the parsed copy
   const parsed = zWorkflowDefinition.safeParse(v.definition);
   if (!parsed.success) fail("definition is invalid");
-  if (workflowHash(parsed.data!) !== v.contentHash) fail("definition does not match its hash");
   return { version: v, definition: parsed.data! };
 }
