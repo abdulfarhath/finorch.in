@@ -29,6 +29,8 @@ const BENCH_ENV: Record<string, string> = {
   ORCHESH_GOV_AUTOMATION: "off",
   // D-free: the bench default is free mode OFF, so every old row keeps testing the restrictions; a free-mode row switches it ON per user.
   FINORCH_FREE_DEFAULT: "off",
+  // fix6: how long a click with no page change waits for its download (production 3000 ms).
+  FINORCH_DOWNLOAD_GRACE_MS: "600",
 };
 
 for (const [k, v] of Object.entries(BENCH_ENV)) process.env[k] = v;

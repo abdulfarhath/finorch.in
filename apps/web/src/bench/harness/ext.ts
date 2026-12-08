@@ -433,7 +433,8 @@ export class FakeExtension {
         const file = act.op === "UPLOAD" && act.file ? await this.fetchFile?.(runId, act.file) : undefined;
         const r = await execAct(tab, at, act, value, file);
         if (file && r.reply.ok) this.uploads.push({ runId, key: act.file!, name: file.name, size: file.bytes.length, mime: file.mime, sha256: createHash("sha256").update(file.bytes).digest("hex") });
-        if (act.op === "CLICK" && r.reply.ok && r.el) await this.afterClick?.(runId, r.el);
+        // fix6: the site's download starts at the click whatever the page does after it (a download button often changes no page)
+        if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);
         acted = r.el;
         failure = r.reply.ok ? undefined : r.reply.failure;
         this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: failure ?? "ok", at: started });

@@ -133,6 +133,23 @@ export async function runFileSlots(tx: Tx, runId: string): Promise<Map<string, s
   return out;
 }
 
+/** fix6 (M-2): has a live file of this run arrived tagged with this step id? */
+export async function stepHasFile(tx: Tx, runId: string, stepId: string): Promise<boolean> {
+  const [r] = await tx.select({ id: storedFiles.id }).from(storedFiles)
+    .where(and(eq(storedFiles.runId, runId), eq(storedFiles.stepId, stepId), isNull(storedFiles.deletedAt))).limit(1);
+  return !!r;
+}
+
+/**
+ * fix6 (M-2): the act that was in flight under `stepId` failed, so a file that came with it belongs to no step: its step
+ * id and slot are cleared (the next act, saved under the same id, must not get it). Returns how many rows.
+ */
+export async function detachStepFiles(tx: Tx, runId: string, stepId: string): Promise<number> {
+  const r = await tx.update(storedFiles).set({ stepId: null, slot: null })
+    .where(and(eq(storedFiles.runId, runId), eq(storedFiles.stepId, stepId))).returning({ id: storedFiles.id });
+  return r.length;
+}
+
 /** Of these blob keys, the ones some stored_files row (live or soft-deleted) still points to: their blobs stay. */
 export async function keysInStoredFiles(tx: Tx | Db, keys: readonly string[]): Promise<Set<string>> {
   if (!keys.length) return new Set();

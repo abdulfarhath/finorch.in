@@ -857,6 +857,7 @@ export const storedFiles = pgTable("stored_files", {
   index("stored_files_user_idx").on(t.userId, t.createdAt),
   index("stored_files_run_idx").on(t.runId),
   index("stored_files_slot_idx").on(t.userId, t.slot, t.createdAt).where(sql`${t.deletedAt} is null`),
+  index("stored_files_evidence_idx").on(t.evidenceId),
 ]);
 
 // ── Resolver cache (per user, structure only) ──────────────────────────────

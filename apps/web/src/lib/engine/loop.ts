@@ -1247,6 +1247,9 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     settle(st, w, { ok: false, failure: "halt" });
   }
   const { r, s } = await reply;
+  // fix6 (M-2): a download button changes no page, so the extension may report no_effect. A format 4 step that saves a file is
+  // judged by its file (v4Deps: "the file arrived for this step"), not by the page, so its look is handed on to that check.
+  if (!r.ok && r.failure === "no_effect" && s && st.v4 && step.saves_file) return s;
   if (!r.ok || !s) {
     st.execFailure = r.failure ?? "exec_error";
     throw new Error(`executor: ${st.execFailure}`);

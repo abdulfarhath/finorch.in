@@ -22,6 +22,9 @@ test("0030: stored_files has owner, run + step link, client, slot, name/size/typ
   assert.equal(STORED_FILE_RETENTION_DAYS, 365, "code and migration agree on the retention default");
   assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/, "RLS (owner_only on user_id) is applied last");
   assert.equal(getTableConfig(storedFiles).name, "stored_files");
+  // review L-5: every evidence read runs a not-exists on evidence_id, so it has an index (migration and drizzle schema)
+  assert.match(sql, /CREATE INDEX "stored_files_evidence_idx" ON "stored_files" \("evidence_id"\)/);
+  assert.ok(getTableConfig(storedFiles).indexes.some((i) => i.config.name === "stored_files_evidence_idx"), "the drizzle schema has it too");
   assert.ok(STORED_FILE_SLOT_RE.test("file.gstr2b") && !STORED_FILE_SLOT_RE.test("session.pan") && !STORED_FILE_SLOT_RE.test("file.../x"));
 });
 
