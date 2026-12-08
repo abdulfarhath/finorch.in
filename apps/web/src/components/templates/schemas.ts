@@ -401,6 +401,7 @@ const zListFacts = z.strictObject({
   rows: z.array(z.strictObject({ no: z.number().int().min(1), status: ListRowStatus, note: z.string().max(200).nullable(), runId: Id.nullable() })).max(200),
   map: z.array(z.strictObject({ header: z.string().max(60), label: z.string().max(60) })).max(50),
   wantsNext: z.boolean(),
+  resumable: z.boolean(),
   ended: z.number().int().min(0),
 });
 

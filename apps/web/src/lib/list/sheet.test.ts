@@ -150,3 +150,14 @@ test("toCsv: BOM, CRLF, fixed width, round trip through parseCsv", () => {
   assert.deepEqual(back.headers, ["name", "status"]);
   assert.deepEqual(back.rows, [["Ram, Co", 'say "hi"\nok'], ["'=1+1", ""], ["a", "b"]]);
 });
+
+test("xlsx (review M2): many unclosed tags parse in linear time; an empty or self-closed <v> is no value, never shared string 0", () => {
+  const evil = '<row r="1"><c r="A1" t="inlineStr"><is><t>H</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c></row>' + '<row r="9">'.repeat(200_000) + "<c><v>1";
+  const t0 = Date.now();
+  const s = parseXlsx(book(evil));
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+  assert.deepEqual(s.rows, [["x"]]);
+  const shared = "<sst><si><t>SECRET0</t></si><si><t>Head</t></si></sst>";
+  const e = parseXlsx(book('<row r="1"><c r="A1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v/></c><c r="B2" t="inlineStr"><is><t>y</t></is></c></row><row r="3"><c r="A3" t="s"><v></v></c><c r="B3" t="inlineStr"><is><t>z</t></is></c></row>', shared));
+  assert.deepEqual(e.rows.map((r) => r[0]), ["", ""]);
+});

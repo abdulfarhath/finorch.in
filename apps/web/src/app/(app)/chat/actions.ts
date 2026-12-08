@@ -1203,7 +1203,7 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   await setOrderAction(tx, created.id, action ?? (await skillOrderAction(tx, subagentId, keepRunId)));
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
   // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
-  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId, ...(row ? { values: row.values } : {}) }); // CORE2-1b: + the chat's waiting values; #6: a list row's cells (typed by code)
+  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId, ...(row ? { values: row.values, noChat: true } : {}) }); // CORE2-1b: + the chat's waiting values; #6: a list row's cells (typed by code)
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });

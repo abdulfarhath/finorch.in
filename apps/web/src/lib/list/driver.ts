@@ -21,14 +21,15 @@
  * cells are read from the file when its run starts and go straight to `scopeRunValues` (run_values, encrypted).
  */
 import {
-  and, asc, eq, inArray, listRows, listRuns, loadVerifiedSkill, runs, sessionFiles, sql, subagents, type ListColumnMap, type ListRowStatus,
+  and, asc, eq, inArray, isBuiltInValue, isTerminal, listRows, listRuns, loadVerifiedSkill, runs, sessionFiles, sql, subagents, type ListColumnMap, type ListRowStatus,
   type ListStatus, type Tx,
 } from "@orchesh/db";
-import { isSessionValueName, labelOfName, type RunStatus } from "@orchesh/shared";
+import { isSecretName, isSessionValueName, labelOfName, type RunStatus } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { scanPii } from "@orchesh/ai-proxy";
 import { createHash } from "node:crypto";
 import { auditAs } from "../audit";
+import { checkValue } from "../sessions";
 import { repeatMax } from "../engine/extend-types";
 import { freeMode } from "../policy";
 import { SHEET_MIMES } from "./sheet-mimes";
@@ -84,7 +85,8 @@ export async function skillValueItems(tx: Tx, subagentId: string): Promise<{ ski
     const out = new Map<string, string>();
     for (const st of sk.recipe.steps) {
       const v = st.op === "TYPE" || st.op === "SELECT" ? st.value : undefined;
-      if (v && isSessionValueName(v) && !out.has(v)) out.set(v, (sk.fieldmap[v]?.label || st.target?.label[0] || labelOfName(v)).slice(0, 60));
+      // review L2: a password / built-in is never taken from a sheet (scopeRunValues refuses it): it is not offered to the map.
+      if (v && isSessionValueName(v) && !isSecretName(v) && !isBuiltInValue(v) && !out.has(v)) out.set(v, (sk.fieldmap[v]?.label || st.target?.label[0] || labelOfName(v)).slice(0, 60));
     }
     return { skillOk: true, items: [...out].map(([name, label]) => ({ name, label })) };
   } catch {
@@ -108,7 +110,21 @@ export function mapOk(map: unknown, width: number, items: readonly ValueItem[]):
   return true;
 }
 
-/** One row's values: the mapped cells, by value name. An empty cell gives nothing (the run asks, as for any missing value). */
+/**
+ * Review H1: every mapped cell must be there and valid BEFORE the row's run starts. An empty or invalid cell never lets the run
+ * fall back to the owner's profile value or the recipe default (the row would run for the wrong client and say "done"): the row
+ * fails with a note that names the column number only (never the cell).
+ */
+export function cellProblem(map: ListColumnMap, cells: readonly string[]): string | null {
+  for (const m of [...map].sort((a, b) => a.column - b.column)) {
+    const v = (cells[m.column] ?? "").trim();
+    if (!v) return LIST_WORDS.emptyCell(m.column + 1);
+    if ("error" in checkValue(m.name, v)) return LIST_WORDS.badCell(m.column + 1);
+  }
+  return null;
+}
+
+/** One row's values: the mapped cells, by value name (cellProblem has passed: none is empty). */
 export function rowValues(map: ListColumnMap, cells: readonly string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const m of map) {
@@ -169,6 +185,8 @@ export async function startList(tx: Tx, user: { id: string }, listId: string, o:
   const l = await lockList(tx, listId);
   if (!l) return refused(LIST_WORDS.noList);
   if (l.status !== "ready") return refused(LIST_WORDS.started);
+  const cap = repeatMax(await freeMode(tx, user.id)); // review M1: the cap of NOW (free mode may have changed since the offer)
+  if (l.rowCount > cap) return refused(LIST_WORDS.overCap(l.rowCount, cap));
   await tx.update(listRuns).set({ status: "running", stopOnFail: !!o.stopOnFail }).where(eq(listRuns.id, listId));
   await auditAs(tx, { userId: user.id, actor: "user" }, "list.start", listId, o.stopOnFail ? "stop on fail" : "go on after a failed row");
   return { ok: true };
@@ -193,40 +211,78 @@ export type Next = { start?: ExtStart; status: string; ended?: true };
  * The last row done: the list is done. The file is read again for this row (pinned by hash) and the map checked again.
  */
 export async function nextRow(tx: Tx, user: { id: string }, listId: string, startRow: StartRow): Promise<Next> {
-  const l = await lockList(tx, listId);
+  let l = await lockList(tx, listId);
   if (!l) return { status: LIST_WORDS.noList };
   if (l.status !== "running") return { status: LIST_WORDS.statusLine(l.status) };
-  const rows = await tx.select({ id: listRows.id, idx: listRows.idx, status: listRows.status }).from(listRows).where(eq(listRows.listId, listId)).orderBy(asc(listRows.idx));
-  if (rows.some((r) => LIVE_ROW.includes(r.status))) return { status: LIST_WORDS.busy };
-  const row = rows.find((r) => r.status === "queued");
-  if (!row) {
-    await setList(tx, listId, "done");
-    await auditAs(tx, { userId: user.id, actor: "system" }, "list.done", listId, countsLine(rows));
-    return { status: LIST_WORDS.done, ended: true };
-  }
+  // Review M4: a row whose run already moved on (a status event that was lost or came from another process) is brought up to
+  // date here, from the run's own status, before "one row at a time" is judged.
+  const live = await tx.select({ runId: listRows.runId, status: listRows.status, runStatus: runs.status }).from(listRows)
+    .innerJoin(runs, eq(runs.id, listRows.runId)).where(and(eq(listRows.listId, listId), inArray(listRows.status, [...LIVE_ROW])));
+  for (const r of live) if (r.runId && rowStatusOf(r.runStatus) !== r.status) await rowRunChanged(tx, r.runId, r.runStatus);
+  l = await lockList(tx, listId);
+  if (!l || l.status !== "running") return { status: LIST_WORDS.statusLine(l?.status ?? "stopped") };
+  const cap = repeatMax(await freeMode(tx, user.id)); // review M1
   const stop = async (why: string): Promise<Next> => {
     await setList(tx, listId, "stopped");
     await auditAs(tx, { userId: user.id, actor: "system" }, "list.stop", listId, why.slice(0, 200));
     return { status: why, ended: true };
   };
-  const f = await sheetFile(tx, user.id, l.fileId);
-  if (!f) return stop(LIST_WORDS.fileGone);
-  const sheet = await readSheet(f, l.fileSha256);
-  if (!("headers" in sheet)) return stop(sheet.why);
-  if (sheet.rows.length !== l.rowCount) return stop(LIST_WORDS.fileChanged);
-  const { skillOk, items } = await skillValueItems(tx, l.subagentId);
-  if (!skillOk) return stop(LIST_WORDS.noSkill);
-  if (!mapOk(l.colMap, l.headers.length, items)) return stop(LIST_WORDS.skillChanged);
-  const values = rowValues(l.colMap, sheet.rows[row.idx]!);
-  const start = await startRow(tx, user, l.chatId, { subagentId: l.subagentId, ...(l.orderText ? { order: l.orderText } : {}), values });
-  if (!start) {
-    await tx.update(listRows).set({ status: "failed", note: LIST_WORDS.notStarted }).where(eq(listRows.id, row.id));
-    await setList(tx, listId, "paused");
-    return { status: LIST_WORDS.notStarted };
+  if (l.rowCount > cap) return stop(LIST_WORDS.overCap(l.rowCount, cap));
+  let sheet: Sheet | null = null;
+  for (;;) {
+    const rows = await tx.select({ id: listRows.id, idx: listRows.idx, status: listRows.status }).from(listRows).where(eq(listRows.listId, listId)).orderBy(asc(listRows.idx));
+    if (rows.some((r) => LIVE_ROW.includes(r.status))) return { status: LIST_WORDS.busy };
+    const row = rows.find((r) => r.status === "queued");
+    if (!row) {
+      await setList(tx, listId, "done");
+      await auditAs(tx, { userId: user.id, actor: "system" }, "list.done", listId, countsLine(rows));
+      return { status: LIST_WORDS.done, ended: true };
+    }
+    if (!sheet) {
+      const f = await sheetFile(tx, user.id, l.fileId);
+      if (!f) return stop(LIST_WORDS.fileGone);
+      const read = await readSheet(f, l.fileSha256);
+      if (!("headers" in read)) return stop(read.why);
+      if (read.rows.length !== l.rowCount) return stop(LIST_WORDS.fileChanged);
+      const v = await skillValueItems(tx, l.subagentId);
+      if (!v.skillOk) return stop(LIST_WORDS.noSkill);
+      if (!mapOk(l.colMap, l.headers.length, v.items)) return stop(LIST_WORDS.skillChanged);
+      sheet = read;
+    }
+    const cells = sheet.rows[row.idx]!;
+    const bad = cellProblem(l.colMap, cells);
+    if (bad) {
+      // Review H1: this row cannot run as the sheet says: it fails (no run), the others go on unless the owner chose stop-on-fail.
+      await tx.update(listRows).set({ status: "failed", note: bad }).where(eq(listRows.id, row.id));
+      await auditAs(tx, { userId: user.id, actor: "system" }, "list.row", listId, `row ${row.idx + 1} · not started: cell check`);
+      if (l.stopOnFail) return stop(bad);
+      continue;
+    }
+    const values = rowValues(l.colMap, cells);
+    const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, l.subagentId)).limit(1);
+    // Review L3: the row's run gets a one-row goal (never the whole list order: it is no value source and asks for one row only).
+    const order = LIST_WORDS.rowGoal((sub?.name ?? "").slice(0, 80), row.idx + 1, l.rowCount);
+    const start = await startRow(tx, user, l.chatId, { subagentId: l.subagentId, order, values });
+    if (!start) {
+      // Review M5 pattern: the row did not start (a skill due to be learned again): it stays queued, the list pauses.
+      await tx.update(listRows).set({ note: LIST_WORDS.notStarted }).where(eq(listRows.id, row.id));
+      await setList(tx, listId, "paused");
+      return { status: LIST_WORDS.notStarted };
+    }
+    await tx.update(listRows).set({ status: "running", runId: start.run_id, note: null }).where(eq(listRows.id, row.id));
+    await auditAs(tx, { userId: user.id, actor: "system" }, "list.row", listId, `row ${row.idx + 1} · run ${start.run_id}`);
+    return { start, status: LIST_WORDS.rowStarted(row.idx + 1, l.rowCount) };
   }
-  await tx.update(listRows).set({ status: "running", runId: start.run_id, note: null }).where(eq(listRows.id, row.id));
-  await auditAs(tx, { userId: user.id, actor: "system" }, "list.row", listId, `row ${row.idx + 1} · run ${start.run_id}`);
-  return { start, status: LIST_WORDS.rowStarted(row.idx + 1, l.rowCount) };
+}
+
+/** Review M3: a running or paused list with no queued and no live row is done (it would otherwise wait for ever). */
+async function finishIfDone(tx: Tx, l: { id: string; userId: string; status: ListStatus }): Promise<ListStatus> {
+  if (l.status !== "running" && l.status !== "paused") return l.status;
+  const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(listRows).where(and(eq(listRows.listId, l.id), inArray(listRows.status, ["queued", "running", "needs_you"])));
+  if (left?.n) return l.status;
+  await setList(tx, l.id, "done");
+  await auditAs(tx, { userId: l.userId, actor: "system" }, "list.done", l.id);
+  return "done";
 }
 
 const countsLine = (rows: readonly { status: ListRowStatus }[]) =>
@@ -254,6 +310,18 @@ export async function rowRunChanged(tx: Tx, runId: string, status: RunStatus): P
   if (!l) return null;
   const next = rowStatusOf(status);
   let list = l.status;
+  // Review M5: a run that ended before it ever started (the extension did not take it: endUnstartedRun) is not a failed row:
+  // the row goes back to queued and the list pauses, so a missing extension never burns through the list.
+  const [run] = await tx.select({ startedAt: runs.startedAt }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (isTerminal(status) && status !== "done" && !run?.startedAt && (row.status === "running" || row.status === "needs_you")) {
+    await tx.update(listRows).set({ status: "queued", runId: null, note: LIST_WORDS.notStarted }).where(eq(listRows.id, row.id));
+    if (list === "running") {
+      await setList(tx, l.id, "paused");
+      await auditAs(tx, { userId: l.userId, actor: "system" }, "list.pause", l.id, `row ${row.idx + 1} not started`);
+      list = "paused";
+    }
+    return { listId: l.id, list, row: "queued" };
+  }
   if (next && next !== row.status && row.status !== "done" && row.status !== "failed") {
     const note = status === "failed" ? LIST_WORDS.rowFailed : status === "stopped" ? LIST_WORDS.rowStopped : null;
     await tx.update(listRows).set({ status: next, note }).where(eq(listRows.id, row.id));
@@ -266,14 +334,7 @@ export async function rowRunChanged(tx: Tx, runId: string, status: RunStatus): P
     await setList(tx, l.id, list);
     await auditAs(tx, { userId: l.userId, actor: "system" }, `list.${list === "running" ? "resume" : list === "paused" ? "pause" : "stop"}`, l.id, `row ${row.idx + 1} run ${status}`);
   }
-  if (list === "running" && (next === "done" || next === "failed")) {
-    const left = await tx.select({ n: sql<number>`count(*)::int` }).from(listRows).where(and(eq(listRows.listId, l.id), inArray(listRows.status, ["queued", "running", "needs_you"])));
-    if (!(left[0]?.n ?? 0)) {
-      list = "done";
-      await setList(tx, l.id, "done");
-      await auditAs(tx, { userId: l.userId, actor: "system" }, "list.done", l.id);
-    }
-  }
+  if (next === "done" || next === "failed") list = await finishIfDone(tx, { id: l.id, userId: l.userId, status: list }); // review M3: also when paused
   return { listId: l.id, list, row: next ?? row.status };
 }
 
@@ -288,12 +349,19 @@ export async function controlList(tx: Tx, user: { id: string }, listId: string, 
   const l = await lockList(tx, listId);
   if (!l) return refused(LIST_WORDS.noList);
   const want: ListStatus = action === "pause" ? "paused" : action === "stop" ? "stopped" : "running";
-  const from: readonly ListStatus[] = action === "pause" ? ["running"] : action === "resume" ? ["paused", "stopped"] : ["running", "paused", "ready"];
+  // Review L4: a ready list is cancelled (cancelList), never stopped; a cancelled list (no row ever started) never resumes.
+  const from: readonly ListStatus[] = action === "pause" ? ["running"] : action === "resume" ? ["paused", "stopped"] : ["running", "paused"];
   if (l.status === want) return { ok: true, status: want };
   if (!from.includes(l.status)) return refused(LIST_WORDS.statusLine(l.status));
-  if (action === "resume" && l.status === "stopped") {
-    const [q] = await tx.select({ id: listRows.id }).from(listRows).where(and(eq(listRows.listId, listId), eq(listRows.status, "queued"))).limit(1);
-    if (!q) return refused(LIST_WORDS.nothingLeft);
+  if (action === "resume") {
+    const rows = await tx.select({ status: listRows.status, runId: listRows.runId, note: listRows.note }).from(listRows).where(eq(listRows.listId, listId));
+    if (l.status === "stopped" && !rows.some((r) => r.runId || r.note)) return refused(LIST_WORDS.statusLine("stopped"));
+    if (!rows.some((r) => r.status === "queued" || LIVE_ROW.includes(r.status))) {
+      // Review M3: nothing is left to do: the list is done now (never "running" with nothing to run).
+      await setList(tx, listId, "done");
+      await auditAs(tx, { userId: user.id, actor: "user" }, "list.done", listId);
+      return { ok: true, status: "done" };
+    }
   }
   await setList(tx, listId, want);
   await auditAs(tx, { userId: user.id, actor: "user" }, `list.${action}`, listId);
@@ -312,6 +380,8 @@ export type ListFacts = {
   map: { header: string; label: string }[];
   /** The card should ask for the next row now (running, no live row, a queued row left). */
   wantsNext: boolean;
+  /** [Resume] can do something (paused, or stopped after it started, with rows left). */
+  resumable: boolean;
   /** How many rows have ended (the card's key for its one next-row ask). */
   ended: number;
 };
@@ -323,8 +393,10 @@ export async function listFacts(tx: Tx, listId: string): Promise<ListFacts | nul
   const [l] = await tx.select({ l: listRuns, name: subagents.name }).from(listRuns).innerJoin(subagents, eq(subagents.id, listRuns.subagentId))
     .where(eq(listRuns.id, listId)).limit(1);
   if (!l) return null;
-  const rows = await tx.select({ idx: listRows.idx, status: listRows.status, note: listRows.note, runId: listRows.runId }).from(listRows)
-    .where(eq(listRows.listId, listId)).orderBy(asc(listRows.idx));
+  const rows = await tx.select({ idx: listRows.idx, status: listRows.status, note: listRows.note, runId: listRows.runId, runStatus: runs.status }).from(listRows)
+    .leftJoin(runs, eq(runs.id, listRows.runId)).where(eq(listRows.listId, listId)).orderBy(asc(listRows.idx));
+  // Review M4: a live row whose run has ended counts as ended here, so the card asks for the next row (nextRow brings it up to date).
+  const stale = rows.filter((r) => LIVE_ROW.includes(r.status) && r.runStatus && isTerminal(r.runStatus)).length;
   const counts = { queued: 0, running: 0, done: 0, failed: 0, needs_you: 0 } as Record<ListRowStatus, number>;
   for (const r of rows) counts[r.status] += 1;
   const { items } = await skillValueItems(tx, l.l.subagentId);
@@ -333,7 +405,8 @@ export async function listFacts(tx: Tx, listId: string): Promise<ListFacts | nul
     name: l.name.slice(0, 80), fileName: l.l.fileName.slice(0, 120), status: l.l.status, stopOnFail: l.l.stopOnFail, total: rows.length, counts,
     rows: rows.slice(0, LIST_ROWS_SHOWN).map((r) => ({ no: r.idx + 1, status: r.status, note: r.note, runId: r.runId })),
     map: l.l.colMap.map((m) => ({ header: (l.l.headers[m.column] ?? "").slice(0, 60), label: (labelOf.get(m.name) ?? labelOfName(m.name)).slice(0, 60) })),
-    wantsNext: l.l.status === "running" && counts.running + counts.needs_you === 0 && counts.queued > 0,
+    wantsNext: l.l.status === "running" && counts.running + counts.needs_you - stale === 0 && (counts.queued > 0 || stale > 0),
+    resumable: (l.l.status === "paused" || (l.l.status === "stopped" && rows.some((r) => r.runId || r.note))) && counts.queued + counts.running + counts.needs_you > 0,
     ended: counts.done + counts.failed,
   };
 }
