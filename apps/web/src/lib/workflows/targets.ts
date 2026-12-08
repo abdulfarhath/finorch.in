@@ -98,25 +98,33 @@ export async function gateTargets(
   const answeredYes = new Set(mine?.status === "yes" ? mine.targetHashes : []);
   const need = targets.filter((t) => !answeredYes.has(t.hash) && (!ctx.free || known.get(t.hash) !== "allow"));
   if (!need.length) return { kind: "go" };
-  if (mine?.status === "pending") {
+  // A pending row that waits on ANOTHER run's card (via) is a live wait only while that card is still pending; otherwise the
+  // link is stranded (the card was answered or closed in a concurrent transaction) and it is decided again below (D-wf10).
+  if (mine?.status === "pending" && mine.viaAskId) {
+    const [live] = await tx.select({ id: workflowAsks.id }).from(workflowAsks)
+      .where(and(eq(workflowAsks.id, mine.viaAskId), eq(workflowAsks.status, "pending"))).for("update");
+    if (live) return { kind: "ask", result: { kind: "ask_owner", askId: live.id, note: "Waiting for your answer to the question already asked." } };
+  } else if (mine?.status === "pending") {
     return { kind: "ask", result: { kind: "ask_owner", askId: mine.id, note: "Waiting for your answer." } };
   }
   if (ctx.free) {
     // MED-1: another run of this workflow already asked about these targets: wait on its card, post no new one.
+    // D-wf10 (a): the card row is locked FOR UPDATE and the "its run still waits" check is part of the same statement, so the
+    // answer / close of that card (which updates the row) cannot slip in between the read and the link (READ COMMITTED
+    // re-checks status = 'pending' on the locked row after waiting).
     const covered = sql`${workflowAsks.targetHashes} @> array[${sql.join(need.map((t) => sql`${t.hash}`), sql`, `)}]::text[]`;
     const [via] = await tx.select({ id: workflowAsks.id }).from(workflowAsks).where(and(
       eq(workflowAsks.userId, ctx.userId), eq(workflowAsks.workflowId, ctx.workflowId), eq(workflowAsks.kind, kind), eq(workflowAsks.status, "pending"),
       isNull(workflowAsks.viaAskId), ne(workflowAsks.workflowRunId, ctx.workflowRunId), covered,
       // Only a card whose run still waits (a stopped / ended run's card is closed and never reused).
       sql`exists (select 1 from workflow_runs r where r.id = ${workflowAsks.workflowRunId} and r.status = 'waiting_owner')`,
-    )).orderBy(asc(workflowAsks.createdAt)).limit(1);
+    )).orderBy(asc(workflowAsks.createdAt)).limit(1).for("update", { of: workflowAsks });
     if (via) {
       const needed = need.map((t) => t.hash);
+      // A new row (new id): an old card of this run + block can never answer the new link (D-wf10 (b)).
+      await tx.delete(workflowAsks).where(and(eq(workflowAsks.workflowRunId, ctx.workflowRunId), eq(workflowAsks.blockId, block.id)));
       await tx.insert(workflowAsks).values({
         id: uuidv7(), userId: ctx.userId, workflowId: ctx.workflowId, workflowRunId: ctx.workflowRunId, blockId: block.id, kind, targetHashes: needed, viaAskId: via.id,
-      }).onConflictDoUpdate({
-        target: [workflowAsks.workflowRunId, workflowAsks.blockId],
-        set: { status: "pending", targetHashes: needed, viaAskId: via.id, answeredAt: null, updatedAt: sql`now()` },
       });
       return { kind: "ask", result: { kind: "ask_owner", askId: via.id, note: "Waiting for your answer to the question already asked." } };
     }

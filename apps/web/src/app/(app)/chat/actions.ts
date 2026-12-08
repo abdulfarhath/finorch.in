@@ -37,7 +37,7 @@ import { checkWaitPostcondition } from "@/lib/engine/wait-post";
 import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
-import { answerOwnerAsk } from "@/lib/workflows/owner-ask";
+import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
@@ -2093,7 +2093,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // `retryBlock` is called HERE (H1: not through a hook that another module copy might not have). Another user's ask,
         // or a second press, finds nothing.
         const out = await withRequestUser(async (tx, user) => {
-          const r = await answerOwnerAsk(tx, user.id, a.askId, a.yes);
+          const r = await answerOwnerAskLocked(tx, user.id, a.askId, a.yes);
           if (!r) return null;
           // MED-1: every run that waited on this question. Each in its own savepoint: an unexpected throw in one run rolls back
           // only that run's step, never the answer or the other runs (the name of the error is logged, nothing else).

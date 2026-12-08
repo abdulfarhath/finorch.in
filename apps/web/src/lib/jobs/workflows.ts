@@ -12,7 +12,7 @@ import { and, asc, audit, eq, inArray, isNotNull, isTerminal, runs, sql, withUse
 import type { WorkflowBlockState } from "@orchesh/shared";
 import { appDb } from "../db";
 import { nextDue } from "../workflows/cron";
-import { advance, recoverSends, resumeFromRun, startWorkflowRun } from "../workflows/engine";
+import { advance, recoverSends, resumeFromRun, retryBlock, startWorkflowRun } from "../workflows/engine";
 
 export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Date = () => new Date()): Promise<string> {
   const at = now();
@@ -88,5 +88,30 @@ export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Dat
     if (going.length < SWEEP_PAGE || !last) break;
     after = { at: last.updatedAt, id: last.id };
   }
-  return `due ${due.length}, started ${started}, refused ${refused}, woke ${woke}, swept ${swept}`;
+  // D-wf10 (b), the safety net: a run waits for the owner (`waiting_owner`) but its current block's question is no longer open: the
+  // ask was answered (the resume threw), closed, is gone, or the run is linked to another run's card that is no longer pending.
+  // The run is driven again as its owner: it sends, or fails with the owner's No, or posts a card of its own. Skill blocks
+  // (runIds: the skill run waits for the owner) and sends are not asks and are left to the sweep above.
+  // shortcut: one page (STRAND_PAGE) per tick, oldest first — upgrade: page by keyset as the sweep above does
+  const STRAND_PAGE = 200;
+  const stranded = await jobs.execute(sql`select r.id as id, r.user_id as user_id, r.blocks -> r.cursor ->> 'id' as block_id
+    from workflow_runs r
+    where r.status = 'waiting_owner'
+      and not jsonb_exists_any(r.blocks -> r.cursor, array['send', 'runIds'])
+      and not exists (
+        select 1 from workflow_asks a
+        where a.workflow_run_id = r.id and a.block_id = r.blocks -> r.cursor ->> 'id' and a.status = 'pending'
+          and (a.via_ask_id is null or exists (select 1 from workflow_asks v where v.id = a.via_ask_id and v.status = 'pending')))
+    order by r.updated_at, r.id limit ${STRAND_PAGE}`);
+  let redriven = 0;
+  for (const r of stranded.rows as { id: string; user_id: string; block_id: string | null }[]) {
+    if (seen.has(r.id)) continue;
+    try {
+      await withUser(appDb(), r.user_id, (tx) => retryBlock(tx, r.id, r.block_id ?? undefined));
+      redriven++;
+    } catch (e) {
+      console.error(`workflows: re-driving ${r.id} failed:`, e instanceof Error ? e.name : "error");
+    }
+  }
+  return `due ${due.length}, started ${started}, refused ${refused}, woke ${woke}, swept ${swept}${redriven ? `, redriven ${redriven}` : ""}`;
 }

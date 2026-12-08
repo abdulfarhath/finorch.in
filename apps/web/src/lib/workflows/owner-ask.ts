@@ -56,11 +56,11 @@ export async function postOwnerAsk(
   deps: AskDeps = {},
 ): Promise<Extract<BlockResult, { kind: "ask_owner" }>> {
   const hashes = o.targets.map((t) => t.hash);
+  // D-wf10 (b): a re-post gets a NEW ask id: the old row is deleted (rows linked to it lose the link, ON DELETE SET NULL). An old
+  // card's buttons carry the old id, which is never pending again: pressing it answers "closed".
+  await tx.delete(workflowAsks).where(and(eq(workflowAsks.workflowRunId, ctx.workflowRunId), eq(workflowAsks.blockId, o.blockId)));
   const [row] = await tx.insert(workflowAsks).values({
     id: uuidv7(), userId: ctx.userId, workflowId: ctx.workflowId, workflowRunId: ctx.workflowRunId, blockId: o.blockId, kind: o.kind, targetHashes: hashes,
-  }).onConflictDoUpdate({
-    target: [workflowAsks.workflowRunId, workflowAsks.blockId],
-    set: { status: "pending", targetHashes: hashes, viaAskId: null, answeredAt: null, updatedAt: sql`now()` },
   }).returning({ id: workflowAsks.id });
   const askId = row!.id;
   const card = ownerAskCard(askId, { label: o.label, kind: o.kind, shows: o.targets.map((t) => t.show), fresh: o.fresh });
@@ -87,6 +87,25 @@ const hooks: Set<Hook> = (hookHolder.finorchWorkflowAnswerHooks ??= new Set<Hook
 export function onOwnerAnswered(fn: Hook): () => void {
   hooks.add(fn);
   return () => { hooks.delete(fn); };
+}
+
+/**
+ * LOCK ORDER (D-wf10 (c)), the one order everywhere: workflow RUN rows first (ordered by id), ask rows after.
+ * stopWorkflowRun / the end of a run lock their run (engine.lockRun) and then update the asks (closeRunAsks); so the answer
+ * must also lock the runs of the ask's workflow BEFORE it updates any ask, or a stop and an answer would wait on each other.
+ * Locks every open run of the workflow of ask `askId` (own rows only), FOR UPDATE, ordered by id. Takes no ask row.
+ */
+export async function lockRunsOfAsk(tx: Tx, userId: string, askId: string): Promise<void> {
+  await tx.execute(sql`select r.id from workflow_runs r
+    where r.user_id = ${userId} and r.status in ('running', 'waiting_owner')
+      and r.workflow_id = (select a.workflow_id from workflow_asks a where a.id = ${askId} and a.user_id = ${userId})
+    order by r.id for update of r`);
+}
+
+/** The Yes / No button's entry: run locks first (see `lockRunsOfAsk`), then `answerOwnerAsk`. */
+export async function answerOwnerAskLocked(tx: Tx, userId: string, askId: string, yes: boolean): Promise<OwnerAnswered | null> {
+  await lockRunsOfAsk(tx, userId, askId);
+  return answerOwnerAsk(tx, userId, askId, yes);
 }
 
 /**

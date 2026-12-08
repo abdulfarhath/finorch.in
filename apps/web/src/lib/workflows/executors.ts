@@ -11,7 +11,7 @@
  *           The integrator replaces them with `wireExecutors({ loop, extract })`; the engine is not touched.
  *  email, http     lib/workflows/email.ts and http.ts (#14).
  */
-import { afterCommit, createRun, readRunValueForTyping, RunError, runs, inArray, type Tx } from "@orchesh/db";
+import { afterCommit, and, createRun, eq, isTerminal, readRunValueForTyping, RunError, runs, inArray, withUser, type Tx } from "@orchesh/db";
 import { RELEARN_TERMS, WORKFLOW_TERMS, isSessionFileName, zRunMode, type WorkflowOutcome } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { relearnDue } from "../engine/relearn";
@@ -55,6 +55,13 @@ export function setRunStarter(s: RunStarter | null): void {
   starter = s ?? hostStarter;
 }
 
+/** The run row is there (committed) and not ended, read as its owner under RLS. */
+export async function runIsLive(userId: string, runId: string): Promise<boolean> {
+  const { appDb } = await import("../db");
+  const [r] = await withUser(appDb(), userId, (tx) => tx.select({ status: runs.status }).from(runs).where(and(eq(runs.id, runId), eq(runs.userId, userId))));
+  return !!r && !isTerminal(r.status);
+}
+
 /** A queued run is started 300 ms after the commit (the same kick as engine/api.ts), never inside the transaction. */
 const START_AFTER_MS = 300;
 
@@ -95,6 +102,9 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
     const startUrl = await subagentStartUrl(tx, block.subagentId);
     const start: RunStart = { run_id: created.id, mode, title: block.label.slice(0, 80), ...(startUrl && URL.canParse(startUrl) ? { start_url: startUrl } : {}) };
     const go = async () => {
+      // The hook also fires when only a SAVEPOINT that made this run rolled back (the outer transaction committed): start it
+      // only when the run row exists and has not ended (D-wf10).
+      if (!(await runIsLive(ctx.userId, created.id))) return;
       const ok = await starter.start(ctx.userId, start);
       if (!ok) console.log(`workflows: run ${created.id} is queued for the owner's browser`);
     };
@@ -133,7 +143,10 @@ export async function stopSkillRuns(tx: Tx, userId: string, runIds: string[]): P
   for (const r of rows) {
     if (["done", "failed", "stopped"].includes(r.status)) continue;
     const run = await tx.transaction((sp) => controlRun(sp, { userId, actor: "user" }, r.id, "stop")).catch(() => null);
-    if (run) later("workflow stop run", () => runStatusChanged(run.id, run.status), START_AFTER_MS);
+    if (!run) continue;
+    // After the COMMIT of the outer transaction (a rollback tells nobody); no open one: the timer alone.
+    const tell = () => later("workflow stop run", () => runStatusChanged(run.id, run.status), START_AFTER_MS);
+    if (!afterCommit(tell)) tell();
   }
 }
 
