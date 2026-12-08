@@ -386,3 +386,48 @@ scenario("result-csv-matches-rows", { invariants: { skip: ["I1", "I2", "I3", "I6
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.equal(await res.text(), r.body.replace(/^\uFEFF/, ""), "the route serves the same CSV (the response text decoder drops the byte-order mark)");
 });
+
+// ── review fixes (H1, M5) ──────────────────────────────────────────────────────────────────────────────────────
+
+scenario("empty-cell-row-fails-without-a-run", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: NO_ROTATE, timeout: 180_000 }, async (w) => {
+  // Review H1: an empty mapped cell must never let the row's run fill the value from the profile / recipe default / chat.
+  const rows = [["Amma", "note one-A"], ["Ravi", ""], ["husn", "note three-C"]];
+  const { listId } = await offer(w, { body: csvOf(HEAD, rows) });
+  const runs0 = (await w.allRuns()).length;
+  const sent0 = w.sent().length;
+  await w.human.action({ type: "list_start", listId });
+  const f = await driveList(w, listId);
+  assert.equal(f.status, "done");
+  assert.deepEqual(f.rows.map((r) => r.status), ["done", "failed", "done"]);
+  assert.equal(f.rows[1]!.runId, null, "no run for the row with the empty cell");
+  assert.equal(f.rows[1]!.note, "Column 2 is empty in this row.");
+  assert.equal((await w.allRuns()).length, runs0 + 2, "two runs: rows 1 and 3 only");
+  assert.deepEqual(w.sent().slice(sent0).map((s) => s.contact), ["Amma", "husn"], "nothing was sent for row 2");
+});
+
+scenario("unstarted-row-requeues-and-pauses", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: NO_ROTATE, timeout: 180_000 }, async (w) => {
+  // Review M5: the extension did not take a row's run (Chat.tsx ends it: queued -> failed, never started): the row is queued again
+  // and the list pauses, so a missing extension never burns through the list as failed rows.
+  const rows = [["Amma", "note one-A"], ["Ravi", "note two-B"]];
+  const { listId } = await offer(w, { body: csvOf(HEAD, rows) });
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const { startList, nextRow } = await import("@/lib/list/driver");
+    await startList(tx, { id: w.user.id }, listId);
+    // A row start that the extension never picks up: create the row's run through the real start, then end it unstarted.
+    const n = await nextRow(tx, { id: w.user.id }, listId, async (t, u, chatId, o) => {
+      const { createRun } = await import("@orchesh/db");
+      const session = await userSession(t, u.id);
+      const r = await createRun(t, { userId: u.id, sessionId: session.id, chatId, mode: "replay", subagentId: o.subagentId, goal: o.order ?? null });
+      return { run_id: r.id, mode: "replay" };
+    });
+    assert.ok(n.start, "row 1's run was created");
+    await transition(tx, n.start!.run_id, "failed");
+    return n.start!.run_id;
+  })).then((id) => runStatusChanged(id, "failed"));
+  await w.idle();
+  const f = await facts(w, listId);
+  assert.equal(f.status, "paused", "the list pauses");
+  assert.deepEqual(f.rows.map((r) => r.status), ["queued", "queued"], "row 1 is queued again, not failed");
+  assert.equal(f.counts.failed, 0);
+  assert.equal(f.wantsNext, false, "a paused list asks for no row");
+});
