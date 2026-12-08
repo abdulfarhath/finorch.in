@@ -66,7 +66,10 @@ export class World {
     this.browser.serve(HOSTS.yt, ({ url }) => ytPage(this.yt, url.pathname + url.search));
     this.browser.serve(HOSTS.lite, ({ method, url, body, tab }) => {
       const r = liteRoute(tab.visitor, url.pathname, method === "POST", body);
-      return "go" in r ? { go: r.go } : { html: r.html, status: r.status ?? 200 };
+      if ("go" in r) return { go: r.go };
+      // shortcut: the bench browser has no download model; a /lite download answers an empty 204 (benches POST the download route directly) — upgrade: a download event in harness/browser.ts
+      if ("download" in r) return { html: "", status: 204 };
+      return { html: r.html, status: r.status ?? 200 };
     });
     const ex = o.explorer ?? {};
     this.model = new ScriptedModel({
