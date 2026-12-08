@@ -116,6 +116,7 @@ scenario("email-block-values-by-code-not-ai", { invariants: false }, async (w) =
   }
   // No model request ever carried a real value.
   await w.human.say("what did the workflow do?");
+  assert.ok(w.model.log.length > 0, "the brain did take a turn (so the scan below means something)");
   for (const real of [CLIENT, NAME, "chinnu.kumar"]) assert.ok(!modelSaw(w, real), `no model request holds "${real}"`);
 });
 
@@ -139,6 +140,7 @@ scenario("email-new-recipient-asks-once", { invariants: false }, async (w) => {
   // The brain's view of that card and every model request: no address.
   assert.ok(!cardLine(card).includes("@"), "the brain's one-line view of the card holds no address");
   await w.human.say("thanks");
+  assert.ok(w.model.log.length > 0, "the brain did take a turn (so the scan below means something)");
   assert.ok(!modelSaw(w, CLIENT) && !modelSaw(w, "chinnu.kumar"), "no model request holds the address");
   // The run is asked again while it waits: the same ask, no second card.
   const again = await run(wfA.ctx);
