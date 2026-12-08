@@ -1,0 +1,76 @@
+// Feature #7: the service worker's relay of `extract` frames (no chrome.*: dependencies are injected).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type OutFrame, type ServerFrame, zExtractionMap, zServerFrame } from "@orchesh/shared";
+import { relayExtract, type ExtractDeps } from "./extract-relay.ts";
+
+const map = zExtractionMap.parse({
+  v: 1, source: { kind: "table", headers: ["A"], index: 0 }, columns: [{ header: "A", field: "a", type: "text" }], format: "csv",
+});
+type F = Extract<ServerFrame, { t: "extract" }>;
+const frame = (op: F["op"], withMap = true): F => ({ t: "extract", run_id: "r1", seq: 1, req_id: "req-12345678", op, ...(withMap ? { map } : {}) });
+const KEY = "0123456789abcdef";
+
+function deps(over: Partial<ExtractDeps> & { answer?: unknown } = {}) {
+  const sent: OutFrame[] = [];
+  const asked: unknown[] = [];
+  const d: ExtractDeps = {
+    findTab: async () => 7,
+    gateOpen: async () => false,
+    ask: async (_t, m) => { asked.push(m); return over.answer; },
+    send: (f) => { sent.push(f); },
+    ...over,
+  };
+  return { d, sent, asked };
+}
+
+test("scan: asks the tab, replies with the structure", async () => {
+  const structure = { url_path: "/x", sources: [], controls: [] };
+  const { d, sent, asked } = deps({ answer: { ok: true, structure } });
+  await relayExtract(frame("scan", false), d);
+  assert.deepEqual(asked, [{ type: "extract_scan" }]);
+  assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: true, structure }]);
+});
+
+test("read: the page's result goes back as it is", async () => {
+  const result = { ok: true, missing: [], rows: [["x"]], next: "absent", page_key: KEY };
+  const { d, sent, asked } = deps({ answer: { ok: true, result } });
+  await relayExtract(frame("read"), d);
+  assert.deepEqual(asked, [{ type: "extract_read", map }]);
+  assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: true, result }]);
+});
+
+test("next: clicked flag; refused while a gate is open", async () => {
+  const a = deps({ answer: { ok: true, clicked: true } });
+  await relayExtract(frame("next"), a.d);
+  assert.deepEqual(a.sent, [{ t: "extract_reply", req_id: "req-12345678", ok: true, clicked: true }]);
+  const g = deps({ gateOpen: async () => true, answer: { ok: true, clicked: true } });
+  await relayExtract(frame("next"), g.d);
+  assert.deepEqual(g.asked, []);
+  assert.deepEqual(g.sent, [{ t: "extract_reply", req_id: "req-12345678", ok: false, error: "gate" }]);
+});
+
+test("no tab, no map, a bad page reply and a throw all answer with a short code", async () => {
+  const codes = async (d: ReturnType<typeof deps>, f: F) => { await relayExtract(f, d.d); return d.sent.map((s) => (s as { error?: string }).error); };
+  assert.deepEqual(await codes(deps({ findTab: async () => undefined }), frame("scan", false)), ["no_page"]);
+  assert.deepEqual(await codes(deps(), frame("read", false)), ["bad_request"]);
+  assert.deepEqual(await codes(deps({ answer: { ok: true, junk: 1 } }), frame("scan", false)), ["bad_reply"]);
+  assert.deepEqual(await codes(deps({ answer: { ok: true, clicked: true } }), frame("scan", false)), ["bad_reply"]);
+  assert.deepEqual(await codes(deps({ ask: async () => { throw new Error("SECRET page text"); } }), frame("scan", false)), ["no_page"]);
+  assert.deepEqual(await codes(deps({ answer: { ok: false, error: "bad_request" } }), frame("scan", false)), ["bad_request"]);
+  assert.deepEqual(await codes(deps({ answer: { ok: false, error: "Some Page Text!" } }), frame("scan", false)), ["read_failed"]);
+});
+
+test("protocol: the extract frame and its reply parse; read and next need a map", async () => {
+  const { zClientFrame } = await import("@orchesh/shared");
+  assert.ok(zServerFrame.safeParse(frame("scan", false)).success);
+  assert.ok(zServerFrame.safeParse(frame("read")).success);
+  assert.ok(!zServerFrame.safeParse(frame("read", false)).success);
+  assert.ok(!zServerFrame.safeParse(frame("next", false)).success);
+  assert.ok(!zServerFrame.safeParse({ ...frame("scan", false), req_id: "short" }).success);
+  assert.ok(!zServerFrame.safeParse({ ...frame("scan", false), op: "other" }).success);
+  const ok = { t: "extract_reply", run_id: "r1", seq: 2, req_id: "req-12345678", ok: true, clicked: false };
+  assert.ok(zClientFrame.safeParse(ok).success);
+  assert.ok(!zClientFrame.safeParse({ ...ok, error: "Has Spaces" }).success);
+  assert.ok(!zClientFrame.safeParse({ ...ok, result: { ok: true } }).success);
+});

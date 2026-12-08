@@ -57,7 +57,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** Extension -> server frames the replay loop handles. */
 export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" }>;
 /** Extension -> server frames the training loop handles (control goes to onControl). */
-export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" }>;
+export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" | "extract_reply" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
@@ -306,6 +306,8 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   if (m.t === "result" && m.ms !== undefined) console.log(`ws: run ${c.runId} act ${m.ok ? "ok" : (m.failure ?? "failed")} in ${m.ms} ms`); // B3 speed metric: numbers and a code only
+  // Feature #7: an `extract_reply` answers the extraction driver's own request (lib/extract), never a loop frame. shortcut: dropped here until the integrator wires the driver's reply hook — upgrade: route by req_id to the waiting ExtractPort call
+  if (m.t === "extract_reply") return;
   if (m.t === "approve" || m.t === "hello") return; // D-core2-2d: the controller's (approve_click); A4: read in `receive`; never a loop frame
   if (c.training) {
     const h = state.training;

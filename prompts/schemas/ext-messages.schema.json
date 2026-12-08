@@ -311,6 +311,46 @@
             "steps"
           ],
           "description": "EXTENSION X8. Server -> extension: side panel counters and the last steps (newest last). Intents never hold values."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "extract"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "req_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{8,64}$"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "scan",
+                "read",
+                "next"
+              ]
+            },
+            "map": {
+              "type": "object",
+              "description": "ExtractionMap (packages/shared/src/extract.ts zExtractionMap). Required for read and next."
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "req_id",
+            "op"
+          ],
+          "description": "EXTENSION X16 (feature #7, D-ext1). Server -> extension: read the run tab's page for data extraction in the content script (top frame). scan = value-blind page structure; read = cell values of the map's source; next = click the map's next-page control (never a gate control; refused while a gate is open). Answered by extract_reply with the same req_id."
         }
       ]
     },
@@ -658,6 +698,52 @@
             "action"
           ],
           "description": "EXTENSION X8. Extension -> server: side panel buttons. Never lost: queued in an outbox while the socket is down."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "extract_reply"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "req_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{8,64}$"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "structure": {
+              "type": "object",
+              "description": "PageStructure (zPageStructure): labels, headers, counts, shapes; no cell value."
+            },
+            "result": {
+              "type": "object",
+              "description": "ReadResult (zReadResult): cell values, for server CODE only (R2)."
+            },
+            "clicked": {
+              "type": "boolean"
+            },
+            "error": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,40}$"
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "req_id",
+            "ok"
+          ],
+          "description": "EXTENSION X16 (feature #7). Extension -> server: the answer to extract. error codes: no_page, bad_request, bad_reply, gate, read_failed. Values in result are never logged."
         }
       ]
     },
