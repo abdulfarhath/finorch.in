@@ -76,7 +76,8 @@ export class World {
       const r = liteRoute(tab.visitor, url.pathname, method === "POST", body);
       return "go" in r ? { go: r.go } : { html: r.html, status: r.status ?? 200 };
     });
-    this.browser.serve(HOSTS.inv, ({ url }) => invoicesPage(url, this.invoices));
+    // The site root goes to the list (the run opens the site by its address; a real portal redirects the same way).
+    this.browser.serve(HOSTS.inv, ({ url }) => (url.pathname === "/" ? { go: "/invoices" } : invoicesPage(url, this.invoices)));
     const ex = o.explorer ?? {};
     this.model = new ScriptedModel({
       explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript(), ...(ex.inv ? { inv: ex.inv } : {}) }),

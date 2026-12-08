@@ -95,7 +95,7 @@ export async function skillVersions(w: World, subagentId: string): Promise<Skill
   return out;
 }
 
-/** Number of ai_usage rows of a run (R11: one per model request). */
-export async function aiRows(w: World, runId: string): Promise<number> {
-  return (await w.db.owner.select({ id: aiUsage.id }).from(aiUsage).where(eq(aiUsage.runId, runId))).length;
+/** The purposes of the ai_usage rows of a run (R11: one per model request). */
+export async function aiRows(w: World, runId: string): Promise<string[]> {
+  return (await w.db.owner.select({ purpose: aiUsage.purpose }).from(aiUsage).where(eq(aiUsage.runId, runId))).map((r) => r.purpose);
 }

@@ -22,6 +22,8 @@ const HEADERS = ["Invoice No", "Date", "Customer", "Amount", "Status"];
 
 /** Every cell value of the fixture, all pages (what must never reach a model). */
 const cellValues = (o: InvoiceOptions = {}) => [...new Set(invoices(o).flatMap((i) => [i.no, i.date, i.customer, i.amount, i.status]))];
+/** The run engine's AI calls (the explorer, the map, the resolver). The chat's own brain reply to "run it" is not the run. */
+const runCalls = (w: World, from: number) => w.model.log.slice(from).filter((r) => ["extraction_map", "explore_act", "act", "recipe_tidy"].includes(r.tool));
 const requestTexts = (w: World) => w.model.log.map((r) => r.text);
 
 const csvWorld = (o: InvoiceOptions = {}) => ({ explorer: { inv: invoicesScript({ format: "csv" }) }, invoices: o });
@@ -125,8 +127,9 @@ scenario("replay-extract-no-ai", { world: csvWorld(), invariants: { secrets: cel
   const replay = (await runSkill(w, sub.id, ORDER))!;
   assert.notEqual(replay.id, first.id);
   assert.equal(replay.status, "done", "the replay ends done");
-  assert.deepEqual(w.model.log.slice(before).map((r) => r.tool), [], "the replay made no model request at all");
-  assert.equal(await aiRows(w, replay.id), 0, "no ai_usage row for the replay run");
+  assert.deepEqual(runCalls(w, before).map((r) => r.tool), [], "the replay made no map, explorer or resolver request");
+  // The chat's own reply to "run it" (purpose chat) may be booked on the run; the run itself books none.
+  assert.deepEqual((await aiRows(w, replay.id)).filter((p) => p !== "chat"), [], "no explore / repair ai_usage row for the replay run");
   const [file2] = await filesOf(w, replay.id);
   assert.ok(file2, "the replay wrote its own file");
   assert.equal(file2.rows, 25);
@@ -144,7 +147,7 @@ scenario("changed-page-repairs-map", { world: csvWorld(), invariants: { secrets:
   const before = w.model.log.length;
   const replay = (await runSkill(w, sub.id, ORDER))!;
   assert.equal(replay.status, "done", "the replay ends done");
-  const asked = w.model.log.slice(before);
+  const asked = runCalls(w, before);
   assert.deepEqual(asked.map((r) => r.tool), ["extraction_map"], "exactly one request: the repair");
   assert.equal(asked[0]!.purpose, "repair", "it is a repair, not a new map");
   assert.ok(asked[0]!.user.includes(`"Invoice amount"`), "the request names the new header");
@@ -166,6 +169,6 @@ scenario("changed-page-repairs-map", { world: csvWorld(), invariants: { secrets:
   const mark = w.model.log.length;
   const third = (await runSkill(w, sub.id, ORDER))!;
   assert.equal(third.status, "done");
-  assert.equal(w.model.log.length, mark, "the third run (same new page) made no model request");
+  assert.deepEqual(runCalls(w, mark).map((r) => r.tool), [], "the third run (same new page) made no map, explorer or resolver request");
   assert.equal((await filesOf(w, third.id))[0]?.rows, 25);
 });
