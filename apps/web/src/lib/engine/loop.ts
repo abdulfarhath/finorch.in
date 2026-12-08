@@ -18,6 +18,7 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
+import { PM_USERNAME_NAME } from "../pwmgr/source";
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
@@ -65,7 +66,8 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
+import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount, loginUserToType } from "./swapin";
+import { pageHost } from "./hands-rules";
 import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
@@ -1208,6 +1210,12 @@ async function pastRepairs(t: Tx, subagentId: string): Promise<RepairNote[]> {
 /** Sends one act (swap-in, B4.4) and waits for its result + snapshot. Throws on any failure (never retried, A-24). */
 async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapshot> {
   const halt = (why: string): never => { st.execFailure = "halt"; throw new Error(why); };
+  // #12 (D-cc1): a saved step that types the login's user name reads it from the source that wins (vault or password
+  // manager) before the transaction (a manager is a network call).
+  const loginHost = act.op === zActOp.enum.TYPE && act.bind === PM_USERNAME_NAME ? pageHost(st.host) : undefined;
+  const loginUser = loginHost
+    ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path)
+    : undefined;
   let built;
   try {
     built = await tx(st, async (t) => {
@@ -1219,7 +1227,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
       assertActAllowed({ mode: st.mode }, act); // R11 on every act
       const pageSig = act.op === zActOp.enum.CLICK && step.expect?.next_page ? step.expect.next_page : st.snap?.page_sig;
       st.setSig = pageSig;
-      const out = await buildDo(t, { runId: st.runId, defaults: st.defaults, step, epoch: st.epoch, pageSig }, act, st.fieldmap);
+      const out = await buildDo(t, { runId: st.runId, defaults: st.defaults, step, epoch: st.epoch, pageSig, ...(loginUser !== undefined ? { loginUser } : {}) }, act, st.fieldmap);
       // Durable before the frame leaves: if the app dies before the step row is written, the act is treated as lost.
       st.inFlight = step.id;
       await saveState(t, st);

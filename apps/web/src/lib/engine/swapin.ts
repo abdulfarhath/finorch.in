@@ -14,6 +14,7 @@ import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
 import { freeMode } from "../policy";
+import { PM_USERNAME_NAME, loginValue, type PmRunner } from "../pwmgr/source";
 
 export const VALUE_TTL_MS = 30_000;
 
@@ -49,6 +50,17 @@ export async function valueToType(tx: Tx, scope: ValueScope, name: string): Prom
   return v.value;
 }
 const VALUE_MAX = 4096;
+
+/**
+ * #12 (D-cc1): the login's user name (`session.username`) for a replay step on `host`, from the source that wins (the
+ * vault: this run's value; or a password manager). Called before the step's transaction: a manager is a network call.
+ */
+export function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null> {
+  return loginValue(run, userId, {
+    pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`, pick: "username",
+    vault: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+  });
+}
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 /**
@@ -93,6 +105,8 @@ interface DoContext {
   epoch?: number;
   /** Page the snapshot after this act is expected on (its static text set travels with the frame). */
   pageSig?: string;
+  /** #12: the login user name code already read from the source that wins (loginValue); used only for `session.username`. */
+  loginUser?: string | null;
 }
 
 /** EXT: the loop's count, read here (the one file that decrypts for replay) and for no other name: a whole number or a refusal (repeat.ts). */
@@ -128,7 +142,9 @@ async function swapIn(tx: Tx, run: DoContext, step: RecipeStep | undefined, act:
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
   if (isSecretName(bind)) throw new SwapInError("bad_bind"); // M12 J4: a secret goes only into the secret_fill frame
-  const field = await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
+  const field = bind === PM_USERNAME_NAME && typeof run.loginUser === "string"
+    ? { value: run.loginUser, valid: true }
+    : await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;
   if (validator && !FIELD_VALIDATORS[validator].safeParse(field.value).success) throw new SwapInError("missing_data");

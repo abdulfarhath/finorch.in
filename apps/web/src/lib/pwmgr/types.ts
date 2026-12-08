@@ -72,3 +72,6 @@ export interface PmAdapter {
    */
   findLogin(conn: PmConn, pageUrl: string, o: PmCallOpts): Promise<PmLogin | null>;
 }
+
+/** The label the AI sees next to `session.username` when a manager is connected (a name, never a value). */
+export const PM_USERNAME_LABEL = "User name for this site's login (code fills it from the password manager)";

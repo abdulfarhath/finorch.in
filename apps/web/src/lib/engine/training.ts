@@ -80,6 +80,7 @@ import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
+import { PM_USERNAME_NAME, loginValue, type PmRunner } from "../pwmgr/source";
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
@@ -187,6 +188,10 @@ const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
 const lives = (g.orcheshTraining ??= new Map());
 
 const db = <T>(l: { userId: string }, fn: (t: Tx) => Promise<T>) => withUser(appDb(), l.userId, fn);
+/** #12: the password-manager lookup's own short transactions (the manager is asked between them, never inside one). */
+const pmRun = (l: { userId: string }): PmRunner => (fn) => db(l, fn);
+/** #12: the page a login value is for (the host decides the match; the path helps a manager's own URL filter). */
+const pageUrlOf = (host: string, snap: Snapshot | undefined) => `https://${host}${snap?.url_path?.startsWith("/") ? snap.url_path : "/"}`;
 const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`training: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error"); // never a value or frame
 
@@ -987,13 +992,19 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const post = o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
   let planItem: string | undefined;
   let sentId: string | undefined;
+  // #12 (D-cc1): the AI named the login's user name: it comes from the source that wins (vault or password manager),
+  // read before the transaction (a manager is a network call). The AI never sees it (R2).
+  const loginHost = a.op === "TYPE" && a.value === PM_USERNAME_NAME ? pageHost(l.host) : undefined;
+  const pmUser = loginHost
+    ? await loginValue(pmRun(l), l.userId, { pageUrl: pageUrlOf(loginHost, snap), pick: "username", vault: () => db(l, (t) => valueToType(t, { runId: l.runId }, a.value!)) })
+    : undefined;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
     if (!run || open || !(run.status === S.running || run.status === S.queued)) return false;
     if (run.status === S.queued) await transition(t, l.runId, S.running);
     if (a.op === "TYPE" || (a.op === "SELECT" && a.value)) {
-      const v = await valueToType(t, { runId: l.runId }, a.value!);
+      const v = pmUser !== undefined ? pmUser : await valueToType(t, { runId: l.runId }, a.value!);
       if (v === null) return "missing" as const;
       if (tpl?.ok) direct.url = fillChecked(tpl.template, tpl.host, v);
       if (!direct.url) extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
@@ -1540,6 +1551,12 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   const pw = snap && scan && (kind === "LOGIN" || kind === "CAPTCHA") && scan.gates.some((g) => g.kind === "LOGIN") ? passwordBox(snap, scan) : undefined;
   // D-rev12: the password is named by the login page's own host (never the run's first site): A's never goes to B.
   const host = pageHost(l.host);
+  // #12 (D-cc1): the password comes from the source that wins (FINORCH vault or a password manager, Settings), read
+  // BEFORE the transaction (a manager is a network call). Not read again for a gate whose password already went.
+  const was = pw && host ? (await current(l))?.tr.gate : undefined;
+  const pre = pw && host && !(was?.filled && was.sig === snap?.page_sig)
+    ? await loginValue(pmRun(l), l.userId, { pageUrl: pageUrlOf(host, snap), pick: "password", vault: () => db(l, (t) => valueToType(t, { runId: l.runId }, secretNameFor(host))) })
+    : undefined;
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
@@ -1616,7 +1633,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     }
     if (pw && host && g && !g.filled) {
       const name = secretNameFor(host);
-      secret = await valueToType(t, { runId: l.runId }, name);
+      secret = pre !== undefined ? pre : await valueToType(t, { runId: l.runId }, name);
       const captcha = !!scan?.gates.some((x) => x.kind === "CAPTCHA");
       if (secret !== null) {
         await updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } });
@@ -1734,7 +1751,7 @@ async function fillOpenLogin(l: Live) {
   const scan = scanGates(snap);
   const host = pageHost(l.host); // D-rev12: the login page's own host names the password
   if (!host || !passwordBox(snap, scan)) return;
-  let secret = await db(l, (t) => valueToType(t, { runId: l.runId }, secretNameFor(host)));
+  let secret = await loginValue(pmRun(l), l.userId, { pageUrl: pageUrlOf(host, snap), pick: "password", vault: () => db(l, (t) => valueToType(t, { runId: l.runId }, secretNameFor(host))) }); // #12
   if (secret === null) return;
   const captcha = scan.gates.some((x) => x.kind === "CAPTCHA");
   await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } }));
