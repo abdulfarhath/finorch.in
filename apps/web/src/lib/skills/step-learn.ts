@@ -29,9 +29,9 @@ export interface LearnCtx {
 
 /**
  * Resolver failures that mean "the element is not here": the only ones the step memory counts against an element.
- * `blocked` = the AI looked at the page and said the step's element is not there (a slow page that is still loading).
+ * `blocked` is NOT one: the AI says BLOCKED on a login, OTP, captcha, payment or submit gate page (resolver.md rule 8a).
  */
-export const ELEMENT_FAILS: ReadonlySet<string> = new Set(["no_match", "ambiguous", "stale_target", "blocked"]);
+export const ELEMENT_FAILS: ReadonlySet<string> = new Set(["no_match", "ambiguous", "stale_target"]);
 
 export interface Pre {
   step: RecipeStep; snap: Snapshot; key?: string; missed: boolean; waited: number; found: boolean; learnedWait: number;
@@ -50,7 +50,7 @@ export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot): P
   if (targetOnPage(step, snap.els)) return { ...base, key, learnedWait: mem.waitMs };
   // Not on the page. A remembered element that worked on THIS page replaces it (a repair), else the page is waited for:
   // the learned time once, or a short ladder of looks.
-  const swap = (s: Snapshot) => { const s2 = preferStep(step, preferFor(mem, s.page_sig), s.els, s.page_sig); return s2 === step ? undefined : s2; };
+  const swap = (s: Snapshot) => { const s2 = preferStep(step, preferFor(mem, s.page_sig, step.target), s.els, s.page_sig); return s2 === step ? undefined : s2; };
   let cur = snap;
   const first = swap(cur);
   if (first && targetOnPage(first, cur.els)) return { ...base, step: first, key, swapped: true, learnedWait: mem.waitMs };

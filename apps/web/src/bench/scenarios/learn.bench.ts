@@ -6,7 +6,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eq, resolverCache, runs, runSteps, siteStepMemory, skills, skillVectors, withUser } from "@orchesh/db";
+import { eq, resolverCache, runs, runSteps, siteStepMemory, skills, skillVectors, sql, users, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { embed, cosine, LIKELY } from "@/lib/skills/similar-core";
@@ -105,7 +105,13 @@ const methodsOf = async (w: World, runId: string) =>
 scenario("learn:replay-uses-learned-wait", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const sub = await learned(w);
   slow(w, 3000); // the page shows its chats only after 3 s (tonight: WhatsApp acted on before it was loaded)
+  // The element is missing at the first look and the helper names an id that is not on the page: a real element-class failure
+  // (stale_target), not BLOCKED (BLOCKED is what the helper says on a login / captcha / payment page: never counted).
+  const good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
+  const lost = () => ({ op: "CLICK", target_id: 9999, reason: "the search box" });
+  w.model.use({ act: lost, explore_act: lost });
   const first = await runSkill(w, sub.id, WA, { approve: true });
+  w.model.use(good);
   assert.notEqual(first?.status, "done", "the first replay on the slow page needed help (it waited 1.5 s, not enough)");
   assert.equal((await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs, 3000, "code learned: twice what it tried");
   await w.human.action({ type: "run_stop", runId: first!.id }).catch(() => undefined);
@@ -180,6 +186,32 @@ scenario("learn:pauses-never-drop-an-element-or-double-the-wait", {}, async (w) 
   assert.equal(rows.find((r) => r.role === "textbox")?.fails, 0, "the learned element still has no failure");
   assert.equal(rows.find((r) => r.role === "")?.waitMs, 1500, "the wait is not doubled");
   assert.ok(1500 < WAIT_MAX_MS);
+});
+
+// N14: the page a step's element was found on is the page BEFORE the act (the page after it is another page). The replay
+// stores the page it looked at before acting, so a training row must hold the same signature.
+scenario("learn:n14-training-stores-the-page-before-the-act", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const sub = await learned(w);
+  const key = (r: { stepKey: string; role: string; label: string }) => `${r.stepKey}|${r.role}|${r.label}`;
+  const trained = new Map((await stepRows(w)).map((r) => [key(r), r.pageSig]));
+  assert.ok(trained.size >= 2 && [...trained.values()].every((p) => !!p));
+  await runSkill(w, sub.id, WA, { approve: true });
+  assert.equal((await lastRun(w))?.mode, "replay");
+  for (const r of await stepRows(w)) assert.equal(r.pageSig, trained.get(key(r)), `${r.stepKey}: training stored the page before the act`);
+});
+
+// N15: a failure is recorded after the cap / halt / gate exits only: a run stopped by the AI cap never counts, never doubles the wait.
+scenario("learn:n15-a-cap-stop-is-not-counted", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const sub = await learned(w);
+  slow(w, 3000);
+  // The monthly AI limit is used up: the first helper call of the replay stops the run (LIMIT_REACHED), not the element.
+  await w.db.owner.execute(sql`update users set settings = jsonb_set(settings, '{monthlyTokenLimit}', '0') where id = ${w.user.id}`);
+  const before = (await stepRows(w)).map((r) => `${r.stepKey}|${r.role}|${r.label}|${r.fails}|${r.waitMs}`).sort();
+  const run = await runSkill(w, sub.id, WA, { approve: true });
+  assert.notEqual(run?.status, "done");
+  const after = (await stepRows(w)).map((r) => `${r.stepKey}|${r.role}|${r.label}|${r.fails}|${r.waitMs}`).sort();
+  assert.deepEqual(after, before, "a cap stop wrote nothing to the step memory");
+  assert.equal((await w.db.owner.select({ l: runs.status }).from(runs).where(eq(runs.id, run!.id)))[0]?.l, run!.status);
 });
 
 scenario("learn:no-values-stored", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
