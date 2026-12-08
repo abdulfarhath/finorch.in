@@ -42,7 +42,7 @@ export let refs: readonly (Element | undefined)[] = [];
  * NOT keep (shape only), `kept` = elements whose text it kept as a label, `statics` = the static hashes it used. The mask
  * boxes every text that is none of the kept ones, so picture and snapshot agree on what static page text is (R3).
  */
-export const maskView: { dyn: ReadonlySet<Element>; kept: ReadonlySet<Element>; statics: ReadonlySet<string> } = { dyn: new Set(), kept: new Set(), statics: new Set() };
+export const maskView: { dyn: ReadonlySet<Element>; kept: ReadonlyMap<Element, string>; statics: ReadonlySet<string> } = { dyn: new Set(), kept: new Map(), statics: new Set() };
 /** Element of the last executed act (FX5.3 expect check): the next snapshot reports its new id, then forgets it. */
 let acted: Element | undefined;
 export function markActed(el: Element): void {
@@ -178,10 +178,11 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     });
     epoch += 1;
     refs = res.refs.map((r) => (r instanceof Element ? r : undefined));
-    const dyn = new Set<Element>(), kept = new Set<Element>();
+    const dyn = new Set<Element>(), kept = new Map<Element, string>();
     res.snapshot.els.forEach((e, i) => {
       const r = refs[i];
-      if (r) (e.label !== undefined ? kept : e.shape !== undefined ? dyn : kept).add(r); // no label and no shape = no text at all
+      // kept: element -> the label the snapshot read (the only text of it the model may see). No label and no shape = no text at all: not owned.
+      if (r) { if (e.label !== undefined) kept.set(r, e.label); else if (e.shape !== undefined) dyn.add(r); }
     });
     maskView.dyn = dyn; maskView.kept = kept; maskView.statics = set;
     gated = scanGates(res.snapshot).controls;
@@ -192,7 +193,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   } catch {
     acted = undefined;
     refs = [];
-    maskView.dyn = new Set(); maskView.kept = new Set(); maskView.statics = new Set();
+    maskView.dyn = new Set(); maskView.kept = new Map(); maskView.statics = new Set();
     gated = new Map();
     epoch += 1;
     return { ok: false, error: "snapshot_failed" }; // no error text: it could quote page content

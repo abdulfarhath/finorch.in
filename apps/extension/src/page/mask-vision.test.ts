@@ -8,9 +8,10 @@ const { JSDOM } = createRequire(new URL("../../../web/package.json", import.meta
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
 const w = dom.window;
 for (const k of ["window", "document", "Element", "HTMLElement", "Node", "ShadowRoot"]) Object.defineProperty(globalThis, k, { value: w[k], configurable: true, writable: true });
-Object.assign(globalThis, { innerWidth: 1200, innerHeight: 800, scrollX: 0, scrollY: 0, devicePixelRatio: 1 });
+Object.assign(globalThis, { requestAnimationFrame: (f: () => void) => setTimeout(f, 0), getComputedStyle: (e: Element) => (w.getComputedStyle as (e: Element) => unknown)(e), innerWidth: 1200, innerHeight: 800, scrollX: 0, scrollY: 0, devicePixelRatio: 1 });
 const rectOf = (el: Element) => {
   const a = el.getAttribute("data-r");
+  if (!a && el.hasAttribute("popover")) return [{ left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800 } as DOMRect]; // the mask layer: full viewport
   if (!a) return [];
   const [x, y, ww, hh] = a.split(",").map(Number) as [number, number, number, number];
   return [{ left: x, top: y, width: ww, height: hh, right: x + ww, bottom: y + hh } as DOMRect];
@@ -25,7 +26,7 @@ const { captureMasked } = await import("./vision.ts");
 const { maskView } = await import("./snapshot.ts");
 const { textHash } = await import("@orchesh/snapshot");
 
-const set = (html: string) => { document.body.innerHTML = html; closed = new WeakMap(); maskView.dyn = new Set(); maskView.kept = new Set(); maskView.statics = new Set(); };
+const set = (html: string) => { document.body.innerHTML = html; closed = new WeakMap(); maskView.dyn = new Set(); maskView.kept = new Map(); maskView.statics = new Set(); };
 const covers = (b: number[][], x: number, y: number, ww: number, hh: number) => b.some(([bx, by, bw, bh]) => bx! <= x && by! <= y && bx! + bw! >= x + ww && by! + bh! >= y + hh);
 const focusOf = () => { let r: unknown; onMaskMessage({ type: "mask", op: "focus" }, { id: "me" } as chrome.runtime.MessageSender, (x) => { r = x; }); return (r as { focus: string }).focus; };
 
@@ -93,7 +94,7 @@ test("an echoed value: the element the server named by id is covered whatever it
 test("H1: dynamic text is boxed with no id and no value pattern; kept labels and static hashes stay visible", () => {
   set(`<p data-r="20,20,200,20">hi</p><p data-r="20,60,200,20">Chats</p><button data-r="20,100,100,20"><span>Send</span></button><p id="d"><i data-r="20,140,200,20">Fakecorp Testing</i></p>`);
   maskView.statics = new Set([textHash("Chats")]);
-  maskView.kept = new Set([document.querySelector("button")!]);
+  maskView.kept = new Map([[document.querySelector("button")!, "Send"]]);
   const b = boxes([], true);
   assert.ok(covers(b, 20, 20, 200, 20), "a sent bubble 'hi': not static, boxed");
   assert.equal(covers(b, 20, 60, 200, 20), false, "static hash stays visible");
@@ -162,4 +163,62 @@ test("after-capture re-check: a scroll, zoom or resize while the layer was up dr
   assert.equal((await captureMasked(mk("a", "a"))).ok, true);
   assert.deepEqual(await captureMasked(mk("a", "b")), { ok: false, reason: "moved" });
   assert.deepEqual(await captureMasked(mk(null, "a")), { ok: false, reason: "moved" }, "unknown view = no image");
+});
+
+const lab = (m: [Element | null, string][]) => { maskView.kept = new Map(m as [Element, string][]); };
+
+test("NEW-1: a row labelled from span[title] boxes its preview; an aria-label button boxes different inner text; the label text stays visible", () => {
+  set(`<div role="listitem" id="row"><button id="b"><span title="Chinnu" data-r="20,20,100,20">Chinnu</span><span data-r="20,45,200,20">see you at 5pm</span><span data-r="320,20,40,20">12:41</span><span data-r="360,20,20,20">3</span></button></div>
+    <button id="ab" aria-label="Pay now" data-r="20,100,100,30"><i data-r="25,105,80,20">Rs 4,200 due</i></button>`);
+  lab([[document.getElementById("b"), "Chinnu"], [document.getElementById("ab"), "Pay now"]]);
+  const b = boxes([], true);
+  assert.equal(covers(b, 20, 20, 100, 20), false, "the label text itself stays visible");
+  assert.ok(covers(b, 20, 45, 200, 20), "last-message preview boxed");
+  assert.ok(covers(b, 320, 20, 40, 20), "time boxed");
+  assert.ok(covers(b, 360, 20, 20, 20), "unread count boxed");
+  assert.ok(covers(b, 25, 105, 80, 20), "inner text of an aria-label button boxed");
+});
+
+test("NEW-1: an element with no label and no shape is not kept (snapshot rule), so its text is boxed", () => {
+  set(`<div id="r" role="radio" data-r="0,0,10,10"><span data-r="30,30,100,20">Secret option</span></div>`);
+  assert.ok(covers(boxes([], true), 30, 30, 100, 20));
+});
+
+test("NEW-2: the mask layer's own closed root (returned by chrome.dom too) is not a closed host; the capture stays intact", async () => {
+  set(`<input data-r="10,10,100,20">`);
+  // the layer's own closed root is answered by the API like any root
+  const own = new Map<Element, ShadowRoot>();
+  const orig = (Element as unknown as { prototype: { attachShadow: (o: ShadowRootInit) => ShadowRoot } }).prototype.attachShadow;
+  (Element as unknown as { prototype: { attachShadow: unknown } }).prototype.attachShadow = function (this: Element, o: ShadowRootInit) { const r = orig.call(this, o); if (o.mode === "closed") own.set(this, r); return r; };
+  const g = globalThis as unknown as { chrome: { dom: { openOrClosedShadowRoot: (e: Element) => ShadowRoot | null } } };
+  const prev = g.chrome.dom.openOrClosedShadowRoot;
+  g.chrome.dom.openOrClosedShadowRoot = (e) => own.get(e) ?? prev(e);
+  (HTMLElement as unknown as { prototype: Record<string, unknown> }).prototype.showPopover = function (this: HTMLElement) { this.setAttribute("data-open", "1"); };
+  const m = (HTMLElement as unknown as { prototype: { matches: (s: string) => boolean } }).prototype;
+  const om = m.matches;
+  m.matches = function (this: HTMLElement, s: string) { return s === ":popover-open" ? this.hasAttribute("data-open") : om.call(this, s); };
+  try {
+    const sender = { id: "me" } as chrome.runtime.MessageSender;
+    const { epoch } = await import("./snapshot.ts");
+    const reply = await new Promise<{ ok: boolean; boxes: number[][] }>((res) => {
+      const async_ = onMaskMessage({ type: "mask", op: "on", epoch, ids: [], vision: true }, sender, (r) => res(r as never));
+      assert.equal(async_, true);
+    });
+    assert.equal(reply.ok, true, "intact: no full-viewport box from the layer itself");
+    assert.equal(reply.boxes.length, 1, "only the input is boxed");
+    onMaskMessage({ type: "mask", op: "off" }, sender, () => {});
+  } finally {
+    (Element as unknown as { prototype: { attachShadow: unknown } }).prototype.attachShadow = orig;
+    g.chrome.dom.openOrClosedShadowRoot = prev;
+    m.matches = om;
+  }
+});
+
+test("NEW-3: img, picture, video, svg image and a CSS background-image are covered whatever their size", () => {
+  set(`<img data-r="10,10,100,40"><picture data-r="10,60,100,40"></picture><video data-r="10,110,100,40"></video>
+    <svg><image data-r="10,160,100,40"></image></svg><div style="background-image:url(blob:x)" data-r="10,210,100,40"></div><div style="background:none" data-r="10,260,100,40"></div>`);
+  const b = boxes([], true);
+  for (const y of [10, 60, 110, 160, 210]) assert.ok(covers(b, 10, y, 100, 40), `picture at y=${y}`);
+  assert.equal(covers(b, 10, 260, 100, 40), false, "no image, no box");
+  assert.equal(covers(boxes([], false), 10, 10, 100, 40), false, "evidence mask unchanged");
 });

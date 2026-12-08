@@ -48,7 +48,9 @@ const FIELDS =
 export const VISION_FIELDS =
   'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]),' +
   'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],[role=spinbutton],' +
-  'iframe,frame,embed,object,canvas';
+  'iframe,frame,embed,object,canvas,' +
+  // Pictures: a captcha image or an uploaded document's thumbnail (blob: / data:) is a value too. Every one is covered.
+  'img,picture,video,svg image';
 /** A parent whose whole text is at most this long is covered whole when its text looks like a value (values split over tags). */
 const PARENT_TEXT_MAX = 400;
 const PAD = 2;
@@ -66,6 +68,7 @@ export function queryDeep(root: ParentNode, selector: string, depth = 0): Elemen
   const out = Array.from(root.querySelectorAll(selector));
   if (depth >= SHADOW_DEPTH) return out;
   for (const el of Array.from(root.querySelectorAll("*"))) {
+    if (el === host) continue; // the mask layer's own root is not page content
     const sr = el.shadowRoot ?? rootOf(el); // a closed root is entered where the browser lets a content script (chrome.dom)
     if (sr) out.push(...queryDeep(sr, selector, depth + 1));
   }
@@ -78,6 +81,7 @@ export function textNodesDeep(root: Node): Text[] {
   const stack: [Node, number][] = [[root, 0]];
   for (let top = stack.pop(); top; top = stack.pop()) {
     const [n, depth] = top;
+    if (n === host) continue;
     if (n.nodeType === TEXT_NODE) {
       out.push(n as Text);
       continue;
@@ -116,6 +120,7 @@ function closedShadowHosts(): Element[] {
   // without it the host is all we can cover.
   const scan = (root: ParentNode, depth: number): void => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
+      if (e === host) continue;
       if (e.shadowRoot) {
         if (depth < SHADOW_DEPTH) scan(e.shadowRoot, depth + 1);
       } else if (hasApi ? rootOf(e) !== null : e.tagName.includes("-") && e.childElementCount === 0 && !(e.textContent ?? "").trim()) out.push(e);
@@ -125,13 +130,40 @@ function closedShadowHosts(): Element[] {
   return out;
 }
 
+/** Q6: every element a CSS background-image paints (a captcha or a document thumbnail can be a background): all are covered. */
+function withBackgroundImage(): Element[] {
+  const out: Element[] = [];
+  for (const e of queryDeep(document, "*")) {
+    if (e === host) continue;
+    try {
+      if (/url\(/i.test(getComputedStyle(e).backgroundImage)) out.push(e);
+    } catch {
+      out.push(e); // cannot tell: cover it
+    }
+  }
+  return out;
+}
+
 /** Q6: the view the boxes were laid out for: scroll, zoom/pixel ratio, viewport. Any change after the capture drops the image. */
 export const viewSig = (): string => `${scrollX},${scrollY},${devicePixelRatio},${innerWidth},${innerHeight},${globalThis.visualViewport?.scale ?? 1}`;
 
-/** Text the snapshot kept (inside an element it labelled) or whose hash is in the page's static set. Same decision as the snapshot's. */
+const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * Text a picture may show (R3): its hash is in the page's static set, or its nearest snapshot-owned element is kept AND the
+ * text is part of that element's label (the model reads exactly that). Descendant text the label does not hold (a chat
+ * row's preview, a badge count) never reaches the table, so it is boxed. A dynamic element is boxed whole already.
+ */
 function isStaticText(n: Text): boolean {
-  for (let e: Node | null = n.parentNode, d = 0; e && d < 200; e = e.parentNode ?? (e as ShadowRoot).host ?? null, d++) if (maskView.kept.has(e as Element)) return true;
-  return maskView.statics.has(textHash(n.nodeValue ?? ""));
+  const t = n.nodeValue ?? "";
+  if (maskView.statics.has(textHash(t))) return true;
+  const mine = norm(t);
+  for (let e: Node | null = n.parentNode, d = 0; e && d < 200; e = e.parentNode ?? (e as ShadowRoot).host ?? null, d++) {
+    const label = maskView.kept.get(e as Element);
+    if (label !== undefined) return mine !== "" && norm(label).includes(mine);
+    if (maskView.dyn.has(e as Element)) return false;
+  }
+  return false;
 }
 
 /** Boxes (viewport px) to cover, sorted so two calls can be compared. `vision`: the wider set for a model's screenshot. */
@@ -142,6 +174,7 @@ export function boxes(ids: readonly number[], vision = false): Box[] {
     const el = refs[id];
     if (el) els.add(el);
   }
+  if (vision) for (const el of withBackgroundImage()) els.add(el);
   if (vision) for (const el of maskView.dyn) els.add(el); // dynamic page text: never static (R3)
   const out: (Box | null)[] = [];
   for (const el of els) if (el.isConnected) for (const r of Array.from(el.getClientRects())) out.push(rectBox(r));
