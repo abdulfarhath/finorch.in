@@ -133,8 +133,8 @@ scenario("downloads:slot-name-holds-no-value", { world: { values: VALUES }, inva
   await forUser(w, w.user.id, (tx) => updateTraining(tx, run.id, (tr) => { tr.steps[0]!.target!.label = [label]; }));
   assert.equal((await postDownload(w, run.id, w.user.id, step.id)).status, 201);
   const f = (await forUser(w, w.user.id, (tx) => listStoredFiles(tx, { runId: run.id })))[0]!;
-  assert.equal(f.slot, "file.download_return", "the slot keeps only the words that hold no value and no digit");
-  for (const part of ["fakecorp", "testing", "abcpe", "1234", "gstr"]) assert.ok(!f.slot!.includes(part), `slot has no part of the value: ${part}`);
+  assert.equal(f.slot, "file.download_gstr_2b_return", "the slot keeps only the words that hold no value and no identifier (3+ digits); the form name GSTR-2B stays");
+  for (const part of ["fakecorp", "testing", "abcpe", "1234"]) assert.ok(!f.slot!.includes(part), `slot has no part of the value: ${part}`);
   // Nothing safe left: the code's own number.
   await forUser(w, w.user.id, (tx) => updateTraining(tx, run.id, (tr) => { tr.steps[0]!.target!.label = ["ABCPE1234F Fakecorp Testing"]; }));
   assert.equal((await postDownload(w, run.id, w.user.id, step.id)).status, 201);
@@ -155,5 +155,5 @@ scenario("downloads:slot-name-holds-no-value", { world: { values: VALUES }, inva
   const recipe = (await forUser(w, w.user.id, (tx) => loadVerifiedSkill(tx, k!.id))).recipe;
   const saved = recipe.steps.filter((x) => x.saves_file).map((x) => x.saves_file!);
   assert.ok(saved.length > 0, "the recipe saves a file slot");
-  for (const slot of saved) assert.ok(!/fakecorp|testing|abcpe|1234|gstr/.test(slot), `saves_file holds no value: ${slot}`);
+  for (const slot of saved) assert.ok(!/fakecorp|testing|abcpe|1234/.test(slot), `saves_file holds no value: ${slot}`);
 });

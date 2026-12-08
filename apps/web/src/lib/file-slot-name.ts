@@ -4,7 +4,8 @@
  * Rules, all structural (owner rule: no word lists):
  *   1. a word of the label that is a value of the run (the codebase's own check: textHash in the run's held value
  *      hashes, as manualLabels / seenOf use; any run of up to MAX_WINDOW words, so "Fakecorp Testing" is caught) is dropped;
- *   2. every word that contains a digit is dropped (a GSTIN, PAN, ARN, challan or reference number always has digits);
+ *   2. every word with IDENTIFIER_DIGITS (3) or more digits is dropped (a GSTIN, PAN, ARN, challan or reference number
+ *      always has them; a form name like `GSTR-2B` or `26AS` keeps its word, so the slot stays meaningful);
  *   3. nothing left: `file.download_<n>`, n = the step's position (chosen by code, never read from the page).
  */
 import { textHash } from "@orchesh/snapshot";
@@ -20,7 +21,7 @@ const hit = (held: ReadonlySet<string>, seg: string) => held.has(textHash(seg)) 
 /** The words of `label` that hold no value (rules 1 and 2). */
 export function valueFreeWords(label: string, held: ReadonlySet<string>): string[] {
   const words = label.split(/\s+/).filter(Boolean);
-  const drop = words.map((w) => /\d/.test(w));
+  const drop = words.map((w) => (w.match(/\d/g)?.length ?? 0) >= IDENTIFIER_DIGITS);
   for (let i = 0; i < words.length; i++) {
     for (let n = 1; n <= MAX_WINDOW && i + n <= words.length; n++) {
       if (hit(held, words.slice(i, i + n).join(" "))) for (let k = i; k < i + n; k++) drop[k] = true;

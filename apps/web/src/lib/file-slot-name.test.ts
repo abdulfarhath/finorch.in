@@ -5,8 +5,10 @@ import { fileSlotFromLabel, slotHoldsValue, valueFreeWords } from "./file-slot-n
 
 const held = new Set([textHash("Fakecorp Testing"), textHash("ABCPE1234F")]);
 
-test("valueFreeWords: drops run values (also several words) and every word with a digit", () => {
-  assert.deepEqual(valueFreeWords("Download Fakecorp Testing 27ABCDE1234F1Z5 GSTR-2B return", held), ["Download", "return"]);
+test("valueFreeWords: drops run values (also several words) and every word with 3+ digits; a form name stays", () => {
+  assert.deepEqual(valueFreeWords("Download Fakecorp Testing 27ABCDE1234F1Z5 GSTR-2B return", held), ["Download", "GSTR-2B", "return"]);
+  assert.deepEqual(valueFreeWords("Form 26AS for 2026-27 ref 99123", new Set()), ["Form", "26AS", "for", "ref"], "dates and numbers with 3+ digits go");
+  assert.equal(fileSlotFromLabel("Download GSTR-2B", new Set(), 3), "file.download_gstr_2b");
   assert.deepEqual(valueFreeWords("Get challan (ABCPE1234F)", held), ["Get", "challan"]);
 });
 
