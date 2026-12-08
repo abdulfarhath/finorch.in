@@ -1,6 +1,6 @@
 # @finorch/sdk
 
-A small TypeScript client for the FINORCH public API (v1). No dependencies. Needs Node 18+ (global `fetch`).
+A small TypeScript client for the FINORCH public API (v1). No dependencies. It is TypeScript source for this workspace (no build step yet): import it from a TypeScript runner or bundler in the monorepo. It uses the global `fetch` and `node:crypto`.
 
 Install: it is a workspace package. Add `"@finorch/sdk": "workspace:*"` to your package.json, then `pnpm install`.
 
@@ -85,7 +85,7 @@ app.post("/finorch", express.raw({ type: "application/json" }), (req, res) => {
   try {
     const event = verifyWebhook({
       payload: req.body, // Buffer: the raw bytes
-      header: req.header("finorch-signature") ?? null,
+      headers: req.headers as Record<string, string>, // webhook-id, webhook-timestamp, webhook-signature
       secret: process.env.FINORCH_WEBHOOK_SECRET!,
     });
     if (event.type === "run.needs_owner") console.log("Owner needed:", event.data.run.needs_owner?.kind);
@@ -103,7 +103,7 @@ Next.js route handler:
 export async function POST(req: Request) {
   const raw = await req.text();
   try {
-    const event = verifyWebhook({ payload: raw, header: req.headers.get("finorch-signature"), secret: process.env.FINORCH_WEBHOOK_SECRET! });
+    const event = verifyWebhook({ payload: raw, headers: req.headers, secret: process.env.FINORCH_WEBHOOK_SECRET! });
     // handle event
     return new Response("ok");
   } catch {
@@ -112,4 +112,8 @@ export async function POST(req: Request) {
 }
 ```
 
-The signature header is `t=<unix seconds>,v1=<hex>`. The check allows 5 minutes of clock drift.
+Signatures follow the [Standard Webhooks](https://www.standardwebhooks.com) spec, so their libraries in other languages also
+verify FINORCH deliveries. Headers: `webhook-id` (the event id), `webhook-timestamp` (unix seconds) and `webhook-signature`
+(space-separated `v1,<base64 HMAC-SHA256>`), signed over `<id>.<timestamp>.<raw body>`. The secret is `whsec_` plus base64;
+the HMAC key is the decoded bytes. The check allows 5 minutes of clock drift (`toleranceSeconds`). Failed deliveries are
+retried up to 8 times in about 27.6 hours (5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 10 h).

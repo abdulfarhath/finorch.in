@@ -1,20 +1,21 @@
 /**
  * Webhook delivery policy: one attempt, the retry schedule, and what to store after each try. Pure: the sender
  * (`post`) and the clock are injected, so the worker wires the database and tests need no network.
- * Retries: 8 tries, 30s doubling up to 6h, with +-20% jitter. 410 Gone = the receiver said stop: dead at once.
+ * Retries (Standard Webhooks example schedule): 8 tries in all; after failure n wait 5s, 5min, 30min, 2h, 5h, 10h, 10h (about 27.6h), +-20% jitter. 410 Gone = the receiver said stop: dead at once.
  * Stored errors are short (status or reason) and never carry the secret or the body.
  */
-import { WEBHOOK_HEADERS } from "./contract";
-import { signatureHeader } from "./webhook-sign";
+import { signWebhookHeaders } from "./webhook-sign";
 import { safePost } from "../net/ssrf";
 
 export const WEBHOOK_MAX_ATTEMPTS = 8;
-const BASE_MS = 30_000;
-const CAP_MS = 6 * 3600_000;
+const MIN = 60_000;
+const H = 3600_000;
+/** Wait after failure n (index n-1); the last entry repeats. */
+const SCHEDULE_MS = [5_000, 5 * MIN, 30 * MIN, 2 * H, 5 * H, 10 * H, 10 * H];
 
 /** Wait before try number `attempt + 1`, after `attempt` failures (attempt >= 1). */
 export function backoffMs(attempt: number, rand: () => number = Math.random): number {
-  const base = Math.min(CAP_MS, BASE_MS * 2 ** Math.max(0, attempt - 1));
+  const base = SCHEDULE_MS[Math.min(SCHEDULE_MS.length, Math.max(1, attempt)) - 1]!;
   return Math.round(base * (0.8 + 0.4 * rand()));
 }
 
@@ -29,12 +30,16 @@ export async function deliverOnce(a: {
   nowMs: number;
   post?: Post;
 }): Promise<DeliverResult> {
-  const headers = {
-    "content-type": "application/json",
-    "user-agent": "FINORCH-Webhooks/1",
-    [WEBHOOK_HEADERS.signature]: signatureHeader(a.secret, a.body, Math.floor(a.nowMs / 1000)),
-    [WEBHOOK_HEADERS.id]: a.eventId,
-  };
+  let headers: Record<string, string>;
+  try {
+    headers = {
+      "content-type": "application/json",
+      "user-agent": "FINORCH-Webhooks/1",
+      ...signWebhookHeaders(a.secret, { id: a.eventId, timestamp: Math.floor(a.nowMs / 1000), body: a.body }),
+    };
+  } catch {
+    return { ok: false, error: "bad webhook secret" }; // never echo the secret
+  }
   const r = await (a.post ?? safePost)(a.url, { body: a.body, headers });
   if ("error" in r) return { ok: false, error: r.error };
   return { ok: r.status >= 200 && r.status < 300, status: r.status };

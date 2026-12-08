@@ -117,8 +117,8 @@ export const zWebhookEvent = z.object({
 }).meta({ id: "WebhookEvent" });
 export type WebhookEvent = z.infer<typeof zWebhookEvent>;
 
-/** Header names of a webhook delivery. Signature: `t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. */
-export const WEBHOOK_HEADERS = { signature: "finorch-signature", id: "finorch-webhook-id" } as const;
+/** Header names of a webhook delivery (Standard Webhooks). Signature: space-separated `v1,<base64 HMAC-SHA256(key, "<id>.<timestamp>.<raw body>")>`. */
+export const WEBHOOK_HEADERS = { id: "webhook-id", timestamp: "webhook-timestamp", signature: "webhook-signature" } as const;
 export const WEBHOOK_TOLERANCE_S = 300;
 
 // ── request headers ──────────────────────────────────────────────────────────────────────────────────────────────

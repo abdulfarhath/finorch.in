@@ -1,57 +1,59 @@
-/** @finorch/sdk: webhook verify tests. */
+/** @finorch/sdk: webhook verify tests (Standard Webhooks scheme). */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { verifyWebhook, signWebhook, WebhookVerificationError } from "./index.ts";
 
-const secret = "whsec_testsecret";
+const keyBytes = Buffer.from("0123456789abcdef0123456789abcdef");
+const secret = "whsec_" + keyBytes.toString("base64");
 const body = JSON.stringify({ id: "e1", type: "run.needs_owner", created_at: "t", data: { run: { id: "r1", status: "needs_owner", needs_owner: { kind: "PAYMENT", opened_at: "t" } } } });
 const T = 1_800_000_000;
 const now = () => T * 1000;
 const bad = (e: unknown) => e instanceof WebhookVerificationError;
+const sign = (o: Partial<{ timestamp: number; secret: string; id: string }> = {}) => signWebhook({ payload: body, secret, timestamp: T, id: "e1", ...o });
 
-test("valid signature returns the event", () => {
-  const header = signWebhook({ payload: body, secret, timestamp: T });
-  assert.match(header, /^t=1800000000,v1=[0-9a-f]{64}$/);
-  const ev = verifyWebhook({ payload: body, header, secret, now });
-  assert.equal(ev.type, "run.needs_owner");
+test("valid signature returns the event (record and Headers)", () => {
+  const h = sign();
+  assert.match(h["webhook-signature"], /^v1,[A-Za-z0-9+/]{43}=$/);
+  assert.equal(verifyWebhook({ payload: body, headers: h, secret, now }).type, "run.needs_owner");
+  assert.equal(verifyWebhook({ payload: body, headers: new Headers(h), secret, now }).id, "e1");
+  const upper = { "Webhook-Id": h["webhook-id"], "WEBHOOK-TIMESTAMP": h["webhook-timestamp"], "Webhook-Signature": h["webhook-signature"] };
+  assert.equal(verifyWebhook({ payload: body, headers: upper, secret, now }).id, "e1");
 });
 
 test("matches the documented scheme and accepts bytes", () => {
-  const hex = createHmac("sha256", secret).update(`${T}.${body}`).digest("hex");
-  const ev = verifyWebhook({ payload: new TextEncoder().encode(body), header: `t=${T},v1=${hex}`, secret, now });
-  assert.equal(ev.id, "e1");
+  const sig = createHmac("sha256", keyBytes).update(`e1.${T}.${body}`).digest("base64");
+  const headers = { "webhook-id": "e1", "webhook-timestamp": String(T), "webhook-signature": `v1,${sig}` };
+  assert.equal(verifyWebhook({ payload: new TextEncoder().encode(body), headers, secret, now }).id, "e1");
 });
 
-test("tampered body fails", () => {
-  const header = signWebhook({ payload: body, secret, timestamp: T });
-  assert.throws(() => verifyWebhook({ payload: body + " ", header, secret, now }), bad);
-});
-
-test("wrong secret fails", () => {
-  const header = signWebhook({ payload: body, secret: "whsec_other", timestamp: T });
-  assert.throws(() => verifyWebhook({ payload: body, header, secret, now }), bad);
+test("tampered body, wrong secret, changed id fail", () => {
+  const h = sign();
+  assert.throws(() => verifyWebhook({ payload: body + " ", headers: h, secret, now }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: sign({ secret: "whsec_" + Buffer.alloc(32, 1).toString("base64") }), secret, now }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: { ...h, "webhook-id": "e2" }, secret, now }), bad);
 });
 
 test("old and future timestamps fail, edge passes", () => {
-  const old = signWebhook({ payload: body, secret, timestamp: T - 301 });
-  assert.throws(() => verifyWebhook({ payload: body, header: old, secret, now }), bad);
-  const fut = signWebhook({ payload: body, secret, timestamp: T + 301 });
-  assert.throws(() => verifyWebhook({ payload: body, header: fut, secret, now }), bad);
-  const edge = signWebhook({ payload: body, secret, timestamp: T - 300 });
-  assert.equal(verifyWebhook({ payload: body, header: edge, secret, now }).id, "e1");
-  assert.throws(() => verifyWebhook({ payload: body, header: old, secret, now, toleranceSeconds: 10 }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: sign({ timestamp: T - 301 }), secret, now }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: sign({ timestamp: T + 301 }), secret, now }), bad);
+  assert.equal(verifyWebhook({ payload: body, headers: sign({ timestamp: T - 300 }), secret, now }).id, "e1");
+  assert.throws(() => verifyWebhook({ payload: body, headers: sign({ timestamp: T - 301 }), secret, now, toleranceSeconds: 10 }), bad);
 });
 
-test("several v1 entries: any match passes", () => {
-  const good = signWebhook({ payload: body, secret, timestamp: T }).split(",")[1]!;
-  const header = `t=${T},v1=${"0".repeat(64)},${good}`;
-  assert.equal(verifyWebhook({ payload: body, header, secret, now }).id, "e1");
-  assert.throws(() => verifyWebhook({ payload: body, header: `t=${T},v1=${"0".repeat(64)},v1=abcd`, secret, now }), bad);
+test("several signatures: any match passes", () => {
+  const h = sign();
+  const wrong = `v1,${Buffer.alloc(32).toString("base64")}`;
+  assert.equal(verifyWebhook({ payload: body, headers: { ...h, "webhook-signature": `${wrong} ${h["webhook-signature"]}` }, secret, now }).id, "e1");
+  assert.throws(() => verifyWebhook({ payload: body, headers: { ...h, "webhook-signature": `${wrong} v1,abcd` }, secret, now }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: { ...h, "webhook-signature": h["webhook-signature"].replace("v1,", "v2,") }, secret, now }), bad);
 });
 
-test("missing or malformed header fails", () => {
-  for (const h of [null, "", "garbage", `v1=${"a".repeat(64)}`, `t=${T}`, `t=abc,v1=aa`, `t=${T},v1=zz`]) {
-    assert.throws(() => verifyWebhook({ payload: body, header: h, secret, now }), bad, String(h));
+test("missing or malformed headers and secret fail", () => {
+  const h = sign();
+  for (const x of [{}, { ...h, "webhook-signature": "" }, { ...h, "webhook-signature": "garbage" }, { ...h, "webhook-timestamp": "abc" }, { ...h, "webhook-id": "" }]) {
+    assert.throws(() => verifyWebhook({ payload: body, headers: x, secret, now }), bad, JSON.stringify(x));
   }
+  assert.throws(() => verifyWebhook({ payload: body, headers: h, secret: "whsec_not base64!", now }), bad);
+  assert.throws(() => verifyWebhook({ payload: body, headers: h, secret: "plain", now }), bad);
 });
