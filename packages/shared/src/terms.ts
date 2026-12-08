@@ -853,6 +853,38 @@ export const FREE_TERMS = {
 } as const;
 
 /**
+ * #14 (D-wf1): the email and web-address blocks of a workflow. Words only; the rules are lib/workflows/{email,http,targets}.ts.
+ * The ask card tells the OWNER who gets it (second line); the brain reads only the first line (brain/context.ts cardLine).
+ */
+export const EMAIL_HTTP_TERMS = {
+  emailNew: (label: string) => `Send the email "${label}" to a new address?`,
+  emailAsk: (label: string) => `Send the email "${label}"?`,
+  httpNew: (label: string) => `Call a new web address for "${label}"?`,
+  httpAsk: (label: string) => `Call the web address for "${label}"?`,
+  to: (list: string) => `To: ${list}`,
+  address: (url: string) => `Address: ${url}`,
+  rememberYes: "Yes. FINORCH remembers it for this workflow.",
+  yes: "Yes",
+  no: "No",
+  answeredYes: "Yes. Going on.",
+  answeredNo: "No. That step will not run.",
+  closed: "This question is closed.",
+  // notes on the run page (never a value)
+  noMail: "No mail is connected. Connect Gmail or Outlook first.",
+  noValue: (name: string) => `There is no value for ${name}.`,
+  badAddress: (name: string) => `The value for ${name} is not an email address.`,
+  newline: (name: string) => `The value for ${name} has a line break, so it was not used.`,
+  valueInText: "The text holds a real value. Use its name in { } instead.",
+  noFile: (name: string) => `There is no file for ${name}.`,
+  tooBig: "The files are too big to send.",
+  secretName: (name: string) => `${name} is a secret. It is never sent.`,
+  sent: "Sent.",
+  called: (status: number) => `Called. The website answered ${status}.`,
+  httpFailed: (status: number) => `The website answered ${status}.`,
+  httpNoAnswer: "The website did not answer.",
+} as const;
+
+/**
  * D-158 (P5b): keep files the site downloads during a run as evidence. Settings toggle (Settings › this browser),
  * the extension's small grant window, and the evidence page rows.
  */

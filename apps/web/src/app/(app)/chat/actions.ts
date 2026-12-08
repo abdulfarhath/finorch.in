@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, EXTEND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -37,6 +37,7 @@ import { checkWaitPostcondition } from "@/lib/engine/wait-post";
 import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
+import { answerOwnerAsk } from "@/lib/workflows/owner-ask";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
@@ -2079,6 +2080,19 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         });
         if (!out) return { error: "This question is closed." };
         return paths({ status: out });
+      }
+
+      // ── #14 (D-wf1): a workflow's email / web-address block asked about a NEW recipient or URL ──
+      case "wf_ask_answer": {
+        // One transaction under RLS: the one-time ask id is taken, the answer is stored per workflow, and the engine's hook
+        // (onOwnerAnswered) resumes the run. Another user's ask, or a second press, finds nothing.
+        const out = await withRequestUser(async (tx, user) => {
+          const r = await answerOwnerAsk(tx, user.id, a.askId, a.yes);
+          if (!r) return null;
+          await auditAs(tx, who(user), a.yes ? "workflow.ask_yes" : "workflow.ask_no", a.askId);
+          return a.yes ? EMAIL_HTTP_TERMS.answeredYes : EMAIL_HTTP_TERMS.answeredNo;
+        });
+        return out ? paths({ status: out }) : { error: EMAIL_HTTP_TERMS.closed };
       }
 
       case "extend_start": {

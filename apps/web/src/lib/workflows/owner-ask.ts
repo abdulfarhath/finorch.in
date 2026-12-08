@@ -1,0 +1,97 @@
+/**
+ * #14 (D-wf1): the owner's one question for a NEW e-mail recipient / webhook URL (or, with free mode off, for every send).
+ *
+ *  - `postOwnerAsk` (called by the gate in targets.ts): saves a `workflow_asks` row (hashes only) and puts ONE card in the
+ *    chat. The card shows the address / URL to the OWNER (second line, like the D-rev13 connector send card); the brain's
+ *    view of it (brain/context.ts cardLine) is only the first line, which holds the block's label and no address.
+ *  - `answerOwnerAsk` (the card's Yes / No, chat/actions.ts `wf_ask_answer`): pending -> yes / no once (a replayed press
+ *    finds no pending row and does nothing). Yes stores "allow" per (workflow, target), No stores "deny". Then every hook
+ *    registered with `onOwnerAnswered` runs in the same transaction: the engine registers one that resumes the run
+ *    (`advance`), so a Yes continues the block and a No fails it with a note.
+ * RLS decides whose it is: another user's ask is "not found" (null).
+ */
+import { and, eq, sql, uuidv7, workflowAsks, workflowTargets, type Tx } from "@orchesh/db";
+import { EMAIL_HTTP_TERMS as T } from "@orchesh/shared";
+import type { TemplateCardValue } from "@/components/templates/parse";
+import { appendCard, userSession } from "@/lib/orchestrator-chat";
+import type { Target, TargetKind } from "./targets";
+import type { BlockResult, WorkflowCtx } from "./types";
+
+export interface AskDeps {
+  /** Tests: where the card goes (default: the chat, as an assistant card by code). */
+  postCard?: (tx: Tx, userId: string, chatId: string | null, card: TemplateCardValue) => Promise<void>;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const oneLine = (s: string) => s.replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
+
+/** Code-built (T6). `fresh` = "a new address" wording (free mode on); else "Send it?" (free mode off asks every time). */
+export function ownerAskCard(askId: string, o: { label: string; kind: TargetKind; shows: readonly string[]; fresh: boolean }): TemplateCardValue {
+  const label = clip(oneLine(o.label), 60);
+  const first = o.kind === "email" ? (o.fresh ? T.emailNew(label) : T.emailAsk(label)) : o.fresh ? T.httpNew(label) : T.httpAsk(label);
+  const shown = clip(o.shows.map((s) => oneLine(s)).join(", "), 500);
+  const second = o.kind === "email" ? T.to(shown) : T.address(shown);
+  return {
+    t: "text", v: 1,
+    data: {
+      markdown: `${first}\n\n${second}`,
+      buttons: [
+        { label: T.yes, action: { type: "wf_ask_answer", askId, yes: true } },
+        { label: T.no, action: { type: "wf_ask_answer", askId, yes: false } },
+      ],
+    },
+  };
+}
+
+async function defaultPost(tx: Tx, userId: string, chatId: string | null, card: TemplateCardValue): Promise<void> {
+  const chat = chatId ?? (await userSession(tx, userId)).chatId;
+  await appendCard(tx, userId, "assistant", card, { chatId: chat ?? undefined, by: "code" });
+}
+
+/** Saves the ask (one per run + block) and posts its card. Returns what the engine needs for "waiting for the owner". */
+export async function postOwnerAsk(
+  tx: Tx, ctx: WorkflowCtx,
+  o: { blockId: string; label: string; kind: TargetKind; targets: readonly Target[]; fresh: boolean },
+  deps: AskDeps = {},
+): Promise<Extract<BlockResult, { kind: "ask_owner" }>> {
+  const hashes = o.targets.map((t) => t.hash);
+  const [row] = await tx.insert(workflowAsks).values({
+    id: uuidv7(), userId: ctx.userId, workflowId: ctx.workflowId, workflowRunId: ctx.workflowRunId, blockId: o.blockId, kind: o.kind, targetHashes: hashes,
+  }).onConflictDoUpdate({
+    target: [workflowAsks.workflowRunId, workflowAsks.blockId],
+    set: { status: "pending", targetHashes: hashes, answeredAt: null, updatedAt: sql`now()` },
+  }).returning({ id: workflowAsks.id });
+  const askId = row!.id;
+  const card = ownerAskCard(askId, { label: o.label, kind: o.kind, shows: o.targets.map((t) => t.show), fresh: o.fresh });
+  await (deps.postCard ?? defaultPost)(tx, ctx.userId, ctx.chatId, card);
+  return { kind: "ask_owner", askId, note: o.kind === "email" ? "Waiting for you to say yes to a new address." : "Waiting for you to say yes to a new web address." };
+}
+
+export interface OwnerAnswer { workflowRunId: string; workflowId: string; blockId: string; yes: boolean }
+type Hook = (tx: Tx, answer: OwnerAnswer) => Promise<void>;
+const hooks = new Set<Hook>();
+
+/** The engine registers here to resume a run after the owner answered. Returns an unregister function. */
+export function onOwnerAnswered(fn: Hook): () => void {
+  hooks.add(fn);
+  return () => { hooks.delete(fn); };
+}
+
+/**
+ * The owner's Yes / No. Null when the ask is not there for this user (RLS), or already answered (one press only).
+ * The answer is saved per (workflow, target) in the same transaction.
+ */
+export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes: boolean): Promise<OwnerAnswer | null> {
+  const [ask] = await tx.update(workflowAsks)
+    .set({ status: yes ? "yes" : "no", answeredAt: sql`now()`, updatedAt: sql`now()` })
+    .where(and(eq(workflowAsks.id, askId), eq(workflowAsks.userId, userId), eq(workflowAsks.status, "pending")))
+    .returning();
+  if (!ask) return null;
+  for (const h of ask.targetHashes) {
+    await tx.insert(workflowTargets).values({ id: uuidv7(), userId, workflowId: ask.workflowId, kind: ask.kind, targetHash: h, verdict: yes ? "allow" : "deny" })
+      .onConflictDoUpdate({ target: [workflowTargets.workflowId, workflowTargets.kind, workflowTargets.targetHash], set: { verdict: yes ? "allow" : "deny", updatedAt: sql`now()` } });
+  }
+  const answer: OwnerAnswer = { workflowRunId: ask.workflowRunId, workflowId: ask.workflowId, blockId: ask.blockId, yes };
+  for (const h of hooks) await h(tx, answer);
+  return answer;
+}
