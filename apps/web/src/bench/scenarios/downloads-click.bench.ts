@@ -29,7 +29,9 @@ const PAGE = `<!doctype html><html><head><title>Statements</title></head><body><
 <button id="dl" data-download="gstr2b.pdf">Download statement</button>
 <button id="bad" disabled data-download="bad.pdf">Download broken</button>
 <button id="nt" onclick="document.getElementById('n').textContent='Notes shown'">Open notes</button>
-<p id="n">No notes</p></main></body></html>`;
+<p id="n">No notes</p>
+<button id="flt">Apply filter</button>
+<button id="rp" data-download="report.pdf">Download report</button></main></body></html>`;
 
 /** The extension's POST for one downloaded file with a device token of the bench user. */
 async function postDownload(w: World, runId: string, stepId: string): Promise<number> {
@@ -65,12 +67,14 @@ function downloadOnClick(w: World, o: { late?: boolean } = {}): void {
 }
 
 /** The chat start of a training run on dl.test, driven by a scripted explorer: `acts` = the buttons to click, in order, then DONE. */
-async function train(w: World, acts: RegExp[]): Promise<string> {
+async function train(w: World, acts: RegExp[], beforeAct?: { at: number; run: () => Promise<void> }): Promise<string> {
   await w.db.owner.insert(rules).values({ userId: w.user.id, domain: HOST, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
   w.browser.serve(HOST, () => ({ html: PAGE }));
   let n = 0;
+  let hooked = false;
   w.model.use({
-    explore_act: (req) => {
+    explore_act: async (req) => {
+      if (beforeAct && n === beforeAct.at && !hooked) { hooked = true; await beforeAct.run(); }
       const v = viewOf(req);
       if (v.noPage) return { op: "OPEN", url: `https://${HOST}/`, reason: "open the page" };
       const re = acts[n];
@@ -150,4 +154,34 @@ scenario("downloads:replay-download-step-waits-for-file", { invariants: false },
   assert.notEqual(after.status, "done", `no file: the run is not done (${after.status})`);
   const rows = (await w.db.owner.execute(sql`select step_id, ok from run_steps where run_id = ${bad.id} order by step_id`)).rows as { step_id: string; ok: boolean }[];
   assert.ok(!rows.some((r) => r.step_id === "s01" && r.ok), "the download step was not recorded as passed");
+});
+
+// fix7 (MED-1): a file that arrives AFTER its act was failed stays tagged with the same step id. A later, unrelated click that
+// shows no effect must not pass on it (no false "done"), and must not get saves_file.
+scenario("downloads:stale-file-does-not-pass-a-later-click", { invariants: false }, async (w) => {
+  // The broken button's click fails after the grace (its step id s01 is reused by the next act). Its file reaches the server
+  // after that, tagged s01 and filed in a slot (as an upload of a still-open act would have been); only then the explorer picks
+  // the next act (a click that changes nothing).
+  w.ext.afterClick = async (runId, el) => {
+    if (el.getAttribute("data-download") !== "bad.pdf") return;
+    void sleepReal(900).then(async () => {
+      await postDownload(w, runId, "s01");
+      await w.db.owner.execute(sql`update stored_files set slot = 'file.stale_report' where run_id = ${runId} and step_id = 's01'`);
+    });
+  };
+  const runId = await train(w, [/^Download broken$/, /^Apply filter$/], { at: 1, run: () => sleepReal(2200) });
+  const run = (await runById(w, runId))!;
+  assert.ok(!run.loopState.training!.steps.some((s) => s.target?.label[0] === "Apply filter"), "the no-effect click was not saved as done on a stale file");
+  assert.ok(!(await filesOf(w, runId)).some((f) => f.stepId && f.slot), "the stale file is not tagged to a step");
+});
+
+// fix7 (MED-1 c): the file arrives but the page shows a NEW error: the click did not work; the file does not override it.
+scenario("downloads:download-click-with-field-error-fails", { invariants: false }, async (w) => {
+  downloadOnClick(w);
+  // the site shows an error the snapshot cannot (a toast outside it): the extension's own check reports it for this click
+  w.ext.patchCheck = (c, el) => { if (el?.getAttribute("data-download") === "report.pdf") c.new_error = true; };
+  const runId = await train(w, [/^Download report$/, /^Open notes$/]);
+  const run = (await runById(w, runId))!;
+  assert.ok(!run.loopState.training!.steps.some((s) => s.target?.label[0] === "Download report"), "a download click that shows a new page error is not saved as done");
+  assert.ok(!(await filesOf(w, runId)).some((f) => f.stepId && f.slot), "no file stays tagged to a step");
 });

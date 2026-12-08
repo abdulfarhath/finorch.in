@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileSlotFromLabel, memoCheck, slotHoldsValue, valueFreeWords } from "./file-slot-name";
+import { LIST_CHECK_CAP, fileSlotFromLabel, memoCheck, slotHoldsValue, slotListSafe, valueFreeWords } from "./file-slot-name";
 
 // The real check (anyValueCheck) ignores case and runs of spaces: this stand-in does the same over plain values.
 const norm = (w: string) => w.toLowerCase().replace(/\s+/g, " ").trim();
@@ -95,4 +95,20 @@ test("fix5 M-1: memoCheck asks once per distinct text; 50 slots x long labels st
 test("fix5 M-1: past the window cap the rest of a label is dropped (fail closed)", () => {
   const label = Array.from({ length: 80 }, (_, i) => `w${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i / 26) | 0))}`).join(" ");
   assert.ok(valueFreeWords(label, checkOf()).length < 80);
+});
+
+test("fix7 MED-2: listing check is cheap: 50 realistic slots stay under a bounded number of check calls; a space-joined value is still dropped", () => {
+  let calls = 0;
+  const counting = (w: string) => { calls++; return held(w); };
+  const budget = { left: LIST_CHECK_CAP };
+  let safe = 0;
+  for (let i = 0; i < 50; i++) if (slotListSafe(`file.download_statement_gstr_${i % 5}_report`, counting, budget)) safe++;
+  assert.equal(safe, 50);
+  assert.ok(calls <= 1000, `listing 50 slots: ${calls} calls`);
+  assert.equal(slotListSafe("file.statement_of_fakecorp_testing", held), false, "a slot holding a space-joined user value is not listed");
+  assert.equal(slotListSafe("file.download_27abcde1234f1z5", held), false, "identifier rule");
+  assert.equal(slotListSafe("Bad", held), false);
+  // past the shared budget the remaining slots are not listed (fail closed)
+  const tiny = { left: 3 };
+  assert.equal(slotListSafe("file.a_b_c_d", () => false, tiny), false, "budget spent: unsafe");
 });

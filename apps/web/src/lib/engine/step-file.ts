@@ -26,5 +26,5 @@ export async function waitFor(has: () => Promise<boolean>, ms: number = download
 }
 
 /** Did a file of this run arrive for this step id (within `ms`)? */
-export const fileArrived = (userId: string, runId: string, stepId: string, ms?: number): Promise<boolean> =>
-  waitFor(() => withUser(appDb(), userId, (t) => stepHasFile(t, runId, stepId)), ms);
+export const fileArrived = (userId: string, runId: string, stepId: string, ms?: number, o?: { since?: number; slotted?: boolean }): Promise<boolean> =>
+  waitFor(() => withUser(appDb(), userId, (t) => stepHasFile(t, runId, stepId, o)), ms);

@@ -23,7 +23,7 @@ import {
 import { DOWNLOAD_MAX_BYTES, DOWNLOAD_TYPES, aiFileName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
-import { memoCheck, slotHoldsValue, textHoldsValue, type ValueCheck } from "./file-slot-name";
+import { LIST_CHECK_CAP, memoCheck, slotHoldsValue, slotListSafe, textHoldsValue, type ValueCheck } from "./file-slot-name";
 import { sessionFileNames } from "./sessions";
 
 export type SlotVia = "session" | "run" | "picked";
@@ -72,7 +72,9 @@ export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueChec
     .map((f) => ({ name: f.name, label: textHoldsValue(f.label, holds) ? "" : aiFileName(f.label) }));
   // H1: a stored slot whose name looks like it holds a value (an older version saved it) is never listed to the AI.
   // fix3 H-A: slots come from ALL the user's runs, so they are checked against ALL the user's values (the caller's RLS view).
-  return [...session, ...stored.filter((s) => !slotHoldsValue(s.slot, holds)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
+  // fix7 (MED-2, D-dl-fix7-2): the listing runs every explorer turn: the cheap check (slots were made by the guarded builder).
+  const budget = { left: LIST_CHECK_CAP };
+  return [...session, ...stored.filter((s) => slotListSafe(s.slot, holds, budget)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
 }
 
 export class PickFileError extends Error {}

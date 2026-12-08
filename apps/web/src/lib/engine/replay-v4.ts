@@ -88,6 +88,18 @@ export const HEAL_TURNS = 1;
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
 
 /**
+ * fix7 (LOW-2): the check of a step with `saves_file`: the file arriving replaces only the PAGE-CHANGE part of the step's
+ * check. A field error on the page after the click still stops (failure `field_error` goes to the human, not the ladder's re-click).
+ */
+export function fileStepCheck(pageCheck: ReturnType<typeof v4Check>, file: { arrived: boolean }) {
+  return (st: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
+    const c = pageCheck(st, after, fp);
+    if (!c.ok && c.failure === "field_error") return c;
+    return file.arrived ? { ok: true } : { ok: false, failure: "expect_failed", detail: "the file did not arrive" };
+  };
+}
+
+/**
  * The step's check after an act (format 4): a field as before (filled, no field error); a click whose step names the
  * page after it (`post.page`) passes when the page is that recipe page; any other click as before minus the exact
  * signature (RC-5: `next_page` is not used). CORE2-4 (SPEC-5 §5.3): then the step's postcondition (`post`, the
@@ -157,7 +169,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     ...base,
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
-    check: file ? () => (file.arrived ? { ok: true } : { ok: false, failure: "expect_failed", detail: "the file did not arrive" }) : pageCheck,
+    check: file ? fileStepCheck(pageCheck, file) : pageCheck,
     aiTurnsMax: HEAL_TURNS,
     ...(file ? { execute: async (act: Act) => { file.arrived = false; const snap = await base.execute(act); await probe(); return snap; } } : {}),
     ...(c.look ? { look: file ? async (ms: number) => { const snap = await c.look!(ms); await probe(); return snap; } : c.look } : {}),

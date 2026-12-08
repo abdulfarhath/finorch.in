@@ -173,3 +173,26 @@ export function slotHoldsValue(slot: string, check: ValueCheck): boolean {
   if (parts.some((p) => digits(p.text) >= IDENTIFIER_DIGITS)) return true;
   return dropHeld(parts, check).some(Boolean);
 }
+
+/** Total checks one listing may spend over all its slots; past it the remaining slots are not listed (fail closed). */
+export const LIST_CHECK_CAP = 2000;
+
+/**
+ * fix7 (MED-2, D-dl-fix7-2): the cheap check for LISTING stored slots to the AI (every explorer turn, up to 50 slots, inside
+ * a transaction). Every stored slot was made by the guarded builder (fileSlotFromLabel), so the full mixed-join search of
+ * slotHoldsValue is not needed here: only every window of the slot's parts joined by a space (the form the builder tested)
+ * plus the identifier-digits rule. `budget` is shared by all slots of one call (LIST_CHECK_CAP checks; spent = unsafe).
+ * True = safe to list.
+ */
+export function slotListSafe(slot: string, check: ValueCheck, budget: { left: number } = { left: LIST_CHECK_CAP }): boolean {
+  if (!STORED_FILE_SLOT_RE.test(slot)) return false;
+  const words = partsOf(slot.slice("file.".length).replace(/_/g, " ")).map((p) => p.text);
+  if (words.some((w) => digits(w) >= IDENTIFIER_DIGITS)) return false;
+  for (let i = 0; i < words.length; i++) {
+    for (let n = 1; i + n <= words.length; n++) {
+      if (--budget.left < 0) return false;
+      if (check(words.slice(i, i + n).join(" "))) return false;
+    }
+  }
+  return true;
+}

@@ -170,6 +170,8 @@ export interface TrainingLoopState {
   inFlight?: {
     id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
     beforeSig?: string; epoch?: number;
+    /** fix7 (MED-1): when the act was sent (ms). A file counts for the act only when it arrived at or after this. */
+    sentAt?: number;
     /** The plan item (1-based) the explorer said this act belongs to (shown as worked on; never a tick, PC-1). */
     planStep?: number;
     /**

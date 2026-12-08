@@ -1007,11 +1007,13 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
     const held = snap && a.op !== "OPEN" ? await runValueHashes(t, l.runId) : undefined;
     const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
-    return updateTraining(t, l.runId, (tr, ls) => {
+    let actStep: string | undefined;
+    const sentOk = await updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
+      actStep = stepIdOf(tr.nextNo);
       tr.inFlight = {
-        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch,
+        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch, sentAt: Date.now(),
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
@@ -1027,6 +1029,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       extra.step_id = stepIdOf(tr.nextNo);
       return true;
     });
+    // fix7 (MED-1): a file still tagged with this step id is left from an earlier act (late, or after a lost reply): nothing carries over to the new act.
+    if (sentOk && actStep) await detachStepFiles(t, l.runId, actStep);
+    return sentOk;
   });
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
@@ -1297,7 +1302,7 @@ async function settleAct(l: Live, after: Snapshot) {
   const stepNow = flying ? stepIdOf(flying.nextNo) : undefined;
   const noEffect = flying?.inFlight?.op === "CLICK" && !!r && (r.failure === "no_effect"
     || (r.ok && ["none", "unsettled"].includes(clickEffect(before, after, r.check, { search: isSearchSubmit(before?.els.find((e) => e.id === flying.inFlight!.targetId)) }))));
-  const downloaded = !!stepNow && noEffect && (await fileArrived(l.userId, l.runId, stepNow));
+  const downloaded = !!stepNow && noEffect && (await fileArrived(l.userId, l.runId, stepNow, undefined, { since: flying!.inFlight!.sentAt ?? Date.now(), slotted: true }));
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       let triedBefore = 0; // L2: failed tries of this act before it passed (for the step memory)
@@ -1312,7 +1317,8 @@ async function settleAct(l: Live, after: Snapshot) {
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
       // fix6 (M-2): the click's effect was a file: it passes (its step gets `saves_file` at the end; replay checks the file, not the page).
-      const viaFile = downloaded && inf.op === "CLICK" && !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
+      // fix7 (MED-1): never over a page or field error the click showed (r.check.new_error)
+      const viaFile = downloaded && inf.op === "CLICK" && !verdict.pass && !r?.check?.new_error && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
       if (viaFile) verdict = { pass: true };
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.

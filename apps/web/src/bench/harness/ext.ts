@@ -24,6 +24,7 @@ import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarg
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type BenchFile, type Look } from "./exec";
+import type { Check } from "@orchesh/shared";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
@@ -84,6 +85,8 @@ export class FakeExtension {
   fetchFile?: (runId: string, key: string) => Promise<BenchFile | undefined>;
   /** Feature #8: a bench hook after a successful CLICK (a scenario simulates the site's download here). */
   afterClick?: (runId: string, el: Element) => Promise<void>;
+  /** fix7: a bench hook that edits the `check` of a result (the page's own error, as the real extension would report it). */
+  patchCheck?: (check: Check, el: Element | undefined) => void;
   /** Feature #8: every file the page received (never the bytes: name, size, mime, sha256 only). */
   readonly uploads: { runId: string; key: string; name: string; size: number; mime: string; sha256: string }[] = [];
   /** L2: every WAIT the server sent (the learned wait is one long WAIT, a probe is a ladder of short ones). */
@@ -451,6 +454,7 @@ export class FakeExtension {
     if (!tab) return this.send({ t: "result", ok: false, failure: "no_page" });
     const after = look(tab);
     const check = expectCheck(before, after, acted, act.target_id);
+    this.patchCheck?.(check, acted);
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
     this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
     this.afterSnapshot(tab, after);

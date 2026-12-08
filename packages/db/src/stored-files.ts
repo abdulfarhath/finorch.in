@@ -6,7 +6,7 @@
  * type, sha256, slot) and never the bytes. Only code (the file routes) reads the blob. The AI is told names and slots.
  * Every function takes a `withUser` tx: RLS refuses another user's row (it reads as "not found").
  */
-import { and, desc, eq, inArray, isNull, lte, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Db, Tx } from "./client.ts";
 import { storedFiles, users } from "./schema.ts";
 
@@ -134,9 +134,12 @@ export async function runFileSlots(tx: Tx, runId: string): Promise<Map<string, s
 }
 
 /** fix6 (M-2): has a live file of this run arrived tagged with this step id? */
-export async function stepHasFile(tx: Tx, runId: string, stepId: string): Promise<boolean> {
+export async function stepHasFile(tx: Tx, runId: string, stepId: string, o: { since?: number; slotted?: boolean } = {}): Promise<boolean> {
+  // fix7 (MED-1): training counts only a file made at/after the act was sent (`since`, ms) and filed in a slot.
   const [r] = await tx.select({ id: storedFiles.id }).from(storedFiles)
-    .where(and(eq(storedFiles.runId, runId), eq(storedFiles.stepId, stepId), isNull(storedFiles.deletedAt))).limit(1);
+    .where(and(eq(storedFiles.runId, runId), eq(storedFiles.stepId, stepId), isNull(storedFiles.deletedAt),
+      ...(o.since !== undefined ? [gte(storedFiles.createdAt, new Date(o.since))] : []),
+      ...(o.slotted ? [sql`${storedFiles.slot} is not null`] : []))).limit(1);
   return !!r;
 }
 
