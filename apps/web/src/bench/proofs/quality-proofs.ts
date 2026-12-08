@@ -101,6 +101,11 @@ function run(env: Record<string, string>, pattern?: string): Run {
   return { ok: r.status === 0, rows };
 }
 
+const INVARIANT = [
+  "quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt", "brain-quality-off-keeps-the-last-12-turns",
+  "brain-history-is-trimmed-oldest-first-and_stays-blind", "quality-scorecard",
+  "quality-never-approves-a-gate:", "quality-keeps-free-mode-pay-and-gov-rules", "quality-keeps-free-mode-pay-and-gov-rules:",
+];
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
 const mdOut = process.argv.includes("--md") ? process.argv[process.argv.indexOf("--md") + 1] : undefined;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -126,7 +131,9 @@ console.log("== QUALITY_PROOF=off ==");
 const off = run({ QUALITY_PROOF: "off" });
 md.push("", "QUALITY_PROOF=off (switch OFF for feature rows; invariant rows keep their mode):", "", "| Row | Kind | Result under off | Expected | First failing assertion |", "|---|---|---|---|---|");
 for (const [name, r] of off.rows) {
-  const invariant = ["quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt"].includes(name);
+  // Invariant rows hold in BOTH modes by design (the OFF rows, the value / gate / free-mode / budget guards, the scorecard's
+  // "a working run" floor): they must pass under off. Their proofs are the targeted breaks above.
+  const invariant = INVARIANT.some((x) => (x.endsWith(":") ? name.startsWith(x) : name === x));
   const good = invariant ? r.ok : !r.ok;
   if (!good) bad++;
   console.log(`${good ? "ok  " : "BAD "} ${name} ${invariant ? "invariant" : "feature"} -> ${r.ok ? "pass" : "fail"}`);
