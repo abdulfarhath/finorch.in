@@ -536,21 +536,20 @@ async function quickPlan(l: Live, tr: TrainingLoopState) {
 }
 
 /**
- * Q2: after a saved step that changed the page: did its intended effect happen? "no" takes the step back out (it is not
- * proven) and counts one failed try with the reason, so the explorer is asked again (up to 3, then the user: MAX_TRIES).
- * "unsure" or no answer lets the run go on. Never called for a gate step (those are the user's and have their own paths).
+ * Q2: after a saved step that changed the page: did its intended effect happen? A step that ran and changed the page stays
+ * saved whatever the check says: its act is done (it may be the step that reached this page), so it is never taken back out
+ * and never asked for again (a second Save / Add / Next click would double it). A "no" is only a doubt: it is noted for the
+ * explorer (look at the page before acting; do not repeat the act) and costs no try. The FINAL check of the whole task is
+ * the one that blocks Done. "unsure" or no answer lets the run go on. Never called for a gate step.
  */
 async function stepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }) {
   const cur = await current(l);
   if (!cur) return;
   const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot }));
   if (v.happened !== "no") return;
-  await db(l, (t) => updateTraining(t, l.runId, (tr, ls) => {
-    tr.steps = tr.steps.filter((s) => s.id !== job.stepId);
-    if (ls.stepInfo) delete ls.stepInfo[job.stepId];
-    tr.tries += 1;
-    tr.batch = undefined;
-    tr.lastError = `"${job.intent}": the check says the page does not show it (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page and do it another way.`.slice(0, 300);
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+    if (!tr.steps.some((s) => s.id === job.stepId)) return;
+    tr.lastError = `"${job.intent}": the act was done and is saved, but the check did not see its effect (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page first. Do not repeat that act unless the page clearly still needs it.`.slice(0, 300);
   }));
 }
 

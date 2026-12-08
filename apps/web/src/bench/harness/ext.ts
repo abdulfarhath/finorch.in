@@ -77,6 +77,8 @@ export class FakeExtension {
   helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
   /** Q6 bench hook: send a masked screenshot with the snapshot of a look that asks for one (`shot_ids`), built in this mode. */
   shotMode?: ShotMode;
+  /** L3 bench hook: runs once, on the next look that asks for a screenshot, before the page is read (the page moves under the look). */
+  moveOnLook?: (tab: Tab) => void;
   /** Q6: the screenshot frames this fake sent (png omitted), and the last request it answered. */
   readonly shotsSent: { mode: ShotMode; ids: number[]; asked: number[]; rects: number[][]; png: string }[] = [];
   private shotReq?: { ids: number[]; sig: string };
@@ -413,6 +415,7 @@ export class FakeExtension {
     } else if (!tab) {
       return this.send({ t: "result", ok: false, failure: "no_page" });
     } else if (act.op === "WAIT") {
+      if (this.shotReq && this.moveOnLook) { const m = this.moveOnLook; this.moveOnLook = undefined; m(tab); }
       await tab.settle();
     } else {
       const at = this.lastLook;

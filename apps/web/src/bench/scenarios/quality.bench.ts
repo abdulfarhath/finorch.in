@@ -10,7 +10,7 @@ import { setFreeModeForTest, setQualityFirst } from "@/lib/policy";
 import { modeForHosts } from "@/lib/gov";
 import { SIM } from "../../../../simulator/src/pages";
 import { q as sql } from "../harness/checks";
-import { lastCard, lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
+import { lastCard, lastRun, runSkill, savedSubagent, typedOn, waOrder, ytOrder } from "../harness/flows";
 import { messages, putRunValue, uuidv7, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { decodePng } from "@/lib/ai/png";
@@ -425,3 +425,47 @@ withQuality("scorecard-sees-a-weaker-page-reader", async () => {
   assert.ok(!bad.ok || bad.asks > good.asks || bad.modelCalls > good.modelCalls, `the fumbling reader costs something: ${JSON.stringify({ good, bad })}`);
 });
 
+
+// ── review fixes: engine ─────────────────────────────────────────────────────────────────────────────────────────────
+
+// M1: a step check that says "no" for a step that already acted never takes the step out and never invites a second act.
+// Fail-without-fix: remove the step on "no" and ask for another way (the old stepCheck).
+q("step-check-no-keeps-the-page-changing-step", {}, async (w) => {
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "yes", reason: "ok" } : { happened: "no", reason: "cannot see it" }) });
+  const run = await waOrder(w, WA, { save: "message a contact" });
+  assert.ok(reqs(w, "effect_check").some((r) => !/whole task/.test(r.text)), "the step checks ran");
+  assert.ok(reqs(w, "effect_check").some((r) => (r.answer as { happened?: string } | undefined)?.happened === "no"), "and said no");
+  assert.ok(run && ["done", "ready_to_submit", "waiting_human"].includes(run.status), `the run goes on (${run?.status})`);
+  const typed = typedOn(w, "whatsapp.test");
+  assert.equal(typed.filter((t) => t === "chinnu").length, 1, `the contact is typed once (no second act): ${typed}`);
+  assert.equal(typed.filter((t) => t === "hi").length, 1, `the message is typed once: ${typed}`);
+  const clicks = w.ext.acts.filter((a) => a.op === "CLICK" && a.reply === "ok" && a.label).map((a) => `${a.url}|${a.label}`);
+  assert.equal(new Set(clicks).size, clicks.length, `no click repeated: ${clicks}`);
+  // The saved skill keeps every step: it replays.
+  const sub = await savedSubagent(w);
+  const before = typedOn(w, "whatsapp.test").length;
+  const again = await runSkill(w, sub.id, WA);
+  assert.notEqual(again?.status, "failed");
+  assert.ok(typedOn(w, "whatsapp.test").length >= before + 2, "the replay typed the saved steps");
+});
+
+// L3: the page moves while the Q4 look is taken: nothing is resolved on the new page before the main loop has checked it
+// (here / loading wait / gate): the loop looks again. Fail-without-fix: go on to resolve on the new snapshot at once.
+q("replay-look-moved-page-is-rechecked", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  const looks = (from: number) => w.ext.framesIn.slice(from).filter((f) => "shot_ids" in f.raw).length;
+  let from = w.ext.framesIn.length;
+  await runSkill(w, sub.id, WA, { approve: true });
+  const plain = looks(from);
+  assert.ok(plain > 0, "the replay asks for looks with a screenshot");
+  w.ext.moveOnLook = (tab) => {
+    const b = tab.window.document.createElement("button");
+    b.textContent = "Announcements";
+    tab.window.document.body.appendChild(b);
+  };
+  from = w.ext.framesIn.length;
+  await runSkill(w, sub.id, WA);
+  assert.equal(w.ext.moveOnLook, undefined, "the page moved under a look");
+  assert.ok(looks(from) > plain, `a moved page is looked at again before any step is resolved on it (${looks(from)} looks, ${plain} without the move)`);
+});

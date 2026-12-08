@@ -53,6 +53,8 @@ export const PROOFS: Proof[] = [
   { row: "unmasked-screenshot-never-sent:size-mismatch", break: "acceptShot skips the size check", patches: [P(SHOT, "if (img.w !== s.w || img.h !== s.h) return { ok: false, reason: \"size_mismatch\" };", "")] },
   { row: "echoed-value-masked", break: "server does not name the echoed elements to cover", patches: [P(TRAINING, "askSnapshot(l, 0, { shot_ids: echoIds(snap, tags),", "askSnapshot(l, 0, { shot_ids: [],")] },
   { row: "echoed-value-masked", break: "acceptShot skips the echoed-value cover check", patches: [P(SHOT, "if (echoIds(snap, tags).some((id) => !covered.has(id)))", "if (false)")] },
+  { row: "step-check-no-keeps-the-page-changing-step", break: "a step check \"no\" takes the acted step out again and asks for another way (old stepCheck)", patches: [P(TRAINING, "if (!tr.steps.some((s) => s.id === job.stepId)) return;", "tr.steps = tr.steps.filter((s) => s.id !== job.stepId); tr.tries += 1; tr.batch = undefined;")] },
+  { row: "replay-look-moved-page-is-rechecked", break: "a page that moved under the Q4 look is resolved on at once (no re-check)", patches: [P(LOOP, "if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return false;", "if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 0) return false;")] },
   { row: "vault-value-never-in-screenshot-or-prompt", break: "check / confirm table built without the session-value tags", patches: [P(QUALITY, "explorerTable(snap, tags, undefined, QUALITY_TABLE_CHARS, true);", "explorerTable(snap, { exact: new Map() }, undefined, QUALITY_TABLE_CHARS, true);")] },
 ];
 
