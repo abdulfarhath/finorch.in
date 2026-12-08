@@ -292,7 +292,8 @@ const getFile = async (w: World, runId: string, key: string) => {
 };
 
 scenario("downloads-up:pick-file-same-origin-and-json-only", { invariants: false }, async (w) => {
-  const run = await trainingRun(w);
+  // round 6 M1: a pick is only for a slot the run uses: the learning run has an UPLOAD of SLOT in hand.
+  const run = await trainingRun(w, { op: "UPLOAD", file: SLOT });
   const fileId = await store(w, { runId: null, bytes: NEW, slot: "file.other" });
   const post = (headers: Record<string, string>) => w.as(() => pickRoute(new Request("http://bench.test/api/runs/x/pick-file", {
     method: "POST", headers, body: JSON.stringify({ slot: SLOT, file_id: fileId }),
@@ -305,7 +306,8 @@ scenario("downloads-up:pick-file-same-origin-and-json-only", { invariants: false
 });
 
 scenario("downloads-up:pick-rollback-leaves-no-blob", { invariants: false }, async (w) => {
-  const run = await trainingRun(w);
+  // round 6 M1: a pick is only for a slot the run uses: the learning run has an UPLOAD of SLOT in hand.
+  const run = await trainingRun(w, { op: "UPLOAD", file: SLOT });
   const fileId = await store(w, { runId: null, bytes: NEW, slot: "file.other" });
   const { pickStoredFile, runUndo } = await import("@/lib/file-slots");
   const keysBefore = (await w.db.owner.select({ k: storedFiles.s3Key }).from(storedFiles)).map((r) => r.k);
