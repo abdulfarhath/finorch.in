@@ -76,7 +76,10 @@ export async function routeSkill(
   if (!text || (!list.length && !o.needSite)) return { skill: null, site: null };
   const allowed = await tx.selectDistinct({ domain: rules.domain }).from(rules).where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt)));
   const q = (s: string) => JSON.stringify(s.slice(0, 80));
-  const near = new Map((await likelyFor(tx, ctx.userId, text, textsOf(list))).map((n) => [n.id, n.score])); // L1: by meaning
+  // L1: by meaning. In a savepoint: a failing vector write is only a missing hint, never a failed order.
+  const nearList = await tx.transaction((sp) => likelyFor(sp, ctx.userId, text, textsOf(list)))
+    .catch((e) => { console.warn(`[learn] likelyFor skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`); return []; });
+  const near = new Map(nearList.map((n) => [n.id, n.score]));
   const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.join(", ") || "-"}${near.has(s.id) ? "; likely-same-meaning: yes" : ""}`).join("\n") || "(none)";
   try {
     const { output } = await call(

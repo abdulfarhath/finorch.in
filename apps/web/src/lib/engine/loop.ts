@@ -839,6 +839,9 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
   const pre = await learnPreSafe(learnCtx(st), step, snap); // L2: the element that worked last time, the learned wait
+  // L2 (MED-1): the probe looks may have shown ANOTHER page (the human moved on, a redirect): this step is then not resolved on it.
+  // The loop starts again on the fresh look, so behind / here(step) / offPath run on the page that is really up.
+  if (pre.snap.page_sig !== snap.page_sig) { poll(st, 0); return true; }
   snap = pre.snap;
   const t0 = Date.now();
   const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));

@@ -1,4 +1,4 @@
-STATUS: READY 3105a9a (code head; this doc is the next commit)
+STATUS: READY 8452be0 (code head before round 4 commit; this doc and the round 4 fixes are in the next commit)
 
 # lane/learn - review state (8 Dec 2026)
 
@@ -39,3 +39,14 @@ D-learn-3 in docs/log/DECISIONS_LOG.md (decided by cloud agent, 8 Dec 2026). D-l
 - Conservative: any secret field on the page blocks swapping, even for an unrelated step.
 - Merge after fixg; lane/find must order its 0024 after this 0023.
 - No Opus review subagent was run from this agent; the caller does it.
+
+## Round 4 (Opus review findings, 8 Dec 2026)
+Findings and fixes (bench rows in `learn.bench.ts`; learn bench now 17/17):
+- MED-1 `loop.ts runStep`: when the probe looks of `learnPre` return another page_sig, `poll(st, 0); return true` (loop starts again, all page checks run). Row `learn:probe-onto-another-page-no-heal-there`. Proof: fix removed -> "no explorer turn: the step was not healed on the other page: 6 !== 5". Decision D-learn-4.
+- MED-2 `training.ts`: `learnSaved` runs in `t.transaction(...)` with catch + warn. Row `learn:training-save-survives-a-failing-memory-store` (a trigger makes every insert into site_step_memory raise). Proof: savepoint removed -> "bench: no result card with [Save]" (the step save was lost).
+- LOW-1 `route-skill.ts`: `likelyFor` in a savepoint, catch -> empty hint. Row `learn:route-survives-a-failing-vector-store`. Proof: savepoint removed -> row fails (DB error).
+- LOW-2 `learn:replay-uses-learned-wait` now runs with all invariants; `learn:replay-prefers-element-that-worked` skips only I2. Both pass.
+- LOW-3 `step-memory.ts`: `recordStep` refuses a label or healedFrom flagged by `flagInjection`; `recallStep` skips such old rows. Row `learn:injection-label-never-remembered`. Proof: checks removed -> row fails.
+- LOW-4 `step-learn.ts learnPre`: no probes when waitMs is 0 and memory holds another element (not the saved one) that worked on this page_sig. Row `learn:no-probes-when-the-page-already-gave-another-element` (unknown page still probed). Proof: check removed -> row fails.
+- LOW-5 `step-memory.ts`: `updatedAt` set explicitly on the upserts and the fail update. Row `learn:memory-rows-set-updated-at`. NO fail-without-fix proof possible: drizzle's `$onUpdate` already sets updated_at on these writes (row stays green with the explicit sets removed). The explicit set is belt and braces; the row is a regression guard.
+Gate: pnpm typecheck green; eslint on changed files green; extension build ok; every bench file alone fail 0 (contract 2, controller 24, core3-a2 14, core3-b2 22, core3-b5 18, core3-lows2 18, core3-vals 17, ext-build 6, ext-y 31, extend 26, gates-content 11, learn 17, lite 1, postcond 8, ready 4, recipes 12, recipes-v4b 4, runs 8, runs-hold 1, runs-route 5, runs-setup 4, runs-tab 1, values 27, values-order 6, values-sc 4, values-scope 4, whatsapp 5, words 9, words-matrix 4); unit step-memory 11/11, similar-core 5/5. Note: benches hung when run as background jobs in this harness (not code); run in the foreground they pass.

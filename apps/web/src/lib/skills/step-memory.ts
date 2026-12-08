@@ -9,7 +9,7 @@
  *  dropped   = an element that fails DROP_AFTER times in a row is deleted.
  *  wait      = smoothed over runs (new runs weigh more); a wait that did not help decays.
  */
-import { scanPii } from "@orchesh/ai-proxy";
+import { flagInjection, scanPii } from "@orchesh/ai-proxy";
 import { and, eq, siteStepMemory, sql, type Tx } from "@orchesh/db";
 
 export const DECAY = 0.7;
@@ -56,17 +56,20 @@ export async function recordStep(tx: Tx, r: StepRecord): Promise<void> {
     // Newer runs weigh more: 40 % old, 60 % new.
     const next = clampWait(w ? w.waitMs * 0.4 + r.waitMs * 0.6 : r.waitMs);
     await tx.insert(siteStepMemory).values({ userId: r.userId, site, stepKey: key, role: "", label: "", pageSig: r.pageSig ?? null, waitMs: next })
-      .onConflictDoUpdate({ target, set: { waitMs: next } });
+      .onConflictDoUpdate({ target, set: { waitMs: next, updatedAt: new Date() } });
   }
   if (!r.role || !r.label || r.ok === undefined) return;
   // A label that holds personal data (a name, a number) is never stored, whatever put it here (R2/R3).
   if (scanPii([r.label, r.healedFrom ?? ""]).length > 0) return;
+  // A label aimed at the agent (page text that reads like an instruction) is never remembered: it would become a step target
+  // and reach the repair prompt (R3, prompt injection).
+  if ([r.label, r.healedFrom ?? ""].some((l) => flagInjection(l).flagged)) return;
   const role = r.role.slice(0, 40), label = r.label.slice(0, 120);
   const [row] = await tx.select().from(siteStepMemory).where(at({ userId: r.userId, site, key, role, label })).limit(1);
   if (r.ok) {
     const set = {
       score: (row?.score ?? 0) * DECAY + 1, okRuns: (row?.okRuns ?? 0) + 1, fails: 0, tries: Math.max(1, Math.min(9, r.tries ?? 1)),
-      lastOkAt: new Date(), ...(r.pageSig ? { pageSig: r.pageSig } : {}), ...(r.healedFrom ? { healedFrom: r.healedFrom.slice(0, 120) } : {}),
+      lastOkAt: new Date(), updatedAt: new Date(), ...(r.pageSig ? { pageSig: r.pageSig } : {}), ...(r.healedFrom ? { healedFrom: r.healedFrom.slice(0, 120) } : {}),
     };
     await tx.insert(siteStepMemory).values({ userId: r.userId, site, stepKey: key, role, label, ...set, pageSig: r.pageSig ?? null, healedFrom: r.healedFrom?.slice(0, 120) ?? null })
       .onConflictDoUpdate({ target, set });
@@ -75,7 +78,7 @@ export async function recordStep(tx: Tx, r: StepRecord): Promise<void> {
   if (!row) return; // never worked: nothing to forget
   const fails = row.fails + 1;
   if (fails >= DROP_AFTER) { await tx.delete(siteStepMemory).where(eq(siteStepMemory.id, row.id)); return; }
-  await tx.update(siteStepMemory).set({ fails, score: row.score * DECAY, lastFailAt: new Date() }).where(eq(siteStepMemory.id, row.id));
+  await tx.update(siteStepMemory).set({ fails, score: row.score * DECAY, lastFailAt: new Date(), updatedAt: new Date() }).where(eq(siteStepMemory.id, row.id));
 }
 
 /** An element that worked on a step, with the page it worked on. */
@@ -96,6 +99,7 @@ export async function recallStep(tx: Tx, userId: string, site: string, stepKey: 
   const candidates: Prefer[] = [];
   for (const x of rows) {
     if (x.role === "" || x.fails >= DROP_AFTER) continue;
+    if (flagInjection(x.label).flagged || (x.healedFrom && flagInjection(x.healedFrom).flagged)) continue; // an old row from before the check
     const age = x.lastOkAt ? Math.max(0, now - x.lastOkAt.getTime()) / 86_400_000 : 0;
     const score = x.score * 0.5 ** (age / HALF_LIFE_DAYS);
     if (score > 0) candidates.push({ role: x.role, label: x.label, score, pageSig: x.pageSig ?? undefined, ...(x.healedFrom ? { healedFrom: x.healedFrom } : {}) });

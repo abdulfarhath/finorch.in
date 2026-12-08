@@ -57,6 +57,9 @@ export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot): P
   let cur = snap;
   const first = swap(cur);
   if (first && targetOnPage(first, cur.els)) return { ...base, step: first, key, swapped: true, learnedWait: mem.waitMs };
+  // LOW-4: this page already gave a step an element that worked (another element than the saved one; the saved label is simply not its name: the step resolves by the
+  // cache or the label rules), and no wait was ever learned for it. Probing 0.5 s + 1 s on every replay would buy nothing.
+  if (mem.waitMs === 0 && mem.candidates.some((x) => x.pageSig === snap.page_sig && !(x.role === step.target?.role && norm(x.label) === norm(step.target?.label[0] ?? "")))) return { ...base, key };
   let waited = 0;
   const waits = mem.waitMs > 0 ? [mem.waitMs] : [...PROBE_MS];
   let found = false;
