@@ -30,8 +30,9 @@ const K = zGateKind.enum;
 // count only when they are (nearly) the whole label ("Buy now", "Subscribe", "Check out"), so "Check out this video", "Buy me a
 // coffee", "Payments", "Payment history" and "Transfer chat" are not payments. `payment` counts only inside an action phrase.
 const PAY_SHORT = "buy(?: now)?|check ?out|book now|donate|transfer|purchase|subscribe(?: now)?|upgrade(?: now)?|renew(?: now)?|order now|start (?:free )?trial|get tickets|reserve|repay";
-const PAY_PHRASE = "pay|proceed to pay(?:ment)?|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|confirm|complete|submit|approve|authori[sz]e|continue to|proceed to|send) (?:the |your |a )?payments?|(?:place|confirm|complete)(?: the| your)? (?:order|purchase|booking)|submit (?:the )?order|(?:make|send|transfer) (?:money|funds)";
-const PAYMENT_RE = new RegExp(`\\b(?:${PAY_PHRASE})\\b|^\\s*(?:${PAY_SHORT})(?:\\s+(?:now|today))?(?:\\s+[₹$€£]?\\d[\\d.,]*)?[\\s!.]*$`, "i");
+const PAY_PHRASE = "pay|proceed to pay(?:ment)?|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|making|confirm|confirming|complete|completing|submit|submitting|approve|approving|authori[sz]e|authori[sz]ing|continue to|proceed to|send|sending) (?:the |your |a )?payments?|(?:place|placing|confirm|confirming|complete|completing)(?: the| your| an| a)? (?:order|purchase|booking)|(?:submit|submitting) (?:the )?order|(?:make|making|send|sending|transfer|transferring) (?:money|funds)|(?:proceed to|secure|express|go to) check ?out|subscribe to|upgrade to|book now and";
+// A leading run of non-letters (an emoji, a lock, a bullet) and a separator before the price ("Buy now - ₹499") are allowed.
+const PAYMENT_RE = new RegExp(`\\b(?:${PAY_PHRASE})\\b|^[^\\p{L}]*(?:${PAY_SHORT})(?:\\s+(?:now|today))?(?:(?:\\s*[-|:•–—]\\s*|\\s+)[₹$€£]?\\d[\\d.,]*)?[\\s!.]*$`, "iu");
 const PAY_SHORT_WORD = new RegExp(`\\b(?:${PAY_SHORT}|payments?|paying)\\b`, "i"); // rule sentences only: "payment" here is the rule talking about paying
 // Most specific first: a label belongs to the first rule it matches
 // ("Submit with DSC" is DSC, "Aadhaar OTP" is AADHAAR, "Sign In" is LOGIN, a bare "Submit" is SUBMIT).

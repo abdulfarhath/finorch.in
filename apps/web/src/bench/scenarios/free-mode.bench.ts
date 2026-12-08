@@ -280,6 +280,19 @@ scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
 });
 
+// Round 4: training starts on a clean host, then the page redirects to a government host: the live page host decides, so Submit asks.
+scenario("free-mode-redirect-to-gov-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("start.test", () => ({ go: "https://x.gov.in/" }));
+  w.browser.serve("x.gov.in", () => ({ html: SUBMIT_HTML }));
+  script(w, /^submit$/i);
+  const id = await withGovFill(() => startOn(w, "start.test", "file the return on start.test"));
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code after the redirect to a gov host");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+});
+
 // M2: a REPLAY of a saved skill on a government host (R12 = fill) still asks at its Submit. Learned with free mode OFF.
 scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   w.browser.serve("reg.gov.in", () => ({ html: TWO_PAGE_HTML }));

@@ -146,6 +146,7 @@ test("the strongest label wins over SUBMIT, whichever label holds it (never firs
 const PAY_LABELS = ["Submit payment", "Submit order", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
   "Make payment", "Make a payment", "Continue to payment", "Approve payment", "Authorise payment", "Pay", "Pay now", "Send money", "Transfer money", "Transfer funds",
   "Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer",
+  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Subscribe to Premium", "Upgrade to Pro", "Book now and save", "Submitting the order", "Placing the order",
   "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now", "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay"];
 test("gates: every pay / purchase label is PAYMENT (one test per label)", () => {
   for (const l of PAY_LABELS) {
@@ -156,7 +157,7 @@ test("gates: every pay / purchase label is PAYMENT (one test per label)", () => 
 });
 
 test("gates: nav and content labels are NOT payments", () => {
-  for (const l of ["Check out this video", "Buy me a coffee", "Payments", "Payment history", "Payment settings", "View payments", "Book now and save", "Transfer chat",
+  for (const l of ["Check out this video", "Buy me a coffee", "Payments", "Payment history", "Payment settings", "View payments", "Transfer chat",
     "Transfer ownership", "Paying", "Add to cart", "Confirm", "Approve", "Proceed", "Continue", "Submit", "Send", "Send message", "Submit feedback", "File return"]) {
     assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
     assert.notEqual(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
