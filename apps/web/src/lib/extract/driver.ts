@@ -26,7 +26,7 @@ const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, m
 export async function runExtract(
   port: ExtractPort,
   map: ExtractionMap,
-  o?: { onPage?: (n: number, rows: number) => void; /** False = the run was paused or stopped: the loop ends as "stopped". */ alive?: () => Promise<boolean>; /** Read one page and never press next (prepare mode: no acts); a next page left is stop "first_page". */ firstPageOnly?: boolean; /** Wait between re-reads after a next click (default 500 ms; tests pass 0). */ settleMs?: number },
+  o?: { onPage?: (n: number, rows: number, pageKey: string) => void; /** False = the run was paused or stopped: the loop ends as "stopped". */ alive?: () => Promise<boolean>; /** Read one page and never press next (prepare mode: no acts); a next page left is stop "first_page". */ firstPageOnly?: boolean; /** Wait between re-reads after a next click (default 500 ms; tests pass 0). */ settleMs?: number },
 ): Promise<ExtractOutcome> {
   const settleMs = o?.settleMs ?? 500;
   const rows: string[][] = [];
@@ -70,11 +70,11 @@ export async function runExtract(
     if (r.rows.length > room) {
       for (const row of r.rows.slice(0, room)) rows.push(row);
       cut = true;
-      o?.onPage?.(pages, rows.length);
+      o?.onPage?.(pages, rows.length, r.page_key);
       return done("limit");
     }
     for (const row of r.rows) rows.push(row);
-    o?.onPage?.(pages, rows.length);
+    o?.onPage?.(pages, rows.length, r.page_key);
 
     if (!map.pagination || r.next !== "enabled") return done("end");
     if (o?.firstPageOnly) return done("first_page");

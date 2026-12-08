@@ -151,3 +151,11 @@ test("H5 a stop other than end or limit is one partial problem; plain line, no v
   }
   assert.deepEqual(validateRows([col("a", "text")], [["x"]]).problems, []);
 });
+
+test("W6: late start adds a problem with its own plain line", async () => {
+  const { problemLines: lines } = await import("./validate");
+  const v = validateRows([{ header: "A", field: "a", type: "text" }], [["x"]], { stop: "end", late: true });
+  assert.deepEqual(v.problems.map((p) => p.kind), ["late_start"]);
+  assert.deepEqual(lines(v.problems), ["The first pages could not be read again after the connection dropped; this file starts later."]);
+  assert.deepEqual(validateRows([{ header: "A", field: "a", type: "text" }], [["x"]], { stop: "end" }).problems, []);
+});

@@ -52,7 +52,9 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
   const reply = (extra: { ok: false; error: string } | { ok: true; structure: z.infer<typeof zPageStructure> } | { ok: true; result: z.infer<typeof zReadResult> } | { ok: true; clicked: boolean }): OutFrame =>
     ({ t: "extract_reply", req_id: f.req_id, ...extra }) as OutFrame;
   const fail = (error: string) => reply({ ok: false, error });
+  let timedOut = false;
   const attempt = async (): Promise<OutFrame> => {
+    timedOut = false;
     try {
       if (f.op !== "scan" && !f.map) return fail("bad_request");
       if (f.op === "next" && (await d.gateOpen())) return fail("gate");
@@ -73,14 +75,15 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
     } catch (e) {
       // A page that did not answer in time is "timeout" (the server treats it as lost, not as a page without the table);
       // no other error text: it could quote page content.
-      return fail(e instanceof Error && e.message === "timeout" ? "timeout" : "no_page");
+      timedOut = e instanceof Error && e.message === "timeout";
+      return fail(timedOut ? "timeout" : "no_page");
     }
   };
   let out = await attempt();
   if (f.op === "read" && (d.now ?? Date.now)() - lastNextAt < NEXT_WINDOW_MS) {
     const sleep = d.sleep ?? defaultSleep;
     // Only a fast failure is retried: after a "timeout" the page is frozen or gone, and another full wait would outlast the server's.
-    for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false && out.error !== "timeout"; i++) {
+    for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false && !timedOut; i++) {
       await sleep(READ_RETRY_MS);
       out = await attempt();
     }

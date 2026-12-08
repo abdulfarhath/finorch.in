@@ -943,6 +943,7 @@ export const EXTRACT_TERMS = {
   nextFailed: "I could not press the next-page button, so later pages may be missing.",
   maxPages: "I stopped at the page limit; later pages may be missing.",
   limit: "The file reached the row limit; the rest was left out.",
+  startedLate: "The first pages could not be read again after the connection dropped; this file starts later.",
 } as const;
 
 export const CONTROL_TERMS = {

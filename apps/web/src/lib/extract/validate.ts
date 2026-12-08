@@ -4,10 +4,10 @@
  * kind, a row number, a field name and a count, never a cell value. No word lists: month names come from the
  * platform's Intl data, and the number and date forms are patterns.
  */
-import type { ExtractColType, MapColumn } from "@orchesh/shared";
+import { EXTRACT_TERMS, type ExtractColType, type MapColumn } from "@orchesh/shared";
 
 export type ProblemKind =
-  | "empty_row" | "duplicate_row" | "bad_number" | "bad_date" | "bad_percent" | "bad_id" | "empty_cell" | "cut" | "no_rows" | "missing_column" | "partial" | "ambiguous_date";
+  | "empty_row" | "duplicate_row" | "bad_number" | "bad_date" | "bad_percent" | "bad_id" | "empty_cell" | "cut" | "no_rows" | "missing_column" | "partial" | "late_start" | "ambiguous_date";
 /** `row` is the 1-based data row of the OUTPUT (after empty rows are dropped); `col` is a field name (or a header for missing_column). */
 export interface Problem { kind: ProblemKind; row?: number; col?: string; count?: number }
 /** number for number / money / percent (percent as shown: 18 for "18%"), "YYYY-MM-DD" for date, string otherwise, null for empty. */
@@ -150,12 +150,13 @@ function parseCell(type: ExtractColType, s: string, order: DateOrder = "dmy"): C
 }
 
 /** How the page loop ended (`ExtractOutcome.stop`). Anything but "end" or "limit" means part of the table was not read. */
-export function validateRows(columns: MapColumn[], raw: string[][], o: { cut?: boolean; missing?: string[]; stop?: string } = {}): Validated {
+export function validateRows(columns: MapColumn[], raw: string[][], o: { cut?: boolean; missing?: string[]; stop?: string; /** The read restarted on a later page after a lost connection: the first pages are missing. */ late?: boolean } = {}): Validated {
   const all: Problem[] = [];
   const add = (p: Problem) => { all.push(p); };
   if (o.cut) add({ kind: "cut" });
   for (const h of o.missing ?? []) add({ kind: "missing_column", col: h });
   if (o.stop !== undefined && o.stop !== "end" && o.stop !== "limit") add({ kind: "partial" });
+  if (o.late) add({ kind: "late_start" });
   // dates: one order per column, decided over all its cells
   const dates = new Map<number, ReturnType<typeof dateOrderOf>>();
   columns.forEach((c, i) => {
@@ -214,6 +215,7 @@ export function problemLines(p: Problem[], max = 8, more = 0): string[] {
   const lines: string[] = [];
   for (const x of p) if (x.kind === "no_rows") lines.push("No rows were found on the page");
   for (const x of p) if (x.kind === "partial") lines.push("Only part of the table was read: later pages are missing.");
+  for (const x of p) if (x.kind === "late_start") lines.push(EXTRACT_TERMS.startedLate);
   for (const x of p) if (x.kind === "ambiguous_date") lines.push(`Dates in ${x.col ?? ""} could be day-first or month-first; read as day-first.`);
   for (const x of p) if (x.kind === "cut") lines.push("The page had more rows than can be read; the rest was cut");
   for (const x of p) if (x.kind === "missing_column") lines.push(`The column "${x.col ?? ""}" was not found on the page`);

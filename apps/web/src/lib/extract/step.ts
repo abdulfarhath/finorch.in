@@ -36,6 +36,16 @@ export interface ExtractIn {
    * control is never pressed. If the page offers a next page, the owner is told the file is partial.
    */
   firstPageOnly?: boolean;
+  /** Read-only run (prepare mode): its result is thrown away, so no AI repair is asked; a map the code cannot fit is "no_source". */
+  noRepair?: boolean;
+  /**
+   * Data-loss guard (W6) for a retry after a lost connection: the caller keeps this object between attempts of the same
+   * step (and saves it). The first page's key of the first attempt is set here. A later attempt whose first read has
+   * another key started on a later page (a next click had already happened): the file gets the "starts later" problem.
+   */
+  progress?: { firstKey?: string };
+  /** Learning run: refuse (no read, no file) a map whose source was already copied in this run. Asked after the map is made. */
+  refuse?: (map: ExtractionMap) => boolean;
   /** The order (PII-masked before any prompt) or the skill's goal. */
   goal: string;
   /** Replay: the saved map. Absent = a learning run (the AI makes the map). */
@@ -48,7 +58,7 @@ export interface ExtractIn {
 }
 
 /** `lost`: the page did not answer (timeout, socket dropped): retry, never a verdict on the page. `stopped`: paused or stopped. */
-export type ExtractFail = "no_page" | "no_source" | "map_failed" | "read_failed" | "lost" | "stopped";
+export type ExtractFail = "duplicate" | "no_page" | "no_source" | "map_failed" | "read_failed" | "lost" | "stopped";
 export type ExtractResult =
   | {
     ok: true; map: ExtractionMap;
@@ -98,6 +108,7 @@ async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | un
   }
   const fit = fitMap(old, scan);
   if (fit.ok) return changed(fit.map, old) ? { map: fit.map, repaired: true, by: "code" } : { map: old, repaired: false };
+  if (i.noRepair) return { fail: "no_source" };
   const r = await asked(i, (ask) => repairMap(ask, i.goal, old, scan));
   if (r instanceof AiError) return { fail: "map_failed", aiError: r };
   return r.map ? { map: r.map, repaired: changed(r.map, old), by: "ai" } : { fail: "map_failed" };
@@ -126,8 +137,20 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
   // Replay: no table like the saved one is "no source" (the AI could not repair it); a learning run's failure is "no map".
   if ("fail" in got) return { ok: false, why: i.map && !got.aiError ? "no_source" : got.fail, ...(got.aiError ? { aiError: got.aiError } : {}) };
 
-  const run = (m: ExtractionMap) => runExtract(i.port, m, { ...(i.alive ? { alive: i.alive } : {}), ...(i.firstPageOnly ? { firstPageOnly: true } : {}) });
+  // The same source of the same page again (a looping explorer) would write the same file twice.
+  if (!i.map && i.refuse?.(got.map)) return { ok: false, why: "duplicate" };
+
+  // Only the first read of this attempt is compared with the saved first key (a map repair re-reads from where the tab is).
+  let late = false;
+  let firstRun = true;
+  const onPage = (n: number, _rows: number, key: string) => {
+    if (n !== 1 || !firstRun || !i.progress) return;
+    if (i.progress.firstKey === undefined) i.progress.firstKey = key;
+    else if (i.progress.firstKey !== key) late = true;
+  };
+  const run = (m: ExtractionMap) => runExtract(i.port, m, { onPage, ...(i.alive ? { alive: i.alive } : {}), ...(i.firstPageOnly ? { firstPageOnly: true } : {}) });
   let out = await run(got.map);
+  firstRun = false;
   const first = lostOf(out);
   if (first) return { ok: false, why: first };
   // Replay only: the page did not give the data the map names (a header moved or went): look again and repair once.
@@ -148,7 +171,7 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
 
   const map = got.map;
   // A stop before the last page (next did not open, a page repeated, max pages) is a "partial" problem the owner sees.
-  const v = validateRows(map.columns, out.rows, { cut: out.cut, missing: out.missing, stop: out.stop });
+  const v = validateRows(map.columns, out.rows, { cut: out.cut, missing: out.missing, stop: out.stop, late });
   const bytes = map.format === "csv" ? toCsv(v) : toXlsx(v);
   const name = fileName(map.source.caption ?? "extract", map.format, i.now);
   // runId is the engine's own run (server-supplied, never from a client); extract_files.run_id is an FK that skips RLS, so it must stay that way.

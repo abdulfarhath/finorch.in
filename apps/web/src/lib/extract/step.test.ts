@@ -188,3 +188,62 @@ test("D-ext7: firstPageOnly never presses next and says the file is partial", as
   assert.ok(r.lines.some((l) => /only part of the table/i.test(l)));
   assert.match((r.card.data as { markdown: string }).markdown, /only read the first page/);
 });
+
+test("W6: progress keeps the first page's key; a retry that starts on a later page is flagged 'starts later'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { PortLost } = await import("@orchesh/shared");
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string } = {};
+  // attempt 1: page 1 is read, then the connection drops on the next click
+  const first = port().p;
+  const a = await extractOnce({ ...base, port: { ...first, next: async () => { throw new PortLost(); } }, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.deepEqual(a, { ok: false, why: "lost" });
+  assert.equal(progress.firstKey, KEY(1), "the first page's key was kept");
+  // attempt 2: the tab now shows page 2 (another key): the file is flagged
+  let shown = 1;
+  const second: ExtractPort = { ...first, read: async (m) => { shown++; return port().p.read(m).then((r) => ({ ...r, page_key: KEY(shown), next: "disabled" as const })); } };
+  const b = await extractOnce({ ...base, port: second, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(b.ok);
+  assert.ok(b.lines.some((l) => /starts later/.test(l)), `lines: ${b.lines.join(" | ")}`);
+  assert.ok(b.problems >= 1);
+  assert.equal(progress.firstKey, KEY(1), "the saved first key is not replaced by the retry's");
+  // attempt 3: the retry lands on page 1 again (same key): complete, no flag
+  const c = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(c.ok);
+  assert.ok(!c.lines.some((l) => /starts later/.test(l)));
+  assert.equal(c.problems, 0);
+});
+
+test("W6: with no saved first key the first read sets it and nothing is flagged", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string } = {};
+  const r = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok && r.problems === 0);
+  assert.equal(progress.firstKey, KEY(1));
+});
+
+test("M-b: refuse() is asked with the made map; a refused source reads nothing and stores nothing, another is allowed", async () => {
+  const store = memoryFileStore();
+  setExtractFileStore(store);
+  const { asks, mapAsk } = rig();
+  const seen: ExtractionMap[] = [];
+  const { p, reads } = port();
+  const no = await extractOnce({ ...base, port: p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()), refuse: (m) => { seen.push(m); return true; } });
+  assert.deepEqual(no, { ok: false, why: "duplicate" });
+  assert.equal(asks.length, 1, "the map was made (the source is known only then)");
+  assert.equal(seen[0]!.source.caption, undefined);
+  assert.deepEqual(seen[0]!.source.headers, ["Invoice No", "Amount"]);
+  assert.equal(reads.length, 0, "nothing was read");
+  assert.deepEqual(await store.listForRun("u1", "r1"), []);
+  const yes = await extractOnce({ ...base, port: port().p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()), refuse: () => false });
+  assert.ok(yes.ok);
+});
+
+test("prepare (noRepair): a map the code cannot fit asks no AI and is 'no_source'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const r = await extractOnce({ ...base, port: port("Invoice amount").p, noRepair: true, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
+  assert.deepEqual(r, { ok: false, why: "no_source" });
+  assert.equal(asks.length, 0);
+});

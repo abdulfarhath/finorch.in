@@ -73,6 +73,12 @@ export interface RunLoopState {
   reset?: boolean;
   /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
   needsRepair?: string;
+  /**
+   * Feature #7 (W6): the extract step's retry state after a lost connection: how many times the page did not answer
+   * (capped, then the owner does the step) and the first page's key of the first attempt (a retry that starts on another
+   * page is flagged "starts later"). Page keys are hashes, never a value. Cleared on success, on another failure and on another step.
+   */
+  extractTry?: { stepId: string; lost: number; firstKey?: string };
   /** CORE2-3 (RC-5): signature of the page a format 4 replay's approve gate opened on (the [Yes] click checks that page). */
   approveSig?: string;
   /** D-rev34: the open approve gate's button label (interface text), so the controller names it when the engine is away. */
@@ -136,8 +142,10 @@ export interface TrainingExtend {
 
 /** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
 export interface TrainingLoopState {
-  /** Feature #7: page signatures already copied into a file in this run (a second EXTRACT of the same page is refused). */
+  /** Feature #7: sources already copied into a file in this run (page signature + the table's place, caption and headers): the same one again is refused, another table on the same page is not. */
   extractedOn?: string[];
+  /** Feature #7 (W6): the EXTRACT being retried after a lost connection. `key` = next step id + intent; another step or intent starts again. Page keys are hashes, never a value. */
+  extractTry?: { key: string; lost: number; firstKey?: string };
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
   /**
