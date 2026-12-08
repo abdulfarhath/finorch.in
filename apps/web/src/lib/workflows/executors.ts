@@ -11,7 +11,7 @@
  *           The integrator replaces them with `wireExecutors({ loop, extract })`; the engine is not touched.
  *  email, http     lib/workflows/email.ts and http.ts (#14).
  */
-import { createRun, readRunValueForTyping, RunError, runs, inArray, type Tx } from "@orchesh/db";
+import { afterCommit, createRun, readRunValueForTyping, RunError, runs, inArray, type Tx } from "@orchesh/db";
 import { RELEARN_TERMS, WORKFLOW_TERMS, isSessionFileName, zRunMode, type WorkflowOutcome } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { relearnDue } from "../engine/relearn";
@@ -94,10 +94,12 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
     await auditAs(tx, { userId: ctx.userId, actor: "system" }, "run.create", created.id, `workflow run ${ctx.workflowRunId} · block ${block.id} · subagent ${block.subagentId} · ${mode}`);
     const startUrl = await subagentStartUrl(tx, block.subagentId);
     const start: RunStart = { run_id: created.id, mode, title: block.label.slice(0, 80), ...(startUrl && URL.canParse(startUrl) ? { start_url: startUrl } : {}) };
-    later("workflow start run", async () => {
+    const go = async () => {
       const ok = await starter.start(ctx.userId, start);
       if (!ok) console.log(`workflows: run ${created.id} is queued for the owner's browser`);
-    }, START_AFTER_MS);
+    };
+    // Only after the creating transaction COMMITS (a rollback never starts a run that does not exist); no open one: a timer.
+    if (!afterCommit(() => later("workflow start run", go, START_AFTER_MS))) later("workflow start run", go, START_AFTER_MS);
     return { kind: "started", runIds: [created.id], note: WORKFLOW_TERMS.queued };
   },
 

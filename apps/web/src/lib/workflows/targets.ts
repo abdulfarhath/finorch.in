@@ -107,6 +107,8 @@ export async function gateTargets(
     const [via] = await tx.select({ id: workflowAsks.id }).from(workflowAsks).where(and(
       eq(workflowAsks.userId, ctx.userId), eq(workflowAsks.workflowId, ctx.workflowId), eq(workflowAsks.kind, kind), eq(workflowAsks.status, "pending"),
       isNull(workflowAsks.viaAskId), ne(workflowAsks.workflowRunId, ctx.workflowRunId), covered,
+      // Only a card whose run still waits (a stopped / ended run's card is closed and never reused).
+      sql`exists (select 1 from workflow_runs r where r.id = ${workflowAsks.workflowRunId} and r.status = 'waiting_owner')`,
     )).orderBy(asc(workflowAsks.createdAt)).limit(1);
     if (via) {
       const needed = need.map((t) => t.hash);
@@ -119,6 +121,8 @@ export async function gateTargets(
       return { kind: "ask", result: { kind: "ask_owner", askId: via.id, note: "Waiting for your answer to the question already asked." } };
     }
   }
-  const ask = await postOwnerAsk(tx, ctx, { blockId: block.id, label: block.label, kind, targets: need, fresh: ctx.free }, deps);
+  // Free mode OFF: ask for ALL targets of the block at once, so one Yes of this run + block covers them (an earlier Yes of the
+  // row, e.g. given before free mode was switched off, is replaced by the full set: no ask that loops on the rest).
+  const ask = await postOwnerAsk(tx, ctx, { blockId: block.id, label: block.label, kind, targets: ctx.free ? need : targets, fresh: ctx.free }, deps);
   return { kind: "ask", result: ask };
 }
