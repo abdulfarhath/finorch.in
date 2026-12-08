@@ -10,13 +10,13 @@ export type Match = { id: number } | { failure: "page_changed" | "not_found" | "
  * J3: the element the user approved. Same page fingerprint; one element with the same role and label (or key, when
  * it has no label); it must be a SUBMIT control of this page (never a PAYMENT / OTP / LOGIN / signing control).
  */
-export function approveTargetIn(snap: Snapshot, scan: GateScan, target: ApproveTarget, pageSig: string, pay = false): Match {
+export function approveTargetIn(snap: Snapshot, scan: GateScan, target: ApproveTarget, pageSig: string): Match {
   if (snap.page_sig !== pageSig) return { failure: "page_changed" };
   const hits = snap.els.filter((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.label === undefined && e.key === target.key));
   if (hits.length !== 1) return { failure: "not_found" };
   const el = hits[0]!;
   // D-rev12: a button or a link only (a declaration checkbox is never an approved click).
-  if (el.secret || el.state === "disabled" || (el.role !== "button" && el.role !== "link") || (scan.controls.get(el.id) !== "SUBMIT" && !(pay && scan.controls.get(el.id) === "PAYMENT"))) return { failure: "refused" };
+  if (el.secret || el.state === "disabled" || (el.role !== "button" && el.role !== "link") || scan.controls.get(el.id) !== "SUBMIT") return { failure: "refused" };
   return { id: el.id };
 }
 

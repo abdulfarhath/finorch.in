@@ -28,7 +28,7 @@ import {
   runValueHashes,
 } from "@orchesh/db";
 import {
-  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayApproveFree, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
@@ -36,7 +36,7 @@ import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, typ
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
-import { isGovHost, modeForHosts } from "../gov";
+import { anyGovHost, isGovHost, modeForHosts } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL } from "../policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -90,7 +90,6 @@ import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
-import { payControl } from "./free-pay";
 import { approveTargetOf } from "./step-saver";
 import { zRecipe } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
@@ -211,8 +210,7 @@ function enqueue(l: Live, what: string, fn: () => Promise<void>) {
 }
 
 /** R11 (one reader, lib/gov.ts): may training act on this host? A government portal only with the switch on `fill`. */
-// D-free: free mode ON treats the government switch as on (R12), read per user.
-const trainingMay = async (l: Live, host: string) => modeForHosts([host], "training", await db(l, (t) => freeMode(t, l.userId))) === "training";
+const trainingMay = (host: string) => modeForHosts([host], "training") === "training"; // D-free (8 Dec): free mode never changes R12
 
 /** Bare host of an http(s) URL the extension may open (CONTRACT §5.1 OPEN checks), else null. */
 export function openHost(url: string): string | null {
@@ -342,9 +340,7 @@ async function advance(l: Live): Promise<void> {
     const shownGate = scan?.gates[0];
     if (snap && shownGate && !scan.fillFirst && !(shownGate.kind === "SUBMIT" && tr.declinedSig === snap.page_sig)) {
       logGate(l.runId, snap, shownGate);
-      // D-free: a PAYMENT gate of a page with no card field gets its Pay / Confirm button as the target (a free-mode approve).
-      const payTarget = shownGate.kind === "PAYMENT" && (await db(l, (t) => freeMode(t, l.userId))) ? payControl(snap, scan) : undefined;
-      return openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : payTarget ? { target: payTarget } : {}) });
+      return openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
     }
 
     // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
@@ -806,8 +802,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
     // R4: never act on a gate control. M12 J3: a SUBMIT control becomes the approve gate on this very element.
     if (kind) {
-      const payEl = kind === "PAYMENT" && (await db(l, (t) => freeMode(t, l.userId))) && payControl(snap, scanGates(snap))?.id === el.id; // D-free
-      await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" || payEl ? { target: el } : {}) });
+      await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) });
       return "done";
     }
   }
@@ -924,7 +919,7 @@ async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
   const host = openHost(act.url ?? "");
   if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address FINORCH may open.`); return "again"; }
-  if (!(await trainingMay(l, host))) {
+  if (!trainingMay(host)) {
     await pauseWith(l, `Step ${plain(intent)}: ${host} is a government portal and automation is off. Use prepare mode for this task.`, "RULE_STOP");
     return "done";
   }
@@ -1560,17 +1555,18 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
   let freeGate = false; // D-free: coverGate was opened by free mode (approved by code, no card)
-  const free = await db(l, (t) => freeMode(t, l.userId));
+  // D-free (8 Dec, "Pay stays mine"): free mode approves a Send / Submit / File in code, never a PAYMENT, never on a government portal (R12).
+  const free = (await db(l, (t) => freeMode(t, l.userId))) && !anyGovHost([...(l.host ? [l.host] : []), ...(host ? [host] : [])]);
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
-    const held = (kind === "SUBMIT" || kind === "PAYMENT") && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
+    const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.stuck = undefined;
       tr.manual = undefined;
       const sig = snap?.page_sig ?? tr.gate?.sig ?? "";
       const same = tr.gate?.kind === kind && tr.gate.sig === sig ? tr.gate : undefined;
       // M12 J3: the element a Yes clicks: the one the AI or the detector named, else the one named before review.
-      const target = kind === "SUBMIT" || (kind === "PAYMENT" && free) ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
+      const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
@@ -1598,7 +1594,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     const g = cur.training?.gate;
     // M12 J3 (D-cc2): SUBMIT asks "Click <label> on <site>?" [Yes] [No, do this instead]. The user may still press it
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
-    if ((mayApprove(kind) || (free && mayApproveFree(kind))) && g?.target) {
+    if (mayApprove(kind) && g?.target) {
       // D-free: free mode ON approves it in code: no card, no panel button; the same check, frame and a "code" audit row follow below.
       // The same gate (step + page) is auto-approved ONCE per run: a click that did not land is asked as usual, never clicked twice.
       const key = `${g.stepId}|${g.sig}`;
@@ -1663,7 +1659,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   if (coverGate) {
     // EXT: the same check and the same frame as the owner's Yes, with its own audit row (every send is its own row).
     const frame = await db(l, async (t) => {
-      const c = await approveCheck(t, l.runId, coverGate!, freeGate ? { free: true } : {});
+      const c = await approveCheck(t, l.runId, coverGate!);
       if (!c.ok) return null;
       if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${FREE_DETAIL}: gate ${coverGate}`.slice(0, 200));
       else await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
@@ -1798,7 +1794,7 @@ export function fillLoginNow(runId: string) {
 async function onApproved(l: Live, ok: boolean) {
   const cur = await current(l);
   const g = cur?.tr.gate;
-  if (!cur || cur.tr.phase !== "gate" || !mayApproveFree(cur.openGate) || !g?.target) return; // D-free: a PAYMENT gate only has a target in free mode
+  if (!cur || cur.tr.phase !== "gate" || !mayApprove(cur.openGate) || !g?.target) return;
   const target = g.target;
   if (ok) {
     await db(l, async (t) => {
@@ -1877,9 +1873,7 @@ async function onGateFrame(l: Live, kind: HandoverKind) {
   const shown = l.snap ? scanGates(l.snap).gates.find((g) => g.kind === kind) : undefined;
   if (l.snap && shown) logGate(l.runId, l.snap, shown);
   else console.log(`gate: run ${l.runId} kind ${kind} by extension (refused act or guarded control)`);
-  // D-free: a PAYMENT gate the extension found gets its Pay / Confirm button as the target when free mode is ON and the page holds no card field.
-  const payTarget = kind === "PAYMENT" && l.snap && (await db(l, (t) => freeMode(t, l.userId))) ? payControl(l.snap, scanGates(l.snap)) : undefined;
-  await openTrainingGate(l, kind, { announce: false, ...(payTarget ? { target: payTarget } : {}) });
+  await openTrainingGate(l, kind, { announce: false });
 }
 
 /**
@@ -1941,10 +1935,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
   }
   const still = after.next;
   await db(l, async (t) => {
-    const free = await freeMode(t, l.userId); // D-free: a PAYMENT step approved by code keeps its Pay control, so a replay can press it
     await updateTraining(t, l.runId, async (tr, ls) => {
       if (isStepGate(g0.kind)) {
-        const step = approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0, free);
+        const step = approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0);
         await saveStep(t, l, tr, ls, post ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
       }
       tr.gate = undefined;
@@ -2843,7 +2836,7 @@ async function siteOf(l: Live, ls: RunLoopState, tr: TrainingLoopState, host: st
     if (ls.site !== host) await db(l, (t) => updateTraining(t, l.runId, (_x, s) => { s.site = host; }));
     return;
   }
-  if (!(await db(l, (t) => allowedHosts(t))).includes(host) || !(await trainingMay(l, host))) return;
+  if (!(await db(l, (t) => allowedHosts(t))).includes(host) || !trainingMay(host)) return;
   await db(l, (t) => updateTraining(t, l.runId, (x, s) => {
     if (!x.domains.includes(host)) x.domains.push(host);
     s.site = host;

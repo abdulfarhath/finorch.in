@@ -1,11 +1,12 @@
 /**
  * D-free (8 Dec 2026): FREE MODE, the one place. One per-user switch (`users.settings.freeMode`, shown on /settings as
- * "Free mode: FINORCH does everything without asking"). Default ON for every user who has not turned it off.
+ * "Free mode: FINORCH does not ask before it sends"). Default ON for every user who has not turned it off.
  *
- * ON suspends, in code and not by deleting anything: the Send / Submit / File / Pay approve gates (D-cc2), the repeat
- * loop's cover card and its cap (REPEAT_MAX 20 -> 1000), the new-site rule confirm (R5), the government switch (R12:
- * treated as on) and the memory rules that ask ("ask before send"). OFF restores every one of them exactly.
- * NEVER affected by it: captcha / OTP / card number / PIN / DSC / EVC typing (the owner's), the login password rules,
+ * ON suspends, in code and not by deleting anything: the Send / Submit / File approve gates (D-cc2; NOT on a government
+ * portal), the repeat loop's cover card and its cap (REPEAT_MAX 20 -> 1000), the new-site rule confirm (R5) and the memory
+ * rules that ask ("ask before send"). OFF restores every one of them exactly.
+ * NEVER affected by it (owner, 8 Dec: "Pay stays mine"): PAYMENT (Pay / Confirm order, even with a saved card), a government
+ * portal's Submit / File gate and its switch (R12, ORCHESH_GOV_AUTOMATION), captcha / OTP / card number / PIN / DSC / EVC typing (the owner's), the login password rules,
  * RLS, skill signing (R8), ai_usage rows (R11), R2 value masking, the extension's refusal while a gate is held (R1).
  *
  * The default when a user has no stored choice: ON, unless the environment says `FINORCH_FREE_DEFAULT=off` (the bench
@@ -32,7 +33,7 @@ export async function freeModeHere(tx: Tx): Promise<boolean> {
 }
 
 /**
- * The taught rules of a run (`rulesFor`), minus the ones that ask before a final send / submit / file / pay when free mode is ON.
+ * The taught rules of a run (`rulesFor`), minus the ones that ask before a final send / submit / file when free mode is ON.
  * Nothing is deleted or changed: with free mode OFF every rule is returned as before.
  */
 export async function rulesForUser(tx: Tx, userId: string, o: Parameters<typeof rulesFor>[1]): Promise<MemoryRow[]> {

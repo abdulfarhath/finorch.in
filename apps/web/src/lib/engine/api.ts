@@ -61,7 +61,7 @@ async function checkStart(tx: Tx, userId: string, startUrl: string | undefined, 
   const host = openHost(startUrl);
   if (!host) throw new TrainingRefusedError("The start page must be an https address.");
   // R11: no AI typing on a government portal while the switch is off; a demo (the user types) may record there.
-  if (!demo && modeForHosts([host], zRunMode.enum.training, await freeMode(tx, userId)) !== zRunMode.enum.training) {
+  if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
     throw new TrainingRefusedError(`${host} is a government portal and automation is off, so FINORCH cannot train on it. Use prepare mode: FINORCH shows the values with copy buttons and you type them.`);
   }
   const [rule] = await tx.select({ id: rules.id }).from(rules)

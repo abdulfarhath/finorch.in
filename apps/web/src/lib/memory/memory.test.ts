@@ -143,7 +143,7 @@ test("D-free asksBeforeSend: the ask-before-send rules, and only those", async (
   const { asksBeforeSend } = await import("./memory");
   assert.equal(asksBeforeSend("Before any final send, show me the message and ask me to confirm."), true);
   assert.equal(asksBeforeSend("always ask before you submit the form"), true);
-  assert.equal(asksBeforeSend("Never pay without my approval"), true);
+  assert.equal(asksBeforeSend("Never pay without my approval"), false, "Pay stays the owner's: a rule about paying is kept");
   assert.equal(asksBeforeSend("always use the saved address"), false);
   assert.equal(asksBeforeSend("on whatsapp the search box is at the top"), false);
 });

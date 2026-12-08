@@ -9,7 +9,6 @@
  * (or the training start URL). Every doubt resolves to prepare (fail closed).
  */
 import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
-import { freeModeHere } from "./policy";
 import { zActOp, zRunMode, type Act, type RunMode } from "@orchesh/shared";
 
 const M = zRunMode.enum;
@@ -48,14 +47,14 @@ const anyGov = (hosts: readonly string[]) => hosts.some((d) => {
  * The mode a run on these hosts may use: `wanted` (replay or training) unless a host is a government portal and the
  * switch is off, then prepare. No hosts at all: prepare (nothing to check against).
  */
-export function modeForHosts(hosts: readonly string[], wanted: RunMode = M.replay, free = false): RunMode {
+export function modeForHosts(hosts: readonly string[], wanted: RunMode = M.replay): RunMode {
   if (hosts.length === 0) return M.prepare;
   if (!anyGov(hosts)) return wanted; // never affected by the flag
-  return govAutomationOn() || free ? wanted : M.prepare; // D-free: free mode ON treats the switch as on
+  return govAutomationOn() ? wanted : M.prepare;
 }
 
 /** Replay run: replay, or prepare on a government portal with the switch off. */
-export const runModeFor = (recipeHosts: string[], free = false): RunMode => modeForHosts(recipeHosts, M.replay, free);
+export const runModeFor = (recipeHosts: string[]): RunMode => modeForHosts(recipeHosts, M.replay);
 
 /** Sets the run's mode (runs.mode defaults to prepare). Call inside the run's transaction. */
 export async function setRunMode(tx: Tx, runId: string, mode: RunMode) {
@@ -73,7 +72,7 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
   try {
     return await tx.transaction(async (sp) => {
       const { recipe } = await loadVerifiedSkill(sp, skillId);
-      const mode = runModeFor(recipe.domains, await freeModeHere(sp));
+      const mode = runModeFor(recipe.domains);
       await setRunMode(sp, run.id, mode);
       return mode;
     });
@@ -93,3 +92,6 @@ export function assertActAllowed(run: { mode: RunMode }, act: Pick<Act, "op">) {
     throw new ActNotAllowedError("Prepare run: only WAIT is allowed (R12).");
   }
 }
+
+/** D-free (8 Dec): true when any host (a `host:port` too) is a government portal. Free mode never auto-approves a Send / Submit / File there. */
+export const anyGovHost = (hosts: readonly string[]): boolean => hosts.some((h) => isGovHost(h.replace(/:\d+$/, "")));
