@@ -56,7 +56,7 @@ export interface ReadOpts extends TableOpts {
 
 const tagOf = (n: DomLike) => (n.tagName ?? "").toLowerCase();
 const attr = (n: DomLike, a: string) => n.getAttribute?.(a) ?? null;
-const squash = (s: string) => s.replace(/[\s​]+/g, " ").trim();
+const squash = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim();
 /** Header / label comparison: lowercase, squashed spaces, exact equality afterwards. No synonyms. */
 export const normLabel = (s: string) => squash(s).toLowerCase();
 const clipTo = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
