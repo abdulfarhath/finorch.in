@@ -9,18 +9,18 @@ Page reading by model. The explorer's answers are scripted for BOTH models (fixt
 
 | case | success | asks the user | wrong acts | mean ms | model calls / run |
 |---|---|---|---|---|---|
-| whatsapp | 3/3 | 0 | 0 | 1161 | 12 |
-| form | 3/3 | 6 | 0 | 2619 | 27 |
-| slow-page | 3/3 | 0 | 0 | 1408 | 12 |
-| changed-page | 3/3 | 0 | 0 | 2148 | 16 |
-| moved-button | 3/3 | 0 | 0 | 2093 | 15 |
+| whatsapp | 3/3 | 0 | 0 | 1419 | 16 |
+| form | 3/3 | 6 | 0 | 3493 | 31 |
+| slow-page | 3/3 | 0 | 0 | 1570 | 16 |
+| changed-page | 3/3 | 0 | 0 | 2501 | 23 |
+| moved-button | 3/3 | 0 | 0 | 2632 | 22 |
 
 ## Quality mode, page reading on Opus (QUALITY_PAGE_MODEL=opus)
 
 | case | success | asks the user | wrong acts | mean ms | model calls / run |
 |---|---|---|---|---|---|
-| whatsapp | 3/3 | 0 | 0 | 1132 | 12 |
-| form | 3/3 | 6 | 0 | 2516 | 27 |
-| slow-page | 3/3 | 0 | 0 | 1229 | 12 |
-| changed-page | 3/3 | 0 | 0 | 2018 | 16 |
-| moved-button | 3/3 | 0 | 0 | 1980 | 15 |
+| whatsapp | 3/3 | 0 | 0 | 1525 | 16 |
+| form | 3/3 | 6 | 0 | 3413 | 31 |
+| slow-page | 3/3 | 0 | 0 | 1529 | 16 |
+| changed-page | 3/3 | 0 | 0 | 2502 | 23 |
+| moved-button | 3/3 | 0 | 0 | 2778 | 22 |
