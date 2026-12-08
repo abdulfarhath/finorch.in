@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ENUMS, RULE_ROLES, RULES_MAX, SKILL_RULES_TERMS as T, type SkillRules } from "@orchesh/shared";
-import { saveRulesAction } from "./actions";
+import { saveRulesAction } from "./rules-actions";
 
 type Row = { text: string; role: string; state: string; outcome: string };
 const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" } as const;
