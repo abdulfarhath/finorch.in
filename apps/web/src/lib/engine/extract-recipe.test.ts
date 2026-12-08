@@ -61,3 +61,11 @@ test("explorer act EXTRACT: format is optional (the map model reads it from the 
   assert.ok(!zExploreAct.safeParse({ op: "EXTRACT", format: "pdf", reason: "x" }).success);
   assert.ok(zExploreActs.safeParse({ acts: [{ op: "EXTRACT", format: "xlsx", reason: "r" }] }).success);
 });
+
+test("D-ext8: the EXTRACT rule rides on the goal of an extract or download order only", async () => {
+  const { withExtract } = await import("./training");
+  assert.match(withExtract("g", "extract"), /use op `EXTRACT`/);
+  assert.match(withExtract("g", "download"), /use op `EXTRACT`/);
+  assert.equal(withExtract("g", "send_message"), "g");
+  assert.equal(withExtract("g", undefined), "g");
+});

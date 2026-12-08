@@ -922,8 +922,9 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
   if (!cur) return "done";
   if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
   const alive = async () => (await current(l))?.status === S.running;
-  // W6: the retry state of THIS step and intent (another one starts clean), kept in the training state: a reopened socket does not reset it.
-  const key = `${stepIdOf(cur.tr.nextNo)}|${intent}`;
+  // W6: the retry state of THIS step (the next step number moves only when a step is saved), kept in the training state:
+  // a reopened socket does not reset it, and neither does the explorer wording its reason another way on the retry.
+  const key = stepIdOf(cur.tr.nextNo);
   const prev = cur.tr.extractTry?.key === key ? cur.tr.extractTry : { key, lost: 0 };
   const progress: { firstKey?: string } = prev.firstKey ? { firstKey: prev.firstKey } : {};
   const copied = cur.tr.extractedOn ?? [];
@@ -1598,13 +1599,13 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
 }
 
 /**
- * Feature #7 (D-ext8): the EXTRACT rule rides on the goal of a run whose order the route model read as `extract` (an AI
+ * Feature #7 (D-ext8): the EXTRACT rule rides on the goal of a run whose order the route model read as `extract` or `download` (an AI
  * reading of the order, no word list), not in the explorer's system prompt: every other run's prompt stays as short as
  * before (core3-b2 cost rows).
  */
 export const withExtract = (goal: string, orderAction: string | undefined) =>
-  orderAction === "extract"
-    ? `${goal}\n\nThis task copies data the page shows into a file: on the page that shows it, use op \`EXTRACT\` (code reads the data and writes the file; you never see it), then \`DONE\`.`
+  orderAction === "extract" || orderAction === "download"
+    ? `${goal}\n\nTo get data the page shows (a table, list or fields) into a file, use op \`EXTRACT\` on the page that shows it (code reads the data and writes the file; you never see it), then \`DONE\`.`
     : goal;
 
 /** The goal with the chat's plan under it, numbered, so the explorer can say which item an act belongs to (`plan_step`). */

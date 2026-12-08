@@ -60,7 +60,8 @@ export const sameHost = (a: string, b: string) => {
  *   chat's stored one (`prev`, kept with the chat's last run; play and search follow each other). An unclear action or
  *   no stored action asks too: the order is never typed into another site's run on a guess.
  */
-const FOLLOWS: Partial<Record<RouteAction, readonly RouteAction[]>> = { play: ["search"], search: ["play"] };
+// D-ext8: an extract order may be read as `download` ("export the table to Excel") and the other way round: one task.
+const FOLLOWS: Partial<Record<RouteAction, readonly RouteAction[]>> = { play: ["search"], search: ["play"], extract: ["download"], download: ["extract"] };
 
 export function checkRoutePick(
   out: RouteSkillOut, skills: readonly RouteSkillEntry[], chatSite?: string | null, prev?: RouteAction | null,
@@ -72,7 +73,9 @@ export function checkRoutePick(
   // EXT: "unrelated" = the model says the skill is for another task: no pick (the order learns, as with no skill).
   const s = f.fit === "unrelated" ? undefined : skills.find((x) => x.id === out.skill_id);
   const r = <T extends { skill: RouteSkillEntry | null }>(x: T) => (x.skill ? { ...x, fit: f.fit, extra: f.extra, ...(f.repeatCount !== undefined ? { repeatCount: f.repeatCount } : {}) } : x);
-  const acts = !!s && action !== "other" && action === out.skill_action;
+  // D-ext8: a saved extract skill is picked for an order read as `download` and the other way round (one task, two readings).
+  const fileTask = (a: string) => a === "extract" || a === "download";
+  const acts = !!s && action !== "other" && (action === out.skill_action || (fileTask(action) && fileTask(out.skill_action)));
   if (site) return r({ skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false });
   if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return r({ skill: s!, site: null, action, askApp: false });
   const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));

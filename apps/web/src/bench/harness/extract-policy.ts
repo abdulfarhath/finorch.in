@@ -10,6 +10,14 @@
 import type { ModelRequest, Policy } from "./model";
 import { tagOf } from "./model";
 
+/** The format line as a careful model reads it: a format named, else (D-ext8, none named) csv only when the goal asks for CSV, else xlsx. */
+function formatOf(user: string): string {
+  const named = /^Format: (csv|xlsx)$/m.exec(user)?.[1];
+  if (named) return named;
+  const goal = /^Goal: (.*)$/m.exec(user)?.[1] ?? "";
+  return /\bcsv\b/i.test(goal) ? "csv" : "xlsx";
+}
+
 export interface ParsedSource {
   index: number; kind: string; caption?: string; rows: number;
   headers: { h: string; n: number; num: number; date: number; id: number }[];
@@ -46,7 +54,7 @@ export function parseMapRequest(req: ModelRequest): ParsedRequest {
     const hm = /^\s+header ("(?:[^"\\]|\\.)*"): (?:cells (\d+), empty (\d+), number-like (\d+), date-like (\d+), id-like (\d+).*|no shape)$/.exec(line);
     if (hm && cur) cur.headers.push({ h: unq(hm[1]!), n: Number(hm[2] ?? 0), num: Number(hm[4] ?? 0), date: Number(hm[5] ?? 0), id: Number(hm[6] ?? 0) });
   }
-  const out: ParsedRequest = { goal: /^Goal: (.*)$/m.exec(user)?.[1] ?? "", format: /^Format: (\w+)$/m.exec(user)?.[1] ?? "csv", sources, controls };
+  const out: ParsedRequest = { goal: /^Goal: (.*)$/m.exec(user)?.[1] ?? "", format: formatOf(user), sources, controls };
   const oldAt = user.indexOf("Saved map to repair");
   if (oldAt >= 0) {
     const tail = user.slice(oldAt);

@@ -221,11 +221,13 @@ export function liteScript(o: { start?: string } = {}): ExplorerScript {
 // ── books.test: pull the invoice table into a file (feature #7) ────────────────────────────────────────────
 
 /** Opens the invoices page, then asks code to EXTRACT (the model never reads a cell), then DONE. */
-export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string } = {}): ExplorerScript {
+export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string; /** Name no format (the real explorer tool has none: D-ext8). */ noFormat?: boolean; /** Word each EXTRACT's reason another way, in turn (a real model may). */ reasons?: string[] } = {}): ExplorerScript {
+  let n = 0;
   return (v) => {
     if (v.noPage) return { op: "OPEN", url: o.start ?? "https://books.test/invoices", reason: "open the invoices page" };
     if (did(v, /pull the invoice|extract/i)) return { op: "DONE", reason: "the table is in the file" };
-    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+    const reason = o.reasons?.length ? o.reasons[n++ % o.reasons.length]! : "pull the invoice table";
+    return o.noFormat ? { op: "EXTRACT", reason } : { op: "EXTRACT", format: o.format ?? "xlsx", reason };
   };
 }
 

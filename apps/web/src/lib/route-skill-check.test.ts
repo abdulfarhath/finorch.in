@@ -134,3 +134,14 @@ test("EXT L-3: a valid repeat_count with fit same counts as extends (the order a
   assert.equal(checkRoutePick({ ...BASE, fit: "same", repeat_count: 99 }, [WA]).fit, "same", "a dropped count asks for nothing");
   assert.equal(checkRoutePick({ ...BASE, fit: "unrelated", repeat_count: 5 }, [WA]).skill, null);
 });
+
+test("D-ext8: extract and download are one file task (a pick, the same task); other pairs are not", () => {
+  const BOOKS: RouteSkillEntry = { id: "s2", agentId: "a2", name: "copy the invoice table", agent: "Books", sites: ["books.test"], params: [] };
+  const base = { skill_id: "s2", site: "books.test", order_action: "download", skill_action: "extract" } as const;
+  assert.equal(checkRoutePick(base, [BOOKS]).skill?.id, "s2", "an extract skill for an order read as download");
+  assert.equal(checkRoutePick({ ...base, order_action: "extract", skill_action: "download" }, [BOOKS]).skill?.id, "s2");
+  assert.equal(checkRoutePick({ ...base, order_action: "pay" }, [BOOKS]).skill, null, "another action is still no pick");
+  assert.equal(sameTaskOf("download", "extract"), "same_task", "\"make it csv\" read as download while an extract run is live");
+  assert.equal(sameTaskOf("extract", "download"), "same_task");
+  assert.equal(sameTaskOf("extract", "send_message"), "order");
+});

@@ -373,3 +373,33 @@ scenario("extract-rule-only-on-extract-orders", { world: csvWorld(), invariants:
   assert.ok(wa.length > 0, "the WhatsApp run asked the explorer");
   assert.ok(wa.every((r) => !/EXTRACT`/.test(r.text)), "a message order never sees the extract rule");
 });
+
+scenario("learn-lost-mid-pagination-new-reason-flags-partial", {
+  world: { explorer: { inv: invoicesScript({ format: "csv", reasons: ["pull the invoice table", "pull the invoice rows into the file"] }) }, invoices: {} },
+  invariants: { secrets: cellValues() },
+}, async (w) => {
+  // Round-4 H1 (W6): in a LEARNING run the socket drops on the second read (after Next page). The explorer asks again with
+  // another wording of its reason; the retry state is keyed by the step, not by that text, so the short file is flagged.
+  w.ext.dropPlan = { op: "read", after: w.ext.extractSeenCount("read") + 1, times: 1 };
+  const run = await learn(w);
+  assert.equal(w.ext.extractDrops, 1, "the drop really fired (on the second read)");
+  const [file] = await filesOf(w, run.id);
+  assert.ok(file, "the retry stored a file");
+  assert.ok(file.rows < 25, `the retry started later (${file.rows} rows)`);
+  assert.ok(file.problems >= 1 && /starts later/.test(JSON.stringify(await w.human.cards())), "the owner is told the file starts later");
+});
+
+scenario("no-format-named-csv-order-writes-csv", {
+  world: { explorer: { inv: invoicesScript({ noFormat: true }) }, invoices: {} },
+  invariants: { secrets: cellValues() },
+}, async (w) => {
+  // D-ext8: the explorer's tool names no format; the map model reads it from the goal (csv only when asked, else xlsx).
+  await w.human.say("pull the invoice table from the books site into a CSV file");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done");
+  const req = w.model.byTool("extraction_map")[0]!;
+  assert.match(req.user, /^Format: xlsx, or csv if the goal asks for CSV$/m, "no format named: the map model decides from the goal");
+  const [file] = await filesOf(w, run.id);
+  assert.match(file!.name, /\.csv$/, "the order asked for CSV");
+  assert.equal(csvRecords(file!.bytes).length, 25);
+});
