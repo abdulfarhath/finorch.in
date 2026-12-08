@@ -8,8 +8,8 @@
  * returned object and the card hold names, counts and file ids only. Each AI call runs in its own short db tx
  * (`i.db`); no tx is held across a port round trip (loop.ts data-loss rule).
  */
-import { AiError, type CallCtx } from "@orchesh/ai-proxy";
-import { EXTRACT_TERMS, type ExtractFormat, type ExtractionMap, type ExtractPort, type PageStructure } from "@orchesh/shared";
+import { AiError, scrubPageText, type CallCtx } from "@orchesh/ai-proxy";
+import { EXTRACT_TERMS, PortLost, type ExtractFormat, type ExtractionMap, type ExtractPort, type PageStructure } from "@orchesh/shared";
 import type { Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { runTokenCap } from "../engine/explorer";
@@ -27,7 +27,15 @@ export interface ExtractIn {
   db: <T>(fn: (t: Tx) => Promise<T>) => Promise<T>;
   userId: string;
   runId: string;
-  sessionId: string;
+  /** The run's work session; null when it has none (the ai_usage row then has no session). */
+  sessionId: string | null;
+  /** False = the run was paused or stopped: the extraction ends as "stopped" with no file and no card. */
+  alive?: () => Promise<boolean>;
+  /**
+   * Read-only (prepare mode: no acts, and the next-page click is one): only the first page is read and the next-page
+   * control is never pressed. If the page offers a next page, the owner is told the file is partial.
+   */
+  firstPageOnly?: boolean;
   /** The order (PII-masked before any prompt) or the skill's goal. */
   goal: string;
   /** Replay: the saved map. Absent = a learning run (the AI makes the map). */
@@ -39,12 +47,15 @@ export interface ExtractIn {
   now?: Date;
 }
 
-export type ExtractFail = "no_page" | "no_source" | "map_failed" | "read_failed";
+/** `lost`: the page did not answer (timeout, socket dropped): retry, never a verdict on the page. `stopped`: paused or stopped. */
+export type ExtractFail = "no_page" | "no_source" | "map_failed" | "read_failed" | "lost" | "stopped";
 export type ExtractResult =
   | {
     ok: true; map: ExtractionMap;
     /** The saved map did not fit and was changed (the caller saves the new one). */
     repaired: boolean;
+    /** Who made the change: "code" (fitMap: same headers, any order or place; zero AI turns) or "ai" (a labels-only repair). */
+    by?: "code" | "ai";
     fileId: string; fileName: string; rows: number; pages: number;
     /** Problem count, and the owner's lines (no value). */
     problems: number; lines: string[];
@@ -53,8 +64,14 @@ export type ExtractResult =
   | { ok: false; why: ExtractFail; aiError?: AiError };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-/** Did the map change in what it reads (headers, columns, next control)? A new caption or place alone is not a repair. */
-const reads = (m: ExtractionMap) => ({ k: m.source.kind, h: m.source.headers, c: m.columns, p: m.pagination });
+/**
+ * Did the map change in what it reads: kind, headers, columns, next control, the table's place (index) and, when the
+ * saved map has a caption, the caption. A caption the saved map never had is not a change.
+ */
+const reads = (m: ExtractionMap, ref: ExtractionMap) => ({
+  k: m.source.kind, h: m.source.headers, c: m.columns, p: m.pagination, i: m.source.index, cap: ref.source.caption ? m.source.caption : undefined,
+});
+const changed = (m: ExtractionMap, old: ExtractionMap) => !same(reads(m, old), reads(old, old));
 
 /** The model call in its own tx. An AiError is returned (not thrown) so the tx commits its ai_usage rows. */
 async function asked<T>(i: ExtractIn, fn: (ask: MapAsk) => Promise<T>): Promise<T | AiError> {
@@ -70,7 +87,7 @@ async function asked<T>(i: ExtractIn, fn: (ask: MapAsk) => Promise<T>): Promise<
   });
 }
 
-type Got = { map: ExtractionMap; repaired: boolean } | { fail: ExtractFail; aiError?: AiError };
+type Got = { map: ExtractionMap; repaired: boolean; by?: "code" | "ai" } | { fail: ExtractFail; aiError?: AiError };
 
 /** The map for this page: the AI's (learning), the saved one fitted by code, or repaired from labels only. */
 async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | undefined): Promise<Got> {
@@ -80,33 +97,50 @@ async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | un
     return r.map ? { map: r.map, repaired: false } : { fail: "map_failed" };
   }
   const fit = fitMap(old, scan);
-  if (fit.ok) return same(reads(fit.map), reads(old)) ? { map: old, repaired: false } : { map: fit.map, repaired: true };
+  if (fit.ok) return changed(fit.map, old) ? { map: fit.map, repaired: true, by: "code" } : { map: old, repaired: false };
   const r = await asked(i, (ask) => repairMap(ask, i.goal, old, scan));
   if (r instanceof AiError) return { fail: "map_failed", aiError: r };
-  return r.map ? { map: r.map, repaired: !same(reads(r.map), reads(old)) } : { fail: "map_failed" };
+  return r.map ? { map: r.map, repaired: changed(r.map, old), by: "ai" } : { fail: "map_failed" };
 }
 
+const lostOf = (o: ExtractOutcome): "lost" | "stopped" | undefined => (o.stop === "lost" || o.stop === "stopped" ? o.stop : undefined);
+
 const STOP_NOTE: Partial<Record<ExtractOutcome["stop"], string>> = {
-  next_failed: EXTRACT_TERMS.nextFailed, max_pages: EXTRACT_TERMS.maxPages, limit: EXTRACT_TERMS.limit,
+  first_page: EXTRACT_TERMS.firstPage, next_failed: EXTRACT_TERMS.nextFailed, max_pages: EXTRACT_TERMS.maxPages, limit: EXTRACT_TERMS.limit,
 };
 
 export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
+  try {
+    return await extractRun(i);
+  } catch (e) {
+    if (e instanceof PortLost) return { ok: false, why: "lost" };
+    throw e;
+  }
+}
+
+async function extractRun(i: ExtractIn): Promise<ExtractResult> {
+  if (i.alive && !(await i.alive())) return { ok: false, why: "stopped" };
   let scan = await i.port.scan();
   if (!scan) return { ok: false, why: "no_page" };
   let got = await mapFor(i, scan, i.map);
   // Replay: no table like the saved one is "no source" (the AI could not repair it); a learning run's failure is "no map".
   if ("fail" in got) return { ok: false, why: i.map && !got.aiError ? "no_source" : got.fail, ...(got.aiError ? { aiError: got.aiError } : {}) };
 
-  let out = await runExtract(i.port, got.map);
+  const run = (m: ExtractionMap) => runExtract(i.port, m, { ...(i.alive ? { alive: i.alive } : {}), ...(i.firstPageOnly ? { firstPageOnly: true } : {}) });
+  let out = await run(got.map);
+  const first = lostOf(out);
+  if (first) return { ok: false, why: first };
   // Replay only: the page did not give the data the map names (a header moved or went): look again and repair once.
   if (i.map && (out.stop === "no_source" || out.missing.length > 0)) {
     scan = (await i.port.scan()) ?? scan;
     const again = await mapFor(i, scan, got.map);
     if ("fail" in again) return { ok: false, why: again.fail === "map_failed" ? "no_source" : again.fail, ...(again.aiError ? { aiError: again.aiError } : {}) };
-    if (!same(reads(again.map), reads(got.map))) {
-      got = { map: again.map, repaired: true };
-      out = await runExtract(i.port, got.map);
+    if (changed(again.map, got.map)) {
+      got = { map: again.map, repaired: true, by: got.by === "ai" || again.by === "ai" ? "ai" : "code" };
+      out = await run(got.map);
     }
+    const again2 = lostOf(out);
+    if (again2) return { ok: false, why: again2 };
     if (out.stop === "no_source" || out.missing.length > 0) return { ok: false, why: "no_source" };
   }
   if (out.stop === "no_source") return { ok: false, why: "no_source" };
@@ -122,14 +156,19 @@ export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
     runId: i.runId, name, mime: EXTRACT_MIME[map.format], bytes, rows: v.summary.rows, problems: v.problems.length + v.problems_more,
   });
   const lines = problemLines(v.problems, 8, v.problems_more);
-  const notes = [got.repaired ? EXTRACT_TERMS.repaired : undefined, STOP_NOTE[out.stop]].filter((x): x is string => !!x);
+  // M3: the saved caption and the table read now differ: the owner is told (page labels only, scrubbed like any prompt text).
+  const was = i.map?.source.caption;
+  const now = map.source.caption;
+  const renamed = was && now && was.toLowerCase().replace(/\s+/g, " ").trim() !== now.toLowerCase().replace(/\s+/g, " ").trim()
+    ? EXTRACT_TERMS.captionChanged(scrubPageText(was).text.slice(0, 60), scrubPageText(now).text.slice(0, 60)) : undefined;
+  const notes = [got.repaired ? EXTRACT_TERMS.repaired : undefined, renamed, STOP_NOTE[out.stop]].filter((x): x is string => !!x);
   const markdown = [
     EXTRACT_TERMS.done(v.summary.rows, out.pages, name),
     ...notes,
     lines.length ? [EXTRACT_TERMS.problems, ...lines.map((l) => `- ${l}`)].join("\n") : EXTRACT_TERMS.checked,
   ].join("\n\n").slice(0, 1200);
   return {
-    ok: true, map, repaired: got.repaired, fileId: meta.id, fileName: name, rows: v.summary.rows, pages: out.pages,
+    ok: true, map, repaired: got.repaired, ...(got.by ? { by: got.by } : {}), fileId: meta.id, fileName: name, rows: v.summary.rows, pages: out.pages,
     problems: meta.problems, lines,
     card: { t: "text", v: 1, data: { markdown, extract: { fileId: meta.id } } },
   };

@@ -213,7 +213,7 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 export function problemLines(p: Problem[], max = 8, more = 0): string[] {
   const lines: string[] = [];
   for (const x of p) if (x.kind === "no_rows") lines.push("No rows were found on the page");
-  for (const x of p) if (x.kind === "partial") lines.push("Only part of the table was read: the next page did not open.");
+  for (const x of p) if (x.kind === "partial") lines.push("Only part of the table was read: later pages are missing.");
   for (const x of p) if (x.kind === "ambiguous_date") lines.push(`Dates in ${x.col ?? ""} could be day-first or month-first; read as day-first.`);
   for (const x of p) if (x.kind === "cut") lines.push("The page had more rows than can be read; the rest was cut");
   for (const x of p) if (x.kind === "missing_column") lines.push(`The column "${x.col ?? ""}" was not found on the page`);

@@ -1,13 +1,13 @@
 // Feature #7 (D-ext1): relays a server `extract` frame to the run tab's content script (page/extract.ts) and answers with
 // `extract_reply`. Dependencies are injected so the logic is testable without chrome.*.
 // The reply may hold cell values (op `read`): they go to the server's code only and are never logged here (R2).
-import { type OutFrame, type ServerFrame, zPageStructure, zReadResult } from "@orchesh/shared";
+import { EXTRACT_TIMEOUTS, type OutFrame, type ServerFrame, zPageStructure, zReadResult } from "@orchesh/shared";
 import { z } from "zod";
 
 type ExtractFrame = Extract<ServerFrame, { t: "extract" }>;
 
 /** A page that never answers (it navigated, or is frozen) must not hold the run's queue for ever. */
-export const EXTRACT_TIMEOUT_MS = { scan: 30_000, read: 60_000, next: 45_000 } as const;
+export const EXTRACT_TIMEOUT_MS = EXTRACT_TIMEOUTS.relay;
 
 const zPageReply = z.union([
   z.object({ ok: z.literal(true), structure: zPageStructure }),
@@ -68,8 +68,10 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
         return reply({ ok: true, clicked: r.clicked });
       }
       return fail("bad_reply");
-    } catch {
-      return fail("no_page"); // no error text: it could quote page content
+    } catch (e) {
+      // A page that did not answer in time is "timeout" (the server treats it as lost, not as a page without the table);
+      // no other error text: it could quote page content.
+      return fail(e instanceof Error && e.message === "timeout" ? "timeout" : "no_page");
     }
   };
   let out = await attempt();

@@ -5,6 +5,7 @@
 import { inflateRawSync } from "node:zlib";
 import { aiUsage, eq, loadVerifiedSkill, withUser } from "@orchesh/db";
 import type { ExtractionMap } from "@orchesh/shared";
+import { blobStoreFromEnv } from "@orchesh/vault";
 import { appDb } from "@/lib/db";
 import { extractFileStore, type ExtractFileMeta } from "@/lib/extract/file-store";
 import { q } from "./checks";
@@ -84,9 +85,13 @@ export async function skillVersions(w: World, subagentId: string): Promise<Skill
     w, `select id, version, status, kms_signature from skills where subagent_id = '${subagentId.replace(/[^0-9a-f-]/g, "")}' order by version`);
   const out: SkillVersion[] = [];
   for (const r of rows) {
+    type St = { kind?: string; extract?: { map: ExtractionMap } };
+    // An approved version goes through the verified loader (hash + signature); a draft is read raw (it is not signed yet).
     const steps = r.status === "approved"
-      ? (await withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, r.id))).recipe.steps as unknown as { kind?: string; extract?: { map: ExtractionMap } }[]
-      : [];
+      ? (await withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, r.id))).recipe.steps as unknown as St[]
+      : r.status === "draft"
+        ? ((JSON.parse((await blobStoreFromEnv().get(`u/${w.user.id}/skills/${r.id}/recipe.json`)).toString("utf8")) as { steps: St[] }).steps)
+        : [];
     out.push({
       id: r.id, version: r.version, status: r.status, signed: !!r.kms_signature,
       kinds: steps.map((s) => s.kind ?? ""), extractMaps: steps.flatMap((s) => (s.extract ? [s.extract.map] : [])),

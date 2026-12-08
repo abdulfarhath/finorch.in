@@ -229,6 +229,19 @@ export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string } = 
   };
 }
 
+/** A looping explorer (L4): after the first EXTRACT it asks for the same page again once, then DONE. */
+export function invoicesTwiceScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
+  let again = 0;
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (did(v, /pull the invoice|extract/i)) {
+      if (again++ === 0) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table again" };
+      return { op: "DONE", reason: "the table is in the file" };
+    }
+    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
 export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {

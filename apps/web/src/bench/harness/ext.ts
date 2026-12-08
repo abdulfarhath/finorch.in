@@ -20,7 +20,9 @@ import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
-import { findNext, readSource, scanStructure, urlPattern, type DomLike } from "@orchesh/snapshot";
+import type { DomLike } from "@orchesh/snapshot";
+import { relayExtract } from "../../../../extension/src/extract-relay";
+import { runExtractMessage, zExtractRequest } from "../../../../extension/src/page/extract-run";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -292,7 +294,10 @@ export class FakeExtension {
         return;
       }
       case "do": return this.runDo(f, raw, value);
-      case "extract": return this.runExtract(f);
+      case "extract":
+        // Test hook: the socket drops while the server waits for this call (no reply), then the worker reconnects.
+        if (this.dropOnExtract && (this.dropOnExtract === "any" || this.dropOnExtract === f.op)) { this.dropOnExtract = undefined; this.socket?.close(4001); return; }
+        return this.runExtract(f);
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
         this.gate = f.gate;
@@ -445,40 +450,48 @@ export class FakeExtension {
   }
 
   /**
-   * Feature #7: the server's `extract` frame, answered as the real relay (apps/extension/src/extract-relay.ts) and the
-   * content script (page/extract.ts) do, on the jsdom page: scan = the value-blind structure, read = the mapped
-   * source's cells (for the server's code only), next = a click on the map's next-page control through the same fake
-   * executor as every other click (it refuses a gate control). The log never holds a cell value.
+   * Feature #7: the server's `extract` frame, answered by the REAL relay (apps/extension/src/extract-relay.ts) whose page
+   * side is the REAL content-script logic (apps/extension/src/page/extract-run.ts: scan, read, find the next control) on
+   * the jsdom page. Fakes, each named: `isHidden` is "never" (jsdom has no layout, so the real isHidden would hide every
+   * element; the snapshot core still honours [hidden] / aria-hidden); `quiet` (whenQuiet in the browser) waits for the
+   * click of the last `next` to finish and the tab to settle; the click goes through the fake executor like every other
+   * click, AFTER the reply was sent (as the content script does). The log never holds a cell value.
    */
+  private pendingClick?: Promise<void>;
+  /** Bench hook (M1): the next `extract` frame of this op (or any) gets no reply: the socket drops and reconnects. */
+  dropOnExtract?: "scan" | "read" | "next" | "any";
   private async runExtract(f: Extract<ServerFrame, { t: "extract" }>): Promise<void> {
-    const fail = (error: string) => this.send({ t: "extract_reply", req_id: f.req_id, ok: false, error });
-    if (f.op !== "scan" && !f.map) return fail("bad_request");
-    if (f.op === "next" && this.gate) return fail("gate");
-    const tab = await this.findRunTab();
-    if (!tab?.dom) return fail("no_page");
-    const runId = this.runId!;
-    const root = tab.document.body as unknown as DomLike;
-    const log = (op: string, reply: string) => this.acts.push({ runId, tabId: tab.id, url: tab.url, op, reply, at: tick() });
-    if (f.op === "scan") {
-      log("EXTRACT_SCAN", "ok");
-      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, structure: scanStructure(root, { url_path: urlPattern(tab.url) }) });
-    }
-    if (f.op === "read") {
-      log("EXTRACT_READ", "ok");
-      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, result: readSource(root, f.map!) });
-    }
-    const el = findNext(root, f.map!) as unknown as Element | undefined;
-    if (!el) {
-      log("EXTRACT_NEXT", "absent");
-      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: false });
-    }
-    const at = look(tab);
-    const id = at.refs.indexOf(el);
-    const r = id < 0 ? { reply: { ok: false as const, failure: "no_match" } } : await execAct(tab, at, { op: "CLICK", target_id: id }, undefined);
-    log("EXTRACT_NEXT", r.reply.ok ? "ok" : r.reply.failure);
-    if (!r.reply.ok) return r.reply.failure === "gate" ? fail("gate") : this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: false });
-    await tab.settle();
-    this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: true });
+    const tabOf = async () => { const t = await this.findRunTab(); return t?.dom ? t : undefined; };
+    const log = (tab: Tab, op: string, reply: string) => this.acts.push({ runId: this.runId!, tabId: tab.id, url: tab.url, op, reply, at: tick() });
+    await relayExtract(f, {
+      findTab: async () => (await tabOf())?.id,
+      gateOpen: async () => !!this.gate,
+      sleep: async () => undefined,
+      send: (frame) => this.send(frame),
+      ask: async (_tabId, msg) => {
+        const tab = await tabOf();
+        if (!tab) throw new Error("no page");
+        const req = zExtractRequest.parse(msg);
+        const { reply, after } = await runExtractMessage(req, {
+          root: tab.document.body as unknown as DomLike, url: tab.url, isHidden: () => false,
+          quiet: async () => { await this.pendingClick; await tab.settle(); },
+          click: (el) => {
+            this.pendingClick = (async () => {
+              const at = look(tab);
+              const id = at.refs.indexOf(el);
+              const r = id < 0 ? { reply: { ok: false as const, failure: "no_match" } } : await execAct(tab, at, { op: "CLICK", target_id: id }, undefined);
+              log(tab, "EXTRACT_NEXT", r.reply.ok ? "ok" : r.reply.failure);
+              await tab.settle();
+            })();
+          },
+        });
+        if (req.type === "extract_scan") log(tab, "EXTRACT_SCAN", "ok");
+        else if (req.type === "extract_read") log(tab, "EXTRACT_READ", "ok");
+        else if (!after) log(tab, "EXTRACT_NEXT", "absent");
+        if (after) setImmediate(after);
+        return reply;
+      },
+    });
   }
 
   private afterSnapshot(tab: Tab, at: Look): void {

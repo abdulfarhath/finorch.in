@@ -39,6 +39,27 @@ export const EXTRACT_LIMITS = {
   controls: 80,
 } as const;
 
+/**
+ * How long each side waits for one page call (ms). The extension's relay gives a page call `relay` ms; its `read` is
+ * retried up to READ_RETRIES times (600 ms apart) right after a next click, so the server waits longer than one
+ * attempt plus the retry pauses: it must never give up while the relay still works on the answer.
+ */
+export const EXTRACT_TIMEOUTS = {
+  relay: { scan: 30_000, read: 60_000, next: 45_000 },
+  server: { scan: 35_000, read: 75_000, next: 50_000 },
+} as const;
+
+/**
+ * The page could not be reached: no reply, a timeout, or the socket dropped or was replaced. NOT a verdict on the page:
+ * the run is retried (resync) and the saved step is never marked as needing repair because of it.
+ */
+export class PortLost extends Error {
+  constructor() {
+    super("the page did not answer"); // no page text in the message
+    this.name = "PortLost";
+  }
+}
+
 const zLabel = z.string().max(EXTRACT_LIMITS.label);
 
 /**

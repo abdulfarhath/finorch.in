@@ -392,7 +392,11 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
     connId: randomUUID(),
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
   };
-  state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");
+  const prev = state.conns.get(c.runId);
+  if (prev) {
+    dropExtractWaits(c.runId); // feature #7: a call waiting on the replaced socket gets no reply any more: it ends now (lost)
+    prev.ws.close(CLOSE.done, "replaced");
+  }
   state.conns.set(c.runId, c);
   ws.on("message", (data, isBinary) => receive(c, data, isBinary));
   ws.on("error", () => ws.terminate());

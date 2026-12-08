@@ -117,3 +117,34 @@ test("after next, a page that never changes is repeat after SETTLE_TRIES reads; 
   assert.equal(o2.stop, "read_failed");
   assert.equal(o2.pages, 1);
 });
+
+test("PortLost on read or next ends as lost (not read_failed / next_failed)", async () => {
+  const { PortLost } = await import("@orchesh/shared");
+  const a = await runExtract({ scan: async () => undefined, read: async () => { throw new PortLost(); }, next: async () => true }, map(), { settleMs: 0 });
+  assert.equal(a.stop, "lost");
+  const { p } = port([page(1, "enabled")]);
+  const b = await runExtract({ ...p, next: async () => { throw new PortLost(); } }, map(), { settleMs: 0 });
+  assert.equal(b.stop, "lost");
+  assert.equal(b.rows.length, 2);
+});
+
+test("alive() false ends as stopped before a read and before a next click (L3)", async () => {
+  const { p, calls } = port([page(1, "enabled"), page(2, "disabled")]);
+  let n = 0;
+  const o = await runExtract(p, map(), { settleMs: 0, alive: async () => ++n <= 1 }); // alive for the first read only
+  assert.equal(o.stop, "stopped");
+  assert.equal(calls.next, 0);
+  const none = await runExtract(port([page(1, "disabled")]).p, map(), { alive: async () => false });
+  assert.equal(none.stop, "stopped");
+  assert.equal(none.rows.length, 0);
+});
+
+test("firstPageOnly reads one page and never presses next; a next page left is first_page", async () => {
+  const { p, calls } = port([page(1, "enabled"), page(2, "disabled")]);
+  const o = await runExtract(p, map(), { firstPageOnly: true });
+  assert.equal(o.stop, "first_page");
+  assert.equal(calls.next, 0);
+  assert.equal(o.pages, 1);
+  const single = await runExtract(port([page(1, "disabled")]).p, map(), { firstPageOnly: true });
+  assert.equal(single.stop, "end");
+});

@@ -136,6 +136,8 @@ export interface TrainingExtend {
 
 /** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
 export interface TrainingLoopState {
+  /** Feature #7: page signatures already copied into a file in this run (a second EXTRACT of the same page is refused). */
+  extractedOn?: string[];
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
   /**
@@ -313,8 +315,12 @@ export type RepairNote =
    * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
    */
   | { kind: "target"; before: string; role: string; label: string }
-  /** Feature #7: the extract step's saved map did not fit the page; the repaired map (labels and names only, no value) replaces it in the next version. */
-  | { kind: "extract_map"; before: string; map: ExtractionMap };
+  /**
+   * Feature #7: the extract step's saved map did not fit the page; the repaired map (labels and names only, no value)
+   * replaces it in the next version. `by`: "code" = fitMap (same headers, any order; zero AI turns), "ai" = a labels-only
+   * AI repair. Only a code fit is signed at once (D-ext5); an AI repair is a draft the owner saves. Absent = "ai".
+   */
+  | { kind: "extract_map"; before: string; map: ExtractionMap; by?: "code" | "ai" };
 
 export interface UserSettings {
   monthlyTokenLimit: number;

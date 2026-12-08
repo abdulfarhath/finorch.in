@@ -6,7 +6,12 @@
 import { esc, layout } from "./pages.ts";
 
 export interface InvoiceOptions {
-  layout?: "v1" | "v2";
+  /**
+   * v2: "Amount" renamed "Invoice amount" and moved first (needs an AI repair). v3: the Invoices table is gone; a
+   * "Credit notes" table with the SAME headers is shown (code must not read it as the invoices). v4: the columns are
+   * moved, no header renamed (code alone can fit it).
+   */
+  layout?: "v1" | "v2" | "v3" | "v4";
   bad?: boolean;
   /** Rows on the page (default 25). */
   total?: number;
@@ -52,14 +57,17 @@ export function invoicesPage(url: URL, o: InvoiceOptions = {}): { html: string; 
   const want = Number(url.searchParams.get("page") ?? "1");
   const n = Number.isInteger(want) && want >= 1 ? Math.min(want, pages) : 1;
   const rows = all.slice((n - 1) * INVOICE_PAGE_SIZE, n * INVOICE_PAGE_SIZE);
-  const v2 = o.layout === "v2";
-  const head = v2 ? ["Invoice amount", "Invoice No", "Date", "Customer", "Status"] : ["Invoice No", "Date", "Customer", "Amount", "Status"];
-  const cells = (r: Invoice) => (v2 ? [r.amount, r.no, r.date, r.customer, r.status] : [r.no, r.date, r.customer, r.amount, r.status]);
+  const lay = o.layout ?? "v1";
+  const head = lay === "v2" ? ["Invoice amount", "Invoice No", "Date", "Customer", "Status"]
+    : lay === "v4" ? ["Status", "Invoice No", "Customer", "Date", "Amount"] : ["Invoice No", "Date", "Customer", "Amount", "Status"];
+  const cells = (r: Invoice) => (lay === "v2" ? [r.amount, r.no, r.date, r.customer, r.status]
+    : lay === "v4" ? [r.status, r.no, r.customer, r.date, r.amount] : [r.no, r.date, r.customer, r.amount, r.status]);
+  const title = lay === "v3" ? "Credit notes" : "Invoices";
   const table =
-    `<table><caption>Invoices</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>` +
+    `<table><caption>${title}</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>` +
     `<tbody>${rows.map((r) => `<tr>${cells(r).map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   const prev = n > 1 ? `<button type="submit" name="page" value="${n - 1}">Previous page</button>` : `<button type="button" disabled>Previous page</button>`;
   const next = n < pages ? `<button type="submit" name="page" value="${n + 1}">Next page</button>` : `<button type="button" disabled>Next page</button>`;
   const nav = `<form method="get" action="/invoices" aria-label="Pages">${prev} <span>Page ${n} of ${pages}</span> ${next}</form>`;
-  return { html: layout("Invoices", `<h1>Invoices</h1>${table}${nav}`), status: 200 };
+  return { html: layout("Invoices", `<h1>${title}</h1>${table}${nav}`), status: 200 };
 }

@@ -147,7 +147,7 @@ test("H5 a stop other than end or limit is one partial problem; plain line, no v
   for (const stop of ["next_failed", "repeat", "max_pages"]) {
     const v = validateRows([col("a", "text")], [["x"]], { stop });
     assert.deepEqual(v.problems, [{ kind: "partial" }]);
-    assert.deepEqual(problemLines(v.problems), ["Only part of the table was read: the next page did not open."]);
+    assert.deepEqual(problemLines(v.problems), ["Only part of the table was read: later pages are missing."]);
   }
   assert.deepEqual(validateRows([col("a", "text")], [["x"]]).problems, []);
 });

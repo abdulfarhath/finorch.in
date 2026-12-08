@@ -159,3 +159,25 @@ test("repairMap rejects a repair that renames fields or changes types", async ()
   const none = await repairMap(fake([{ none_reason: "gone" }]).ask, "g", good(), s);
   assert.equal(none.why, "gone");
 });
+
+test("M3: fitMap does not fit a source with another caption (same headers), nor an ambiguous pair", () => {
+  const other = page({ sources: [{ index: 0, kind: "table", caption: "Credit notes", headers: ["Invoice No", "Party", "Amount", "Date"], rows: 3, shapes: page().sources[1]!.shapes }], controls: page().controls });
+  assert.equal(fitMap(good(), other).ok, false);
+  const nocap = page({ sources: [{ ...other.sources[0]!, caption: undefined }], controls: page().controls });
+  assert.equal(fitMap(good(), nocap).ok, false, "a saved caption is not met by a source with none");
+  const both = page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1, caption: "Invoices" }, { ...other.sources[0]!, index: 2, caption: "invoices " }], controls: page().controls });
+  assert.equal(fitMap(good(), both).ok, false, "two sources with the saved caption fit equally: ambiguous");
+  const one = page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1, caption: "  INVOICES" }], controls: page().controls });
+  const f = fitMap(good(), one);
+  assert.ok(f.ok && f.map.source.index === 1);
+  // no saved caption: two equal sources are ambiguous too
+  const m = good();
+  delete m.source.caption;
+  assert.equal(fitMap(m, page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1 }], controls: page().controls })).ok, false);
+});
+
+test("M3: the repair prompt carries the saved caption and the page's captions", () => {
+  const r = mapPrompt("pull the invoice table", page(), "xlsx", good());
+  assert.ok(r.user.includes('caption "Invoices"'));
+  assert.ok(r.user.includes("never pick another table"));
+});

@@ -16,7 +16,7 @@ export interface ParsedSource {
 }
 export interface ParsedRequest {
   goal: string; format: string; sources: ParsedSource[]; controls: { role: string; label: string; disabled: boolean }[];
-  old?: { kind: string; headers: string[]; columns: { header: string; field: string; type: string }[]; next?: { role: string; label: string } };
+  old?: { kind: string; caption?: string; headers: string[]; columns: { header: string; field: string; type: string }[]; next?: { role: string; label: string } };
 }
 
 const unq = (s: string) => JSON.parse(s) as string;
@@ -50,11 +50,12 @@ export function parseMapRequest(req: ModelRequest): ParsedRequest {
   const oldAt = user.indexOf("Saved map to repair");
   if (oldAt >= 0) {
     const tail = user.slice(oldAt);
-    const head = /^source: (\w+), headers (.*)$/m.exec(tail);
+    const head = /^source: (\w+)(?:, caption ("(?:[^"\\]|\\.)*"))?, headers (.*)$/m.exec(tail);
     const next = /^next-page control: (button|link) ("(?:[^"\\]|\\.)*"), max_pages \d+$/m.exec(tail);
     out.old = {
       kind: head?.[1] ?? "table",
-      headers: head ? [...head[2]!.matchAll(/"(?:[^"\\]|\\.)*"/g)].map((m) => unq(m[0])) : [],
+      ...(head?.[2] ? { caption: unq(head[2]) } : {}),
+      headers: head ? [...head[3]!.matchAll(/"(?:[^"\\]|\\.)*"/g)].map((m) => unq(m[0])) : [],
       columns: [...tail.matchAll(/^- header ("(?:[^"\\]|\\.)*") -> field ([a-z0-9_]+), type (\w+)$/gm)].map((m) => ({ header: unq(m[1]!), field: m[2]!, type: m[3]! })),
       ...(next ? { next: { role: next[1]!, label: unq(next[2]!) } } : {}),
     };
@@ -97,7 +98,9 @@ export const extractMapPolicy: Policy = (req) => {
   // Repair: the page source that shares the most tokens with the old headers; each old header -> exact, then overlap.
   const old = p.old;
   const score = (s: ParsedSource) => s.headers.reduce((n, h) => n + Math.max(0, ...old.headers.map((o) => overlap(o, h.h))), 0);
-  const src = p.sources.filter((s) => s.kind === old.kind).sort((a, b) => score(b) - score(a))[0];
+  // A careful model (prompt rule 9): the saved caption names the table. Another table with the same headers is not it.
+  const same = (s: ParsedSource) => !old.caption || (s.caption !== undefined && norm(s.caption) === norm(old.caption));
+  const src = p.sources.filter((s) => s.kind === old.kind && same(s)).sort((a, b) => score(b) - score(a))[0];
   if (!src) return { none_reason: "no source on the page looks like the saved one" };
   const free = new Set(src.headers.map((h) => h.h));
   const pick = new Map<string, string>();
