@@ -543,6 +543,15 @@ export const STORED_FILES_TERMS = {
   filterLabel: "client",
   filterAll: "all clients",
   show: "show",
+  /** D-dl-pick-1: "or pick a kept file" on the missing-data card. */
+  pick: {
+    legend: "or pick a kept file",
+    choose: "choose a file",
+    use: "use this file",
+    using: (name: string) => `Using ${name}.`,
+    failed: "Could not use that file. Try again.",
+    none: "No kept files yet.",
+  },
 } as const;
 
 /**
