@@ -75,8 +75,12 @@ scenario("recording-other-user-refused", {}, async (w) => {
 
 scenario("export-matches-log", {}, async (w) => {
   const runId = await replayWithValues(w);
+  // One long, non-ASCII target label (wraps in the PDF; rupee sign and curly quote stay in the HTML, "?" in the PDF).
+  const longLabel = `Amount \u20b9 owner\u2019s ${"long label ".repeat(8)}`.trim();
+  await w.db.owner.execute(sql`insert into run_trail (id, user_id, run_id, seq, action, target_label, outcome) values (gen_random_uuid(), ${w.user.id}, ${runId}, 1000, 'CLICK', ${longLabel}, 'ok')`);
   const { rows } = await w.as(() => withUser(appDb(), w.user.id, (tx) => loadTrail(tx, runId)));
   assert.ok(rows.length >= 3);
+  assert.ok(rows.some((r) => r.target === longLabel), "the long label is in the log");
   const html = await (await get(w, runId, "html")).text();
   const cells = [...html.matchAll(/<tr>((?:<td>.*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1]!.matchAll(/<td>(.*?)<\/td>/g)].map((c) => c[1]!
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")));
@@ -87,8 +91,13 @@ scenario("export-matches-log", {}, async (w) => {
   assert.match(res.headers.get("content-disposition") ?? "", /^attachment/);
   const pdf = Buffer.from(await res.arrayBuffer()).toString("latin1");
   assert.ok(pdf.startsWith("%PDF-1.4"));
-  const printed = [...pdf.matchAll(/\((.*)\) Tj/g)].map((m) => m[1]!.replace(/\\([()\\])/g, "$1"));
-  const want = rows.map((r) => trailCells(r).join(" | "));
+  const printed: string[] = [];
+  for (const m of pdf.matchAll(/\((.*)\) Tj/g)) {
+    const l = m[1]!.replace(/\\([()\\])/g, "$1");
+    if (l.startsWith("    ") && printed.length) printed[printed.length - 1] += l.slice(4); // a wrapped row goes on the line before
+    else printed.push(l);
+  }
+  const want = rows.map((r) => trailCells(r).join(" | ").replace(/[^\x20-\x7e]/g, "?"));
   const got = printed.filter((l) => /^\d+ \| \d{4}-/.test(l));
   assert.deepEqual(got, want, "PDF: same rows, same order (cells joined)");
   void lastRun;

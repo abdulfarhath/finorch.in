@@ -156,14 +156,14 @@ async function deleteExpiredSessions(db: Db): Promise<number> {
  */
 export async function deleteExpiredTrails(db: Db, now = new Date()): Promise<number> {
   const { rows: settings } = await db.execute<{ d: number | null }>(sql`
-    select distinct (case when (settings->>'trailRetentionDays') ~ '^[0-9]+$' then (settings->>'trailRetentionDays')::int end) as d from users`);
+    select distinct (case when (settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$' then (settings->>'trailRetentionDays')::int end) as d from users`);
   let n = 0;
   for (const { d } of settings) {
     const cutoff = trailCutoff(d ?? undefined, now, TRAIL_RETENTION_DAYS);
     if (!cutoff) continue;
     const who = d === null
-      ? sql`not coalesce((u.settings->>'trailRetentionDays') ~ '^[0-9]+$', false)`
-      : sql`(u.settings->>'trailRetentionDays') ~ '^[0-9]+$' and (u.settings->>'trailRetentionDays')::int = ${d}`;
+      ? sql`not coalesce((u.settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$', false)`
+      : sql`(u.settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$' and (u.settings->>'trailRetentionDays')::int = ${d}`;
     for (let b = 0; b < MAX_BATCHES; b++) {
       const { rows } = await db.execute<{ id: string }>(sql`
         delete from run_trail where id in (

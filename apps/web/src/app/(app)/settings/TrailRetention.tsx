@@ -37,11 +37,12 @@ export function TrailRetention({ initial }: { initial: number }) {
         <label className="tpl-fine">
           {T.label}{" "}
           <select value={days} disabled={pending} aria-describedby="trail-retention-help" onChange={(e) => void change(Number(e.target.value))}>
+            {!(CHOICES as readonly number[]).includes(days) && <option value={days}>{T.days(days)}</option>}
             {CHOICES.map((d) => <option key={d} value={d}>{d === 0 ? T.withRun : T.days(d)}</option>)}
           </select>
         </label>
         <p className="note" id="trail-retention-help">{T.help}</p>
-        {said && <p className={said === T.failed ? "errline" : "note"} role="status">{said}</p>}
+        <p className={said === T.failed ? "errline" : "note"} role="status">{said}</p>
       </div>
     </section>
   );

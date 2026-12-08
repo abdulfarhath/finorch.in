@@ -42,3 +42,20 @@ test("trailCutoff: days back from now; 0, negative or NaN = keep while the run e
   assert.equal(trailCutoff(Number.NaN, now, 90), null);
   assert.equal(trailCutoff(1.9, now, 90)?.toISOString(), "2026-12-07T12:00:00.000Z");
 });
+
+test("a note and a label in any script are kept (curly quote, rupee sign, Hindi); control characters are not", () => {
+  const note = "stopped: ‘कोई रिकॉर्ड’ ₹";
+  assert.equal(guardTrail({ ...ok, repairNote: note }).repairNote, note);
+  assert.throws(() => guardTrail({ ...ok, repairNote: "a\u0007b" }), TrailError);
+  assert.throws(() => guardTrail({ ...ok, repairNote: "a\nb" }), TrailError);
+  assert.equal(guardTrail({ ...ok, target: "Amount ₹ owner’s\u0000" }).targetLabel, "Amount ₹ owner’s");
+  assert.throws(() => guardTrail({ ...ok, repairNote: "x".repeat(201) }), TrailError);
+});
+
+test("ms: NaN and Infinity become null; others are rounded and clamped", () => {
+  assert.equal(guardTrail({ ...ok, ms: Number.NaN }).ms, null);
+  assert.equal(guardTrail({ ...ok, ms: Number.POSITIVE_INFINITY }).ms, null);
+  assert.equal(guardTrail({ ...ok, ms: Number.NEGATIVE_INFINITY }).ms, null);
+  assert.equal(guardTrail({ ...ok, ms: -5 }).ms, 0);
+  assert.equal(guardTrail({ ...ok, ms: 12.6 }).ms, 13);
+});
