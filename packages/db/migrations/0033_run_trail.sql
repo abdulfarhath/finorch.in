@@ -35,5 +35,43 @@ CREATE TABLE "run_trail" (
   CONSTRAINT "run_trail_shot_masked" CHECK ("shot_key" IS NULL OR "shot_masked")
 );--> statement-breakpoint
 CREATE INDEX "run_trail_user_at_idx" ON "run_trail" ("user_id", "at");--> statement-breakpoint
-SELECT orchesh_secure_tables();--> statement-breakpoint
-REVOKE UPDATE, DELETE ON "run_trail" FROM orchesh_app;
+-- orchesh_secure_tables() re-grants every table at each later migration, so run_trail's append-only grant (like audit_log)
+-- lives in the function itself: same as 0008's, with `IF t IN ('audit_log', 'run_trail')`.
+CREATE OR REPLACE FUNCTION orchesh_secure_tables() RETURNS void LANGUAGE plpgsql AS $fn$
+DECLARE
+  t text;
+  owned boolean;
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('DROP POLICY IF EXISTS owner_only ON %I', t);
+    EXECUTE format('DROP POLICY IF EXISTS read_all ON %I', t);
+    EXECUTE format('REVOKE ALL ON %I FROM orchesh_app', t);
+    EXECUTE format('GRANT ALL ON %I TO orchesh_jobs', t);
+    owned := EXISTS (
+      SELECT FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = t AND column_name = 'user_id'
+    );
+    IF t = 'users' THEN
+      EXECUTE format('CREATE POLICY owner_only ON %I USING (id = app_user_id()) WITH CHECK (id = app_user_id())', t);
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE ON %I TO orchesh_app', t);
+    ELSIF t IN ('verifications', 'blob_deletes', 'run_jwt_uses', 'page_sessions', 'page_text_hashes') THEN
+      NULL; -- jobs role only
+    ELSIF owned THEN
+      EXECUTE format('CREATE POLICY owner_only ON %I USING (user_id = app_user_id()) WITH CHECK (user_id = app_user_id())', t);
+      IF t IN ('audit_log', 'run_trail') THEN
+        EXECUTE format('GRANT SELECT, INSERT ON %I TO orchesh_app', t);
+      ELSIF t = 'pii_vault' THEN
+        EXECUTE format('GRANT SELECT, INSERT, DELETE ON %I TO orchesh_app', t);
+      ELSE
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO orchesh_app', t);
+      END IF;
+    ELSE
+      EXECUTE format('CREATE POLICY read_all ON %I FOR SELECT USING (true)', t);
+      EXECUTE format('GRANT SELECT ON %I TO orchesh_app', t);
+    END IF;
+  END LOOP;
+END
+$fn$;--> statement-breakpoint
+SELECT orchesh_secure_tables();

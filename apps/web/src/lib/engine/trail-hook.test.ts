@@ -62,6 +62,7 @@ test("a failed trail write is swallowed: the caller's transaction goes on and co
   }
 });
 
+// Note: PGlite runs one query at a time, so this cannot prove the advisory lock; it proves max+1 gives distinct seq.
 test("two writers of one run get distinct seq numbers (advisory lock + max+1)", async () => {
   const w = await world();
   try {

@@ -196,7 +196,7 @@ export default async function SubagentPage({
       {live && (
         <section className="panel" aria-labelledby="subagent-rules">
           <div className="section-head"><h2 id="subagent-rules">{RT.title}</h2></div>
-          <RulesEditor key={live.skill.id} subagentId={sub.id} rules={files?.rules} />
+          <RulesEditor subagentId={sub.id} versionId={live.skill.id} rules={files?.rules} />
         </section>
       )}
 

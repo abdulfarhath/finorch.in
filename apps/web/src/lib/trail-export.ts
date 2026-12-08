@@ -18,7 +18,7 @@ export function trailCells(r: TrailRow): string[] {
   return [
     String(r.seq),
     r.at.replace("T", " ").replace(/\.\d+Z$/, "Z"),
-    r.action,
+    T.action(r.action),
     r.target ?? "",
     r.valueName ?? "",
     T.outcome(r.outcome),

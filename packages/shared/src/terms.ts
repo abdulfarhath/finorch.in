@@ -460,7 +460,7 @@ export const SUBAGENT_TERMS = {
 /** Rules section of the skill page (lane rules #9, #10): the owner's failure and check rules for one skill. */
 export const SKILL_RULES_TERMS = {
   title: "rules",
-  note: "Code checks these on the page after each step and at the end. It looks at labels, roles and states only, never at what was typed. Write the text as the page shows it: a plain line is matched whole, letter for letter; a label is matched ignoring capitals.",
+  note: "Write the words as the page shows them. Code looks at the page after each step and at the end, never at what you typed.",
   failureTitle: "stop rules",
   failureNote: "If the page shows this, the run stops with the outcome you name.",
   checkTitle: "end checks",
@@ -485,6 +485,10 @@ export const SKILL_RULES_TERMS = {
     tab: "tab", link: "link", heading: "heading", error: "error message", text: "plain text",
   } as Record<string, string>,
   stateWords: { filled: "filled in", empty: "empty", error: "has an error", disabled: "greyed out" } as Record<string, string>,
+  textLabel: "Page words",
+  kindLabel: "Kind",
+  stateLabel: "State",
+  outcomeName: "Outcome",
   anyRole: "any kind",
   anyState: "any state",
   save: "save rules",
@@ -906,6 +910,21 @@ const TRAIL_OUTCOMES: Record<string, string> = {
   rule_stop: "Stopped by your rule",
 };
 
+/** Plain words for the fixed action codes the trail writer uses (a label per code, not a matcher). */
+const TRAIL_ACTIONS: Record<string, string> = {
+  OPEN: "Open page",
+  CLICK: "Click",
+  TYPE: "Type",
+  SELECT: "Choose",
+  UPLOAD: "Upload file",
+  SCROLL: "Scroll",
+  WAIT: "Wait",
+  GATE: "Your turn",
+  CHECK: "End check",
+  RULE_END: "Stop rule",
+  STEP: "Step",
+};
+
 export const TRAIL_TERMS = {
   title: "Run trail",
   heading: "Trail",
@@ -923,6 +942,8 @@ export const TRAIL_TERMS = {
   colNote: "Note",
   /** Display words of the fixed outcome codes the trail writer uses (a label per code, not a matcher). */
   outcome: (code: string) => (TRAIL_OUTCOMES[code] ?? code.replace(/_/g, " ")),
+  /** Display words of the fixed action codes; an unknown code shows lowercased with spaces. */
+  action: (code: string) => (TRAIL_ACTIONS[code] ?? code.toLowerCase().replace(/_/g, " ")),
   downloadHtml: "Download as page",
   downloadPdf: "Download as PDF",
   retention: {

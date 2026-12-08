@@ -216,7 +216,9 @@ test("a run ended by the owner's failure rule says its outcome, not a plain Done
   assert.equal(card.title, "Stopped: nothing to download");
   assert.ok(!card.lines.some((l) => /Every step/.test(l)), "it does not claim every step worked");
   assert.equal(card.head.status, "stopped by your rule", "the head chip is not 'done'");
+  assert.equal(card.head.tone, "muted", "a rule stop is a calm chip, not the live 'done' tone");
   assert.equal(runCard(view({ run: { status: "done", live: false, endedAt: NOW }, screen: "result", result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null } }), "ok").head.status, "done");
+  assert.notEqual(runCard(view({ run: { status: "done", live: false, endedAt: NOW }, screen: "result", result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null } }), "ok").head.tone, "muted");
 });
 
 test("a failed end check shows what was missing", () => {

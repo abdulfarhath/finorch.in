@@ -69,6 +69,9 @@ export async function saveRules(
   const [sub] = await tx.select({ id: subagents.id }).from(subagents)
     .where(and(eq(subagents.id, parsed.data.subagentId), eq(subagents.userId, userId)));
   if (!sub) throw new RulesRefused(T.nothingLive);
+  // Lock the sub-agent row first: a concurrent saveDraft waits, so the live version read next is not stale.
+  await tx.select({ id: subagents.id }).from(subagents)
+    .where(and(eq(subagents.id, sub.id), eq(subagents.userId, userId))).for("update");
   const [live] = await tx.select({ id: skills.id }).from(skills).where(and(eq(skills.subagentId, sub.id), eq(skills.status, "approved")));
   if (!live) throw new RulesRefused(T.nothingLive);
   const v = await loadVerifiedSkill(tx, live.id).catch(() => null);

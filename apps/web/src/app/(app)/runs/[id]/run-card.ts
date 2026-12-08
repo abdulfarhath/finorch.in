@@ -196,7 +196,7 @@ export function runCard(v: RunView, live: LiveExt): RunCard {
   const ext = extWords(live);
   const elapsed = secsBetween(v.run.startedAt ?? v.run.createdAt, v.run.endedAt ?? v.now);
   return {
-    head: { name: cut(fullName), fullName, status: v.run.status === "done" && v.result?.ruleEnd ? W.ruleStop.status : W.status[v.run.status], tone: STATUS_TONE[v.run.status] },
+    head: { name: cut(fullName), fullName, status: v.run.status === "done" && v.result?.ruleEnd ? W.ruleStop.status : W.status[v.run.status], tone: v.run.status === "done" && v.result?.ruleEnd ? "muted" : STATUS_TONE[v.run.status] },
     ...body(v),
     details: {
       site: v.site,

@@ -96,8 +96,19 @@
 
 /* Lane rules #11: the run trail timeline (small, folded). */
 .run-trail { width: 100%; max-width: 640px; margin: var(--space-sm) auto 0; }
-.run-trail__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.run-trail__row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
-.run-trail__row time { color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
-.run-trail__row.is-failed .run-note { color: var(--color-error); }
-.run-trail__dl { font-size: 13px; }
+.run-trail__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xs); }
+/* a fixed time column; action, outcome and note stack in the second column, so nothing runs sideways at 390px */
+.run-trail__row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: var(--space-3xs) var(--space-sm); align-items: baseline; font-size: var(--text-sm); line-height: 20px; }
+.run-trail__row > :not(time) { grid-column: 2; }
+.run-trail__row time { grid-column: 1; grid-row: 1 / span 4; color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
+.run-trail__day { display: block; font-size: var(--text-xs); }
+.run-trail__out { display: inline-flex; align-items: center; gap: var(--space-2xs); color: var(--color-ink-2); }
+.run-trail__out > svg { flex: none; }
+.run-trail__note { overflow-wrap: anywhere; }
+.run-trail__row.is-failed .run-trail__out, .run-trail__row.is-check_failed .run-trail__out { color: var(--color-error); }
+.run-trail__row.is-rule_stop .run-trail__out { color: var(--color-muted); }
+.run-trail__row.is-repaired .run-trail__out { color: var(--color-accent); }
+.run-trail__row.is-gate .run-trail__out, .run-trail__row.is-human .run-trail__out { color: var(--color-accent); }
+.run-trail__dl { font-size: var(--text-sm); }
+.run-trail__dl a { color: var(--color-ink-2); }
+.run-trail__dl a:hover { color: var(--color-ink); }

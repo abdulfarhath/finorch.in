@@ -63,3 +63,10 @@ test("HTML keeps non-ASCII text (escaped, UTF-8); the PDF replaces it with ?", (
   const pdf = new TextDecoder().decode(renderTrailPdf(head, [r]));
   assert.ok(pdf.includes("Amount ? owner?s <b>") || pdf.includes("Amount ? owner?s <b>".replace(/[()\\]/g, "\\$&")));
 });
+
+test("the action shows as a plain word in the cells (page, HTML and PDF share them); an unknown code is lowercased", () => {
+  assert.equal(trailCells(row(1, { action: "RULE_END" }))[2], "Stop rule");
+  assert.equal(trailCells(row(1, { action: "OPEN" }))[2], "Open page");
+  assert.equal(trailCells(row(1, { action: "NEW_THING" }))[2], "new thing");
+  assert.ok(!renderTrailHtml(head, [row(1, { action: "CLICK" })]).includes(">CLICK<"));
+});
