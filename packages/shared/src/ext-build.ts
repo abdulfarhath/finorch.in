@@ -8,7 +8,7 @@
  * the extension is rebuilt and reloaded. The build id (`<sha>[+dirty]@<MMDD-HHMMSS>`, set by apps/extension/build.mjs)
  * differs on every build: the same protocol with another build is only a soft line.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2; // 2: feature #7 `extract` / `extract_reply` frames
 
 /** The one line shown in the chat, the side panel and the app's extension dot when the protocols differ. */
 export const EXT_OUTDATED_LINE = "Your FINORCH extension is out of date: rebuild and reload it.";

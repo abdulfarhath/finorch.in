@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExtractionMap } from "@orchesh/shared";
+import { dropExtractWaits, extractReplied, gatewayExtractPort, type ExtractReply } from "./extract-port";
+
+const RUN = "run-1";
+const map: ExtractionMap = { v: 1, source: { kind: "table", headers: ["A"], index: 0 }, columns: [{ header: "A", field: "a", type: "text" }], format: "csv" };
+const KEY = "0123456789abcdef";
+
+/** A fake socket: records frames; `reply` answers each one (or stays silent). */
+function rig(reply?: (f: { req_id: string; op: string }) => Partial<ExtractReply> | undefined, o: { timeoutMs?: number; alive?: () => Promise<boolean> } = {}) {
+  const sent: { req_id: string; op: string; map?: unknown }[] = [];
+  const send = ((_run: string, f: { t: string; req_id: string; op: string; map?: unknown }) => {
+    sent.push(f);
+    const r = reply?.(f);
+    if (r) setImmediate(() => extractReplied(RUN, { t: "extract_reply", run_id: RUN, seq: 1, req_id: f.req_id, ok: true, ...r } as ExtractReply));
+    return true;
+  }) as never;
+  const t = o.timeoutMs ?? 50;
+  return { sent, port: gatewayExtractPort(RUN, { send, timeoutMs: { scan: t, read: t, next: t }, ...(o.alive ? { alive: o.alive } : {}) }) };
+}
+
+test("scan: a good structure comes back; a bad one is undefined", async () => {
+  const s = { url_path: "/x", sources: [], controls: [] };
+  assert.deepEqual(await rig(() => ({ structure: s })).port.scan(), s);
+  assert.equal(await rig(() => ({ structure: { nope: 1 } as never })).port.scan(), undefined);
+  assert.equal(await rig(() => ({ ok: false, error: "no_page" })).port.scan(), undefined);
+});
+
+test("read: sends the map; a result is parsed; a bad reply is read_failed", async () => {
+  const good = { ok: true, missing: [], rows: [["x"]], next: "absent" as const, page_key: KEY };
+  const a = rig(() => ({ result: good }));
+  assert.deepEqual(await a.port.read(map), good);
+  assert.deepEqual(a.sent[0]!.map, map);
+  const bad = await rig(() => ({ result: { ok: true, rows: "no" } as never })).port.read(map);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, "read_failed");
+});
+
+test("timeout: no reply ends the call (scan undefined, read read_failed, next false)", async () => {
+  const r = rig(undefined, { timeoutMs: 10 });
+  assert.equal(await r.port.scan(), undefined);
+  assert.equal((await r.port.read(map)).error, "read_failed");
+  assert.equal(await r.port.next(map), false);
+});
+
+test("next: clicked true only on ok + clicked; alive() false skips the frame", async () => {
+  assert.equal(await rig(() => ({ clicked: true })).port.next(map), true);
+  assert.equal(await rig(() => ({ clicked: false })).port.next(map), false);
+  const dead = rig(() => ({ clicked: true }), { alive: async () => false });
+  assert.equal(await dead.port.next(map), false);
+  assert.equal(dead.sent.length, 0);
+});
+
+test("dropExtractWaits ends a waiting call; a late or unknown reply is ignored", async () => {
+  const r = rig(undefined, { timeoutMs: 5_000 });
+  const p = r.port.scan();
+  await new Promise((x) => setImmediate(x));
+  dropExtractWaits(RUN);
+  assert.equal(await p, undefined);
+  assert.equal(extractReplied(RUN, { t: "extract_reply", run_id: RUN, seq: 2, req_id: r.sent[0]!.req_id, ok: true }), false);
+});
+
+test("a reply for another run does not resolve this run's call", async () => {
+  const r = rig(undefined, { timeoutMs: 30 });
+  const p = r.port.scan();
+  await new Promise((x) => setImmediate(x));
+  assert.equal(extractReplied("other", { t: "extract_reply", run_id: "other", seq: 1, req_id: r.sent[0]!.req_id, ok: true }), false);
+  assert.equal(await p, undefined);
+});
+
+test("a socket that is gone fails at once", async () => {
+  const port = gatewayExtractPort(RUN, { send: (() => false) as never });
+  assert.equal(await port.scan(), undefined);
+});
