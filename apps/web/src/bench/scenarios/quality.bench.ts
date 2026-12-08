@@ -8,9 +8,12 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { setQualityFirst } from "@/lib/policy";
 import { lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
+import { messages, putRunValue, uuidv7, withUser } from "@orchesh/db";
+import { appDb } from "@/lib/db";
 import { decodePng } from "@/lib/ai/png";
 import { MODEL_IDS } from "@/lib/ai/models";
 import { verifyBlack } from "@orchesh/snapshot";
+import { tagOf } from "../harness/model";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -184,3 +187,95 @@ q("vault-value-never-in-screenshot-or-prompt", {}, async (w) => {
     assert.deepEqual([...colours].sort(), [0, 255], "only black and white pixels");
   }
 });
+
+
+// ── Q7: brain facts and scorecard ─────────────────────────────────────────────────────────────────────────────────────
+
+const brainText = (w: World) => w.model.byTool("brain_reply").at(-1)!.text;
+
+/** Puts `n` plain turns into the open chat after its order (alternating user / assistant), the first one carrying `first`. */
+async function longChat(w: World, n: number, first: string, pad = ""): Promise<void> {
+  const chatId = w.human.chatId!;
+  const card = (md: string) => ({ t: "text", data: { markdown: md } });
+  for (let i = 0; i < n; i++) {
+    await w.db.owner.insert(messages).values({
+      id: uuidv7(), userId: w.user.id, chatId, role: i % 2 ? "assistant" : "user", card: card(i === 0 ? first : `filler turn ${String(i).padStart(2, "0")} about nothing${pad}`),
+    } as never);
+  }
+}
+
+q("brain-gets-full-history-and-run-facts", { world: { values: { "session.pan": { value: "ABCPE1234F", label: "PAN" } } } }, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const run = (await lastRun(w))!;
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => putRunValue(tx, { userId: w.user.id, runId: run.id, name: "session.repeat_count", value: "4", source: "order" })));
+  await longChat(w, 40, "remember the zebra rule from the start");
+  await w.human.say("what are you doing now?");
+  const t = brainText(w);
+  assert.match(t, /remember the zebra rule from the start/, "an early message of a long chat reaches the brain");
+  assert.match(t, /filler turn 39/, "and the newest ones");
+  assert.match(t, /Card open now: /, "the open card kind");
+  assert.match(t, /The task is /, "the run state");
+  assert.match(t, /Skill in play: message a contact/, "the saved skill in play");
+  assert.match(t, /Repeat count: 4 time/, "the repeat count");
+  assert.doesNotMatch(t, /ABCPE1234F/, "no session value (R2)");
+});
+
+q("brain-quality-off-keeps-the-last-12-turns", { world: { values: { "session.pan": { value: "ABCPE1234F", label: "PAN" } } } }, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  await longChat(w, 40, "remember the zebra rule from the start");
+  await w.human.say("what are you doing now?");
+  const t = brainText(w);
+  assert.doesNotMatch(t, /zebra rule/, "today's window: only the last turns");
+  assert.doesNotMatch(t, /Skill in play|Repeat count/, "no new facts with quality off");
+  assert.match(t, /filler turn 39/);
+}, false);
+
+q("brain-history-is-trimmed-oldest-first-and_stays-blind", {}, async (w) => {
+  await w.human.say(WA);
+  // a long chat above the character budget: the oldest turns drop, the newest stay; a secret-looking old line stays hidden
+  const big = "x".repeat(200);
+  await longChat(w, 500, `my otp is 482913 ${big}`, ` ${"y".repeat(200)}`);
+  await w.human.say("status please");
+  const t = brainText(w);
+  const chat = tagOf(t, "chat");
+  assert.ok(chat.length < 62_000, `the chat block fits the budget (${chat.length})`);
+  assert.match(chat, /filler turn 499/);
+  assert.doesNotMatch(chat, /482913/, "a secret-looking line is hidden as today");
+});
+
+// The scorecard: whatsapp, a form, a slow page, a changed page, a moved button; 3 runs each; Sonnet and Opus page reading.
+// Own worlds (not `q()`): each run builds its world; the switch is set around the whole test.
+import { test } from "node:test";
+import { runCase, scorecard, table, writeReport } from "../harness/scorecard";
+
+const withQuality = (name: string, fn: (t: TestContext) => Promise<void>, timeout = 600_000) =>
+  test(name, { timeout }, async (t) => {
+    setQualityFirst(process.env.QUALITY_PROOF === "off" ? false : true);
+    try { await fn(t); } finally { setQualityFirst(null); delete process.env.QUALITY_PAGE_MODEL; }
+  });
+
+withQuality("quality-scorecard", async (t) => {
+  const sonnet = await scorecard(3, { model: "sonnet" });
+  process.env.QUALITY_PAGE_MODEL = "opus";
+  const opus = await scorecard(3, { model: "opus" });
+  delete process.env.QUALITY_PAGE_MODEL;
+  const note = "Page reading by model. The explorer's answers are scripted for BOTH models (fixtures/page-reading.json adds no mistakes), so the two tables can only differ by run-to-run noise: this bench cannot measure which real model reads pages better.";
+  writeReport("quality-scorecard.md", [{ title: "Quality mode, page reading on Sonnet (PAGE_READING default)", rows: sonnet, note }, { title: "Quality mode, page reading on Opus (QUALITY_PAGE_MODEL=opus)", rows: opus }]);
+  console.error(`\nquality scorecard, Sonnet page reading\n${table(sonnet)}\n\nquality scorecard, Opus page reading\n${table(opus)}`);
+  t.diagnostic(`\n${table(sonnet)}\n---\n${table(opus)}`);
+  for (const rows of [sonnet, opus]) {
+    for (const r of rows) {
+      assert.equal(r.wrong, 0, `${r.name}: no wrong act`);
+      assert.equal(r.success, r.runs, `${r.name}: ${r.runs}/${r.runs}`);
+    }
+  }
+});
+
+withQuality("scorecard-sees-a-weaker-page-reader", async () => {
+  // A page reader that picks a wrong target on every 2nd answer must show in the numbers (else the scorecard measures nothing).
+  const good = await runCase("whatsapp", { model: "sonnet" });
+  const bad = await runCase("whatsapp", { model: "sonnet", fumbleEvery: 2 });
+  assert.ok(good.ok, "the scripted reader works");
+  assert.ok(!bad.ok || bad.asks > good.asks || bad.modelCalls > good.modelCalls, `the fumbling reader costs something: ${JSON.stringify({ good, bad })}`);
+});
+

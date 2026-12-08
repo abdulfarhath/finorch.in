@@ -38,6 +38,10 @@ export interface WaOptions {
   openAtLoad?: string;
   /** D-rev36: messages already in every opened chat, oldest first: `["in" | "out", text]`. Default none. */
   history?: readonly (readonly ["in" | "out", string])[];
+  /** Q7 scorecard: the message box and Send draw this many ms AFTER the chat opens (a slow page). Default 0 (at once). */
+  slowOpenMs?: number;
+  /** Q7 scorecard: Send sits in the chat header, before the message box in the page (a moved button). Default false. */
+  sendMoved?: boolean;
 }
 
 export interface WaState {
@@ -52,7 +56,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [],
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [], slowOpenMs: o.slowOpenMs ?? 0, sendMoved: o.sendMoved ?? false,
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -77,7 +81,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, slowOpenMs: s.opts.slowOpenMs, sendMoved: s.opts.sendMoved, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -114,7 +118,7 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     box.appendChild(p);
     rendering = false;
     // Like real WhatsApp: no Send button while the box is empty (D-rev34).
-    const sb = box.parentNode && box.parentNode.querySelector("button");
+    const sb = document.querySelector('#main button[aria-label="Send"]');
     if (sb) sb.hidden = !cfg.sendAlways && !model.trim();
   };
   const selectsAll = () => {
@@ -155,10 +159,13 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     current = name;
     model = "";
     const main = document.getElementById("main");
-    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
-      + '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>'
-      + '<button type="button" aria-label="Send">Send</button></footer>';
+    const sendBtn = '<button type="button" aria-label="Send">Send</button>';
+    const footer = '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>' + (cfg.sendMoved ? "" : sendBtn) + '</footer>';
+    main.innerHTML = '<header><h2 id="title"></h2>' + (cfg.sendMoved ? sendBtn : "") + '</header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
+      + (cfg.slowOpenMs > 0 ? "" : footer);
     document.getElementById("title").textContent = name;
+    if (cfg.slowOpenMs > 0) setTimeout(() => { main.insertAdjacentHTML("beforeend", footer); finish(); }, cfg.slowOpenMs); else finish();
+    function finish() {
     box = main.querySelector("[contenteditable]");
     for (const h of cfg.history || []) addBubble(h[0], h[1], false);
     render();
@@ -179,11 +186,12 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     new MutationObserver(() => { if (!rendering && (box.textContent || "") !== model) render(); })
       .observe(box, { childList: true, characterData: true, subtree: true });
     box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-    main.querySelector("button").addEventListener("click", () => {
+    main.querySelector('button[aria-label="Send"]').addEventListener("click", () => {
       if (!model.trim()) { log("send_empty", { contact: current }); return; }
       if (!cfg.deadSend) send();
     });
     log("opened", { contact: name });
+    }
   };
   document.querySelectorAll(".cell").forEach((cell) => {
     const name = cell.querySelector(".name").getAttribute("title");

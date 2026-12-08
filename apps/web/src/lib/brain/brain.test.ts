@@ -554,3 +554,24 @@ test("CORE2-2 / A1: a needs_repair run is open for the brain and its state says 
   assert.match(text, /needs repair/);
   assert.doesNotMatch(text, /It has ended/);
 });
+
+// Q7: quality mode gives the brain the whole chat (trimmed oldest-first), the skill and the repeat count; without `full` nothing changes.
+import { fitChat, QUALITY_CHAT_CHARS } from "./context";
+test("Q7: fitChat drops the oldest lines first and always keeps the newest", () => {
+  assert.equal(fitChat(["aaaa", "bbbb", "cccc"], 10), "bbbb\ncccc");
+  assert.equal(fitChat(["a".repeat(50)], 10), "a".repeat(50), "the newest line stays even when it alone is over the budget");
+  assert.equal(fitChat([], 10), "");
+});
+test("Q7: brainVars reads 12 turns without `full`, all of them with it; skill and repeat only when set", () => {
+  const turns = Array.from({ length: 30 }, (_, i) => ({ role: (i % 2 ? "assistant" : "user") as "user" | "assistant", text: `turn number ${i}` }));
+  const base: BrainFacts = { turns, goal: null, site: null, run: null, rules: [] };
+  const off = brainVars(base, "hi");
+  assert.doesNotMatch(off.chat!, /turn number 17\b/);
+  assert.match(off.chat!, /turn number 29/);
+  assert.doesNotMatch(off.state!, /Skill in play|Repeat count/);
+  const on = brainVars({ ...base, full: true, skill: "message a contact", repeat: 4 }, "hi");
+  assert.match(on.chat!, /turn number 0\b/);
+  assert.match(on.state!, /Skill in play: message a contact\./);
+  assert.match(on.state!, /Repeat count: 4 time\(s\)\./);
+  assert.ok(QUALITY_CHAT_CHARS > 20_000);
+});
