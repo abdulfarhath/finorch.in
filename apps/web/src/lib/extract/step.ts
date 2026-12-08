@@ -113,8 +113,8 @@ export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
   if (out.stop === "read_failed" || out.stop === "bad_map") return { ok: false, why: "read_failed" };
 
   const map = got.map;
-  // TODO(extract-fix1): pass `stop: out.stop` to validateRows once its options take it (the integrator wires it at merge).
-  const v = validateRows(map.columns, out.rows, { cut: out.cut, missing: out.missing });
+  // A stop before the last page (next did not open, a page repeated, max pages) is a "partial" problem the owner sees.
+  const v = validateRows(map.columns, out.rows, { cut: out.cut, missing: out.missing, stop: out.stop });
   const bytes = map.format === "csv" ? toCsv(v) : toXlsx(v);
   const name = fileName(map.source.caption ?? "extract", map.format, i.now);
   // runId is the engine's own run (server-supplied, never from a client); extract_files.run_id is an FK that skips RLS, so it must stay that way.

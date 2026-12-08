@@ -125,3 +125,14 @@ test("a bad cell is flagged in the card without its value", async () => {
   assert.match(md, /Row 1, amount/);
   assert.ok(!md.includes("12O0"));
 });
+
+test("a next page that does not open is shown to the owner as a partial read", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const p = port().p;
+  const stuck: ExtractPort = { ...p, next: async () => false };
+  const r = await extractOnce({ ...base, port: stuck, map: answer() as ExtractionMap, mapAsk: mapAsk({ none_reason: "not asked" }) });
+  assert.ok(r.ok);
+  assert.equal(r.pages, 1);
+  assert.ok(r.lines.some((l) => /only part of the table/i.test(l)), r.lines.join(" | "));
+});
