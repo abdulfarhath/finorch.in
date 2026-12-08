@@ -185,7 +185,7 @@ export function problemLines(p: Problem[], max = 8, more = 0): string[] {
     } else if (g.length <= 2) {
       for (const x of g) lines.push(`Row ${x.row}, ${x.col}: ${CELL_TEXT[x.kind]}`);
     } else {
-      lines.push(`${first.col}: ${g.length} cells ${CELL_TEXT[first.kind]!.replace(/^is /, "are ")} (first: row ${first.row})`);
+      lines.push(`${first.col}: ${g.length} cells are ${CELL_TEXT[first.kind]!.replace(/^is /, "")} (first: row ${first.row})`);
     }
   }
   const total = lines.length;
