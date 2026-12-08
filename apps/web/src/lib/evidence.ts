@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, asc, auditLog, eq, evidence, isNotNull, runSteps, sql, type Tx } from "@orchesh/db";
+import { and, asc, auditLog, eq, evidence, evidenceNotDeletedTwin, isNotNull, runSteps, sql, type Tx } from "@orchesh/db";
 import { DOWNLOADS_TERMS, zDownloadSkip, zEvidenceKind } from "@orchesh/shared";
 
 /** CONTRACT.md: body ≤ 16 MB. */
@@ -54,8 +54,7 @@ export const listEvidence = (tx: Tx, runId: string) =>
   tx.select({ id: evidence.id, kind: evidence.kind, stepId: evidence.stepId, sha256: evidence.sha256, s3Key: evidence.s3Key, createdAt: evidence.createdAt })
     .from(evidence)
     // M1: the evidence copy of a kept file the owner deleted is hidden (the stored file's delete wins).
-    .where(and(eq(evidence.runId, runId),
-      sql`not exists (select 1 from stored_files sf where sf.evidence_id = ${evidence.id} and sf.deleted_at is not null)`))
+    .where(and(eq(evidence.runId, runId), evidenceNotDeletedTwin(evidence.id)))
     .orderBy(asc(evidence.createdAt));
 
 /** Why an evidence moment has no screenshot (mirrors zEvidenceMissing in apps/extension/src/messages.ts). */

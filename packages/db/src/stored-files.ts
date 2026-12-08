@@ -6,7 +6,7 @@
  * type, sha256, slot) and never the bytes. Only code (the file routes) reads the blob. The AI is told names and slots.
  * Every function takes a `withUser` tx: RLS refuses another user's row (it reads as "not found").
  */
-import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Db, Tx } from "./client.ts";
 import { storedFiles, users } from "./schema.ts";
 
@@ -113,7 +113,15 @@ export async function setStoredFileClient(tx: Tx, id: string, clientRef: string 
 /** Rows the retention job removes now: expired, or soft-deleted longer than the purge window (jobs role, all users). */
 export function purgeDue(now = new Date()) {
   const cut = new Date(now.getTime() - STORED_FILE_PURGE_AFTER_DELETE_DAYS * 86_400_000);
-  return or(lte(storedFiles.expiresAt, now), and(sql`${storedFiles.deletedAt} is not null`, lte(storedFiles.deletedAt, cut)));
+  // L-c (D-dl-fix4-2): the user's CURRENT sessionRetentionDays (whole number, 1..364) also counts: a file older than that is due,
+  // whatever date it got at insert (the setting may have been shortened since). Same reading as storedFileExpiry.
+  const shortened = sql`exists (select 1 from users u where u.id = ${storedFiles.userId}
+    and jsonb_typeof(u.settings -> 'sessionRetentionDays') = 'number'
+    and case when (u.settings ->> 'sessionRetentionDays') ~ '^[1-9][0-9]{0,2}$'
+      then (u.settings ->> 'sessionRetentionDays')::int < ${STORED_FILE_RETENTION_DAYS}
+        and ${storedFiles.createdAt} + make_interval(days => (u.settings ->> 'sessionRetentionDays')::int) <= ${now}
+      else false end)`;
+  return or(lte(storedFiles.expiresAt, now), shortened, and(sql`${storedFiles.deletedAt} is not null`, lte(storedFiles.deletedAt, cut)));
 }
 
 /** Step id -> slot of the run's live files that have both (training end: the step gets `saves_file`). Names only. */
@@ -162,6 +170,13 @@ export async function softDeleteRunFiles(tx: Tx, runIds: readonly string[], now 
     .where(and(inArray(storedFiles.runId, [...runIds]), isNull(storedFiles.deletedAt))).returning({ id: storedFiles.id });
   return r.length;
 }
+
+/**
+ * D-dl-fix4-1: SQL condition for every evidence read: the row is NOT the twin of a soft-deleted kept file.
+ * Pass the evidence id column (`evidence.id`). One helper for the result card, run page, evidence page and routes.
+ */
+export const evidenceNotDeletedTwin = (evidenceId: AnyColumn) =>
+  sql`not exists (select 1 from stored_files sf where sf.evidence_id = ${evidenceId} and sf.deleted_at is not null)`;
 
 /** M1: true when a SOFT-DELETED stored file is the twin of this evidence row (the owner deleted the kept file: the evidence copy is hidden too). */
 export async function evidenceTwinDeleted(tx: Tx, evidenceId: string): Promise<boolean> {

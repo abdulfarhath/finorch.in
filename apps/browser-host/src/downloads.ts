@@ -61,6 +61,8 @@ interface Entry {
   guid: string;
   /** The finished file, until the worker's search takes it (or the TTL). */
   bytes?: Buffer;
+  /** Completion order (L-a): evicting goes by this, not by the order the downloads began. */
+  doneSeq?: number;
   timer?: NodeJS.Timeout;
 }
 
@@ -91,6 +93,7 @@ export class ServerDownloads {
   private readonly entries = new Map<number, Entry>();
   private readonly byGuid = new Map<string, Entry>();
   private next = 1;
+  private doneCount = 0;
   private chain: Promise<unknown> = Promise.resolve();
   private off: (() => void) | undefined;
   private closed = false;
@@ -157,14 +160,17 @@ export class ServerDownloads {
     });
   }
 
-  /** L4: keep the held bytes of all finished files under the cap, dropping the oldest first (the entry stays, without bytes). */
-  private evictBytes(): void {
+  /**
+   * L4: keep the held bytes of all finished files under the cap, dropping the one that finished longest ago first (the entry
+   * stays, without bytes). L-a: the order is completion, not begin; the file that just completed (`keep`) is never evicted.
+   */
+  private evictBytes(keep: Entry): void {
     let held = 0;
     for (const e of this.entries.values()) held += e.bytes?.length ?? 0;
-    for (const e of this.entries.values()) {
+    const order = [...this.entries.values()].filter((e) => e !== keep && e.bytes).sort((a, b) => (a.doneSeq ?? 0) - (b.doneSeq ?? 0));
+    for (const e of order) {
       if (held <= this.heldMax) break;
-      if (!e.bytes) continue;
-      held -= e.bytes.length;
+      held -= e.bytes!.length;
       this.release(e);
     }
   }
@@ -227,7 +233,8 @@ export class ServerDownloads {
       en.item.fileSize = size;
     }
     en.item.state = "complete";
-    this.evictBytes();
+    en.doneSeq = ++this.doneCount;
+    this.evictBytes(en);
     clearTimeout(en.timer);
     en.timer = setTimeout(() => void this.expire(en, false), this.memTtl);
     en.timer.unref();

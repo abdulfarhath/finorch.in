@@ -97,3 +97,30 @@ test("M2: a stored file expires after 365 days, or sooner when the user's own se
   assert.equal(await days(await add(await mkUser('{"sessionRetentionDays": 1000}'))), 365, "a longer setting never extends it");
   assert.equal(await days(await add(await mkUser('{"sessionRetentionDays": "abc"}'))), 365, "a bad setting means 365");
 });
+
+test("L-c: a stored file is also purged when the user's CURRENT session retention (shortened after insert) is already past", async () => {
+  const { owner, jobs } = await benchDb();
+  const mkUser = async (settings: string) => {
+    const uid = uuidv7();
+    await owner.execute(sql`insert into users (id, email, name, email_verified, settings) values (${uid}, ${`c-${uid}@bench.test`}, 'C', true, ${settings}::jsonb)`);
+    return uid;
+  };
+  const add = (uid: string, ageDays: number) => owner.insert(storedFiles).values({
+    userId: uid, source: "download", name: "a.pdf", size: 1, mime: "application/pdf", type: "pdf", sha256: "0".repeat(64),
+    s3Key: `u/${uid}/r/x/${uuidv7()}`, createdAt: new Date(Date.now() - ageDays * DAY), // expiresAt keeps its insert-time default (365 days ahead)
+  }).returning({ id: storedFiles.id }).then((r) => r[0]!.id);
+  const shortened = await mkUser('{"sessionRetentionDays": 30}');
+  const unset = await mkUser("{}");
+  const long = await mkUser('{"sessionRetentionDays": 400}');
+  const bad = await mkUser('{"sessionRetentionDays": "soon"}');
+  const old30 = await add(shortened, 40);
+  const young30 = await add(shortened, 10);
+  const oldUnset = await add(unset, 40);
+  const oldLong = await add(long, 40);
+  const oldBad = await add(bad, 40);
+  await retentionJob(jobs);
+  const left = new Set((await owner.select({ id: storedFiles.id }).from(storedFiles)).map((r) => r.id));
+  assert.ok(!left.has(old30), "40 days old, the user now keeps 30: purged");
+  assert.ok(left.has(young30), "10 days old: kept");
+  for (const id of [oldUnset, oldLong, oldBad]) assert.ok(left.has(id), "no usable shorter setting: the 365-day date rules");
+});

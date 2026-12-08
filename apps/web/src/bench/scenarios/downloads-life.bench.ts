@@ -3,6 +3,8 @@
  *  - `downloads-ui:delete-hides-evidence-twin`: a download is an evidence row AND a stored file (same blob). The Files page
  *    lists it once; after the owner's delete the evidence route (bare 404) and the run's evidence list hide it too, and
  *    the retention purge removes the evidence twin and the blob.
+ *  - `downloads-ui:deleted-file-not-on-result-card` (D-dl-fix4-1): the chat result card's evidence list and GET /api/evidence/:id
+ *    leave out the twin of a deleted kept file; a live twin still opens.
  *  - `downloads-ui:session-delete-takes-its-files`: deleting a work session soft-deletes its kept files (purged after the window).
  */
 import "../harness/env";
@@ -10,10 +12,12 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { deleteSessionCascade, eq, evidence, insertStoredFile, runs, storedFiles, withUser, workSessions } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
+import { GET as EVIDENCE_ROUTE } from "@/app/api/evidence/[id]/route";
 import { GET as EVIDENCE_GET } from "@/app/api/files/[source]/[id]/route";
 import { DELETE } from "@/app/api/stored-files/[id]/route";
 import { appDb } from "@/lib/db";
 import { listEvidence } from "@/lib/evidence";
+import { resultFacts } from "@/lib/engine/replay-cards";
 import { loadFiles } from "@/lib/files-list";
 import { retentionJob } from "@/lib/jobs/retention";
 import { scenario } from "../harness/scenario";
@@ -84,4 +88,19 @@ scenario("downloads-ui:session-delete-takes-its-files", { invariants: false }, a
   await w.db.owner.update(storedFiles).set({ deletedAt: new Date(Date.now() - 31 * 86_400_000) }).where(eq(storedFiles.id, d.id));
   await retentionJob(w.db.jobs);
   assert.equal(await blobStoreFromEnv().get(d.key).then(() => true, () => false), false, "purged after the window");
+});
+
+scenario("downloads-ui:deleted-file-not-on-result-card", { invariants: false }, async (w) => {
+  const { runId } = await newRun(w);
+  const a = await download(w, runId);
+  const b = await download(w, runId);
+  const cardIds = () => w.as(() => withUser(appDb(), w.user.id, async (tx) => (await resultFacts(tx, runId))!.evidence.map((e) => e.id)));
+  const open = (id: string) => w.as(() => EVIDENCE_ROUTE(new Request(`${ORIGIN}/api/evidence/${id}`), { params: Promise.resolve({ id }) }));
+  assert.deepEqual((await cardIds()).sort(), [a.evidenceId, b.evidenceId].sort(), "both downloads are on the card while kept");
+  await w.db.owner.update(storedFiles).set({ deletedAt: new Date() }).where(eq(storedFiles.id, a.id));
+  assert.deepEqual(await cardIds(), [b.evidenceId], "the deleted file's twin is not on the result card");
+  const gone = await open(a.evidenceId);
+  assert.equal(gone.status, 404, "GET /api/evidence/<deleted twin> is not found");
+  assert.deepEqual(await gone.json(), { error: "Evidence not found." });
+  assert.equal((await open(b.evidenceId)).status, 200, "a live twin still opens");
 });

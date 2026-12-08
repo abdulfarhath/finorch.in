@@ -250,3 +250,24 @@ test("held bytes are capped per user: the oldest finished file loses its bytes (
   assert.ok((await t.dl.search({ id: ids[1]! }))[0]!.finalUrl.startsWith("data:"), "second still held");
   assert.ok((await t.dl.search({ id: ids[2]! }))[0]!.finalUrl.startsWith("data:"), "newest still held");
 });
+
+test("L-a: bytes are evicted by completion time, and a file that just completed keeps its bytes even if it began first", async () => {
+  const big = (c: string) => Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(400, c)]);
+  const t = await mk({ maxHeldBytes: 500 }); // room for one file of ~409 bytes
+  const A = "bbbbbbbb-0000-4000-8000-00000000000a";
+  const B = "bbbbbbbb-0000-4000-8000-00000000000b";
+  const a = big("a");
+  const b = big("b");
+  t.emit("Browser.downloadWillBegin", begin(A)); // A begins first ...
+  t.emit("Browser.downloadWillBegin", begin(B));
+  writeFileSync(join(t.dir, B), b);
+  t.emit("Browser.downloadProgress", done(B, b.length)); // ... B finishes first ...
+  await t.dl.idle();
+  writeFileSync(join(t.dir, A), a);
+  t.emit("Browser.downloadProgress", done(A, a.length)); // ... A finishes last and must not lose its bytes
+  await t.dl.idle();
+  const idA = (t.created[0] as { id: number }).id;
+  const idB = (t.created[1] as { id: number }).id;
+  assert.ok((await t.dl.search({ id: idA }))[0]!.finalUrl.startsWith("data:"), "the file that just completed keeps its bytes");
+  assert.equal((await t.dl.search({ id: idB }))[0]!.finalUrl, "about:blank", "the one that completed earlier lost them");
+});
