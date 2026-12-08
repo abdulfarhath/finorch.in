@@ -1,0 +1,88 @@
+/**
+ * #14 (D-wf1) ask once: which recipients / URLs of a workflow the owner already answered.
+ *
+ * The hash of a target (workflow_targets.target_hash) is HMAC-SHA256 keyed with HKDF(server secret, info = user id),
+ * over `kind:normalized target`. Why not sha256(userId + target): the user id is not secret, so anyone with a copy of the
+ * table could confirm a guessed address offline; with the server secret they cannot, and the key differs per user so the
+ * same address has a different hash for each user. Why not the vault's KeyProvider.sign: KMS signing is ECDSA (a new
+ * answer each time), a hash must be the same every time. The secret is BETTER_AUTH_SECRET (the app always has it), else
+ * LOCAL_MASTER_KEY. Rotating it makes every old answer unknown, so the owner is asked again (safe direction).
+ *
+ * The gate (`gateTargets`) decides, for one send block, whether the code may send now:
+ *   free ON : every target known "allow" -> go; an unknown target -> ask the owner once (a card), a "deny" -> fail.
+ *   free OFF: D-cc2 (Send asks): ask every time, except a target the owner just answered Yes for in THIS run + block.
+ * The Yes (owner-ask.ts) stores "allow" per (workflow, target); No stores "deny" (a denied target fails, never asked again).
+ */
+import { createHmac, hkdfSync } from "node:crypto";
+import { and, eq, inArray, workflowAsks, workflowTargets, workflows, type Tx } from "@orchesh/db";
+import type { BlockResult, WorkflowCtx } from "./types";
+import { postOwnerAsk, type AskDeps } from "./owner-ask";
+
+export type TargetKind = "email" | "http";
+
+/** A recipient as it is compared: trimmed, lower case. */
+export const normalizeAddress = (a: string): string => a.trim().toLowerCase();
+
+/** A URL as it is compared: origin + path (no query, no fragment), host lower case, no trailing slash. */
+export function normalizeUrl(u: URL): string {
+  return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+}
+
+function secret(env: Record<string, string | undefined>): string {
+  const s = env.BETTER_AUTH_SECRET || env.LOCAL_MASTER_KEY;
+  if (!s) throw new Error("no server secret for target hashes");
+  return s;
+}
+
+export function targetHash(userId: string, kind: TargetKind, normalized: string, env: Record<string, string | undefined> = process.env): string {
+  const key = Buffer.from(hkdfSync("sha256", secret(env), "workflow-targets-v1", userId, 32));
+  return createHmac("sha256", key).update(`${kind}:${normalized}`).digest("hex");
+}
+
+/** One thing a send block goes to: `show` is for the OWNER's card only (never the brain, never a log). */
+export interface Target { hash: string; show: string }
+
+export type Gate =
+  | { kind: "go" }
+  | { kind: "stop"; note: string }
+  | { kind: "ask"; result: Extract<BlockResult, { kind: "ask_owner" }> };
+
+export interface GateDeps extends AskDeps {
+  /** Tests: the verdicts without a database. */
+  verdicts?: (tx: Tx, workflowId: string, kind: TargetKind, hashes: string[]) => Promise<Map<string, "allow" | "deny">>;
+}
+
+export async function storedVerdicts(tx: Tx, workflowId: string, kind: TargetKind, hashes: string[]): Promise<Map<string, "allow" | "deny">> {
+  if (!hashes.length) return new Map();
+  const rows = await tx.select({ h: workflowTargets.targetHash, v: workflowTargets.verdict }).from(workflowTargets)
+    .where(and(eq(workflowTargets.workflowId, workflowId), eq(workflowTargets.kind, kind), inArray(workflowTargets.targetHash, hashes)));
+  return new Map(rows.map((r) => [r.h, r.v]));
+}
+
+/**
+ * Decides one send. `block` = the block's id and label (owner words). An answered Yes of this run + block covers
+ * its targets (that is how the engine's resume goes through, also with free mode OFF).
+ */
+export async function gateTargets(
+  tx: Tx, ctx: WorkflowCtx, block: { id: string; label: string }, kind: TargetKind, targets: readonly Target[], deps: GateDeps = {},
+): Promise<Gate> {
+  // RLS: another user's workflow is not visible, so it is not theirs to send from.
+  const [wf] = await tx.select({ id: workflows.id }).from(workflows).where(eq(workflows.id, ctx.workflowId));
+  if (!wf) return { kind: "stop", note: "This workflow was not found." };
+  const hashes = targets.map((t) => t.hash);
+  const known = await (deps.verdicts ?? storedVerdicts)(tx, ctx.workflowId, kind, hashes);
+  if (hashes.some((h) => known.get(h) === "deny")) {
+    return { kind: "stop", note: kind === "email" ? "You said not to send to one of these addresses." : "You said not to call this address." };
+  }
+  const [mine] = await tx.select().from(workflowAsks)
+    .where(and(eq(workflowAsks.workflowRunId, ctx.workflowRunId), eq(workflowAsks.blockId, block.id)));
+  if (mine?.status === "no") return { kind: "stop", note: "You said no." };
+  const answeredYes = new Set(mine?.status === "yes" ? mine.targetHashes : []);
+  const need = targets.filter((t) => !answeredYes.has(t.hash) && (!ctx.free || known.get(t.hash) !== "allow"));
+  if (!need.length) return { kind: "go" };
+  if (mine?.status === "pending") {
+    return { kind: "ask", result: { kind: "ask_owner", askId: mine.id, note: "Waiting for your answer." } };
+  }
+  const ask = await postOwnerAsk(tx, ctx, { blockId: block.id, label: block.label, kind, targets: need, fresh: ctx.free }, deps);
+  return { kind: "ask", result: ask };
+}

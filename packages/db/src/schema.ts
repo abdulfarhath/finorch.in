@@ -983,3 +983,18 @@ export const httpAllowlist = pgTable("http_allowlist", {
   ...owned(),
   host: text("host").notNull(),
 }, (t) => [unique("http_allowlist_unique").on(t.userId, t.host)]);
+
+/**
+ * #14 (0036): the owner's one question for a new recipient / URL of a workflow run. Hashes only (never the address);
+ * Yes -> workflow_targets allow, No -> deny. One per (run, block).
+ */
+export const workflowAsks = pgTable("workflow_asks", {
+  ...owned(),
+  workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  workflowRunId: uuid("workflow_run_id").notNull().references(() => workflowRuns.id, { onDelete: "cascade" }),
+  blockId: text("block_id").notNull(),
+  kind: text("kind").$type<"email" | "http">().notNull(),
+  targetHashes: text("target_hashes").array().notNull(),
+  status: text("status").$type<"pending" | "yes" | "no">().notNull().default("pending"),
+  answeredAt: ts("answered_at"),
+}, (t) => [unique("workflow_asks_unique").on(t.workflowRunId, t.blockId)]);

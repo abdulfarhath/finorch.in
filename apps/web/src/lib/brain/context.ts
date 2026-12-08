@@ -228,7 +228,8 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
       // D-rev13: a connector approve card (D-cc2) tells the USER what goes and to whom; the brain reads only its
       // first line ("Send the note with Demo?"), never the value labels' neighbours or the recipient.
       const buttons = Array.isArray(d.buttons) ? (d.buttons as { action?: { type?: unknown } }[]) : [];
-      if (buttons.some((b) => b?.action?.type === "approve_tool")) return `[approve card: ${blind(str("markdown").split("\n")[0] ?? "", isValue, 120)} Yes / No]`;
+      // #14: a workflow's "send to a new address?" card lists the address on its second line (for the owner only).
+      if (buttons.some((b) => b?.action?.type === "approve_tool" || b?.action?.type === "wf_ask_answer")) return `[approve card: ${blind(str("markdown").split("\n")[0] ?? "", isValue, 120)} Yes / No]`;
       return blind(str("markdown"), isValue);
     }
     case "run_progress": return "[the task card: live steps]";
