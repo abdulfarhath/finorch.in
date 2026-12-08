@@ -24,6 +24,7 @@ import { setRunStarter, realExecutors } from "@/lib/workflows/executors";
 import { makeEmailExecutor } from "@/lib/workflows/email";
 import { advance, performSend, recoverSends, resumeFromRun, retryBlock, sendSeams, setEngineDeps } from "@/lib/workflows/engine";
 import { tryWorkflowOrder } from "@/lib/workflows/chat";
+import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { workflowStore } from "@/lib/workflows/store";
 import type { MailSender, OutgoingMail } from "@/lib/workflows/types";
 import { savedSubagent, waOrder } from "../harness/flows";
@@ -607,7 +608,154 @@ scenario("workflow-answer-one-run-throws-others-resume", { invariants: false }, 
     assert.equal(sentCount, 2);
     const asks = await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowId, workflowId));
     assert.ok(asks.every((x) => x.status === "yes"), "the answer itself was kept");
+    // D-wf10 (4): the minute tick re-drives the run that threw (waiting_owner + its ask answered): it ends, and sends.
+    const thrower = ids[statuses.indexOf("waiting_owner")]!;
+    await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    await w.idle();
+    assert.equal((await runRow(w, thrower)).status, "done", "the sweep finished the run that threw");
+    assert.equal(sentCount, 3, "its mail went out, once");
   } finally {
     setEngineDeps(null);
+  }
+});
+
+// ── wf-fix4 (D-wf10) ──────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("workflow-stranded-link-is-swept", { invariants: false }, async (w) => {
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const mail = useFakeMail();
+    const { workflowId } = await make(w);
+    const a = await start(w, workflowId);
+    const b = await start(w, workflowId);
+    const asks = (id: string) => w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowRunId, id)).then((r) => r[0]!);
+    const aAsk = await asks(a);
+    assert.equal((await asks(b)).viaAskId, aAsk.id, "b waits on a's card");
+    assert.equal((await askCards(w)).length, 1);
+    // Stranded by hand: a's card was answered Yes (its resume threw, nothing re-drove it); b is still linked to it.
+    await w.db.owner.update(workflowAsks).set({ status: "yes", answeredAt: new Date() }).where(eq(workflowAsks.id, aAsk.id));
+    const out = await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    await w.idle();
+    assert.match(out, /redriven 2\b/, out);
+    assert.equal((await runRow(w, a)).status, "done", "a (its own ask answered) sent");
+    assert.equal(mail.sent.length, 1);
+    assert.equal((await runRow(w, b)).status, "waiting_owner", "b was not answered: it waits for a card of its own");
+    const bAsk = await asks(b);
+    assert.equal(bAsk.status, "pending");
+    assert.equal(bAsk.viaAskId, null, "its dead link is gone");
+    assert.notEqual(bAsk.id, aAsk.id);
+    assert.equal((await askCards(w)).length, 2, "b got its own card");
+    // Closed (No) variant: c links to b's card; b's ask is closed by hand. b ends with the No; c gets a card of its own.
+    const c = await start(w, workflowId);
+    assert.equal((await asks(c)).viaAskId, bAsk.id);
+    await w.db.owner.update(workflowAsks).set({ status: "no", answeredAt: new Date() }).where(eq(workflowAsks.id, bAsk.id));
+    await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    await w.idle();
+    assert.equal((await runRow(w, b)).status, "failed", "b: the owner's No");
+    assert.equal((await runRow(w, c)).status, "waiting_owner");
+    const cAsk = await asks(c);
+    assert.equal(cAsk.status, "pending");
+    assert.equal(cAsk.viaAskId, null);
+    assert.equal((await askCards(w)).length, 3);
+    // A run whose ask row is gone altogether is re-driven too (it posts a card). A healthy waiting run is left alone.
+    await w.db.owner.delete(workflowAsks).where(eq(workflowAsks.id, cAsk.id));
+    const quiet = await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    await w.idle();
+    assert.match(quiet, /redriven 1\b/, quiet);
+    assert.equal((await asks(c)).status, "pending");
+    assert.equal((await askCards(w)).length, 4);
+    const again = await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    assert.doesNotMatch(again, /redriven/, "nothing stranded now: a healthy waiting run is not touched");
+    assert.equal(mail.sent.length, 1);
+  } finally {
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-old-card-cannot-answer-new-question", { invariants: false }, async (w) => {
+  const SECOND = "second.person@example.com";
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const mail = useFakeMail();
+    const two = emailBlock({ to: ["session.client_email", "session.second_email"] });
+    const { workflowId } = await inTx(w, (tx) =>
+      workflowStore.create(tx, w.user.id, { name: "Two", definition: { blocks: [two], startValues: [...START, "session.second_email"] }, schedule: null } as never));
+    await allow(w, workflowId);
+    const r = await inTx(w, (tx) => workflowStore.start(tx, w.user.id, workflowId, { trigger: "manual", chatId: w.human.chatId, values: { ...VALUES, "session.second_email": SECOND } }));
+    await w.idle();
+    const id = r.workflowRunId;
+    const oldAsk = (await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowRunId, id)))[0]!;
+    // Free mode goes off, the owner presses Yes: the run asks again (a NEW question, for both addresses).
+    await setFree(w, false);
+    await w.human.click("Yes");
+    await w.idle();
+    const rows = await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowRunId, id));
+    assert.equal(rows.length, 1);
+    const fresh = rows[0]!;
+    assert.equal(fresh.status, "pending");
+    assert.notEqual(fresh.id, oldAsk.id, "the new question has a new id");
+    // The OLD card's button (old id) answers "closed": it changes nothing, sends nothing, the new question stays open.
+    assert.equal(await inTx(w, (tx) => answerOwnerAskLocked(tx, w.user.id, oldAsk.id, true)), null);
+    assert.equal((await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.id, fresh.id)))[0]!.status, "pending");
+    assert.equal((await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.id, oldAsk.id))).length, 0);
+    assert.equal((await runRow(w, id)).status, "waiting_owner");
+    assert.equal(mail.sent.length, 0);
+    // The new card works.
+    assert.ok(await inTx(w, (tx) => answerOwnerAskLocked(tx, w.user.id, fresh.id, true)));
+  } finally {
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-skill-hooks-respect-rollback", { world: { wa: { rotate: false, newOnTop: false } }, invariants: { skip: ["I6" as const] } }, async (w) => {
+  const { skillExecutor, stopSkillRuns } = await import("@/lib/workflows/executors");
+  const { onRunStatus } = await import("@/lib/runs");
+  await waOrder(w, "message chinnu saying hi on whatsapp", { save: "message a contact" });
+  const wa = (await savedSubagent(w)).id;
+  await setFree(w, true);
+  const started: string[] = [];
+  setRunStarter({ start: async (_u, s) => { started.push(s.run_id); return true; } });
+  const events: string[] = [];
+  const off = onRunStatus((id, st) => events.push(`${id}:${st}`));
+  try {
+    const ctx = async (tx: Tx) => {
+      const { createWorkSession } = await import("@orchesh/db");
+      const s = await createWorkSession(tx, { userId: w.user.id, title: "wf test", kind: "workflow" });
+      return { userId: w.user.id, sessionId: typeof s === "string" ? s : (s as { id: string }).id, workflowId: uuidv7(), workflowRunId: uuidv7(), chatId: null, free: true } as never;
+    };
+    const block = { kind: "skill", id: "s1", label: "Say hi", subagentId: wa, inputs: {}, outputs: [], onFail: "stop" } as never;
+    const scope = { get: async () => null, file: async () => null, put: async () => undefined } as never;
+    const wait = async () => { await new Promise((ok) => setTimeout(ok, 500)); await w.idle(); };
+    // (5) a SAVEPOINT that made the run rolls back, the outer transaction commits: the hook fires but starts nothing.
+    await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      await tx.transaction(async (sp) => { await skillExecutor.run(sp, await ctx(sp), block, scope); throw new Error("inner"); }).catch(() => undefined);
+    }));
+    await wait();
+    assert.deepEqual(started, [], "the run does not exist: it is not started");
+    // (5) a run that has ended before the hook fires is not started either; (6) its stop is told after the commit.
+    const ended = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      const r = await skillExecutor.run(tx, await ctx(tx), block, scope);
+      await stopSkillRuns(tx, w.user.id, (r as { runIds: string[] }).runIds);
+      return r as { runIds: string[] };
+    }));
+    await wait();
+    assert.deepEqual(started, [], "an ended run is not started");
+    assert.deepEqual(events, [`${ended.runIds[0]}:stopped`], "committed stop: listeners hear it");
+    // A live run is started; (6) a stop in a transaction that ROLLS BACK tells nobody.
+    const live = await w.as(() => withUser(appDb(), w.user.id, async (tx) => (await skillExecutor.run(tx, await ctx(tx), block, scope)) as { runIds: string[] }));
+    await wait();
+    assert.deepEqual(started, live.runIds, "a live run is started");
+    events.length = 0;
+    await assert.rejects(w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      await stopSkillRuns(tx, w.user.id, live.runIds);
+      throw new Error("outer");
+    })), /outer/);
+    await wait();
+    assert.deepEqual(events, [], "a rolled-back stop is not announced");
+  } finally {
+    off();
+    setRunStarter(null);
   }
 });

@@ -475,6 +475,8 @@ async function outcomeOfRuns(tx: Tx, runIds: string[]): Promise<{ outcome: Workf
 /**
  * An ended or stopped run leaves no open question: its pending asks are closed ("no"; the card then does nothing), so a later
  * run never links to a card nobody can answer. A run that waited on THIS run's card (a link row) is asked again with its own card.
+ * Lock order (D-wf10): the caller holds this run's lock (lockRun) BEFORE the ask rows are updated here; the owner's answer
+ * (owner-ask.answerOwnerAskLocked) locks the runs first too, so the two never wait on each other.
  */
 async function closeRunAsks(tx: Tx, userId: string, runId: string): Promise<void> {
   const closed = await tx.update(workflowAsks).set({ status: "no", answeredAt: new Date(), updatedAt: new Date() })
