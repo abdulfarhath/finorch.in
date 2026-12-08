@@ -87,13 +87,6 @@
               "SUBMIT"
             ]
           },
-          "format": {
-            "enum": [
-              "csv",
-              "xlsx"
-            ],
-            "description": "EXTRACT only: the file to write (xlsx unless the order says csv)."
-          },
           "reason": {
             "type": "string",
             "maxLength": 120
@@ -215,20 +208,6 @@
             "then": {
               "required": [
                 "gate"
-              ]
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "op": {
-                  "const": "EXTRACT"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "format"
               ]
             }
           }

@@ -50,8 +50,8 @@ export interface ExtractIn {
   goal: string;
   /** Replay: the saved map. Absent = a learning run (the AI makes the map). */
   map?: ExtractionMap;
-  /** Learning run only: the explorer's short reason and the file format it chose. */
-  ask?: { reason: string; format: ExtractFormat };
+  /** Learning run only: the explorer's short reason, and a file format when one was named (else the map model picks from the goal). */
+  ask?: { reason: string; format?: ExtractFormat };
   /** Test seam: the model call. Default: `realMapAsk` (ai-proxy `call()`, one ai_usage row each, R11). */
   mapAsk?: (ctx: CallCtx) => MapAsk;
   now?: Date;
@@ -102,7 +102,7 @@ type Got = { map: ExtractionMap; repaired: boolean; by?: "code" | "ai" } | { fai
 /** The map for this page: the AI's (learning), the saved one fitted by code, or repaired from labels only. */
 async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | undefined): Promise<Got> {
   if (!old) {
-    const r = await asked(i, (ask) => mapFromStructure(ask, `${i.goal}\n${i.ask?.reason ?? ""}`.trim(), scan, i.ask?.format ?? "xlsx"));
+    const r = await asked(i, (ask) => mapFromStructure(ask, `${i.goal}\n${i.ask?.reason ?? ""}`.trim(), scan, i.ask?.format));
     if (r instanceof AiError) return { fail: "map_failed", aiError: r };
     return r.map ? { map: r.map, repaired: false } : { fail: "map_failed" };
   }

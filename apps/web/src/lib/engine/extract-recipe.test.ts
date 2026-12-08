@@ -55,8 +55,8 @@ test("repair note extract_map: one per step; applyNotes swaps the map and keeps 
   assert.ok(zRecipe.safeParse(out.recipe).success);
 });
 
-test("explorer act EXTRACT needs a format; the list shape accepts it", () => {
-  assert.ok(!zExploreAct.safeParse({ op: "EXTRACT", reason: "pull the table" }).success);
+test("explorer act EXTRACT: format is optional (the map model reads it from the goal), a bad one is refused; the list shape accepts it", () => {
+  assert.ok(zExploreAct.safeParse({ op: "EXTRACT", reason: "pull the table" }).success);
   assert.ok(zExploreAct.safeParse({ op: "EXTRACT", format: "csv", reason: "pull the table" }).success);
   assert.ok(!zExploreAct.safeParse({ op: "EXTRACT", format: "pdf", reason: "x" }).success);
   assert.ok(zExploreActs.safeParse({ acts: [{ op: "EXTRACT", format: "xlsx", reason: "r" }] }).success);

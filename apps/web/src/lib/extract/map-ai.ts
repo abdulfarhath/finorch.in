@@ -42,12 +42,13 @@ function sourceText(s: SourceInfo): string {
  * The request for the model. Built ONLY from: the goal (PII-masked), the sources (index, kind, caption, headers, rows,
  * shapes), the controls (role, label, disabled) and, for a repair, the old map's headers, fields, types and next label.
  */
-export function mapPrompt(goal: string, s: PageStructure, format: ExtractFormat, old?: ExtractionMap): { system: string; user: string; tool: CodeTool } {
+export function mapPrompt(goal: string, s: PageStructure, format: ExtractFormat | undefined, old?: ExtractionMap): { system: string; user: string; tool: CodeTool } {
   const p = loadPrompt("extraction-map");
   const goalClean = maskPii(goal.slice(0, 500), () => "[removed]");
   const lines = [
     `Goal: ${goalClean}`,
-    `Format: ${format}`,
+    // No format given (the explorer does not name one): the model reads it from the goal, xlsx by default.
+    `Format: ${format ?? "xlsx, or csv if the goal asks for CSV"}`,
     "<page>",
     s.sources.length ? s.sources.map(sourceText).join("\n") : "(no table, list or fields on this page)",
     "Buttons and links:",
@@ -98,7 +99,7 @@ function answerToMap(input: unknown, s: PageStructure): { ok: true; map: Extract
   return checkMap(rest, s);
 }
 
-export async function mapFromStructure(ask: MapAsk, goal: string, s: PageStructure, format: ExtractFormat): Promise<{ map?: ExtractionMap; why?: string; turns: number }> {
+export async function mapFromStructure(ask: MapAsk, goal: string, s: PageStructure, format: ExtractFormat | undefined): Promise<{ map?: ExtractionMap; why?: string; turns: number }> {
   const req = mapPrompt(goal, s, format);
   let turns = 0;
   let problem = "";

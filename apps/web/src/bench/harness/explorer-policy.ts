@@ -218,12 +218,12 @@ export function liteScript(o: { start?: string } = {}): ExplorerScript {
   };
 }
 
-// ── invoices.test: pull the invoice table into a file (feature #7) ────────────────────────────────────────────
+// ── books.test: pull the invoice table into a file (feature #7) ────────────────────────────────────────────
 
 /** Opens the invoices page, then asks code to EXTRACT (the model never reads a cell), then DONE. */
 export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string } = {}): ExplorerScript {
   return (v) => {
-    if (v.noPage) return { op: "OPEN", url: o.start ?? "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (v.noPage) return { op: "OPEN", url: o.start ?? "https://books.test/invoices", reason: "open the invoices page" };
     if (did(v, /pull the invoice|extract/i)) return { op: "DONE", reason: "the table is in the file" };
     return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
   };
@@ -233,7 +233,7 @@ export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string } = 
 export function invoicesTwiceScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
   let again = 0;
   return (v) => {
-    if (v.noPage) return { op: "OPEN", url: "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (v.noPage) return { op: "OPEN", url: "https://books.test/invoices", reason: "open the invoices page" };
     if (did(v, /pull the invoice|extract/i)) {
       if (again++ === 0) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table again" };
       return { op: "DONE", reason: "the table is in the file" };
@@ -245,7 +245,7 @@ export function invoicesTwiceScript(o: { format?: "csv" | "xlsx" } = {}): Explor
 /** Two tables on one page (twoTables): the invoices table, then the credit notes table, then DONE. */
 export function invoicesTwoTablesScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
   return (v) => {
-    if (v.noPage) return { op: "OPEN", url: "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (v.noPage) return { op: "OPEN", url: "https://books.test/invoices", reason: "open the invoices page" };
     if (did(v, /credit notes/i)) return { op: "DONE", reason: "both tables are in files" };
     if (did(v, /invoice table/i)) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the credit notes table" };
     return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };

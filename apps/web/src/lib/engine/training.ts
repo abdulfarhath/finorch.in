@@ -474,7 +474,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withExtract(withPlan(l.goal, cur.ls.plan), cur.ls.orderAction), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
@@ -931,7 +931,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
     port: gatewayExtractPort(l.runId, { alive }), alive, db: (fn) => db(l, fn), progress,
     // L4: one copy of a source per run. The same table of the same page again would write the same file twice (and the explorer may be looping); another table on that page is fine.
     refuse: (m) => copied.includes(sourceKey(snap.page_sig, m)),
-    userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, ask: { reason: intent, format: act.format ?? "xlsx" },
+    userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, ask: { reason: intent, ...(act.format ? { format: act.format } : {}) },
   });
   const clearTry = () => db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.extractTry = undefined; }));
   if (!r.ok) {
@@ -1596,6 +1596,16 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
 }
+
+/**
+ * Feature #7 (D-ext8): the EXTRACT rule rides on the goal of a run whose order the route model read as `extract` (an AI
+ * reading of the order, no word list), not in the explorer's system prompt: every other run's prompt stays as short as
+ * before (core3-b2 cost rows).
+ */
+export const withExtract = (goal: string, orderAction: string | undefined) =>
+  orderAction === "extract"
+    ? `${goal}\n\nThis task copies data the page shows into a file: on the page that shows it, use op \`EXTRACT\` (code reads the data and writes the file; you never see it), then \`DONE\`.`
+    : goal;
 
 /** The goal with the chat's plan under it, numbered, so the explorer can say which item an act belongs to (`plan_step`). */
 const withPlan = (goal: string, plan: readonly string[] | undefined) =>

@@ -195,3 +195,9 @@ test("M3: the repair prompt carries the saved caption and the page's captions", 
   assert.ok(r.user.includes('caption "Invoices"'));
   assert.ok(r.user.includes("never pick another table"));
 });
+
+test("mapPrompt with no format named lets the model read it from the goal (xlsx by default)", () => {
+  const p = mapPrompt("pull the invoices into a csv", { url_path: "/x", sources: [], controls: [] }, undefined);
+  assert.match(p.user, /^Format: xlsx, or csv if the goal asks for CSV$/m);
+  assert.match(mapPrompt("g", { url_path: "/x", sources: [], controls: [] }, "csv").user, /^Format: csv$/m);
+});

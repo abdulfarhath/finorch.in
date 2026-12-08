@@ -30,13 +30,13 @@ import { Human } from "./human";
 import { allowlistHosts } from "@/lib/allowlist-hosts";
 import { setSearchTemplates } from "@/lib/engine/search-template";
 
-export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test", inv: "invoices.test" } as const;
+export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test", inv: "books.test" } as const;
 
 export interface WorldOptions {
   wa?: WaOptions;
   yt?: YtOptions;
   explorer?: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript };
-  /** Feature #7: the invoices.test page variant the world starts with (change it later with `w.invoices`). */
+  /** Feature #7: the books.test page variant the world starts with (change it later with `w.invoices`). */
   invoices?: InvoiceOptions;
   brainWords?: BrainWords;
   /** Extra / replacement model policies by tool name. */
@@ -58,7 +58,7 @@ export class World {
   readonly browser = new Browser();
   readonly wa: WaState;
   readonly yt: YtState;
-  /** Feature #7: the invoices.test page options; the page reads them on every load (set `layout: "v2"` for a redesign). */
+  /** Feature #7: the books.test page options; the page reads them on every load (set `layout: "v2"` for a redesign). */
   invoices: InvoiceOptions;
   readonly ext: FakeExtension;
   readonly model: ScriptedModel;

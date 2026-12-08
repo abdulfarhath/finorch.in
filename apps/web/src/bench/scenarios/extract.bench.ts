@@ -1,6 +1,6 @@
 /**
  * Feature #7 bench: DATA EXTRACTION TO A FIXED FORMAT ("pull the invoice table from this page into Excel").
- * The synthetic invoices.test page (apps/simulator/src/invoices.ts: 25 rows, 10 per page, "Next page") is served in
+ * The synthetic books.test page (apps/simulator/src/invoices.ts: 25 rows, 10 per page, "Next page") is served in
  * process; the real engine learns the task (the scripted explorer says EXTRACT, the scripted model answers
  * `extraction_map` from labels and shapes only), code reads the cells through the fake extension, validates and
  * writes the file, and the saved skill replays with no AI call. Rows:
@@ -19,12 +19,13 @@ import { assertNoValues } from "@/lib/extract/leak";
 import { q } from "../harness/checks";
 import { csvRecords, filesOf, skillVersions, unzip, aiRows } from "../harness/extract-helpers";
 import { invoicesScript, invoicesTwiceScript, invoicesTwoTablesScript } from "../harness/explorer-policy";
-import { lastCard, lastRun, runSkill, savedSubagent } from "../harness/flows";
+import { lastCard, lastRun, runSkill, savedSubagent, waOrder } from "../harness/flows";
+import { WA } from "../harness/states";
 import { POST as createRunRoute } from "@/app/api/runs/route";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
-const ORDER = "pull the invoice table from the invoices site into Excel";
+const ORDER = "pull the invoice table from the books site into Excel";
 const HEADERS = ["Invoice No", "Date", "Customer", "Amount", "Status"];
 
 /** Every cell value of the fixture, all pages (what must never reach a model). */
@@ -242,7 +243,7 @@ scenario("prepare-mode-extract-first-page", { world: csvWorld(), invariants: { s
   const { run } = (await res.json()) as { run: { id: string } };
   await w.db.owner.execute(`update runs set mode = 'prepare' where id = '${run.id}'` as never);
   const before = w.model.log.length;
-  await w.ext.start({ run_id: run.id, mode: "prepare", start_url: "https://invoices.test/invoices" });
+  await w.ext.start({ run_id: run.id, mode: "prepare", start_url: "https://books.test/invoices" });
   await w.idle();
   const got = (await w.allRuns()).find((r) => r.id === run.id)!;
   assert.equal(got.status, "done", "the prepare run ends (the step is neither ticked by hand nor polled for ever)");
@@ -348,7 +349,7 @@ scenario("prepare-mode-misfit-asks-no-repair", { world: csvWorld(), invariants: 
   const { run } = (await res.json()) as { run: { id: string } };
   await w.db.owner.execute(`update runs set mode = 'prepare' where id = '${run.id}'` as never);
   const before = w.model.log.length;
-  await w.ext.start({ run_id: run.id, mode: "prepare", start_url: "https://invoices.test/invoices" });
+  await w.ext.start({ run_id: run.id, mode: "prepare", start_url: "https://books.test/invoices" });
   await w.idle();
   assert.deepEqual(runCalls(w, before).map((r) => r.tool), [], "no AI repair request in prepare mode");
   assert.deepEqual(await filesOf(w, run.id), [], "nothing was exported");
@@ -356,4 +357,19 @@ scenario("prepare-mode-misfit-asks-no-repair", { world: csvWorld(), invariants: 
   assert.notEqual(got.status, "needs_repair", "no repair flag");
   assert.equal(got.status, "waiting_human", "the owner does the step");
   assert.deepEqual((await skillVersions(w, sub.id)).filter((v) => v.status !== "retired" && v.version > 1), [], "no draft from a prepare run");
+});
+
+scenario("extract-rule-only-on-extract-orders", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  // D-ext8: the EXTRACT rule rides on the goal of a run the route model read as `extract` (an AI reading, no word list);
+  // the explorer's system prompt has no extract rule, so every other run's prompt is as short as before (core3-b2).
+  await learn(w);
+  const mine = w.model.byTool("explore_act");
+  assert.ok(mine.length > 0, "the learning run asked the explorer");
+  assert.ok(mine.every((r) => /use op `EXTRACT`/.test(r.user)), "the extract run's goal carries the EXTRACT rule");
+  assert.ok(mine.every((r) => !/EXTRACT`/.test(r.system)), "the system prompt has no extract rule");
+  const from = w.model.log.length;
+  await waOrder(w, WA);
+  const wa = w.model.log.slice(from).filter((r) => r.tool === "explore_act");
+  assert.ok(wa.length > 0, "the WhatsApp run asked the explorer");
+  assert.ok(wa.every((r) => !/EXTRACT`/.test(r.text)), "a message order never sees the extract rule");
 });
