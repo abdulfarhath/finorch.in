@@ -42,7 +42,7 @@ const make = (w: World, name = "Monthly mail", block: Record<string, unknown> = 
   inTx(w, (tx) => workflowStore.create(tx, w.user.id, { name, definition: { blocks: [block], startValues: START }, schedule: null } as never));
 
 /** The engine uses a FAKE mail sender; it records what the world looked like at the moment of the call. */
-function useFakeMail(w: World) {
+function useFakeMail() {
   const sent: OutgoingMail[] = [];
   const at: { startReturned: boolean; send: string | undefined; status: string | undefined }[] = [];
   const flag = { startReturned: false };
@@ -77,7 +77,7 @@ scenario("workflow-owner-yes-resumes-and-sends", { invariants: false }, async (w
   try {
     await setFree(w, true);
     await w.human.newChat();
-    const mail = useFakeMail(w);
+    const mail = useFakeMail();
     const { workflowId } = await make(w);
     const id = await start(w, workflowId);
     // A new recipient: the block asks, nothing is sent, the run waits for the owner.
@@ -85,8 +85,11 @@ scenario("workflow-owner-yes-resumes-and-sends", { invariants: false }, async (w
     assert.equal(mail.sent.length, 0);
     assert.equal((await askCards(w)).length, 1);
     // L7: an answer that names another block does nothing.
+    const touched = async () => (await runRow(w, id)).updatedAt.getTime();
+    const before = await touched();
     assert.equal(await inTx(w, (tx) => retryBlock(tx, id, "bother")), "waiting_owner");
     assert.equal((await runRow(w, id)).status, "waiting_owner");
+    assert.equal(await touched(), before, "the run row was not touched: the block was not run again for another block's answer");
     // The REAL Yes button. No hook is registered by this file: the chat action itself resumes the run.
     await w.human.click("Yes");
     await w.idle();
@@ -109,7 +112,7 @@ scenario("workflow-send-once-after-commit", { invariants: false }, async (w) => 
   try {
     await setFree(w, true);
     await w.human.newChat();
-    const mail = useFakeMail(w);
+    const mail = useFakeMail();
     const { workflowId } = await make(w);
     await allow(w, workflowId); // a known recipient: no question, the send is the first thing that happens
     const id = await start(w, workflowId, mail.flag);
@@ -180,7 +183,7 @@ scenario("workflow-session-delete-with-run", { invariants: false }, async (w) =>
   try {
     await setFree(w, true);
     await w.human.newChat();
-    useFakeMail(w);
+    useFakeMail();
     const { workflowId } = await make(w);
     const id = await start(w, workflowId);
     const row = await runRow(w, id);
@@ -200,7 +203,7 @@ scenario("workflow-session-delete-with-run", { invariants: false }, async (w) =>
 scenario("workflow-no-answer-scope", { invariants: false }, async (w) => {
   try {
     await w.human.newChat();
-    const mail = useFakeMail(w);
+    const mail = useFakeMail();
     const { workflowId } = await make(w);
     const targets = async () => (await w.db.owner.select().from(workflowTargets).where(and(eq(workflowTargets.workflowId, workflowId)))).length;
     // Free mode OFF: every send asks; a No is this run + block only.
