@@ -2,11 +2,13 @@
 // "FINORCH browser" (the real extension worker runs against it, see worker-vm.ts). The control API is internal: the
 // :3100 server calls it with a shared secret; the DevTools port of Chrome is 127.0.0.1 only.
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { Cdp, type CdpLike } from "./cdp.ts";
 import { launchChrome } from "./chrome-launch.ts";
+import { type EgressProxy, startEgressProxy } from "./egress-proxy.ts";
 import { Viewer, type ViewerOut } from "./viewer.ts";
 import { type Dist, type Worker, startWorker } from "./worker-vm.ts";
 
@@ -17,6 +19,8 @@ export interface HostConfig {
   extOrigin: string;
   secret: string;
   idleMs?: number;
+  /** After the last viewer of a taken-over run leaves: how long before the agent gets the run back (default 60 s). */
+  takeoverGraceMs?: number;
   /** Dev container only: where the engine really is when APP_URL (localhost) is not reachable from inside it. */
   engineUrl?: string;
   /** Dev and tests only: let Chrome load local / private addresses (a test page on 127.0.0.1). Never set in a deployment. */
@@ -46,6 +50,8 @@ export class BrowserHost {
   readonly sessions = new Map<string, UserSession>();
   /** `${userId}:${runId}` of every run whose user holds the takeover (input allowed). */
   readonly takeovers = new Set<string>();
+  private readonly graceTimers = new Map<string, NodeJS.Timeout>();
+  private egress: Promise<EgressProxy> | undefined;
   private readonly opening = new Map<string, Promise<UserSession>>();
   private sweeper: NodeJS.Timeout | undefined;
   constructor(readonly cfg: HostConfig) {}
@@ -70,7 +76,9 @@ export class BrowserHost {
     const c = this.cfg.connect
       ? await this.cfg.connect(userId)
       : await (async () => {
-          const l = await launchChrome(this.cfg.profileRoot, userId);
+          // One egress proxy for every Chrome: it checks the address actually connected to (rebinding, WebSocket).
+          const proxy = await (this.egress ??= startEgressProxy({ ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}) }));
+          const l = await launchChrome(this.cfg.profileRoot, userId, undefined, undefined, { proxy: proxy.url });
           return { cdp: await Cdp.connect(l.wsUrl), kill: l.kill };
         })();
     const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
@@ -103,6 +111,9 @@ export class BrowserHost {
     s.touch();
     const key = takeoverKey(userId, runId);
     if (on) {
+      // The worker must be on THIS run: the user's click is for a run, and the worker's take_over is for the run it has.
+      const view = s.worker.storage.get("run") as { runId?: string } | undefined;
+      if (!view?.runId || view.runId !== runId) return false;
       const r = (await s.worker.panel({ t: "take_over" }).catch(() => undefined)) as { ok?: boolean } | undefined;
       if (r?.ok === false) return false;
       this.takeovers.add(key);
@@ -115,6 +126,26 @@ export class BrowserHost {
     return true;
   }
 
+  private clearGrace(key: string): void {
+    clearTimeout(this.graceTimers.get(key));
+    this.graceTimers.delete(key);
+  }
+
+  /** The last viewer of a taken-over run left: if nobody comes back in time, the agent gets the run back (give back = input off, then resume). */
+  private startGrace(userId: string, runId: string): void {
+    const key = takeoverKey(userId, runId);
+    if (!this.takeovers.has(key)) return;
+    this.clearGrace(key);
+    const t = setTimeout(() => {
+      this.graceTimers.delete(key);
+      const s = this.sessions.get(userId);
+      if (!s || (s.viewers.get(runId)?.size ?? 0) > 0 || !this.takeovers.has(key)) return;
+      void this.setTakeover(userId, runId, false);
+    }, this.cfg.takeoverGraceMs ?? 60_000);
+    t.unref();
+    this.graceTimers.set(key, t);
+  }
+
   private refreshViewers(s: UserSession, runId: string): void {
     for (const v of s.viewers.get(runId) ?? []) void v.refresh();
   }
@@ -122,6 +153,7 @@ export class BrowserHost {
   /** The run ended: its takeover flag goes (even with no viewer), and every viewer of it stops its screencast and gets `end`. */
   async endRun(userId: string, runId: string): Promise<void> {
     this.takeovers.delete(takeoverKey(userId, runId));
+    this.clearGrace(takeoverKey(userId, runId));
     const s = this.sessions.get(userId);
     const set = s?.viewers.get(runId);
     if (!s || !set) return;
@@ -137,6 +169,7 @@ export class BrowserHost {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     };
     const v = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => this.takeovers.has(takeoverKey(userId, runId)) });
+    this.clearGrace(takeoverKey(userId, runId)); // someone is back: the takeover stays (hello says so, the page shows Give back)
     const set = s.viewers.get(runId) ?? new Set();
     set.add(v);
     s.viewers.set(runId, set);
@@ -154,8 +187,8 @@ export class BrowserHost {
     ws.on("close", () => {
       clearInterval(tick);
       set.delete(v);
-      // The user left: input goes off for this run (the next viewer, or the next run, starts with it refused).
-      if (set.size === 0) this.takeovers.delete(takeoverKey(userId, runId));
+      // The user left. The takeover is HELD (a new viewer sees it in `hello` and can Give back); if nobody returns in the grace time, the agent gets the run back.
+      if (set.size === 0) this.startGrace(userId, runId);
       void v.end("client_left");
     });
   }
@@ -176,6 +209,7 @@ export class BrowserHost {
     const s = this.sessions.get(userId);
     if (!s) return;
     this.sessions.delete(userId);
+    for (const k of [...this.graceTimers.keys()]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.clearGrace(k);
     for (const k of [...this.takeovers]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.takeovers.delete(k); // run ids are uuids: no ":"
     for (const set of s.viewers.values()) for (const v of set) await v.end("browser_closed");
     s.worker.close();
@@ -186,6 +220,8 @@ export class BrowserHost {
   async closeAll(): Promise<void> {
     clearInterval(this.sweeper);
     for (const id of [...this.sessions.keys()]) await this.closeUser(id);
+    for (const k of [...this.graceTimers.keys()]) this.clearGrace(k);
+    await (await this.egress?.catch(() => undefined))?.close();
   }
 }
 
@@ -254,9 +290,22 @@ export function createControlServer(host: BrowserHost): Server {
   return server;
 }
 
-/** Read the secret once and take it out of `process.env`, so nothing that copies the env later (a child process, a crash dump) holds it. */
+/**
+ * The host's shared secret. Preferred: BROWSER_HOST_SECRET_FILE, a file only the host's uid can read (mode 0400 / 0600; a
+ * group- or world-readable file is refused). Fallback for local dev: the BROWSER_HOST_SECRET env var.
+ * NOTE: `delete process.env.X` only keeps the secret out of the env of CHILD processes spawned later. It does NOT change
+ * /proc/<pid>/environ (that is the block the process started with), so a deployment must use the file, and Chrome must run
+ * under another uid (chrome-launch.ts chromeIds) that cannot read this process's /proc entries or the file.
+ */
 export function takeSecret(env: NodeJS.ProcessEnv = process.env, key = "BROWSER_HOST_SECRET"): string {
-  const v = env[key];
+  const file = env[`${key}_FILE`];
+  let v: string | undefined;
+  if (file) {
+    const mode = statSync(file).mode;
+    if (mode & 0o077) throw new Error(`${key}_FILE must be readable by its owner only (mode 0400 or 0600)`);
+    v = readFileSync(file, "utf8").replace(/\r?\n$/, "");
+    delete env[`${key}_FILE`];
+  } else v = env[key];
   if (!v) throw new Error(`${key} is not set`);
   if (v.length < 16) throw new Error(`${key} must be at least 16 characters`);
   delete env[key];

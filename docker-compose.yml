@@ -32,15 +32,18 @@ services:
       - "127.0.0.1:4300:4300"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces, which Docker's default seccomp profile blocks.
-    # SYS_ADMIN allows them and is the smaller step here; the tighter way is a seccomp profile that only opens clone/unshare
-    # (the widely used chrome.json): security_opt: ["seccomp=./apps/browser-host/chrome.json"], with cap_add removed.
-    cap_add:
-      - SYS_ADMIN
+    # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces, which Docker's default seccomp profile blocks. The widely
+    # used Chrome profile opens them without giving the container SYS_ADMIN (so no cap_add). NOT run here yet: if Chrome does not
+    # start in the container, the fallback is `cap_add: [SYS_ADMIN]` with the default profile (and tell the owner).
+    security_opt:
+      - "seccomp=./apps/browser-host/chrome.json"
     mem_limit: 1536m
     shm_size: 512m
     environment:
+      # Dev only: the secret as an env var (the host reads it, then removes it from process.env; Chrome runs as another uid).
+      # A deployment mounts it as a file instead (BROWSER_HOST_SECRET_FILE, mode 0400): see infra/src/browser-host-stack.ts.
       BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:?set BROWSER_HOST_SECRET (16+ characters) in .env}"
+      BROWSER_HOST_SECRET_FILE: "" # the image sets a path for deployments; empty here so the env var above is used
       APP_URL: "http://localhost:${APP_PORT:-3100}"
       ENGINE_URL: "http://host.docker.internal:${APP_PORT:-3100}"
       EXTENSION_ORIGIN: "${EXTENSION_ORIGIN:?set EXTENSION_ORIGIN in .env}"

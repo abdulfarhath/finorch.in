@@ -75,3 +75,57 @@ test("membrane: a callback keeps its identity and its source when it crosses (re
   assert.equal(ls.size, 0, "removed");
   assert.match(src, /41 \+ 1/);
 });
+
+// escape-probes
+const PROBES = [
+  `globalThis.constructor.constructor("return typeof process")()`,
+  `this.constructor.constructor("return typeof process")()`,
+  `(function () { return this; })().constructor.constructor("return typeof process")()`,
+  `fetch.constructor.constructor("return typeof process")()`,
+  `fetch.__proto__.constructor("return typeof process")()`,
+  `Object.getPrototypeOf(fetch).constructor("return typeof process")()`,
+  `Object.getOwnPropertyDescriptor(fetch, "constructor").value("return typeof process")()`,
+  `Reflect.get(fetch, "constructor")("return typeof process")()`,
+  `Object.getPrototypeOf(chrome.runtime.getManifest()).constructor.constructor("return typeof process")()`,
+  `Object.getPrototypeOf(new URL("http://a")).constructor.constructor("return typeof process")()`,
+  `new URL("http://a").searchParams.constructor.constructor("return typeof process")()`,
+  `Object.getPrototypeOf(chrome.later).constructor.constructor("return typeof process")()`,
+  `Promise.resolve().then.constructor("return typeof process")()`,
+  `fetch("http://127.0.0.1:1/").constructor.constructor("return typeof process")()`,
+  `Object.getPrototypeOf(async function () {}).constructor("return typeof process")().then((x) => x)`,
+  `(() => { const S = Promise[Symbol.species]; return S.constructor("return typeof process")(); })()`,
+  `new (Promise.resolve().constructor)(() => {}).constructor.constructor("return typeof process")()`,
+  `(() => { try { chrome.throws(); } catch (e) { return e.constructor.constructor("return typeof process")(); } })()`,
+  `(() => { let r; Error.prepareStackTrace = (e, s) => s; chrome.callback(() => { r = new Error().stack; }); Error.prepareStackTrace = undefined; return r.map((c) => { const f = c.getFunction && c.getFunction(); const t = c.getThis && c.getThis(); return [f, t].filter(Boolean).map((x) => x.constructor.constructor("return typeof process")()).join(","); }).join("|"); })()`,
+];
+const world = (skip?: "ctor" | "F" | "both") =>
+  membraneContext(
+    {
+      fetch: (u: string) => fetch(u),
+      URL,
+      chrome: { runtime: { getManifest: () => ({ version: "1" }) }, later: () => 1, throws: () => { throw new TypeError("x"); }, callback: (f: () => void) => f() },
+    },
+    skip ? { skip } : {},
+  );
+const escapes = async (ctx: vm.Context): Promise<string[]> => {
+  const out: string[] = [];
+  for (const p of PROBES) {
+    try {
+      const r = await vm.runInContext(`(async () => { try { return String(await ${p}); } catch (e) { return "threw"; } })()`, ctx);
+      if (/(^|,)(object|function)(,|$)/.test(String(r).replace(/\|/g, ","))) out.push(`${p} -> ${r}`);
+    } catch {
+      /* a probe that cannot even run is not an escape */
+    }
+  }
+  return out;
+};
+
+test("membrane: a list of escape probes (constructor chains, prototype walks, Reflect, species, stack-trace hooks) finds no way to `process`", async () => {
+  assert.deepEqual(await escapes(world()), []);
+});
+
+test("membrane: with ONE layer removed there is still no escape; with BOTH removed the probes do find one (the test can fail)", async () => {
+  assert.deepEqual(await escapes(world("ctor")), [], "layer 1 removed: the host Function is never a proxy");
+  assert.deepEqual(await escapes(world("F")), [], "layer 2 removed: .constructor answers with the inner Function");
+  assert.ok((await escapes(world("both"))).length > 0, "both removed: an escape exists, so the probes are real");
+});

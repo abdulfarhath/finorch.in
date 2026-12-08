@@ -7,7 +7,8 @@ import vm from "node:vm";
 import WebSocket from "ws";
 import { Browser } from "./browser.ts";
 import type { CdpEvent, CdpLike } from "./cdp.ts";
-import { chromeEnv, launchChrome } from "./chrome-launch.ts";
+import { chmodSync, mkdtempSync as mk, statSync, writeFileSync as wf } from "node:fs";
+import { chromeEnv, chromeIds, launchChrome } from "./chrome-launch.ts";
 import { BrowserHost, createControlServer, takeSecret, takeoverKey } from "./host.ts";
 import { FRAME_GUARD, pageSource } from "./page-shim.ts";
 import { engineRewrite } from "./worker-vm.ts";
@@ -22,7 +23,7 @@ function rig() {
   const sent: { method: string; params: Record<string, unknown> }[] = [];
   const handlers = new Set<(e: CdpEvent) => void>();
   const cdp: CdpLike = { send: async (method, params) => (sent.push({ method, params: (params ?? {}) as Record<string, unknown> }), {}), on: (h) => (handlers.add(h), () => void handlers.delete(h)), close() {} };
-  const host = new BrowserHost({ profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: `chrome-extension://${"a".repeat(32)}`, secret: SECRET });
+  const host = new BrowserHost({ takeoverGraceMs: 40, profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: `chrome-extension://${"a".repeat(32)}`, secret: SECRET });
   const hostRef = host;
   const worker = {
     panel: async (m: { t: string }) => {
@@ -31,6 +32,7 @@ function rig() {
     },
     close() {},
     browser: { front: () => ({ sessionId: "S1" }) },
+    storage: new Map<string, unknown>([["run", { runId: RUN1, phase: "running" }]]), // the worker's run view
   };
   const session = (id: string) => {
     const s = { userId: id, lastActive: Date.now(), viewers: new Map(), touch() {}, get viewerCount() { return [...this.viewers.values()].reduce((n, x) => n + x.size, 0); }, cdp, worker, kill() {} };
@@ -88,17 +90,48 @@ test("takeover: keyed by user AND run; one user's takeover never lets another us
   for (const x of [mine, other, sameRunOtherRun]) x.close();
 });
 
-test("takeover: closing the viewer, closing the session and ending the run each clear the flag", async () => {
+// takeover-grace
+test("takeover: the last viewer leaving HOLDS the takeover; a returning viewer sees it in hello; nobody back in time = the agent gets the run (resume)", async () => {
   const r = rig();
   r.session("u1");
   await r.host.setTakeover("u1", RUN1, true);
   const a = r.socket();
   await r.host.attachViewer("u1", RUN1, a.ws);
   a.close();
-  assert.equal(r.host.takeovers.size, 0, "viewer closed");
-  await r.host.setTakeover("u1", RUN2, true);
+  assert.equal(r.host.takeovers.has(takeoverKey("u1", RUN1)), true, "held, not dropped");
+  const back = r.socket();
+  await r.host.attachViewer("u1", RUN1, back.ws);
+  assert.equal(back.out[0]?.takeover, true, "hello of the new viewer says: taken over (the page shows Give back)");
+  await new Promise((res) => setTimeout(res, 90));
+  assert.equal(r.host.takeovers.has(takeoverKey("u1", RUN1)), true, "a viewer is there: the grace timer was cancelled");
+  back.close();
+  await new Promise((res) => setTimeout(res, 120));
+  assert.equal(r.host.takeovers.size, 0, "nobody came back: input is off");
+  assert.ok(r.log.at(-1)?.startsWith("panel:resume"), `and the worker got resume: ${r.log}`);
+});
+
+test("takeover: closing the session and ending the run clear the flag and the timer", async () => {
+  const r = rig();
+  r.session("u1");
+  await r.host.setTakeover("u1", RUN1, true);
+  const a = r.socket();
+  await r.host.attachViewer("u1", RUN1, a.ws);
+  a.close(); // grace timer running
   await r.host.closeUser("u1");
   assert.equal(r.host.takeovers.size, 0, "session closed");
+  await new Promise((res) => setTimeout(res, 90));
+  assert.equal(r.log.filter((l) => l.startsWith("panel:resume")).length, 0, "the timer died with the session");
+});
+
+// takeover-needs-run
+test("takeover: refused when the worker has no run, or another run than the request's", async () => {
+  const r = rig();
+  const s = r.session("u1");
+  assert.equal(await r.host.setTakeover("u1", RUN2, true), false, "the worker's run is RUN1");
+  (s.worker.storage as Map<string, unknown>).delete("run");
+  assert.equal(await r.host.setTakeover("u1", RUN1, true), false, "no run at all");
+  assert.equal(r.host.takeovers.size, 0);
+  assert.deepEqual(r.log, [], "the worker was never told to take over");
 });
 
 // takeover-parity-order
@@ -295,4 +328,54 @@ test("engine rewrite: only the app's own origin moves to the dev container's eng
   assert.equal(to("ws://localhost:3100/ws?token=x"), "ws://host.docker.internal:3100/ws?token=x", "same host and port; the scheme stays");
   assert.equal(to("https://example.com/x"), "https://example.com/x");
   assert.equal(engineRewrite("http://localhost:3100", undefined)("http://localhost:3100/x"), "http://localhost:3100/x");
+});
+
+// chrome-other-uid
+test("chrome launch: Chrome is spawned under another uid and gid than the host, in an owner-only profile dir, through the egress proxy", async () => {
+  const calls: { args: string[]; o: { uid?: number; gid?: number } }[] = [];
+  const fakeSpawn = ((_b: string, args: string[], o: { uid?: number; gid?: number }) => {
+    calls.push({ args, o });
+    writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "1\n/x\n");
+    return { exitCode: null, kill() {} };
+  }) as never;
+  const root = mkdtempSync(join(tmpdir(), "finorch-uid-"));
+  const chowned: [string, number, number][] = [];
+  const host = process.getuid!();
+  const ids = { uid: host + 1, gid: (process.getgid?.() ?? 0) + 1 };
+  await launchChrome(root, "user-1", "/bin/chrome", fakeSpawn, { ids, proxy: "http://127.0.0.1:9", fsOps: { chown: ((p: string, u: number, g: number) => void chowned.push([p, u, g])) as never, chmod: chmodSync } });
+  const c = calls[0]!;
+  assert.notEqual(c.o.uid, host, "not the host's uid");
+  assert.equal(c.o.uid, ids.uid);
+  assert.equal(c.o.gid, ids.gid);
+  assert.ok(c.args.includes("--proxy-server=http://127.0.0.1:9") && c.args.includes("--proxy-bypass-list=<-loopback>"));
+  const dir = c.args.find((a) => a.startsWith("--user-data-dir="))!.slice(16);
+  assert.equal(statSync(dir).mode & 0o777, 0o700, "profile dir: owner only");
+  assert.deepEqual(chowned, [[dir, ids.uid, ids.gid]], "owned by the chrome uid");
+  assert.throws(() => chromeIds({ CHROME_UID: String(host) } as never, host), /differ/);
+  assert.throws(() => chromeIds({ CHROME_UID: "0" } as never, host), /above 0/);
+  assert.deepEqual(chromeIds({ CHROME_UID: "1001" } as never, host), { uid: 1001, gid: 1001 });
+  assert.equal(chromeIds({} as never, host), undefined);
+});
+
+// secret-file-mode
+test("host secret: read from a file that only its owner can read; a group- or world-readable file is refused; env is the dev fallback", () => {
+  const dir = mk(join(tmpdir(), "finorch-secret-"));
+  const f = join(dir, "secret");
+  wf(f, `${SECRET}\n`, { mode: 0o600 });
+  chmodSync(f, 0o600);
+  const env: NodeJS.ProcessEnv = { BROWSER_HOST_SECRET_FILE: f };
+  assert.equal(takeSecret(env), SECRET, "trailing newline dropped");
+  assert.equal(env.BROWSER_HOST_SECRET_FILE, undefined);
+  for (const mode of [0o640, 0o604, 0o644]) {
+    chmodSync(f, mode);
+    assert.throws(() => takeSecret({ BROWSER_HOST_SECRET_FILE: f }), /owner only/, mode.toString(8));
+  }
+  chmodSync(f, 0o400);
+  assert.equal(takeSecret({ BROWSER_HOST_SECRET_FILE: f }), SECRET);
+  assert.equal(takeSecret({ BROWSER_HOST_SECRET: SECRET }), SECRET);
+});
+
+test("engine rewrite: another host or another port is NOT rewritten", () => {
+  const to = engineRewrite("http://localhost:3100", "http://host.docker.internal:3100");
+  for (const u of ["http://localhost:3101/x", "http://127.0.0.1:3100/x", "http://evil.localhost:3100/x", "https://localhost:3100/x", "ws://localhost:3101/ws", "http://localhost.evil.com:3100/x"]) assert.equal(to(u), new URL(u).href, u);
 });

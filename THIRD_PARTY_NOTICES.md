@@ -60,3 +60,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+| [jfrazelle/dotfiles](https://github.com/jfrazelle/dotfiles) `etc/docker/seccomp/chrome.json` | The widely used Docker seccomp profile for Chrome (allow list incl. user-namespace clone/unshare); one key added: `defaultErrnoRet: 38` (ENOSYS) so newer glibc falls back from `clone3` | `apps/browser-host/chrome.json` (docker-compose.yml `security_opt`) | MIT |

@@ -2,7 +2,7 @@
 // (--remote-debugging-port=0), never published; the host reads it from DevToolsActivePort in the profile.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,7 +37,7 @@ export function chromeEnv(profileDir: string, base: NodeJS.ProcessEnv = process.
   };
 }
 
-export function chromeArgs(dir: string, o: { noSandbox: boolean; allowPrivate?: boolean }): string[] {
+export function chromeArgs(dir: string, o: { noSandbox: boolean; proxy?: string }): string[] {
   return [
     "--headless=new",
     "--remote-debugging-port=0",
@@ -51,6 +51,10 @@ export function chromeArgs(dir: string, o: { noSandbox: boolean; allowPrivate?: 
     "--disable-extensions",
     // shortcut: --no-sandbox only when CHROME_NO_SANDBOX=1 is set on purpose (the ECS Fargate task cannot give Chrome user namespaces) — upgrade: EC2-backed ECS with a seccomp profile, or one task per user with a hardened runtime
     ...(o.noSandbox ? ["--no-sandbox"] : []),
+    // Every connection goes through the host's egress proxy, which checks the CONNECTED address (egress-proxy.ts);
+    // `<-loopback>` makes Chrome send even 127.0.0.1 through it (it would bypass a proxy by default).
+    // UDP cannot go through an HTTP proxy: no QUIC, and WebRTC only through the proxy.
+    ...(o.proxy ? [`--proxy-server=${o.proxy}`, "--proxy-bypass-list=<-loopback>", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] : []),
     "about:blank",
   ];
 }
@@ -58,11 +62,38 @@ export function chromeArgs(dir: string, o: { noSandbox: boolean; allowPrivate?: 
 /** `--no-sandbox` is OFF unless CHROME_NO_SANDBOX=1 is set on purpose. Running as root no longer turns it on by itself. */
 export const sandboxOff = (env: NodeJS.ProcessEnv = process.env): boolean => env.CHROME_NO_SANDBOX === "1";
 
-export async function launchChrome(profileRoot: string, userId: string, bin = process.env.CHROME_BIN ?? "/usr/bin/google-chrome", spawnFn: typeof spawn = spawn): Promise<Launched> {
+/**
+ * The user and group Chrome runs as: CHROME_UID / CHROME_GID (numbers). It must NOT be the host's own: the host holds the
+ * secret in its memory and its /proc/<pid>/environ, and a Chrome under another uid cannot read either (a same-uid Chrome
+ * could). Unset = same uid (dev on a laptop). The host process needs CAP_SETUID / CAP_SETGID to spawn under another uid.
+ */
+export function chromeIds(env: NodeJS.ProcessEnv = process.env, hostUid: number | undefined = process.getuid?.()): { uid: number; gid: number } | undefined {
+  if (!env.CHROME_UID) return undefined;
+  const uid = Number(env.CHROME_UID);
+  const gid = Number(env.CHROME_GID ?? env.CHROME_UID);
+  if (!Number.isInteger(uid) || !Number.isInteger(gid) || uid < 1 || gid < 1) throw new Error("CHROME_UID / CHROME_GID must be whole numbers above 0");
+  if (uid === hostUid) throw new Error("CHROME_UID must differ from the host's own uid");
+  return { uid, gid };
+}
+
+export interface LaunchOptions {
+  /** `http://127.0.0.1:PORT` of the egress proxy. */
+  proxy?: string;
+  /** Tests give fakes (chown needs root). */
+  fsOps?: { chown: typeof chownSync; chmod: typeof chmodSync };
+  ids?: { uid: number; gid: number } | undefined;
+}
+
+export async function launchChrome(profileRoot: string, userId: string, bin = process.env.CHROME_BIN ?? "/usr/bin/google-chrome", spawnFn: typeof spawn = spawn, o: LaunchOptions = {}): Promise<Launched> {
   const dir = join(profileRoot, profileName(userId));
-  mkdirSync(dir, { recursive: true });
+  const ids = "ids" in o ? o.ids : chromeIds();
+  const fsOps = o.fsOps ?? { chown: chownSync, chmod: chmodSync };
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // One profile dir per user, owner-only: with a chrome uid it belongs to that uid, so the host's own files stay out of reach.
+  if (ids) fsOps.chown(dir, ids.uid, ids.gid);
+  fsOps.chmod(dir, 0o700);
   rmSync(join(dir, "DevToolsActivePort"), { force: true });
-  const proc = spawnFn(bin, chromeArgs(dir, { noSandbox: sandboxOff() }), { stdio: "ignore", env: chromeEnv(dir) });
+  const proc = spawnFn(bin, chromeArgs(dir, { noSandbox: sandboxOff(), ...(o.proxy ? { proxy: o.proxy } : {}) }), { stdio: "ignore", env: chromeEnv(dir), ...(ids ? { uid: ids.uid, gid: ids.gid } : {}) });
   const file = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) throw new Error("chrome exited at start");

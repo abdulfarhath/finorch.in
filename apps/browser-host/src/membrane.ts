@@ -4,6 +4,7 @@
 // Here every function and object the worker can reach is created INSIDE the context (a Proxy or a copy whose
 // constructor chain stays inside); the outer value is kept only in closures. What comes back from the host is wrapped
 // the same way, so `(await fetch(u)).constructor.constructor("return typeof process")()` is "undefined" too.
+// Two layers keep `Function` of the host out (the `constructor` / `__proto__` answer, and the host's Function never becoming a proxy); `skip` is for the tests, which remove one layer at a time.
 // shortcut: one vm per user in one process is NOT a security boundary (a worker bug or a V8 escape still reaches the host) — upgrade: one process or one task per user before real users (docs/log/SHORTCUTS.md)
 import { types } from "node:util";
 import vm from "node:vm";
@@ -19,7 +20,7 @@ const BOOT = `(function (H) {
   function wrap(v) {
     if (v === null || (typeof v !== "object" && typeof v !== "function")) return v;
     if (toOuter.has(v)) return v; // already one of ours
-    if (v === H.F) return Function; // never a proxy of the host's Function
+    if (v === H.F && !H.skipF) return Function; // never a proxy of the host's Function
     const had = toInner.get(v);
     if (had) return had;
     if (H.isPromise(v)) return new Promise((res, rej) => v.then((x) => res(wrap(x)), (e) => rej(wrap(e))));
@@ -29,12 +30,12 @@ const BOOT = `(function (H) {
     if (Array.isArray(v)) return Array.from(v, wrap); // a copy (an array proxy needs a non-configurable length)
     const target = typeof v === "function" ? (function () {}).bind(null) : {}; // a bound function has no non-configurable own keys
     const p = new Proxy(target, {
-      get: (_t, k) => (k === "constructor" || k === "__proto__" ? inner(v, k) : wrap(Reflect.get(v, k, v))),
+      get: (_t, k) => (!H.skipCtor && (k === "constructor" || k === "__proto__") ? inner(v, k) : wrap(Reflect.get(v, k, v))),
       set: (_t, k, x) => { Reflect.set(v, k, unwrap(x), v); return true; },
       has: (_t, k) => Reflect.has(v, k),
       deleteProperty: (_t, k) => Reflect.deleteProperty(v, k),
       ownKeys: () => Reflect.ownKeys(v).filter((k) => typeof k === "string" || typeof k === "symbol"),
-      getOwnPropertyDescriptor: (_t, k) => { const d = Reflect.getOwnPropertyDescriptor(v, k); return d && (k === "constructor" || k === "__proto__") ? { value: inner(v, k), writable: false, enumerable: false, configurable: true } : d && own(d, "value") ? { value: wrap(d.value), writable: true, enumerable: d.enumerable, configurable: true } : d ? { value: wrap(Reflect.get(v, k, v)), writable: true, enumerable: d.enumerable, configurable: true } : undefined; },
+      getOwnPropertyDescriptor: (_t, k) => { const d = Reflect.getOwnPropertyDescriptor(v, k); return d && !H.skipCtor && (k === "constructor" || k === "__proto__") ? { value: inner(v, k), writable: false, enumerable: false, configurable: true } : d && own(d, "value") ? { value: wrap(d.value), writable: true, enumerable: d.enumerable, configurable: true } : d ? { value: wrap(Reflect.get(v, k, v)), writable: true, enumerable: d.enumerable, configurable: true } : undefined; },
       apply: (_t, self, args) => call(() => Reflect.apply(v, thisOf(self), args.map(unwrap))),
       construct: (_t, args) => call(() => wrap(Reflect.construct(v, args.map(unwrap)))),
     });
@@ -88,9 +89,10 @@ const helpers = {
 };
 
 /** A fresh context whose globals are the given host values, each behind the membrane (nothing outer-realm is reachable by property walk). */
-export function membraneContext(globals: Record<string, unknown>): vm.Context {
-  const ctx = vm.createContext({});
-  const wrap = new vm.Script(BOOT, { filename: "membrane.js" }).runInContext(ctx)(helpers) as (v: unknown) => unknown;
+export function membraneContext(globals: Record<string, unknown>, o: { skip?: "ctor" | "F" | "both" } = {}): vm.Context {
+  // A null-prototype sandbox: with `{}` the context's global inherits the HOST's Object.prototype, and `this.constructor.constructor("return process")()` escapes before any membrane matters.
+  const ctx = vm.createContext(Object.create(null));
+  const wrap = new vm.Script(BOOT, { filename: "membrane.js" }).runInContext(ctx)({ ...helpers, skipCtor: o.skip === "ctor" || o.skip === "both", skipF: o.skip === "F" || o.skip === "both" }) as (v: unknown) => unknown;
   const define = new vm.Script("(k, v) => { globalThis[k] = v; }", { filename: "membrane-define.js" }).runInContext(ctx) as (k: string, v: unknown) => void;
   for (const [k, v] of Object.entries(globals)) define(k, wrap(v));
   define("self", vm.runInContext("globalThis", ctx));

@@ -81,7 +81,9 @@ export class BrowserHostStack extends cdk.Stack {
       buildArgs: { APP_URL: props.appUrl },
     });
     const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
-    linux.dropCapabilities(ecs.Capability.ALL);
+    // NOT "drop ALL": the host process runs as root and needs SETUID / SETGID to start Chrome as the `chrome` user (uid 1001).
+    // Chrome itself runs with no privileges, as another uid: it cannot read the host's secret file or /proc entries.
+    for (const c of [ecs.Capability.NET_RAW, ecs.Capability.MKNOD, ecs.Capability.SETFCAP, ecs.Capability.AUDIT_WRITE, ecs.Capability.SYS_CHROOT]) linux.dropCapabilities(c);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host", logRetention: logs.RetentionDays.SIX_MONTHS }),
@@ -94,11 +96,27 @@ export class BrowserHostStack extends cdk.Stack {
         // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with a seccomp profile (chrome.json) and the sandbox ON, or one task per user.
         CHROME_NO_SANDBOX: "1",
       },
-      secrets: { BROWSER_HOST_SECRET: ecs.Secret.fromSecretsManager(props.hostSecret) },
       portMappings: [{ containerPort: HOST_PORT }],
       linuxParameters: linux,
     });
     container.addMountPoints({ containerPath: "/data/profiles", sourceVolume: "profiles", readOnly: false });
+
+    // The secret is a FILE, not an env var of the host container (an env var stays in /proc/<pid>/environ for the life of the
+    // process, and the Chrome renderer runs with --no-sandbox here). A short-lived init container gets it from Secrets
+    // Manager (its own env, gone when it exits), writes it to an ephemeral volume as root, mode 0400; the host container
+    // mounts that volume read-only at /run/secrets and reads BROWSER_HOST_SECRET_FILE (the image's default path).
+    // Not deployed: nothing here has been synthesized against a real account.
+    task.addVolume({ name: "secret" });
+    const init = task.addContainer("secret-init", {
+      image: ecs.ContainerImage.fromRegistry("public.ecr.aws/docker/library/busybox:1.37"),
+      essential: false,
+      logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host-secret-init" }),
+      secrets: { BROWSER_HOST_SECRET: ecs.Secret.fromSecretsManager(props.hostSecret) },
+      command: ["sh", "-c", 'umask 277 && printf %s "$BROWSER_HOST_SECRET" > /secret/browser_host_secret'],
+    });
+    init.addMountPoints({ containerPath: "/secret", sourceVolume: "secret", readOnly: false });
+    container.addMountPoints({ containerPath: "/run/secrets", sourceVolume: "secret", readOnly: true });
+    container.addContainerDependencies({ container: init, condition: ecs.ContainerDependencyCondition.SUCCESS });
 
     const service = new ecs.FargateService(this, "Service", {
       cluster,
