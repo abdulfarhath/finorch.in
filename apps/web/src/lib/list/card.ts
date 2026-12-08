@@ -7,7 +7,7 @@ import type { TemplateAction } from "@/components/templates/actions";
 
 export type ListCardFacts = {
   status: "ready" | "running" | "paused" | "stopped" | "done";
-  wantsNext: boolean; ended: number;
+  wantsNext: boolean; ended: number; resumable: boolean;
   counts: { queued: number; running: number; done: number; failed: number; needs_you: number };
 };
 
@@ -24,7 +24,7 @@ export function listButtons(listId: string, f: ListCardFacts): ListButton[] {
     ];
     case "running": return [{ label: "pause", primary: false, action: c("pause") }, { label: "stop", primary: false, action: c("stop") }];
     case "paused": return [{ label: "resume", primary: true, action: c("resume") }, { label: "stop", primary: false, action: c("stop") }];
-    case "stopped": return f.counts.queued > 0 ? [{ label: "resume", primary: true, action: c("resume") }] : [];
+    case "stopped": return f.resumable ? [{ label: "resume", primary: true, action: c("resume") }] : []; // review L4: a cancelled list never resumes
     default: return [];
   }
 }

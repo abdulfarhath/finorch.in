@@ -27,7 +27,7 @@ export type ScopeResult = { copied: string[]; fromChat: string[]; given: string[
  */
 export async function scopeRunValues(
   tx: Tx,
-  s: { sessionId: string; runId: string; keepRunId?: string | null; chatId?: string | null; values?: Readonly<Record<string, string>> },
+  s: { sessionId: string; runId: string; keepRunId?: string | null; chatId?: string | null; values?: Readonly<Record<string, string>>; noChat?: boolean },
 ): Promise<ScopeResult> {
   const [run] = await tx.select({ userId: runs.userId, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, s.runId)).limit(1);
   if (!run || run.sessionId !== s.sessionId) throw new RunError("not_found", "Run not found.");
@@ -43,7 +43,8 @@ export async function scopeRunValues(
   // Review fix: a retry / run again is the NEXT run of the retried run's chat (engine retryRun passes no chatId and
   // the new run has no chat row yet), so it takes that chat's waiting values too (a correction given after the run).
   const chatId = s.chatId ?? (await chatOfRun(tx, s.runId)) ?? (keptFrom ? await chatOfRun(tx, keptFrom) : null);
-  if (chatId) out.fromChat = await takeChatValues(tx, { chatId, runId: s.runId });
+  // #6 review H1: a list row's run takes no waiting chat values (they would fill row 1 only, for names the sheet does not map).
+  if (chatId && !s.noChat) out.fromChat = await takeChatValues(tx, { chatId, runId: s.runId });
   for (const [key, raw] of Object.entries(s.values ?? {}).slice(0, 60)) {
     // A password is never given in a body or a card field (J4: only the login gate's own card asks for it).
     if (!isSessionValueName(key) || isBuiltInValue(key) || isSecretName(key)) { out.errors.push({ key, error: "Unknown value name." }); continue; }

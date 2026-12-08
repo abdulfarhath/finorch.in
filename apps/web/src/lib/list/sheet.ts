@@ -164,10 +164,49 @@ function attr(tag: string, name: string): string | undefined {
   return m ? unescapeXml(m[1] ?? m[2] ?? "") : undefined;
 }
 
+const TAG_END = new Set([">", "/", " ", "\t", "\n", "\r"]);
+
+/**
+ * Each `<tag …>body</tag>` or `<tag …/>` of a fragment, in order: [attributes, body]. A walk by indexOf, so it is LINEAR in the
+ * text (review M2: a lazy regex over many unclosed tags is quadratic, a CPU freeze from one small upload); an unclosed tag ends
+ * the walk. Elements of the same name do not nest in the parts read here (row, c, v, si, t, rPh).
+ */
+export function* elements(xml: string, tag: string): Generator<[string, string, boolean]> {
+  const open = `<${tag}`, close = `</${tag}>`;
+  let i = 0;
+  for (;;) {
+    const s = xml.indexOf(open, i);
+    if (s < 0) return;
+    if (!TAG_END.has(xml[s + open.length] ?? "")) { i = s + open.length; continue; }
+    const gt = xml.indexOf(">", s);
+    if (gt < 0) return;
+    const head = xml.slice(s + open.length, gt);
+    if (head.endsWith("/")) { yield [head.slice(0, -1), "", true]; i = gt + 1; continue; }
+    const e = xml.indexOf(close, gt + 1);
+    if (e < 0) return;
+    yield [head, xml.slice(gt + 1, e), false];
+    i = e + close.length;
+  }
+}
+
+/** The fragment without its `<rPh>` elements (phonetic hints), linear. */
+function withoutPhonetic(xml: string): string {
+  if (!xml.includes("<rPh")) return xml;
+  let out = "", i = 0;
+  for (;;) {
+    const s = xml.indexOf("<rPh", i);
+    if (s < 0) return out + xml.slice(i);
+    const e = xml.indexOf("</rPh>", s);
+    if (e < 0) return out + xml.slice(i, s);
+    out += xml.slice(i, s);
+    i = e + 6;
+  }
+}
+
 /** Text of all <t> elements in a fragment (rich runs are joined; phonetic hints are skipped). */
 function textOf(xml: string): string {
   let s = "";
-  for (const m of xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)) s += unescapeXml(m[1] ?? "");
+  for (const [, body] of elements(withoutPhonetic(xml), "t")) s += unescapeXml(body);
   return s;
 }
 
@@ -208,21 +247,21 @@ export function parseXlsx(bytes: Buffer): Sheet {
 
   const shared: string[] = [];
   const ss = read("xl/sharedStrings.xml");
-  if (ss) for (const m of ss.matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)) shared.push(textOf(m[1] ?? ""));
+  if (ss) for (const [, body] of elements(ss, "si")) shared.push(textOf(body));
 
   const rows: Raw[] = [];
   let prevRow = 0;
-  for (const rm of sheetXml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const rn = Number(attr(rm[1] ?? "", "r")) || prevRow + 1;
+  for (const [rowHead, rowBody] of elements(sheetXml, "row")) {
+    const rn = Number(attr(rowHead, "r")) || prevRow + 1;
     prevRow = rn;
     const cells: string[] = [];
     let prevCol = -1;
-    for (const cm of (rm[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const head = cm[1] ?? "", body = cm[2] ?? "";
+    for (const [head, body] of elements(rowBody, "c")) {
       const ref = /^([A-Za-z]+)\d*$/.exec(attr(head, "r") ?? "");
       const col = ref ? colIndex(ref[1]!) : prevCol + 1;
       prevCol = col;
-      const v = /<v\b[^>]*?(?:\/>|>([\s\S]*?)<\/v>)/.exec(body)?.[1];
+      const vEl = elements(body, "v").next().value;
+      const v = vEl && !vEl[2] && vEl[1].trim() !== "" ? vEl[1] : undefined; // <v/> or an empty <v></v>: no value (never shared string 0)
       const t = attr(head, "t") ?? "n";
       let val: string;
       if (t === "inlineStr") val = textOf(body);
