@@ -279,8 +279,10 @@ scenario("learn:training-save-survives-a-failing-memory-store", { invariants: { 
 scenario("learn:route-survives-a-failing-vector-store", { invariants: { skip: ["I2"] }, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   await learned(w);
   await breakInserts(w, "skill_vectors");
-  await w.db.owner.execute(sql.raw(`delete from skill_vectors where user_id = '${w.user.id}'`));
-  const r = await w.as(() => withUser(appDb(), w.user.id, (tx) => routeSkill(tx, { userId: w.user.id }, "message amma", { needSite: true }))).finally(() => mendInserts(w, "skill_vectors"));
+  const r = await (async () => {
+    await w.db.owner.execute(sql.raw(`delete from skill_vectors where user_id = '${w.user.id}'`));
+    return w.as(() => withUser(appDb(), w.user.id, (tx) => routeSkill(tx, { userId: w.user.id }, "message amma", { needSite: true })));
+  })().finally(() => mendInserts(w, "skill_vectors"));
   assert.ok(r, "the order is routed (no throw), with no 'likely' mark");
   assert.doesNotMatch(inSkills(w.model.byTool("route_skill").at(-1)!.text), /likely-same-meaning/);
 });
@@ -330,4 +332,40 @@ scenario("learn:memory-rows-set-updated-at", {}, async (w) => {
   await w.db.owner.update(siteStepMemory).set({ updatedAt: old }).where(eq(siteStepMemory.userId, w.user.id));
   await rec({ role: "textbox", label: "Search", ok: false });
   assert.ok((await stepRows(w)).find((r) => r.role === "textbox")!.updatedAt > old, "a failure update refreshed updated_at");
+});
+
+// R5 MED-A: a wait the probe or the learned look paid is recorded although the new control changes the page_sig (the loop starts again).
+scenario("learn:learned-wait-stays-over-three-replays", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const sub = await learned(w);
+  slow(w, 3000);
+  const good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
+  const lost = () => ({ op: "CLICK", target_id: 9999, reason: "the search box" });
+  w.model.use({ act: lost, explore_act: lost });
+  const first = await runSkill(w, sub.id, WA, { approve: true });
+  w.model.use(good);
+  await w.human.action({ type: "run_stop", runId: first!.id }).catch(() => undefined);
+  const wait = async () => (await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs ?? 0;
+  assert.equal(await wait(), 3000);
+  for (let i = 0; i < 3; i++) {
+    const r = (await runSkill(w, sub.id, WA, { approve: true }))!;
+    assert.equal(r.status, "done", `replay ${i + 1} done`);
+    assert.ok(await wait() >= 3000, `replay ${i + 1}: the stored wait is still ${await wait()} (>= 3000)`);
+  }
+});
+
+// R5 LOW-B: a page whose controls keep changing is re-entered at most twice per step, then the step goes to the human (page_left).
+scenario("learn:reentry-is-capped", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const sub = await learned(w);
+  slow(w, 3000);
+  let loads = 0;
+  const load = w.browser.load.bind(w.browser);
+  // Every look of the slow page adds a control (a live list): the page never gets the step's element and its signature changes at each look.
+  w.browser.load = async (tab, url, method, body) => {
+    await load(tab, url, method, body);
+    const win = tab.window as unknown as { __wake?: (ms: number) => void };
+    if (win.__wake) win.__wake = () => { if (++loads < 40) tab.document.body.insertAdjacentHTML("beforeend", `<button>live ${loads}</button>`); };
+  };
+  const r = await runSkill(w, sub.id, WA, { approve: true }).catch(() => undefined);
+  assert.ok(loads <= 6, `3 runs of the step x 2 probe looks at most, saw ${loads} looks`);
+  assert.notEqual(r?.status, "done");
 });
