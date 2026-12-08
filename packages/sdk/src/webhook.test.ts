@@ -57,3 +57,13 @@ test("missing or malformed headers and secret fail", () => {
   assert.throws(() => verifyWebhook({ payload: body, headers: h, secret: "whsec_not base64!", now }), bad);
   assert.throws(() => verifyWebhook({ payload: body, headers: h, secret: "plain", now }), bad);
 });
+
+// Review r2 LOW-10 / LOW-9: the spec's test vector, as text and as raw bytes.
+test("standard-webhooks-vector verifies (string and bytes)", () => {
+  const headers = { "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek", "webhook-timestamp": "1614265330", "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=" };
+  const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+  const now = () => 1614265330_000;
+  const body = '{"test": 2432232314}';
+  assert.deepEqual(verifyWebhook({ payload: body, headers, secret, now }), { test: 2432232314 });
+  assert.deepEqual(verifyWebhook({ payload: new TextEncoder().encode(body), headers, secret, now }), { test: 2432232314 });
+});

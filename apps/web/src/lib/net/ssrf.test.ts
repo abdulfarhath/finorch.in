@@ -33,7 +33,7 @@ test("webhook-ssrf-refused", async () => {
     ["https://2130706433", pub],
     ["https://0x7f000001", pub],
     ["https://127.1", pub],
-    ["https://dead.beef", pub],
+    ["https://0xdead.beef", pub],
     ["https://" + "a".repeat(2100) + ".com", pub],
   ];
   for (const [u, resolve] of bad) {
@@ -43,6 +43,9 @@ test("webhook-ssrf-refused", async () => {
   const ok = await checkOutboundUrl("https://example.com", { resolve: pub });
   assert.equal(ok.ok, true);
   assert.equal((await checkOutboundUrl("http://example.com:8080/x", { resolve: pub, allowHttp: true })).ok, true);
+  // Review r2 LOW-7: names made only of hex letters on a letter top-level part are real names; numeric-looking hosts are not.
+  for (const h of ["cafe.de", "ace.ca", "bad.cc"]) assert.equal((await checkOutboundUrl(`https://${h}/x`, { resolve: pub })).ok, true, h);
+  for (const h of ["0x7f.example.com", "dead.beef.1"]) assert.equal((await checkOutboundUrl(`https://${h}/x`, { resolve: pub })).ok, false, h);
   // rebind between check and connect
   const lk = pinnedLookup(async () => ["127.0.0.1"]);
   const err = await new Promise<NodeJS.ErrnoException | null>((res) => lk("example.com", { all: true }, (e: NodeJS.ErrnoException | null) => res(e)));

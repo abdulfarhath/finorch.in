@@ -90,7 +90,8 @@ export async function deliverDue(jobs: Db, d: DeliverDeps = {}): Promise<number>
         select id, next_attempt_at, row_number() over (partition by endpoint_id order by next_attempt_at) as n
         from webhook_events where status = 'pending' and next_attempt_at <= ${now.toISOString()}
       ) due where n <= ${PER_ENDPOINT} order by next_attempt_at limit ${d.limit ?? 100}
-    ) and status = 'pending' and next_attempt_at <= ${now.toISOString()}
+    ) and id in (select id from webhook_events where status = 'pending' and next_attempt_at <= ${now.toISOString()} for update skip locked)
+    and status = 'pending' and next_attempt_at <= ${now.toISOString()}
     returning id`);
   const ids = ((claimed as unknown as { rows?: { id: string }[] }).rows ?? (claimed as unknown as { id: string }[])).map((r) => r.id);
   if (!ids.length) return 0;
@@ -124,7 +125,7 @@ async function sendOne(jobs: Db, e: Due, lease: Date, d: DeliverDeps): Promise<v
     if (!body) {
       const status = e.type.slice(4) as ApiRunStatus;
       let gate = e.gateKind ? { kind: e.gateKind, openedAt: e.createdAt } : null;
-      if (!gate && status === "needs_owner") {
+      if (!gate && e.runStatus === "waiting_human") {
         // The gate can open just after the status change in the same transaction: read the run's open gate now.
         const [g] = await jobs.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt }).from(gateEvents)
           .where(and(eq(gateEvents.runId, e.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -135,7 +136,9 @@ async function sendOne(jobs: Db, e: Due, lease: Date, d: DeliverDeps): Promise<v
         data: { run: { id: e.runId, status, needs_owner: ownerTask(e.runStatus as RunStatus, gate, e.createdAt) } },
       };
       body = JSON.stringify(ev);
-      await jobs.update(webhookEvents).set({ body }).where(mine(e.id, lease));
+      // Review r2 LOW-3: a worker whose lease ran out sends nothing (another worker owns the event now).
+      const kept = await jobs.update(webhookEvents).set({ body }).where(mine(e.id, lease)).returning({ id: webhookEvents.id });
+      if (!kept.length) return;
     }
     const secret = await open({ id: e.endpointId, secretCiphertext: e.secretCiphertext });
     const result = await deliverOnce({ url: e.url, secret, eventId: e.id, body, nowMs: now.getTime(), ...(d.post ? { post: d.post } : {}) });

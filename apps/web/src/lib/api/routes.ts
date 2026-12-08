@@ -60,7 +60,7 @@ export const downloadFileRoute = apiRoute({
     const runId = id(params, "id");
     await apiRun(tx, runId);
     const f = await runFile(tx, runId, id(params, "fileId"));
-    await auditAs(tx, { userId: caller.userId, actor: "api" }, "file.open", f.id, `api key ${caller.prefix}`);
+    await auditAs(tx, { userId: caller.userId, actor: "api" }, "file.open_requested", f.id, `api key ${caller.prefix}`);
     return {
       // Review M1: the bytes are read after the transaction commits.
       deferred: async () => {

@@ -23,8 +23,11 @@ function keyOf(secret: string): Buffer {
   return Buffer.from(b, "base64");
 }
 
-function mac(secret: string, id: string, timestamp: number | string, payload: string): Buffer {
-  return createHmac("sha256", keyOf(secret)).update(`${id}.${timestamp}.${payload}`, "utf8").digest();
+/** HMAC over `<id>.<timestamp>.` and then the RAW payload bytes (a Uint8Array is never decoded first: a BOM or a bad
+ * UTF-8 byte must not change what is signed). */
+function mac(secret: string, id: string, timestamp: number | string, payload: string | Uint8Array): Buffer {
+  const h = createHmac("sha256", keyOf(secret)).update(`${id}.${timestamp}.`, "utf8");
+  return (typeof payload === "string" ? h.update(payload, "utf8") : h.update(payload)).digest();
 }
 
 export type WebhookHeaderBag = Headers | Record<string, string | undefined | null>;
@@ -41,7 +44,7 @@ export function signWebhook(args: { payload: string | Uint8Array; secret: string
   return {
     "webhook-id": args.id,
     "webhook-timestamp": String(args.timestamp),
-    "webhook-signature": `v1,${mac(args.secret, args.id, args.timestamp, toText(args.payload)).toString("base64")}`,
+    "webhook-signature": `v1,${mac(args.secret, args.id, args.timestamp, args.payload).toString("base64")}`,
   };
 }
 
@@ -67,8 +70,8 @@ export function verifyWebhook(args: VerifyWebhookArgs): WebhookEvent {
   if (!/^\d{1,12}$/.test(ts)) throw new WebhookVerificationError("Bad webhook-timestamp header.");
   if (Math.abs(now() / 1000 - Number(ts)) > tolerance) throw new WebhookVerificationError("Timestamp outside the allowed window.");
 
-  const text = toText(args.payload);
-  const expected = mac(args.secret, id, ts, text);
+  const text = toText(args.payload); // only for JSON.parse below
+  const expected = mac(args.secret, id, ts, args.payload);
   let ok = false;
   for (const part of sig.split(" ")) {
     const c = part.indexOf(",");

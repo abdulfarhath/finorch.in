@@ -50,3 +50,9 @@ test("newWebhookSecret", () => {
   assert.equal(Buffer.from(s.slice(6), "base64").length, 32);
   assert.notEqual(s, newWebhookSecret());
 });
+
+// Review r2 LOW-10: the Standard Webhooks spec's own test vector (values only), so other libraries verify our sends.
+test("standard-webhooks-vector", () => {
+  const h = signWebhookHeaders("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", { id: "msg_p5jXN8AQM9LWM0D4loKWxJek", timestamp: 1614265330, body: '{"test": 2432232314}' });
+  assert.equal(h["webhook-signature"], "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+});

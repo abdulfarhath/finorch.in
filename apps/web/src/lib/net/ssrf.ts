@@ -123,9 +123,10 @@ export async function checkOutboundUrl(
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
   if (!host) return no("no host");
   if (isIP(host)) return isBlockedIp(host) ? no("address not allowed") : { ok: true, url: u };
-  // Looks like a number in some form (hex, octal, dword, short dotted) but is not a plain dotted-decimal address: an
-  // old resolver could read it as an address. A real name always has a letter beyond a-f (the top-level part).
-  if (/^[0-9a-fx.]+$/.test(host)) return no("host name not allowed");
+  // Looks like a number in some form (hex 0x.., octal, dword, short dotted) but is not a plain dotted-decimal address:
+  // an old resolver could read it as an address. A real name ends in a top-level part of letters (cafe.de is fine).
+  const labels = host.split(".");
+  if (!/^[a-z][a-z0-9-]*[a-z0-9]$/.test(labels.at(-1) ?? "") || labels.some((l) => /^0x[0-9a-f]*$/.test(l))) return no("host name not allowed");
   if (BAD_NAME.test(host) || !host.includes(".")) return no("host name not allowed");
   let addrs: string[];
   try {
@@ -173,10 +174,14 @@ export type SafePostOptions = {
 
 /** POST to a checked URL. Never follows redirects (a 3xx is returned as the status). Never throws. */
 export async function safePost(raw: string, o: SafePostOptions): Promise<{ status: number } | { error: string }> {
-  const check = await checkOutboundUrl(raw, { resolve: o.resolve });
+  const timeoutMs = o.timeoutMs ?? 10_000;
+  // The name lookup of the check counts inside the same time limit (a slow resolver cannot hold a send open).
+  const check = await Promise.race([
+    checkOutboundUrl(raw, { resolve: o.resolve }),
+    new Promise<{ ok: false; reason: string }>((r) => setTimeout(() => r({ ok: false, reason: "timeout" }), timeoutMs).unref?.()),
+  ]);
   if (!check.ok) return { error: check.reason };
   const u = check.url;
-  const timeoutMs = o.timeoutMs ?? 10_000;
   const cap = o.maxResponseBytes ?? 64 * 1024;
   const transport = o.transport ?? https.request;
   const payload = Buffer.from(o.body, "utf8");
