@@ -185,7 +185,7 @@ export function actKey(a: { op: string; value?: string; option?: string; file?: 
 }
 
 const sameStep = (a: RecipeStep, b: RecipeStep) =>
-  !a.gate && !b.gate && a.by === "ai" && b.by === "ai" && a.op === b.op && a.page === b.page && a.value === b.value && a.option === b.option && a.file === b.file
+  !a.gate && !b.gate && !a.extract && !b.extract && a.by === "ai" && b.by === "ai" && a.op === b.op && a.page === b.page && a.value === b.value && a.option === b.option && a.file === b.file
   && a.target?.role === b.target?.role && JSON.stringify(a.target?.label ?? []) === JSON.stringify(b.target?.label ?? []);
 
 /**
