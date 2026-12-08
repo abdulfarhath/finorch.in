@@ -141,3 +141,14 @@ test("the strongest label wins over SUBMIT, whichever label holds it (never firs
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Submit", "Sign with DSC"] })?.kind, "DSC", "aria Submit + text Sign with DSC");
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: [null, "Submit", "", "Send"] })?.kind, "SUBMIT", "SUBMIT alone stays SUBMIT");
 });
+
+// D-free (8 Dec, "Pay stays mine"): every money-moving label is a PAYMENT, above SUBMIT; a plain Send / Submit is not.
+test("gates: Submit payment, Place order, Send money and the other pay labels are PAYMENT", () => {
+  for (const l of ["Submit payment", "Submit order", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
+    "Buy now", "Buy", "Checkout", "Check out", "Book now", "Donate", "Send money", "Transfer money", "Transfer funds", "Transfer", "Make a payment", "Pay"]) {
+    assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+  for (const l of ["Submit", "Send", "Send message", "Submit feedback", "File return"]) assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
+});

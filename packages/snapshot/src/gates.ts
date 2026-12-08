@@ -37,11 +37,14 @@ const RULES: readonly { kind: GateKind; re: RegExp }[] = [
   { kind: K.DSC, re: /\b(dsc|digital signature|class [23] certificate|em-?signer|sign(?![ -]?(in|up|out|ed)\b))\b/i },
   { kind: K.OTP, re: /\b(otp|one[- ]time (password|passcode|pin)|verification code)\b/i },
   { kind: K.CAPTCHA, re: /(captcha|characters (shown|in the (image|picture))|security code|type the (text|code) (shown|in))/i },
-  { kind: K.PAYMENT, re: /\b(pay|pay now|make payment|proceed to pay(ment)?|e-?payment|net ?banking|upi|debit card|credit card|payment gateway)\b/i },
+  // D-free (8 Dec, "Pay stays mine"): the ONE payment rule. Above SUBMIT, so "Submit payment" is a payment, never a plain submit.
+  { kind: K.PAYMENT, re: /\b(pay(ments?|ing)?|proceed to pay(ment)?|e-?payment|net ?banking|upi|debit card|credit card|(place|confirm|complete)( the| your)? (order|purchase|booking|payment)|buy( now)?|check ?out|book now|donate|(make|send|transfer) (money|payment|funds)|submit (the )?(payment|order))\b|^\s*transfer\s*$/i },
   { kind: K.LOGIN, re: /\b(log ?in|sign[ -]?in)\b/i },
   { kind: K.SUBMIT, re: /\b(submit|final submission|file (now|return|form)|proceed to file)\b/i },
 ];
 const kindOf = (label: string) => RULES.find((r) => r.re.test(label))?.kind;
+/** The gate kind the rule set gives to any text (a rule sentence, a label), or undefined. The same RULES, no second list. */
+export const gateKindOfText = kindOf;
 
 // A non-secret textbox is a gate box only for these kinds; "Aadhaar Number" and the like are normal fields.
 const TEXTBOX_KINDS = new Set<GateKind>([K.CAPTCHA, K.OTP, K.EVC]);

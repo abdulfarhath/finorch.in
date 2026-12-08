@@ -1,7 +1,7 @@
 // D-free (8 Dec): free mode never changes R12; anyGovHost names the hosts where a Send / Submit / File is never auto-approved.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { anyGovHost, modeForHosts } from "./gov";
+import { anyGovHost, freeHostsOk, isPayHost, modeForHosts } from "./gov";
 
 test("anyGovHost: gov.in / nic.in and their subdomains, with or without a port; never a look-alike", () => {
   assert.equal(anyGovHost(["reg.gov.in"]), true);
@@ -19,4 +19,15 @@ test("modeForHosts: a government host is prepare unless ORCHESH_GOV_AUTOMATION=f
     process.env.ORCHESH_GOV_AUTOMATION = "fill";
     assert.equal(modeForHosts(["reg.gov.in"], "training"), "training");
   } finally { if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old; }
+});
+
+test("freeHostsOk: free mode may approve only on known, clean, non-gov, non-payment hosts; no host = it asks", () => {
+  assert.equal(freeHostsOk(["web.whatsapp.com", "localhost:3100"]), true);
+  assert.equal(freeHostsOk([]), false, "no host");
+  assert.equal(freeHostsOk([undefined, null, ""]), false, "no known host");
+  assert.equal(freeHostsOk(["web.whatsapp.com", "reg.gov.in"]), false, "one gov host in the list");
+  assert.equal(freeHostsOk(["checkout.shop.test"]), false, "a payment host");
+  assert.equal(freeHostsOk(["bad host!"]), false, "not a clean hostname");
+  assert.equal(isPayHost("pay.test"), true);
+  assert.equal(isPayHost("shop.test"), false);
 });

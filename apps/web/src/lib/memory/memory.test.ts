@@ -144,6 +144,8 @@ test("D-free asksBeforeSend: the ask-before-send rules, and only those", async (
   assert.equal(asksBeforeSend("Before any final send, show me the message and ask me to confirm."), true);
   assert.equal(asksBeforeSend("always ask before you submit the form"), true);
   assert.equal(asksBeforeSend("Never pay without my approval"), false, "Pay stays the owner's: a rule about paying is kept");
+  for (const kept of ["Always ask me before you click Pay", "Ask before any payment or submit", "Confirm with me before submitting the OTP", "check with me before filing the GST return", "ask me before you submit anything on reg.gov.in"]) assert.equal(asksBeforeSend(kept), false, `kept: ${kept}`);
+  assert.equal(asksBeforeSend("ask before sending messages"), true, "a plain send rule is dropped in free mode");
   assert.equal(asksBeforeSend("always use the saved address"), false);
   assert.equal(asksBeforeSend("on whatsapp the search box is at the top"), false);
 });

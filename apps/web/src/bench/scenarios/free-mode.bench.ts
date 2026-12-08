@@ -5,16 +5,18 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, auditLog, eq, gateEvents, isNull, memories, rules, sql, withUser, workSessions } from "@orchesh/db";
+import { and, auditLog, eq, gateEvents, isNull, memories, rules, runs, sql, withUser, workSessions } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
+import { approveCheck } from "@/lib/engine/approve";
+import { autoAllowSite } from "@/lib/rules";
 import { beginExtend, canExtend } from "@/lib/engine/extend";
 import { putTaskState } from "@orchesh/db";
 import { scopeRunValues } from "@/lib/start-values";
 import { proposeFromOrder } from "@/lib/order-values";
 import { lastRun, runById, runSkill, savedSubagent, waOrder } from "../harness/flows";
-import { viewOf, type ExplorerView } from "../harness/explorer-policy";
+import { did, viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -111,6 +113,68 @@ scenario("free-mode-never-auto-pays-even-with-a-saved-card", { invariants: { ski
   assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 1, "the owner's own Pay press went through");
 });
 
+/** A one-button page named `label`: pressing it logs `clicked` (free mode ON must never press a money-moving button). */
+const BUTTON_HTML = (label: string) => `<!doctype html><html><head><title>Shop</title></head><body><main><h1>Your basket</h1>
+<p>Total 500.</p><button onclick="window.__fixture.log('clicked', {})">${label}</button></main></body></html>`;
+
+for (const [label, host] of [["Submit payment", "shop1.test"], ["Place order", "shop2.test"], ["Send money", "shop3.test"]] as const) {
+  scenario(`free-mode-${label.toLowerCase().replace(/ /g, "-")}-is-a-payment-never-auto-clicked`, { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+    await setFree(w, true);
+    w.browser.serve(host, () => ({ html: BUTTON_HTML(label) }));
+    script(w, new RegExp(`^${label}$`, "i"));
+    const id = await startOn(w, host, `${label.toLowerCase()} on ${host}`);
+    assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, `${label} was never pressed by code`);
+    assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+    const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
+    assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open");
+    await noYesCard(w);
+    assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
+  });
+}
+
+// A payment host (PAY_HOST) is the owner's even for a plain "Submit".
+scenario("free-mode-payment-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("checkout.test", () => ({ html: BUTTON_HTML("Submit") }));
+  script(w, /^submit$/i);
+  const id = await startOn(w, "checkout.test", "send the form on checkout.test");
+  assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, "Submit was not pressed by code on a payment host");
+  assert.equal((await runById(w, id))?.status, "waiting_human");
+  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+});
+
+// M3: an open PAYMENT gate that holds a target is still never approved by approveCheck (button or code).
+scenario("free-mode-approve-check-never-opens-a-payment-gate", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("pay.test", () => ({ html: PAY_HTML("") }));
+  script(w, /^pay now$/i);
+  const id = await startOn(w, "pay.test", "pay the fee on pay.test");
+  const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
+  assert.equal(open?.kind, "PAYMENT");
+  const ls = (await runById(w, id))!.loopState;
+  const tr = ls.training!;
+  tr.phase = "gate";
+  tr.gate = { ...(tr.gate ?? { kind: "PAYMENT", sig: "0123456789abcdef", stepId: "s01" }), kind: "PAYMENT", sig: tr.gate?.sig && /^[0-9a-f]{16}$/.test(tr.gate.sig) ? tr.gate.sig : "0123456789abcdef", target: { role: "button", label: "Pay now" } } as typeof tr.gate;
+  await w.db.owner.update(runs).set({ loopState: ls }).where(eq(runs.id, id));
+  const r = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, id, open!.id)));
+  assert.deepEqual(r, { ok: false, why: "closed" }, "a PAYMENT gate is never approved");
+  assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 0);
+});
+
+// M4: a government or payment host is never confirmed by code: it stays the owner's R5 confirm.
+scenario("free-mode-auto-allow-skips-gov-and-payment-hosts", {}, async (w) => {
+  await setFree(w, true);
+  const allow = (host: string) => w.as(() => withUser(appDb(), w.user.id, (tx) => autoAllowSite(tx, { id: w.user.id }, host)));
+  assert.equal(await allow("reg.gov.in"), false, "a government host is not auto-allowed");
+  assert.equal(await allow("tax.nic.in"), false);
+  assert.equal(await allow("pay.test"), false, "a payment host is not auto-allowed");
+  assert.equal(await allow("checkout.shop.test"), false);
+  const made = (await w.db.owner.select().from(rules).where(eq(rules.userId, w.user.id))).filter((r) => /gov\.in$|nic\.in$|^pay\.test$|^checkout\./.test(r.domain));
+  assert.equal(made.length, 0, "no rule row was made for them");
+  assert.equal(await allow("fresh.test"), true, "an ordinary new site still is");
+});
+
 scenario("pay-page-with-a-card-field-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   await setFree(w, true);
   w.browser.serve("pay.test", () => ({ html: PAY_HTML('<label>Card number <input aria-label="Card number" type="text"></label>') }));
@@ -181,7 +245,11 @@ scenario("repeat-cap-is-1000-in-free-mode-and-20-off", {}, async (w) => {
 });
 
 const SUBMIT_HTML = `<!doctype html><html><head><title>Return</title></head><body><main><h1>File return</h1>
-<p>Review your details.</p><button id="sub" onclick="window.__fixture.log('submitted', {})">Submit</button></main></body></html>`;
+<p>Review your details.</p><button id="sub" onclick="window.__fixture.log('submitted', {}); document.body.innerHTML = '<main><h1>Return filed</h1><p>Receipt 42.</p><a href=/>Back to home</a><button>Download receipt</button></main>'">Submit</button></main></body></html>`;
+
+/** A two-page form: [Next] shows the Submit page (so a saved skill has one ordinary step before its Submit gate). */
+const TWO_PAGE_HTML = `<!doctype html><html><head><title>Return</title></head><body><main><h1>Return, step 1</h1><button onclick="nxt()">Next</button></main>
+<script>function nxt() { document.body.innerHTML = ${JSON.stringify(SUBMIT_HTML.replace(/^[\s\S]*<body>|<\/body>[\s\S]*$/g, ""))}; }</script></body></html>`;
 
 /** Runs `fn` with ORCHESH_GOV_AUTOMATION=fill (R12 allows filling on a government portal), then puts the old value back. */
 async function withGovFill<T>(fn: () => Promise<T>): Promise<T> {
@@ -209,6 +277,33 @@ scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
   assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
   assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
+});
+
+// M2: a REPLAY of a saved skill on a government host (R12 = fill) still asks at its Submit. Learned with free mode OFF.
+scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  w.browser.serve("reg.gov.in", () => ({ html: TWO_PAGE_HTML }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" };
+    const b = v.rows.find((r) => r.role === "button" && /^(next|submit)$/i.test(r.label ?? "") && !did(v, new RegExp(`press ${r.label}`, "i")));
+    return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
+  } });
+  await withGovFill(async () => {
+    const id = await startOn(w, "reg.gov.in", "file the return on reg.gov.in");
+    assert.equal((await runById(w, id))?.status, "waiting_human", "learning (free mode OFF) asks at Submit");
+    await w.human.yes();
+    await w.idle();
+    assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 1, "the owner's Yes pressed Submit once");
+    await w.human.save("file the return");
+    const sub = await savedSubagent(w);
+    await setFree(w, true);
+    const run = await runSkill(w, sub.id, "file the return on reg.gov.in");
+    await w.idle();
+    assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 1, "the replay did not press Submit by code");
+    assert.equal((await runById(w, run!.id))?.status, "waiting_human", "the replay waits for the owner");
+    assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+    assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+  });
 });
 
 scenario("new-site-auto-allowed", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
