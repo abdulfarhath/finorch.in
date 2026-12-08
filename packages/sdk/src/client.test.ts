@@ -155,3 +155,17 @@ test("api key never appears in errors", async () => {
     assert.ok(!JSON.stringify(e).includes("xxxx") && !(e as Error).message.includes("xxxx"));
   }
 });
+
+test("download timeout also covers reading the body", async () => {
+  const stalled = (init: RequestInit) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new Uint8Array([1])); init.signal!.addEventListener("abort", () => c.error(new Error("aborted"))); }, // never closes
+    });
+    return Promise.resolve(new Response(body, { status: 200 }));
+  };
+  const client = new FinorchClient({
+    apiKey: "k", baseUrl: "https://x", maxRetries: 0, timeoutMs: 30, sleep: async () => {},
+    fetch: ((_u: string, init: RequestInit) => stalled(init)) as unknown as typeof fetch,
+  });
+  await assert.rejects(client.downloadRunFile("r", "f"), (e: unknown) => e instanceof FinorchNetworkError && e.timedOut);
+});

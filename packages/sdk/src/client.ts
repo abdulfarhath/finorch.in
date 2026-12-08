@@ -89,10 +89,12 @@ export class FinorchClient {
   }
 
   async downloadRunFile(runId: string, fileId: string): Promise<DownloadedFile> {
-    const res = await this.#request("GET", `/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(fileId)}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const cd = res.headers.get("content-disposition");
-    return { bytes, contentType: res.headers.get("content-type") ?? "application/octet-stream", fileName: parseFileName(cd) };
+    // the body is read inside the timeout window: a stalled download times out (and is retried) like a stalled request
+    return this.#request("GET", `/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(fileId)}`, undefined, undefined, async (res) => {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const cd = res.headers.get("content-disposition");
+      return { bytes, contentType: res.headers.get("content-type") ?? "application/octet-stream", fileName: parseFileName(cd) };
+    });
   }
 
   /** Poll until the run reaches a status in `until`. needs_owner stops the wait: the owner must act in the app. */
@@ -112,11 +114,10 @@ export class FinorchClient {
   }
 
   async #json<T>(method: string, path: string, body?: unknown, idemKey?: string): Promise<T> {
-    const res = await this.#request(method, path, body, idemKey);
-    return (await res.json()) as T;
+    return this.#request(method, path, body, idemKey, async (res) => (await res.json()) as T);
   }
 
-  async #request(method: string, path: string, body?: unknown, idemKey?: string): Promise<Response> {
+  async #request<T>(method: string, path: string, body: unknown, idemKey: string | undefined, consume: (res: Response) => Promise<T>): Promise<T> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.#apiKey}`, accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (method === "POST") headers["idempotency-key"] = idemKey ?? randomUUID(); // one key for every retry of this call
@@ -130,7 +131,7 @@ export class FinorchClient {
       const timer = setTimeout(() => ctl.abort(), this.#timeoutMs);
       try {
         res = await this.#fetch(`${this.#base}/api/v1${path}`, { method, headers, body: payload, signal: ctl.signal });
-        if (res.ok) return res;
+        if (res.ok) return await consume(res); // timer still armed while the body is read
       } catch (e) {
         const timedOut = ctl.signal.aborted;
         netErr = new FinorchNetworkError(timedOut ? `Request timed out after ${this.#timeoutMs} ms.` : `Network error: ${(e as Error).message}`, timedOut);

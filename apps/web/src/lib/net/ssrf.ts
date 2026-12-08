@@ -24,6 +24,7 @@ function blockedV4([a, b, c, d]: V4): boolean {
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
     (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24
+    (a === 192 && b === 88 && c === 99) || // 192.88.99.0/24 6to4 relay anycast (deprecated)
     (a === 192 && b === 0 && c === 2) || // TEST-NET-1
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
     (a === 198 && b === 51 && c === 100) || // TEST-NET-2
@@ -54,12 +55,26 @@ function groupsV6(ip: string): number[] | null {
   return out.length === 8 && out.every((g) => !Number.isNaN(g)) ? out : null;
 }
 
+/** Strict IPv4: exactly 4 plain decimal octets 0-255 (no hex, octal, dword or short forms), else null. */
+export function parseV4(s: string): V4 | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return null;
+  const n = m.slice(1).map(Number);
+  if (n.some((x) => x > 255)) return null;
+  // a leading zero is octal to some parsers (017 = 15): not a plain decimal form
+  if (m.slice(1).some((x) => x.length > 1 && x.startsWith("0"))) return null;
+  return n as V4;
+}
+
 const v4Of = (hi: number, lo: number): V4 => [hi >> 8, hi & 255, lo >> 8, lo & 255];
 
 /** True for an IPv4 or IPv6 address in a range we must never call (and for anything that is not an address). */
 export function isBlockedIp(ip: string): boolean {
   const v = isIP(ip);
-  if (v === 4) return blockedV4(ip.split(".").map(Number) as V4);
+  if (v === 4) {
+    const q = parseV4(ip);
+    return q ? blockedV4(q) : true;
+  }
   if (v !== 6) return true;
   const g = groupsV6(ip);
   if (!g) return true;
@@ -72,10 +87,13 @@ export function isBlockedIp(ip: string): boolean {
     if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return blockedV4(v4Of(g6, g7)); // 64:ff9b::/96 NAT64
     if (g2 === 1) return true; // 64:ff9b:1::/48 local-use NAT64
   }
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true; // ::ffff:0:a.b.c.d SIIT
+  if (g0 === 0x2001 && g1 === 0) return true; // 2001::/32 Teredo
   if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
   if (g0 === 0x2002) return blockedV4(v4Of(g1, g2)); // 6to4 embeds a v4
   if ((g0 & 0xfe00) === 0xfc00) return true; // unique local
   if ((g0 & 0xffc0) === 0xfe80) return true; // link-local
+  if ((g0 & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
   if ((g0 & 0xff00) === 0xff00) return true; // multicast
   return false;
 }
@@ -105,6 +123,9 @@ export async function checkOutboundUrl(
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
   if (!host) return no("no host");
   if (isIP(host)) return isBlockedIp(host) ? no("address not allowed") : { ok: true, url: u };
+  // Looks like a number in some form (hex, octal, dword, short dotted) but is not a plain dotted-decimal address: an
+  // old resolver could read it as an address. A real name always has a letter beyond a-f (the top-level part).
+  if (/^[0-9a-fx.]+$/.test(host)) return no("host name not allowed");
   if (BAD_NAME.test(host) || !host.includes(".")) return no("host name not allowed");
   let addrs: string[];
   try {

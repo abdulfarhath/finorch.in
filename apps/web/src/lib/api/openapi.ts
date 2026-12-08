@@ -43,8 +43,9 @@ export function openApiDocument() {
       title: "FINORCH API", version: "1.0.0",
       description: "Drive FINORCH from another app: list skills, start runs with named values, read status and steps, cancel, and fetch run files. "
         + "Values you send are stored encrypted and the AI sees their names only. Pay, a government Submit, OTP, captcha, card / PIN and DSC / EVC are always the owner's: "
-        + `such a run reports status needs_owner until the owner acts in the app. Webhooks: POST of a WebhookEvent with headers ${WEBHOOK_HEADERS.signature} `
-        + `(t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>) and ${WEBHOOK_HEADERS.id}; refuse a t older than ${WEBHOOK_TOLERANCE_S} s.`,
+        + `such a run reports status needs_owner until the owner acts in the app. Webhooks: POST of a WebhookEvent, signed per Standard Webhooks: headers ${WEBHOOK_HEADERS.id}, ${WEBHOOK_HEADERS.timestamp} (unix s) `
+        + `and ${WEBHOOK_HEADERS.signature} (space-separated v1,<base64 HMAC-SHA256>; key = base64-decoded bytes after whsec_; signed content "<id>.<timestamp>.<raw body>"); `
+        + `refuse a timestamp more than ${WEBHOOK_TOLERANCE_S} s off.`,
     },
     servers: [{ url: "/api/v1" }],
     security: [{ apiKey: [] }],
@@ -83,7 +84,7 @@ export function openApiDocument() {
     webhooks: {
       runEvent: {
         post: {
-          summary: "A run changed status", parameters: [{ name: WEBHOOK_HEADERS.signature, in: "header", required: true, schema: { type: "string" } }, { name: WEBHOOK_HEADERS.id, in: "header", required: true, schema: { type: "string" } }],
+          summary: "A run changed status", parameters: [WEBHOOK_HEADERS.id, WEBHOOK_HEADERS.timestamp, WEBHOOK_HEADERS.signature].map((name) => ({ name, in: "header", required: true, schema: { type: "string" } })),
           requestBody: { content: { "application/json": { schema: ref("WebhookEvent") } } }, responses: { "200": { description: "Any 2xx ends the retries." } },
         },
       },

@@ -66,5 +66,6 @@ export interface WebhookEvent {
   data: { run: { id: string; status: RunStatus; needs_owner: Gate | null } };
 }
 
-export const WEBHOOK_SIGNATURE_HEADER = "finorch-signature";
-export const WEBHOOK_ID_HEADER = "finorch-webhook-id";
+export const WEBHOOK_SIGNATURE_HEADER = "webhook-signature";
+export const WEBHOOK_TIMESTAMP_HEADER = "webhook-timestamp";
+export const WEBHOOK_ID_HEADER = "webhook-id";
