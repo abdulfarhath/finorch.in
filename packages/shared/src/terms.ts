@@ -754,6 +754,12 @@ export const RUN_CARD_TERMS = {
   },
   failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved." },
   stopped: { title: "Stopped", lead: "Steps already saved stay saved." },
+  /** Lane rules #9: a run that ended by the owner's failure rule: a clean end that says the outcome, not "done". */
+  ruleStop: {
+    title: (outcome: string) => `Stopped: ${outcome}`,
+    lead: "Your rule for this skill ended the run. The steps after it were not done.",
+    summary: (name: string, outcome: string) => `${name}: stopped, ${outcome}. The steps after it were not done.`,
+  },
   buttons: {
     goToTab: "go to tab", stop: "stop", pause: "pause", resume: "resume", takeOver: "take over", runAgain: "run again",
     tryAgain: "try again", save: "save the helper", proof: "see proof",

@@ -56,7 +56,7 @@ async function taskEnded(runId: string, status: RunStatus = "done"): Promise<voi
       const [run] = await tx.select({ id: runs.id, skillId: runs.skillId, ls: runs.loopState, outcome: runs.outcome }).from(runs).where(eq(runs.id, runId)).limit(1);
       if (run) {
         // Lane rules (#10): a failed check wrote its own outcome ("Check failed: ..."); it stays.
-        const line = status === "failed" && run.outcome?.startsWith(CHECK_FAILED) ? run.outcome : outcomeLine({
+        const line = status === "failed" && run.outcome?.startsWith(CHECK_FAILED) ? run.outcome : run.ls.ruleEnd?.outcome ?? outcomeLine({
           intents: await runIntents(tx, run), status, waitingFor: status === "waiting_human" ? await waitingFor(tx, run) : undefined, isValue: await valueCheck(tx),
         });
         await tx.update(runs).set({ outcome: line }).where(eq(runs.id, runId));
