@@ -244,7 +244,7 @@ test("launcher: after a restart a user keeps the uid that owns the profile dir; 
     chownSync(dir, 30001, 30001); // root-run suite: make the dir belong to an in-range uid, so the claim is really tested
     base = 30001;
   }
-  const l = new Launcher(cfgFor(r.root, { uidBase: base, uidCount: 50, hostUid: 1, hostGid: 1 }), { fileUid, spawn: ((_b: string, args: string[], so: Spawned["o"]) => (writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "9100\n/devtools/browser/abcdef12-aaaa-bbbb\n"), { exitCode: null, kill() { return true; }, once() { return this; } })) as never, chown: () => undefined, readTcp: () => `h\n0: 0100007F:238C 00000000:0000 0A 0:0 0:0 0 ${base} 0 1`, polls: 2 });
+  const l = new Launcher(cfgFor(r.root, { uidBase: base, uidCount: 50, hostUid: 1, hostGid: 1 }), { fileUid, spawn: ((_b: string, args: string[]) => (writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "9100\n/devtools/browser/abcdef12-aaaa-bbbb\n"), { exitCode: null, kill() { return true; }, once() { return this; } })) as never, chown: () => undefined, readTcp: () => `h\n0: 0100007F:238C 00000000:0000 0A 0:0 0:0 0 ${base} 0 1`, polls: 2 });
   const a = await l.handle({ id: 1, t: "launch", userId: "kept" });
   assert.ok(a.ok && a.uid === base, "same uid as the dir's owner");
   assert.notEqual(l.alloc.uidFor("someone-else"), base);
@@ -462,7 +462,7 @@ test("launcher (root): a legacy dir of an old uid: BOTH the old owner's and the 
   const mk = (cfgo: Partial<LauncherConfig> = {}) => {
     const root = mkdtempSync(join(tmpdir(), "finorch-legacy-"));
     chmodSync(root, 0o755);
-    return { root, l: (r: string) => new Launcher(cfgFor(r, { uidBase: 20000, uidCount: 10, hostUid: 1000, hostGid: 1000, ...cfgo }), { spawn: (() => assert.fail("must not start")) as never, chown: (p, u, g) => void log.push(`chown:${u}:${p.split("/").at(-1)}`), killUid: (u) => void log.push(`kill:${u}`), fileUid, emptyDir: async () => true }) };
+    return { root, l: (r: string) => new Launcher(cfgFor(r, { uidBase: 20000, uidCount: 10, hostUid: 1000, hostGid: 1000, ...cfgo }), { spawn: (() => assert.fail("must not start")) as never, chown: (p, u) => void log.push(`chown:${u}:${p.split("/").at(-1)}`), killUid: (u) => void log.push(`kill:${u}`), fileUid, emptyDir: async () => true }) };
   };
   // legacy: owned by the old shared chrome uid 1001, with a nested file
   const a = mk();

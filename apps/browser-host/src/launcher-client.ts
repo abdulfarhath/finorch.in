@@ -36,7 +36,10 @@ export class LauncherClient {
       p.resolve(r);
     });
     const fail = () => {
-      for (const [id, p] of this.pending) (clearTimeout(p.timer), p.resolve({ id, ok: false, error: "launcher_gone" }));
+      for (const [id, p] of this.pending) {
+        clearTimeout(p.timer);
+        p.resolve({ id, ok: false, error: "launcher_gone" });
+      }
       this.pending.clear();
     };
     child.on("exit", fail);
