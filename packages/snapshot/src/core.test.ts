@@ -75,3 +75,61 @@ test("a label holding </page> is escaped in both AI tables", () => {
   }
   assert.equal(escapeTags("a<b>c"), "a\u2039b\u203ac");
 });
+
+// ── FAST-LEARN C6: the part on screen as rows, the rest in one line ───────────────────────────────────────────
+
+const off = (n: SnapNode): SnapNode => ({ ...n, off: true });
+const longPage = () => page(
+  node("input", { label: "Search", attrs: { type: "text" } }),
+  node("h2", { text: "On screen heading" }),
+  ...Array.from({ length: 6 }, (_, i) => off(node("h2", { text: `Far heading ${i}` }))),
+  off(node("button", { text: "Load more clips" })),
+  off(node("input", { label: "Email address", attrs: { type: "text" } })),
+  off(node("div", { attrs: { role: "alert" }, text: "Please fix the form" })),
+);
+
+test("C6: off is read from the node, kept on the element and NOT part of the page signature", () => {
+  const withOff = snapshot(longPage(), { url: URL }).snapshot;
+  const plain = snapshot(page(
+    node("input", { label: "Search", attrs: { type: "text" } }),
+    node("h2", { text: "On screen heading" }),
+    ...Array.from({ length: 6 }, (_, i) => node("h2", { text: `Far heading ${i}` })),
+    node("button", { text: "Load more clips" }),
+    node("input", { label: "Email address", attrs: { type: "text" } }),
+    node("div", { attrs: { role: "alert" }, text: "Please fix the form" }),
+  ), { url: URL }).snapshot;
+  assert.equal(withOff.page_sig, plain.page_sig, "scrolling does not make another page");
+  assert.ok(withOff.els.some((e) => e.off === true));
+  assert.ok(!withOff.els[0]!.off, "an element on screen has no mark");
+});
+
+test("C6: the normal table lists what is wholly off screen in one line; ids stay; errors stay as rows", () => {
+  const s = snapshot(longPage(), { url: URL }).snapshot;
+  const t = toBudgetTable(s).text;
+  assert.match(t, /On screen heading/);
+  assert.doesNotMatch(t, /Far heading/, "an off-screen heading is not a row");
+  const line = t.split("\n").find((l) => l.startsWith("off-screen"));
+  assert.ok(line, "one off-screen line");
+  const ids = (l: string) => [...l.matchAll(/\[(\d+)\] (button|textbox) "([^"]+)"/g)].map((m) => [Number(m[1]), m[3]]);
+  const btn = s.els.find((e) => e.label === "Load more clips")!;
+  const mail = s.els.find((e) => e.label === "Email address")!;
+  assert.deepEqual(ids(line!), [[btn.id, "Load more clips"], [mail.id, "Email address"]], "the controls keep their table ids");
+  assert.match(line!, /6 texts \/ links not shown/);
+  assert.match(t, /Please fix the form/, "an error is never cut for being off screen");
+  assert.equal(t.split("\n").filter((l) => l.startsWith("off-screen")).length, 1);
+});
+
+test("C6: the full table (quality mode, the re-ask's larger budget) sends everything", () => {
+  const s = snapshot(longPage(), { url: URL }).snapshot;
+  assert.match(toBudgetTable(s, 7_000, undefined, true).text, /Far heading 5/);
+  const big = toBudgetTable(s, 24_000).text;
+  assert.match(big, /Far heading 5/);
+  assert.doesNotMatch(big, /^off-screen/m);
+});
+
+test("C6: a new element or a dialog row is shown even when it lies off screen", () => {
+  const s = snapshot(longPage(), { url: URL }).snapshot;
+  const hit = toBudgetTable(s, 7_000, { fresh: new Set([s.els.find((e) => e.label === "Far heading 0")!.id]), gone: 0, newPage: false }).text;
+  assert.match(hit, /Far heading 0/, "priority rows are never cut");
+  assert.doesNotMatch(hit, /Far heading 1/);
+});

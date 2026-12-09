@@ -28,6 +28,8 @@ export interface SnapNode<R = unknown> {
    * clickable cell in the chat list or the search results).
    */
   row?: boolean;
+  /** FAST-LEARN C6: the box lies wholly outside the viewport (adapter geometry). Not part of the page signature. */
+  off?: boolean;
   /**
    * CORE3-A2: structural search control (adapter): `input[type=search]`, `role=searchbox`, or a text box / button inside a
    * `role=search` landmark. Page markup only (no label word decides it). Not part of the page signature.
@@ -85,6 +87,8 @@ export interface SnapEl {
    * which is user content (a chat named "Amazon Pay"): a gate word in it guards the row but does not open a gate.
    */
   row?: true;
+  /** FAST-LEARN C6: wholly outside the viewport when the snapshot was taken: the explorer's table lists it short (never in the page signature). */
+  off?: true;
   /**
    * CORE3-A2: a search box or the button of a search form, by markup (`SnapNode.search`). Code types a search with
    * Enter (submit) and counts a click on it as done only when the address or the results changed.
@@ -273,6 +277,7 @@ interface Raw<R> {
   layer: boolean;
   icon?: boolean;
   row?: boolean;
+  off?: boolean;
   search?: boolean;
   enter?: boolean;
   action?: string;
@@ -302,7 +307,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -360,6 +365,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.layer) el.layer = true;
     if (r.icon && el.label !== undefined) el.icon = true;
     if (r.row) el.row = true;
+    if (r.off) el.off = true;
     if (el.role === "text") { if (r.dir) el.dir = r.dir; if (r.reg !== undefined) el.reg = r.reg; }
     if (r.search) el.search = true;
     if (r.search && r.enter) el.enter = true;
@@ -427,6 +433,9 @@ const tableHead = (s: Snapshot) => `page_sig: ${escapeTags(s.page_sig)}  url_pat
 export const EXPLORER_TABLE_CHARS = 7_000;
 /** Elements kept from a run of links / texts in a row (a product grid, a menu): then "+K more like these". */
 const RUN_KEEP = 12;
+/** FAST-LEARN C6: off-screen controls listed in the one short line (label cap, count cap). */
+const OFF_LABEL = 30;
+const OFF_KEEP = 15;
 const LABEL_MAX: Partial<Record<Role, number>> = { link: 60, text: 80, heading: 100, button: 60, tab: 60 };
 
 /** What the last action changed on the page (value-blind: ids and counts only). */
@@ -505,10 +514,22 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
     runHidden = [];
     runLen = 0;
   };
+  // FAST-LEARN C6: the normal table sends the part on screen; what lies wholly outside the viewport is cut to one short line
+  // (controls: id, role, short label; texts / links / headings: a count). Same ids, so an act on it still works; the
+  // re-ask and quality mode (`full`, a larger budget) send everything.
+  const visibleOnly = !full && maxChars <= EXPLORER_TABLE_CHARS;
+  const offControls: string[] = [];
+  let offTexts = 0;
   for (const raw of s.els) {
     if (raw.role === "text" && raw.label === undefined) continue; // (1)
     const el = cap(raw); // (2)
     const pri = el.layer === true || fresh?.has(el.id) === true;
+    if (visibleOnly && el.off && !pri && el.role !== "error") {
+      if (el.role === "text" || el.role === "link" || el.role === "heading") { offTexts++; continue; }
+      const l = el.label === undefined ? "" : ` ${q(el.label.length > OFF_LABEL ? `${el.label.slice(0, OFF_LABEL - 1)}…` : el.label)}`;
+      offControls.push(`[${el.id}] ${el.role}${l}`);
+      continue;
+    }
     if (el.role === "link" || el.role === "text" || el.role === "button" || el.role === "tab") {
       const k = `${pri ? 1 : 0}\u0000${el.role}\u0000${el.label ?? ""}`;
       if (!full && el.label !== undefined && seen.has(k)) continue; // (3)
@@ -555,7 +576,12 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
   }
   lines.push(...rest.map((r) => r.line));
   if (cut) lines.push(`(+${cut} more elements not shown: page too long; search or filter to narrow)`);
-  return { text: lines.join("\n"), sent: keep.filter((r) => !r.note).length, total };
+  if (offControls.length || offTexts) {
+    const shown = offControls.slice(0, OFF_KEEP).join(", ");
+    const more = offControls.length - OFF_KEEP;
+    lines.push(`off-screen (scroll down or up to see them; the ids work as they are)${offControls.length ? `: ${shown}${more > 0 ? `, (+${more} more controls)` : ""}` : ""}${offTexts ? `${offControls.length ? "; " : ": "}${offTexts} texts / links not shown` : ""}`);
+  }
+  return { text: lines.join("\n"), sent: keep.filter((r) => !r.note).length + Math.min(offControls.length, OFF_KEEP), total };
 }
 
 /**
