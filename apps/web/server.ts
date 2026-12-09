@@ -20,6 +20,8 @@ import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler 
 import "./src/lib/controller/panel.ts"; // D-core2-2d: side panel presses go through the controller
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 import "./src/lib/workflows/listener.ts"; // #5: a skill run that ends resumes its workflow run
+import { startWebhookWorker } from "./src/lib/api/webhooks.ts";
+import { dbFor } from "./src/lib/db.ts";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
@@ -34,6 +36,9 @@ await app.prepare();
 const handle = app.getRequestHandler();
 
 // 8 MiB (shared WS_MAX_PAYLOAD): the extension drops a shot that would push a frame past WS_SAFE_FRAME_BYTES (M5).
+// #15: signed webhooks for run events (outbox of migration 0040; claims keep several processes apart).
+startWebhookWorker(() => dbFor("JOBS_DATABASE_URL"));
+
 const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD }));
 
 // D-srv: the server browser's viewer socket (frames out, takeover input in); the host's own port is never public.

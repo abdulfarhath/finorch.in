@@ -177,6 +177,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.3.16
         version: 0.3.16
+      '@finorch/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@tailwindcss/postcss':
         specifier: 4.3.5
         version: 4.3.5
@@ -272,6 +275,8 @@ importers:
       '@orchesh/snapshot':
         specifier: workspace:*
         version: link:../snapshot
+
+  packages/sdk: {}
 
   packages/shared:
     dependencies:

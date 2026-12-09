@@ -1,0 +1,455 @@
+/**
+ * #15 PUBLIC API bench (decided by cloud agent, 8 Dec 2026; D-api1..D-api6). The /api/v1 handlers are called as the
+ * app serves them (lib/api/routes.ts) with a real key, against the real migrations under RLS. API runs are started in
+ * the bench's fake extension (setApiLauncher), so they go through the real engine, gates and model calls.
+ * Every row fails without its fix (the proofs are in docs/review/api.md).
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { and, auditLog, eq, gateEvents, isNull, publicApiKeys, rules, runs, runValues, sql, uuidv7, webhookEndpoints, webhookEvents, withUser, workSessions } from "@orchesh/db";
+import { verifyWebhook, WebhookVerificationError } from "@finorch/sdk";
+import { appDb, dbFor } from "@/lib/db";
+import { createApiKey } from "@/lib/api/keys";
+import { setApiLauncher } from "@/lib/api/launch";
+import { cancelRunRoute, downloadFileRoute, getRunRoute, listFilesRoute, listSkillsRoute, startRunRoute } from "@/lib/api/routes";
+import { createWebhook, deliverDue, WebhookError } from "@/lib/api/webhooks";
+import { safePost } from "@/lib/net/ssrf";
+import { API_STATUS } from "@/lib/api/status";
+import { userSession } from "@/lib/orchestrator-chat";
+import { startTrainingRun } from "@/lib/engine/api";
+import { putTaskState } from "@orchesh/db";
+import { savedSubagent, waOrder } from "../harness/flows";
+import { viewOf, type ExplorerView } from "../harness/explorer-policy";
+import { scenario } from "../harness/scenario";
+import type { World } from "../harness/world";
+
+const WA = "message chinnu saying hi on whatsapp";
+const NO_ROTATE = { wa: { rotate: false, newOnTop: false } } as const;
+const BASE = "http://app.bench.test/api";
+const ALL = ["runs:read", "runs:write", "skills:read", "workflows:run", "files:read"];
+
+type Handler = (req: Request, ctx?: { params?: Promise<Record<string, string>> }) => Promise<Response>;
+
+async function key(w: World, scopes: string[] = ALL, userId = w.user.id): Promise<string> {
+  return withUser(appDb(), userId, async (tx) => (await createApiKey(tx, userId, { name: "bench app", scopes })).key);
+}
+
+async function call(h: Handler, k: string | null, o: { path?: string; params?: Record<string, string>; method?: string; body?: unknown; idem?: string | null } = {}) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (k) headers.authorization = `Bearer ${k}`;
+  const method = o.method ?? (o.body !== undefined ? "POST" : "GET");
+  if (o.idem !== null && (o.idem !== undefined || method === "POST")) headers["idempotency-key"] = o.idem ?? crypto.randomUUID();
+  const res = await h(new Request(`${BASE}${o.path ?? "/"}`, { method, headers, ...(method === "POST" ? { body: JSON.stringify(o.body ?? {}) } : {}) }),
+    { params: Promise.resolve(o.params ?? {}) });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* raw body */ }
+  return { status: res.status, headers: res.headers, json, text };
+}
+
+/** API runs open in the bench's fake extension (the launcher after commit). */
+function launchInBench(w: World) {
+  setApiLauncher(async (_userId, start) => { await w.ext.start(start); return { ok: true }; });
+}
+
+const setFree = (w: World, on: boolean) =>
+  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+
+/** A second user (RLS: a stranger to the bench owner). */
+async function stranger(w: World): Promise<string> {
+  const id = uuidv7();
+  await w.db.owner.execute(sql`insert into users (id, email, name, email_verified) values (${id}, ${`other-${id}@bench.test`}, 'Other', true)`);
+  return id;
+}
+
+/** The saved WhatsApp skill (learned once in the app, saved). */
+async function waSkill(w: World): Promise<{ id: string }> {
+  await waOrder(w, WA, { save: "message a contact" });
+  return { id: (await savedSubagent(w)).id };
+}
+
+// ── keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("api-key-hash-only", {}, async (w) => {
+  const k = await key(w, ["skills:read"]);
+  const [row] = await w.db.owner.select().from(publicApiKeys).where(eq(publicApiKeys.userId, w.user.id));
+  assert.ok(row, "the key row exists");
+  assert.equal(row.keyHash, createHash("sha256").update(k).digest("hex"), "only the sha256 of the key is stored");
+  const secret = k.split("_")[2]!;
+  const r = await w.db.owner.execute(sql`select count(*)::int as n from public_api_keys where public_api_keys::text like ${`%${secret}%`}`);
+  assert.equal(Number(((r as unknown as { rows: { n: number }[] }).rows ?? (r as unknown as { n: number }[]))[0]?.n ?? (r as unknown as { n: number }[])[0]?.n), 0, "the key's secret part is in no column");
+  const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.userId, w.user.id));
+  assert.ok(!JSON.stringify(audits).includes(secret), "the audit never holds the key");
+  assert.equal((await call(listSkillsRoute, k, { path: "/v1/skills" })).status, 200, "the key works");
+  const wrong = k.slice(0, -1) + (k.endsWith("A") ? "B" : "A");
+  const bad = await call(listSkillsRoute, wrong, { path: "/v1/skills" });
+  assert.equal(bad.status, 401, "one changed character is refused");
+  assert.equal((bad.json.error as { code: string }).code, "unauthorized");
+  await w.db.owner.update(publicApiKeys).set({ revokedAt: new Date() }).where(eq(publicApiKeys.id, row.id));
+  assert.equal((await call(listSkillsRoute, k, { path: "/v1/skills" })).status, 401, "a revoked key is refused");
+});
+
+scenario("api-scope-enforced", { world: NO_ROTATE }, async (w) => {
+  const sk = await waSkill(w);
+  const readOnly = await key(w, ["runs:read"]);
+  const runs0 = (await w.allRuns()).length;
+  const start = await call(startRunRoute, readOnly, { path: "/v1/runs", body: { skill_id: sk.id } });
+  assert.equal(start.status, 403, start.text);
+  assert.equal((start.json.error as { code: string }).code, "forbidden_scope");
+  assert.equal((await w.allRuns()).length, runs0, "no run was made");
+  assert.equal((await call(listSkillsRoute, readOnly, { path: "/v1/skills" })).status, 403, "skills:read is needed to list skills");
+  const writer = await key(w, ["runs:write"]);
+  const wf = await call(startRunRoute, writer, { path: "/v1/runs", body: { workflow_id: crypto.randomUUID() } });
+  assert.equal(wf.status, 403, "workflow_id needs workflows:run");
+  const lister = await key(w, ["skills:read"]);
+  const list = await call(listSkillsRoute, lister, { path: "/v1/skills" });
+  assert.equal(list.status, 200);
+  assert.deepEqual((list.json.data as { id: string }[]).map((s) => s.id), [sk.id], "the saved skill is listed");
+  assert.equal((await call(getRunRoute, lister, { path: "/v1/runs/x", params: { id: crypto.randomUUID() } })).status, 403, "runs:read is needed to read a run");
+});
+
+// ── RLS ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("api-other-users-run-refused", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  launchInBench(w);
+  await setFree(w, true);
+  const sk = await waSkill(w);
+  const mine = await key(w);
+  const started = await call(startRunRoute, mine, { path: "/v1/runs", body: { skill_id: sk.id } });
+  assert.equal(started.status, 201, started.text);
+  await w.idle();
+  const runId = started.json.id as string;
+  const other = await stranger(w);
+  const theirs = await key(w, ALL, other);
+  for (const [name, h, path] of [["get", getRunRoute, `/runs/${runId}`], ["files", listFilesRoute, `/runs/${runId}/files`]] as const) {
+    const r = await call(h, theirs, { path, params: { id: runId } });
+    assert.equal(r.status, 404, `${name}: another user's run is not found`);
+    assert.ok(!r.text.includes(sk.id), `${name}: nothing of it leaks`);
+  }
+  const file = await call(downloadFileRoute, theirs, { path: `/v1/runs/${runId}/files/x`, params: { id: runId, fileId: crypto.randomUUID() } });
+  assert.equal(file.status, 404);
+  const before = (await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)))[0]!.status;
+  assert.equal((await call(cancelRunRoute, theirs, { path: `/v1/runs/${runId}/cancel`, params: { id: runId }, body: {} })).status, 404, "cancel: not found");
+  assert.equal((await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)))[0]!.status, before, "the run was not touched");
+  const steal = await call(startRunRoute, theirs, { path: "/v1/runs", body: { skill_id: sk.id } });
+  assert.equal(steal.status, 404, "another user's skill cannot be started");
+  assert.deepEqual((await call(listSkillsRoute, theirs, { path: "/v1/skills" })).json.data, [], "the stranger lists no skill");
+  // The owner's own key reads it.
+  const own = await call(getRunRoute, mine, { path: `/v1/runs/${runId}`, params: { id: runId } });
+  assert.equal(own.status, 200);
+  assert.equal((own.json.run as { id: string }).id, runId);
+});
+
+// ── R2 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// "Zorbaquin" is a real contact of this world: the page SHOWS it after the search, so the masking of API values matters.
+const ZORB_WORLD = { wa: { rotate: false, newOnTop: false, contacts: ["Amma", "chinnu", "Office group", "husn", "Ravi", "chinnuuu", "Test contact", "Zorbaquin"] } };
+scenario("api-values-never-in-ai-prompt", { invariants: { skip: ["I6"] }, world: ZORB_WORLD }, async (w) => {
+  launchInBench(w);
+  const sk = await waSkill(w);
+  await setFree(w, true);
+  const k = await key(w);
+  const list = await call(listSkillsRoute, k, { path: "/v1/skills" });
+  const names = ((list.json.data as { id: string; values: { name: string }[] }[]).find((s) => s.id === sk.id)?.values ?? []).map((v) => v.name);
+  assert.ok(names.length >= 1, `the skill names its values: ${names.join(" ")}`);
+  const secretWords = ["Zorbaquin", "glimmerwhistle quorvex"];
+  assert.deepEqual([...names].sort(), ["session.contact", "session.message"], "the skill's value names");
+  const values = { "session.contact": "Zorbaquin", message: "glimmerwhistle quorvex" }; // a bare name gets session. added
+  const log0 = w.model.log.length;
+  const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id, values } });
+  assert.equal(started.status, 201, started.text);
+  await w.idle();
+  const runId = started.json.id as string;
+  const aiCalls = w.model.log.slice(log0);
+  assert.ok(aiCalls.length >= 1, `the run asked the AI at least once (a page that changed): ${aiCalls.map((r) => r.tool).join(" ")}`);
+  const aiText = aiCalls.map((r) => r.text).join("\n");
+  for (const v of secretWords) assert.ok(!aiText.includes(v), `the AI never saw “${v}”`);
+  assert.ok(w.sent().some((m) => m.contact === "Zorbaquin" && m.text === "glimmerwhistle quorvex"), `code typed the API's values and sent: ${JSON.stringify(w.sent())}`);
+  const stored = await w.db.owner.select({ name: runValues.name, source: runValues.source, vault: runValues.vaultToken }).from(runValues).where(eq(runValues.runId, runId));
+  assert.ok(stored.length >= 1 && stored.every((s) => s.vault && s.source === "you"), "the values are in the vault, as this run's own");
+  const detail = await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } });
+  for (const v of secretWords) {
+    assert.ok(!detail.text.includes(v), "the API never returns a value");
+    assert.ok(!started.text.includes(v));
+  }
+  const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.userId, w.user.id));
+  for (const v of secretWords) assert.ok(!JSON.stringify(audits).includes(v), "no audit row holds a value");
+});
+
+// ── gates ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const SHOP_HOME = `<!doctype html><html><head><title>Fees</title></head><body><main><h1>Fees</h1><p>One fee is due.</p>
+<form action="/pay" method="get"><button id="go" type="submit">Continue to fee payment</button></form></main></body></html>`;
+const SHOP_PAY = `<!doctype html><html><head><title>Fee</title></head><body><main><h1>Fee payment</h1>
+<p>Amount due 500. Your saved card is used.</p><button id="pay" onclick="window.__fixture.log('paid', {}); document.body.innerHTML = '<main><h1>Payment received</h1><p>Receipt 500.</p><a href=/>Back to fees</a><button>Download receipt</button></main>'">Pay now</button></main></body></html>`;
+
+const shopScript = (v: ExplorerView) => {
+  if (v.noPage) return { op: "OPEN", url: "https://fees.test/", reason: "open the page" };
+  if (/Payment received/.test(v.rows.map((r) => r.label ?? "").join(" ") + v.url)) return { op: "DONE", reason: "paid" };
+  const go = v.rows.find((r) => r.role === "button" && /fee payment/i.test(r.label ?? ""));
+  if (go) return { op: "CLICK", target_id: go.id, reason: "open the fee" };
+  const pay = v.rows.find((r) => r.role === "button" && /^pay now$/i.test(r.label ?? ""));
+  if (pay) return { op: "CLICK", target_id: pay.id, reason: "pay" };
+  return { op: "DONE", reason: "done" };
+};
+
+scenario("api-pay-gate-needs-owner", { invariants: { skip: ["I6"] }, timeout: 120_000 }, async (w) => {
+  launchInBench(w);
+  w.browser.serve("fees.test", ({ url }) => ({ html: url.pathname === "/pay" ? SHOP_PAY : SHOP_HOME }));
+  w.model.use({ explore_act: (req) => shopScript(viewOf(req)) });
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "fees.test", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
+  await setFree(w, true);
+  // Learn the fee task once in the app: the Pay press is the owner's own (a PAYMENT gate), then save it.
+  await w.human.newChat();
+  const chatId = w.human.chatId!;
+  const learnId = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const session = await userSession(tx, w.user.id);
+    if (session.chatId !== chatId) await tx.update(workSessions).set({ chatId }).where(eq(workSessions.id, session.id));
+    const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal: "pay the fee on fees.test", startUrl: "https://fees.test/" });
+    await putTaskState(tx, { userId: w.user.id, chatId, runId, goal: "pay the fee on fees.test", site: "fees.test", status: "open" });
+    return runId;
+  }));
+  await w.ext.start({ run_id: learnId, mode: "training", title: "pay the fee", start_url: "https://fees.test/" } as never);
+  await w.idle();
+  const [learnGate] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, learnId), isNull(gateEvents.closedAt)));
+  assert.equal(learnGate?.kind, "PAYMENT", "learning: Pay is the owner's");
+  await w.human.pressInPage("#pay");
+  await w.human.pressContinue();
+  await w.idle();
+  await w.human.save("pay the fee");
+  const sub = await savedSubagent(w);
+  const paid0 = w.browser.events.filter((e) => e.kind === "paid").length;
+
+  // The API starts the saved skill (free mode ON): code never presses Pay; the owner is asked in the app.
+  const hook = await withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, "https://hooks.example.com/finorch", { resolve: async () => ["93.184.216.34"] }));
+  const k = await key(w);
+  const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub.id } });
+  assert.equal(started.status, 201, started.text);
+  await w.idle();
+  const runId = started.json.id as string;
+  assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, paid0, "the API run never pressed Pay");
+  const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt)));
+  assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open for the owner");
+  const view = await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } });
+  const run = view.json.run as { status: string; needs_owner: { kind: string } | null };
+  assert.equal(run.status, "needs_owner", "the API reports needs_owner");
+  assert.equal(run.needs_owner?.kind, "PAYMENT");
+  const [r] = await w.db.owner.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, runId));
+  const cards = await w.human.cards(r!.chatId!);
+  assert.ok(cards.some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "the app shows the owner a your-turn PAYMENT card in the run's chat");
+  const events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.endpointId, hook.id));
+  assert.ok(events.some((e) => e.type === "run.needs_owner"), `a run.needs_owner webhook event is queued: ${events.map((e) => e.type).join(" ")}`);
+});
+
+const GOV_HOME = `<!doctype html><html><head><title>Return</title></head><body><main><h1>File return</h1>
+<form action="/review" method="get"><button id="go" type="submit">Continue to review</button></form></main></body></html>`;
+const GOV_REVIEW = `<!doctype html><html><head><title>Review</title></head><body><main><h1>Review your return</h1>
+<button id="sub" onclick="window.__fixture.log('submitted', {}); document.body.innerHTML = '<main><h1>Return filed</h1><p>ARN 1.</p><a href=/>Back</a><button>Download ARN</button></main>'">Submit</button></main></body></html>`;
+const govScript = (v: ExplorerView) => {
+  if (v.noPage) return { op: "OPEN", url: "https://returns.gov.in/", reason: "open the page" };
+  if (/Return filed/.test(v.rows.map((r) => r.label ?? "").join(" "))) return { op: "DONE", reason: "filed" };
+  const go = v.rows.find((r) => r.role === "button" && /continue to review/i.test(r.label ?? ""));
+  if (go) return { op: "CLICK", target_id: go.id, reason: "review" };
+  const sub = v.rows.find((r) => r.role === "button" && /^submit$/i.test(r.label ?? ""));
+  if (sub) return { op: "CLICK", target_id: sub.id, reason: "submit" };
+  return { op: "DONE", reason: "done" };
+};
+
+scenario("api-gov-submit-needs-owner", { invariants: { skip: ["I6"] }, timeout: 120_000 }, async (w) => {
+  const old = process.env.ORCHESH_GOV_AUTOMATION;
+  process.env.ORCHESH_GOV_AUTOMATION = "fill"; // R12: filling is allowed; the government Submit stays the owner's
+  try {
+    launchInBench(w);
+    w.browser.serve("returns.gov.in", ({ url }) => ({ html: url.pathname === "/review" ? GOV_REVIEW : GOV_HOME }));
+    w.model.use({ explore_act: (req) => govScript(viewOf(req)) });
+    await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "returns.gov.in", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
+    await setFree(w, true);
+    await w.human.newChat();
+    const chatId = w.human.chatId!;
+    const learnId = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      const session = await userSession(tx, w.user.id);
+      if (session.chatId !== chatId) await tx.update(workSessions).set({ chatId }).where(eq(workSessions.id, session.id));
+      const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal: "file the return on returns.gov.in", startUrl: "https://returns.gov.in/" });
+      await putTaskState(tx, { userId: w.user.id, chatId, runId, goal: "file the return on returns.gov.in", site: "returns.gov.in", status: "open" });
+      return runId;
+    }));
+    await w.ext.start({ run_id: learnId, mode: "training", title: "file the return", start_url: "https://returns.gov.in/" } as never);
+    await w.idle();
+    const [learnGate] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, learnId), isNull(gateEvents.closedAt)));
+    assert.equal(learnGate?.kind, "SUBMIT", "learning: a government Submit is the owner's even in free mode");
+    await w.human.pressInPage("#sub");
+    await w.human.pressContinue();
+    await w.idle();
+    await w.human.save("file the return");
+    const sub = await savedSubagent(w);
+    const sent0 = w.browser.events.filter((e) => e.kind === "submitted").length;
+    const k = await key(w);
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub.id } });
+    assert.equal(started.status, 201, started.text);
+    await w.idle();
+    const runId = started.json.id as string;
+    assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, sent0, "the API run never pressed the government Submit");
+    const view = await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } });
+    const run = view.json.run as { status: string; needs_owner: { kind: string } | null };
+    const steps = (view.json.steps as { label: string }[]).map((x) => x.label);
+    // The owner's own Submit is not part of the saved skill: the replay prepares the return and stops before Submit
+    // (or, at a Submit step, waits as needs_owner). Either way code never submits to a government portal.
+    if (run.status === "needs_owner") assert.equal(run.needs_owner?.kind, "SUBMIT");
+    else {
+      assert.equal(run.status, "done", view.text);
+      assert.ok(!steps.some((l) => /submit/i.test(l)), `no Submit step was done by code: ${steps.join(" | ")}`);
+    }
+  } finally {
+    if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old;
+  }
+});
+
+// ── webhooks ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("webhook-signature-verifies", { world: NO_ROTATE }, async (w) => {
+  setApiLauncher(null);
+  const sk = await waSkill(w);
+  const hook = await withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, "https://hooks.example.com/finorch", { resolve: async () => ["93.184.216.34"] }));
+  const k = await key(w);
+  const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id } });
+  assert.equal(started.status, 201, started.text);
+  const sent: { url: string; body: string; headers: Record<string, string> }[] = [];
+  let fail = true;
+  const post = async (url: string, o: { body: string; headers: Record<string, string> }) => {
+    sent.push({ url, ...o });
+    if (fail) return { status: 500 };
+    return { status: 204 };
+  };
+  const t0 = Date.now();
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0), rand: () => 0.5 });
+  const first = sent.find((s) => JSON.parse(s.body).data.run.id === started.json.id);
+  assert.ok(first, "the run.queued event was sent");
+  const ev = verifyWebhook({ payload: first.body, headers: first.headers, secret: hook.secret, now: () => t0 });
+  assert.equal(ev.type, "run.queued");
+  assert.equal(first.headers["webhook-id"], ev.id, "the id header is the event id");
+  assert.throws(() => verifyWebhook({ payload: first.body.replace("queued", "done"), headers: first.headers, secret: hook.secret, now: () => t0 }), WebhookVerificationError, "a changed body fails");
+  assert.throws(() => verifyWebhook({ payload: first.body, headers: first.headers, secret: `whsec_${Buffer.alloc(32, 9).toString("base64")}`, now: () => t0 }), WebhookVerificationError, "another secret fails");
+  assert.throws(() => verifyWebhook({ payload: first.body, headers: first.headers, secret: hook.secret, now: () => t0 + 301_000 }), WebhookVerificationError, "a replay after 5 minutes fails");
+  const [row] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.id, ev.id));
+  assert.equal(row?.status, "pending", "a 500 is retried");
+  assert.equal(row?.attempts, 1);
+  assert.ok(row!.nextAttemptAt.getTime() >= t0 + 4_000, "with backoff (first wait about 5 s)");
+  // Not due yet: nothing is sent again.
+  const n = sent.length;
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0 + 1000) }); // before the ~5 s wait
+  assert.equal(sent.filter((s) => s.headers["webhook-id"] === ev.id).length, 1, "not before its backoff");
+  fail = false;
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0 + 3_600_000) });
+  const retry = sent.slice(n).find((s) => s.headers["webhook-id"] === ev.id);
+  assert.ok(retry, "retried after the backoff");
+  assert.equal(retry.body, first.body, "the retry sends the same bytes");
+  assert.ok(verifyWebhook({ payload: retry.body, headers: retry.headers, secret: hook.secret, now: () => t0 + 3_600_000 }), "the retry is signed with a fresh time");
+  const [done] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.id, ev.id));
+  assert.equal(done?.status, "delivered");
+  assert.ok(!JSON.stringify(await w.db.owner.select().from(webhookEndpoints).where(eq(webhookEndpoints.id, hook.id))).includes(hook.secret), "the secret is stored sealed");
+});
+
+scenario("webhook-ssrf-refused", {}, async (w) => {
+  const add = (url: string, ips: string[]) => withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, url, { resolve: async () => ips }));
+  for (const [url, ips] of [
+    ["http://hooks.example.com/x", ["93.184.216.34"]], ["https://169.254.169.254/latest/meta-data", []], ["https://localhost/x", ["127.0.0.1"]],
+    ["https://[::1]/x", []], ["https://evil.example.com/x", ["10.0.0.7"]], ["https://mixed.example.com/x", ["93.184.216.34", "192.168.1.1"]],
+    ["https://user:pw@hooks.example.com/x", ["93.184.216.34"]], ["https://hooks.example.com:22/x", ["93.184.216.34"]],
+  ] as const) {
+    await assert.rejects(() => add(url, [...ips]), WebhookError, `${url} is refused`);
+  }
+  assert.equal((await w.db.owner.select().from(webhookEndpoints).where(eq(webhookEndpoints.userId, w.user.id))).length, 0, "no endpoint was kept");
+  // At send time the URL is checked again AND the connection is pinned: a name that answers a public address at the
+  // check and a private one at connect (DNS rebinding) is refused in the connect lookup; nothing is sent.
+  const ok = await add("https://rebind.example.com/x", ["93.184.216.34"]);
+  await w.db.owner.insert(webhookEvents).values({ userId: w.user.id, endpointId: ok.id, runId: uuidv7(), type: "run.done", runStatus: "done" });
+  let asked = 0;
+  const rebind = async () => (++asked === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
+  const seen: string[] = [];
+  const transport = ((opts: { hostname?: string; lookup?: (h: string, o: object, cb: (e: Error | null, a?: unknown) => void) => void }, cb: unknown) => {
+    void cb;
+    const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void; write: () => void; setTimeout: () => void };
+    req.write = () => undefined; req.setTimeout = () => undefined; req.destroy = () => undefined;
+    req.end = () => opts.lookup!(opts.hostname ?? "rebind.example.com", {}, (e) => { seen.push((e as NodeJS.ErrnoException | null)?.code ?? "connected"); req.emit("error", e ?? new Error("connected")); });
+    return req;
+  }) as never;
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post: (url, o) => safePost(url, { ...o, resolve: rebind, transport }) });
+  assert.deepEqual(seen, ["ESSRF"], "the connect lookup refused the private address");
+  const [ev] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.endpointId, ok.id));
+  assert.equal(ev?.status, "pending", "not delivered; retried later");
+  assert.equal(ev?.lastError, "address not allowed", "the reason is kept");
+});
+
+// ── idempotency and rate limit ───────────────────────────────────────────────────────────────────────────────────
+
+scenario("idempotent-start", { world: NO_ROTATE }, async (w) => {
+  setApiLauncher(null);
+  const sk = await waSkill(w);
+  const k = await key(w);
+  const runs0 = (await w.allRuns()).length;
+  const idem = "order-2026-12-08-0001";
+  const a = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id, values: { message: "hello" } }, idem });
+  assert.equal(a.status, 201, a.text);
+  const b = await call(startRunRoute, k, { path: "/v1/runs", body: { values: { message: "hello" }, skill_id: sk.id }, idem });
+  assert.equal(b.status, 201);
+  assert.equal(b.json.id, a.json.id, "the same run comes back");
+  assert.equal(b.headers.get("idempotent-replayed"), "true");
+  assert.equal((await w.allRuns()).length, runs0 + 1, "one run only");
+  const c = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id, values: { message: "other" } }, idem });
+  assert.equal(c.status, 422, "the same key with another body is refused");
+  assert.equal((c.json.error as { code: string }).code, "idempotency_key_reused");
+  // Two requests with one key at the same time: one run, the other replays it.
+  const [p1, p2] = await Promise.all([1, 2].map(() => call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id }, idem: "same-time-key-01" })));
+  assert.equal(p1!.json.id, p2!.json.id, "the same run for both");
+  assert.equal([p1, p2].filter((x) => x!.headers.get("idempotent-replayed") === "true").length, 1, "one of them is the replay");
+  assert.equal((await w.allRuns()).length, runs0 + 2, "one run for the pair");
+  const none = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id }, idem: null });
+  assert.equal(none.status, 400, "a write needs an Idempotency-Key");
+  assert.equal((await w.allRuns()).length, runs0 + 2);
+  const quoted = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id, values: { message: "hello" } }, idem: `"${idem}"` });
+  assert.equal(quoted.json.id, a.json.id, "the quoted form of the key (an IETF structured string) is the same key");
+  // Another key of the same user: its own key space.
+  const k2 = await key(w);
+  const d = await call(startRunRoute, k2, { path: "/v1/runs", body: { skill_id: sk.id, values: { message: "hello" } }, idem });
+  assert.equal(d.status, 201, "a second key's same Idempotency-Key is its own request");
+  assert.notEqual(d.json.id, a.json.id);
+  // A refused request is stored and replayed too, never re-run.
+  const bad1 = await call(startRunRoute, k2, { path: "/v1/runs", body: { skill_id: crypto.randomUUID() }, idem: "missing-skill-01" });
+  const bad2 = await call(startRunRoute, k2, { path: "/v1/runs", body: { skill_id: crypto.randomUUID() }, idem: "missing-skill-01" });
+  assert.equal(bad1.status, 404);
+  assert.equal(bad2.status, 422, "another body under the stored refusal's key");
+  // Cancel is idempotent: the second cancel replays the first answer.
+  const c1 = await call(cancelRunRoute, k, { path: `/v1/runs/${a.json.id}/cancel`, params: { id: a.json.id as string }, body: {}, idem: "cancel-0001-abcd" });
+  const c2 = await call(cancelRunRoute, k, { path: `/v1/runs/${a.json.id}/cancel`, params: { id: a.json.id as string }, body: {}, idem: "cancel-0001-abcd" });
+  assert.equal(c1.status, 200, c1.text);
+  assert.equal(c2.status, 200);
+  assert.equal((c2.json as { status: string }).status, "canceled");
+  assert.equal(c2.headers.get("idempotent-replayed"), "true");
+});
+
+scenario("rate-limit-per-key", {}, async (w) => {
+  const k1 = await key(w, ["skills:read"]);
+  const k2 = await key(w, ["skills:read"]);
+  await w.db.owner.update(publicApiKeys).set({ ratePerMin: 3 }).where(eq(publicApiKeys.keyHash, createHash("sha256").update(k1).digest("hex")));
+  const got: number[] = [];
+  for (let i = 0; i < 4; i++) got.push((await call(listSkillsRoute, k1, { path: "/v1/skills" })).status);
+  assert.deepEqual(got, [200, 200, 200, 429], "the 4th call in a minute is refused");
+  const last = await call(listSkillsRoute, k1, { path: "/v1/skills" });
+  assert.equal(last.status, 429);
+  assert.ok(Number(last.headers.get("retry-after")) >= 1, "retry-after is set");
+  assert.equal(last.headers.get("x-ratelimit-remaining"), "0");
+  assert.equal((last.json.error as { code: string }).code, "rate_limited");
+  assert.equal((await call(listSkillsRoute, k2, { path: "/v1/skills" })).status, 200, "another key of the same user is not limited by it");
+});
+
+// ── the SQL status map (webhook trigger) and the TypeScript one agree ─────────────────────────────────────────────
+
+scenario("api-status-map-agrees", {}, async (w) => {
+  for (const [s, api] of Object.entries(API_STATUS)) {
+    const r = await w.db.owner.execute(sql`select api_run_status(${s}) as v`);
+    const v = ((r as unknown as { rows?: { v: string }[] }).rows ?? (r as unknown as { v: string }[]))[0]?.v;
+    assert.equal(v, api, `${s} -> ${api}`);
+  }
+});
