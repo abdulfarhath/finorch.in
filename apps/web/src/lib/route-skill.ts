@@ -67,6 +67,7 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
       const params = [...new Set(recipe.steps.map((s) => ("value" in s ? s.value : undefined)).filter((v): v is string => !!v && v !== "UNBOUND"))];
       out.push({
         id: r.id, agentId: r.agentId, name: r.name, agent: r.agent, sites, params, ...(recipe.repeat ? { repeats: true } : {}),
+        ...(recipe.steps.some((x) => x.extract) ? { extract: true } : {}),
         ...(r.description ? { description: r.description, examples: r.examples } : {}),
         skillId: r.skillId, doc: skillDoc({ name: r.name, sites, steps: recipe.steps }),
       });

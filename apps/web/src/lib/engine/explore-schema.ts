@@ -4,7 +4,7 @@
  * both to packages/shared/src/schemas.ts beside zAct.
  */
 import { z } from "zod";
-import { ENUMS } from "@orchesh/shared";
+import { ENUMS, zExtractFormat } from "@orchesh/shared";
 
 const targetOps = ["CLICK", "TYPE", "SELECT", "UPLOAD"] as const;
 
@@ -18,6 +18,11 @@ export const zExploreAct = z
     url: z.string().max(500).optional(),
     ask: z.strictObject({ name: z.string().regex(/^(session|file)\.[a-z0-9_]+$/), label: z.string().max(80) }).optional(),
     gate: z.enum(ENUMS.gateKind).optional(),
+    /**
+     * EXTRACT only (feature #7): the file format, if named. Not in the explorer's tool schema (kept short: core3-b2 cost
+     * rows); the map model reads it from the goal (xlsx by default). Code reads the page data; no model sees it (R2).
+     */
+    format: zExtractFormat.optional(),
     reason: z.string().max(120),
     plan_step: z.int().min(1).max(8).optional(),
   })
@@ -30,6 +35,7 @@ export const zExploreAct = z
     if (a.op === "OPEN") need(a.url !== undefined, "url", "OPEN needs url");
     if (a.op === "ASK") need(a.ask !== undefined, "ask", "ASK needs ask");
     if (a.op === "GATE") need(a.gate !== undefined, "gate", "GATE needs gate");
+    // EXTRACT without `format` is xlsx (training.ts): the default keeps the prompt short (core3-b2 cost row).
   });
 export type ExploreAct = z.infer<typeof zExploreAct>;
 

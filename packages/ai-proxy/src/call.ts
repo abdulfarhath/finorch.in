@@ -33,6 +33,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   "chat-summary": 300,
   // Q2 / Q4 (quality mode): a plan of <= 8 short lines; one verdict + a sentence.
   plan: 700, check: 400, confirm: 300,
+  // Feature #7: an extraction map copies the source's headers (up to 60) and maps each: a few thousand tokens at most.
+  "extraction-map": 6_000,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort

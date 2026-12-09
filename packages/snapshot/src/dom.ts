@@ -37,10 +37,10 @@ const ATTRS = [
   "aria-disabled", "autocomplete", "contenteditable", "aria-modal",
 ] as const;
 /** Nodes whose children or text are the field value. */
-const VALUE_TAGS = new Set(["input", "textarea", "select"]);
+export const VALUE_TAGS = new Set(["input", "textarea", "select"]);
 /** ARIA widgets whose text is the field value (custom dropdowns, rich text boxes). Their options are read apart. */
-const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "listbox"]);
-const roleAttr = (n: DomLike) => (n.getAttribute?.("role") ?? "").trim().split(/\s+/)[0] ?? "";
+export const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "listbox"]);
+export const roleAttr = (n: DomLike) => (n.getAttribute?.("role") ?? "").trim().split(/\s+/)[0] ?? "";
 
 /** Text of a node, skipping any nested field (a wrapping <label> must not leak a textarea/select or an ARIA widget's value). */
 function safeText(n: DomLike): string {

@@ -5,7 +5,7 @@
  */
 import { REPEAT_MAX } from "./engine/extend-types";
 
-export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "other"] as const;
+export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "extract", "other"] as const;
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
 export type RouteSkillEntry = {
@@ -14,6 +14,8 @@ export type RouteSkillEntry = {
   description?: string; examples?: string[];
   /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */
   repeats?: boolean;
+  /** D-ext8: the saved recipe has an extract step (code reads it from the recipe). */
+  extract?: boolean;
   /** L1: the version row and the labels text its meaning vector is made from (lib/skills/similar.ts). */
   skillId?: string; doc?: string;
 };
@@ -85,7 +87,11 @@ export function checkRoutePick(
   // EXT: "unrelated" = the model says the skill is for another task: no pick (the order learns, as with no skill).
   const s = f.fit === "unrelated" ? undefined : skills.find((x) => x.id === out.skill_id);
   const r = <T extends { skill: RouteSkillEntry | null }>(x: T) => (x.skill ? { ...x, fit: f.fit, extra: f.extra, ...(f.repeatCount !== undefined ? { repeatCount: f.repeatCount } : {}) } : x);
-  const acts = !!s && action !== "other" && action === out.skill_action;
+  // D-ext8: a skill whose saved recipe HAS an extract step (a code fact, `RouteSkillEntry.extract`) is picked for an order
+  // read as `extract` or `download` (an export order may be read either way). Any other skill keeps the strict match, so a
+  // site's own PDF download skill is never picked for a table copy, nor the other way round.
+  const fileTask = (a: string) => a === "extract" || a === "download";
+  const acts = !!s && action !== "other" && (action === out.skill_action || (!!s.extract && fileTask(action) && fileTask(out.skill_action)));
   if (site) return r({ skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false });
   if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return r({ skill: s!, site: null, action, askApp: false });
   const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
@@ -103,6 +109,9 @@ export function checkRoutePick(
  */
 export function sameTaskOf(prev: RouteAction | null, now: RouteAction | null): "same_task" | "order" | "unknown" {
   if (!prev || prev === "other" || !now || now === "other") return "unknown";
+  // D-ext8: while an EXTRACT run is live, words the brain reads as `download` ("make it csv") are the same task. Not the other
+  // way: a site-download run does not take a table copy as its own task.
+  if (prev === "extract" && now === "download") return "same_task";
   return now === prev || (FOLLOWS[prev] ?? []).includes(now) ? "same_task" : "order";
 }
 

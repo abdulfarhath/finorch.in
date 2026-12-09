@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import type { ExtractionMap, ExtractPort, PageStructure, ReadResult } from "@orchesh/shared";
+import { assertNoValues } from "./leak";
+import { memoryFileStore, setExtractFileStore } from "./file-store";
+import type { MapAsk } from "./map-ai";
+import { extractOnce } from "./step";
+
+const shape = (o: Partial<{ num: number; id: number; date: number }> = {}) => ({ n: 2, empty: 0, num: 0, date: 0, id: 0, len: [3, 9] as [number, number], ...o });
+const structure = (amount = "Amount"): PageStructure => ({
+  url_path: "/invoices",
+  sources: [{ index: 0, kind: "table", caption: "Invoices", headers: ["Invoice No", amount], rows: 2, shapes: [shape({ id: 2 }), shape({ num: 2 })] }],
+  controls: [{ role: "button", label: "Next" }],
+});
+const VALUES = ["INV-0001", "INV-0002", "1500.00", "99.50"];
+const answer = (amount = "Amount") => ({
+  v: 1, source: { kind: "table", headers: ["Invoice No", amount], index: 0 },
+  columns: [{ header: "Invoice No", field: "invoice_no", type: "id" }, { header: amount, field: "amount", type: "money" }],
+  pagination: { next: { role: "button", label: "Next" }, max_pages: 5 }, format: "xlsx",
+});
+const KEY = (n: number) => n.toString(16).padStart(16, "0");
+
+/** A page with two pages of rows: `amount` is the header the page shows; a map header it lacks is `missing`. */
+function port(amount = "Amount") {
+  let page = 0;
+  const reads: ExtractionMap[] = [];
+  const p: ExtractPort = {
+    scan: async () => structure(amount),
+    read: async (m) => {
+      reads.push(m);
+      const missing = m.columns.map((c) => c.header).filter((h) => h !== "Invoice No" && h !== amount);
+      if (missing.length) return { ok: true, missing, rows: [], next: "absent", page_key: KEY(9) } satisfies ReadResult;
+      page++;
+      return { ok: true, missing: [], rows: page === 1 ? [["INV-0001", "1500.00"]] : [["INV-0002", "99.50"]], next: page === 1 ? "enabled" : "disabled", page_key: KEY(page) };
+    },
+    next: async () => true,
+  };
+  return { p, reads };
+}
+
+function rig() {
+  const asks: Parameters<MapAsk>[0][] = [];
+  const mapAsk = (answerWith: unknown) => () => (async (r) => { asks.push(r); return { input: answerWith, turns: 1 }; }) as MapAsk;
+  return { asks, mapAsk };
+}
+const db = (async (fn: (t: never) => Promise<unknown>) => fn(undefined as never)) as never;
+const base = { db, userId: "u1", runId: "r1", sessionId: "s1", goal: "pull the invoice table" };
+
+afterEach(() => setExtractFileStore(undefined));
+
+test("learning: one AI map call (no value), all pages read, file stored, card has counts and a file id only", async () => {
+  const store = memoryFileStore();
+  setExtractFileStore(store);
+  const { asks, mapAsk } = rig();
+  const { p } = port();
+  const r = await extractOnce({ ...base, port: p, ask: { reason: "pull the table", format: "xlsx" }, mapAsk: mapAsk(answer()) });
+  assert.ok(r.ok);
+  assert.equal(r.rows, 2);
+  assert.equal(r.pages, 2);
+  assert.equal(asks.length, 1);
+  assert.deepEqual(assertNoValues([asks[0]!.system, asks[0]!.user], VALUES), []);
+  const card = r.card.data as { markdown: string; extract: { fileId: string } };
+  assert.deepEqual(assertNoValues([card.markdown], VALUES), []);
+  assert.match(card.markdown, /Saved 2 rows from 2 pages/);
+  assert.equal(card.extract.fileId, r.fileId);
+  const f = await store.get("u1", r.fileId);
+  assert.ok(f && f.bytes.length > 100);
+});
+
+test("replay with an unchanged page: no AI call", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const m = answer() as ExtractionMap;
+  const r = await extractOnce({ ...base, port: port().p, map: m, mapAsk: mapAsk({ none_reason: "must not be asked" }) });
+  assert.ok(r.ok);
+  assert.equal(asks.length, 0);
+  assert.equal(r.repaired, false);
+});
+
+test("replay on a changed page: one repair call with labels only; the repaired map is returned", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const { p, reads } = port("Invoice amount");
+  const r = await extractOnce({ ...base, port: p, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
+  assert.ok(r.ok);
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0]!.purpose, "repair");
+  assert.ok(asks[0]!.user.includes("Invoice amount"));
+  assert.deepEqual(assertNoValues([asks[0]!.user], VALUES), []);
+  assert.equal(r.repaired, true);
+  assert.equal(r.map.columns[1]!.header, "Invoice amount");
+  assert.equal(r.map.columns[1]!.field, "amount");
+  assert.equal(r.rows, 2);
+  assert.equal(reads.at(-1)!.columns[1]!.header, "Invoice amount");
+});
+
+test("replay: a repair the AI cannot make fails as no_source", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const r = await extractOnce({ ...base, port: port("Totally different").p, map: answer() as ExtractionMap, mapAsk: mapAsk({ none_reason: "no such column" }) });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.equal(r.why, "no_source");
+});
+
+test("no page, and no map from the AI, are failures", async () => {
+  const { mapAsk } = rig();
+  const none: ExtractPort = { scan: async () => undefined, read: async () => { throw new Error("x"); }, next: async () => false };
+  const a = await extractOnce({ ...base, port: none, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()) });
+  assert.deepEqual(a, { ok: false, why: "no_page" });
+  const b = await extractOnce({ ...base, port: port().p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk({ none_reason: "no table" }) });
+  assert.deepEqual(b, { ok: false, why: "map_failed" });
+});
+
+test("a bad cell is flagged in the card without its value", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const p: ExtractPort = {
+    scan: async () => structure(),
+    read: async () => ({ ok: true, missing: [], rows: [["INV-0001", "12O0.00"], ["INV-0002", "5.00"]], next: "absent", page_key: KEY(1) }),
+    next: async () => true,
+  };
+  const r = await extractOnce({ ...base, port: p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()) });
+  assert.ok(r.ok);
+  const md = (r.card.data as { markdown: string }).markdown;
+  assert.match(md, /Row 1, amount/);
+  assert.ok(!md.includes("12O0"));
+});
+
+test("a next page that does not open is shown to the owner as a partial read", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const p = port().p;
+  const stuck: ExtractPort = { ...p, next: async () => false };
+  const r = await extractOnce({ ...base, port: stuck, map: answer() as ExtractionMap, mapAsk: mapAsk({ none_reason: "not asked" }) });
+  assert.ok(r.ok);
+  assert.equal(r.pages, 1);
+  assert.ok(r.lines.some((l) => /only part of the table/i.test(l)), r.lines.join(" | "));
+});
+
+test("lost and stopped are their own failures (M1, L3): no file, no card, no map call", async () => {
+  const store = memoryFileStore();
+  setExtractFileStore(store);
+  const { PortLost } = await import("@orchesh/shared");
+  const { asks, mapAsk } = rig();
+  const gone: ExtractPort = { scan: async () => { throw new PortLost(); }, read: async () => { throw new PortLost(); }, next: async () => true };
+  assert.deepEqual(await extractOnce({ ...base, port: gone, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "lost" });
+  const mid: ExtractPort = { ...port().p, read: async () => { throw new PortLost(); } };
+  assert.deepEqual(await extractOnce({ ...base, port: mid, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "lost" });
+  assert.deepEqual(await extractOnce({ ...base, port: port().p, alive: async () => false, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "stopped" });
+  assert.equal(asks.length, 0);
+  assert.deepEqual(await store.listForRun("u1", "r1"), []);
+});
+
+test("M4: a code fit (columns moved) is by code with zero AI; a re-pointed header is by ai", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const moved: PageStructure = { ...structure(), sources: [{ ...structure().sources[0]!, headers: ["Amount", "Invoice No"], shapes: structure().sources[0]!.shapes.slice().reverse() }] };
+  const m = { ...(answer() as ExtractionMap), source: { kind: "table" as const, headers: ["Invoice No", "Amount"], index: 0, caption: "Invoices" } };
+  const p: ExtractPort = { ...port().p, scan: async () => moved, read: async (mm) => ({ ok: true, missing: [], rows: [mm.columns.map(() => "x")], next: "absent", page_key: KEY(5) }) };
+  const a = await extractOnce({ ...base, port: p, map: m, mapAsk: mapAsk({ none_reason: "not asked" }) });
+  assert.ok(a.ok && a.repaired && a.by === "code");
+  assert.equal(asks.length, 0);
+  const b = await extractOnce({ ...base, port: port("Invoice amount").p, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
+  assert.ok(b.ok && b.repaired && b.by === "ai");
+});
+
+test("M3: a changed table place or caption counts as repaired, with a note; a caption the map never had does not", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const m = answer() as ExtractionMap;
+  const withCap = { ...m, source: { ...m.source, caption: "Invoices" } };
+  const s2: PageStructure = { ...structure(), sources: [{ ...structure().sources[0]!, index: 2 }] };
+  const a = await extractOnce({ ...base, port: { ...port().p, scan: async () => s2 }, map: withCap, mapAsk: mapAsk({}) });
+  assert.ok(a.ok && a.repaired && a.by === "code");
+  const b = await extractOnce({ ...base, port: port().p, map: m, mapAsk: mapAsk({}) }); // saved without caption, page has one
+  assert.ok(b.ok && !b.repaired);
+});
+
+test("D-ext7: firstPageOnly never presses next and says the file is partial", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  let nexts = 0;
+  const p = port().p;
+  const r = await extractOnce({ ...base, port: { ...p, next: async () => { nexts++; return true; } }, firstPageOnly: true, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.equal(nexts, 0);
+  assert.equal(r.pages, 1);
+  assert.ok(r.lines.some((l) => /only part of the table/i.test(l)));
+  assert.match((r.card.data as { markdown: string }).markdown, /only read the first page/);
+});
+
+test("W6: progress keeps the first page's key; a retry that starts on a later page is flagged 'starts later'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { PortLost } = await import("@orchesh/shared");
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string } = {};
+  // attempt 1: page 1 is read, then the connection drops on the next click
+  const first = port().p;
+  const a = await extractOnce({ ...base, port: { ...first, next: async () => { throw new PortLost(); } }, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.deepEqual(a, { ok: false, why: "lost" });
+  assert.equal(progress.firstKey, KEY(1), "the first page's key was kept");
+  // attempt 2: the tab now shows page 2 (another key): the file is flagged
+  let shown = 1;
+  const second: ExtractPort = { ...first, read: async (m) => { shown++; return port().p.read(m).then((r) => ({ ...r, page_key: KEY(shown), next: "disabled" as const })); } };
+  const b = await extractOnce({ ...base, port: second, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(b.ok);
+  assert.ok(b.lines.some((l) => /starts later/.test(l)), `lines: ${b.lines.join(" | ")}`);
+  assert.ok(b.problems >= 1);
+  assert.equal(progress.firstKey, KEY(1), "the saved first key is not replaced by the retry's");
+  // attempt 3: the retry lands on page 1 again (same key): complete, no flag
+  const c = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(c.ok);
+  assert.ok(!c.lines.some((l) => /starts later/.test(l)));
+  assert.equal(c.problems, 0);
+});
+
+test("W6: with no saved first key the first read sets it and nothing is flagged", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string } = {};
+  const r = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok && r.problems === 0);
+  assert.equal(progress.firstKey, KEY(1));
+});
+
+test("M-b: refuse() is asked with the made map; a refused source reads nothing and stores nothing, another is allowed", async () => {
+  const store = memoryFileStore();
+  setExtractFileStore(store);
+  const { asks, mapAsk } = rig();
+  const seen: ExtractionMap[] = [];
+  const { p, reads } = port();
+  const no = await extractOnce({ ...base, port: p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()), refuse: (m) => { seen.push(m); return true; } });
+  assert.deepEqual(no, { ok: false, why: "duplicate" });
+  assert.equal(asks.length, 1, "the map was made (the source is known only then)");
+  assert.equal(seen[0]!.source.caption, undefined);
+  assert.deepEqual(seen[0]!.source.headers, ["Invoice No", "Amount"]);
+  assert.equal(reads.length, 0, "nothing was read");
+  assert.deepEqual(await store.listForRun("u1", "r1"), []);
+  const yes = await extractOnce({ ...base, port: port().p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()), refuse: () => false });
+  assert.ok(yes.ok);
+});
+
+test("prepare (noRepair): a map the code cannot fit asks no AI and is 'no_source'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const r = await extractOnce({ ...base, port: port("Invoice amount").p, noRepair: true, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
+  assert.deepEqual(r, { ok: false, why: "no_source" });
+  assert.equal(asks.length, 0);
+});
+
+test("round-5 LOW-1: a saved first key of ANOTHER table does not flag this one as 'starts later'", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  // the first key was saved while reading another table (the explorer chose this one after a lost read)
+  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(7), source: "table|Note No\u0001Amount" };
+  const r = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.ok(!r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
+  assert.equal(progress.firstKey, KEY(1), "this table's first key replaces the other table's");
+});
+
+test("round-6 MED-B: the same table with its caption dropped or reworded on a retry is still the same source", async () => {
+  const { sourceIdOf } = await import("./step");
+  const m = answer() as ExtractionMap;
+  const noCaption = { ...m, source: { ...m.source } } as ExtractionMap;
+  delete (noCaption.source as { caption?: string }).caption;
+  const reworded = { ...m, source: { ...m.source, caption: "Invoices, page 2 of 3" } } as ExtractionMap;
+  assert.equal(sourceIdOf(noCaption), sourceIdOf(m));
+  assert.equal(sourceIdOf(reworded), sourceIdOf(m));
+  assert.notEqual(sourceIdOf({ ...m, source: { ...m.source, headers: ["Note No", "Amount"] } } as ExtractionMap), sourceIdOf(m));
+  // a retry of the same table that starts on page 2, its map now without the caption: still flagged
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(1), source: sourceIdOf(m) };
+  const late: ExtractPort = { ...port().p, read: async (x) => port().p.read(x).then((r) => ({ ...r, page_key: KEY(5), next: "disabled" as const })) };
+  const r = await extractOnce({ ...base, port: late, progress, map: noCaption, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.ok(r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
+});

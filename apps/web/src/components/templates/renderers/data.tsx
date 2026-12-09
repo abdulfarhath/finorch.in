@@ -7,7 +7,7 @@ import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, type RendererProps } from "../ui";
-import { EXTEND_TERMS, FIND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
+import { EXTEND_TERMS, EXTRACT_TERMS, FIND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
 import { ListCard } from "./list";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
@@ -81,6 +81,11 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           >
             {OTHER_CHAT_TERMS.go}
           </Btn>
+        </div>
+      )}
+      {data.extract && (
+        <div className="btns">
+          <a className="btn tpl-btn btn--primary" href={`/api/extract/${encodeURIComponent(data.extract.fileId)}`} style={{ textDecoration: "none" }} download>{EXTRACT_TERMS.download}</a>
         </div>
       )}
       {data.pageLoad && (

@@ -50,6 +50,7 @@ import { tabCheck } from "./tab-check";
 import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
+import { dropExtractWaits, extractReplied, setExtractSender } from "./extract-port";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -57,7 +58,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** Extension -> server frames the replay loop handles. */
 export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" }>;
 /** Extension -> server frames the training loop handles (control goes to onControl). */
-export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" }>;
+export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" | "extract_reply" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
@@ -96,7 +97,7 @@ type Conn = {
 /** A4: how long a new socket waits for the extension's `hello` before it counts as a build without one. */
 export const HELLO_WAIT_MS = 3000;
 /** Frames that make the extension touch the page (R1/R2: never to an extension the server cannot vouch for). */
-const ACT_FRAMES: readonly string[] = ["do", "approve_click", "secret_fill"];
+const ACT_FRAMES: readonly string[] = ["do", "approve_click", "secret_fill", "extract"];
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
@@ -197,6 +198,7 @@ export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, 
   c.ws.send(JSON.stringify({ ...extra, ...msg.data, seq }));
   return true;
 }
+setExtractSender(sendToRun); // feature #7: the extract port sends through this gateway
 
 /** Closes the run's socket (1000 run finished, 4004 run not active). */
 export function closeRun(runId: string, code: number): void {
@@ -250,6 +252,8 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
   if (m.t === "hello") return c.gotHello({ protocol: m.protocol, build: m.build }); // A4: read at once, not queued
+  // Feature #7: an `extract_reply` is read at once, like `hello`: a caller (a loop step) is waiting for it, so it never queues behind a frame.
+  if (m.t === "extract_reply") { extractReplied(c.runId, m); return; }
   const r = raw as Record<string, unknown>;
   // D-rev20 (review 6): queued, so a frame handled at once (a gate) never overtakes the first snapshot's pin write.
   void c.queue(() => handle(c, m, r));
@@ -306,6 +310,8 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   if (m.t === "result" && m.ms !== undefined) console.log(`ws: run ${c.runId} act ${m.ok ? "ok" : (m.failure ?? "failed")} in ${m.ms} ms`); // B3 speed metric: numbers and a code only
+  // Feature #7: an `extract_reply` answers the driver's own request (see `receive`); never a loop frame.
+  if (m.t === "extract_reply") return; // resolved in `receive`
   if (m.t === "approve" || m.t === "hello") return; // D-core2-2d: the controller's (approve_click); A4: read in `receive`; never a loop frame
   if (c.training) {
     const h = state.training;
@@ -387,12 +393,17 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
     connId: randomUUID(),
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
   };
-  state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");
+  const prev = state.conns.get(c.runId);
+  if (prev) {
+    dropExtractWaits(c.runId); // feature #7: a call waiting on the replaced socket gets no reply any more: it ends now (lost)
+    prev.ws.close(CLOSE.done, "replaced");
+  }
   state.conns.set(c.runId, c);
   ws.on("message", (data, isBinary) => receive(c, data, isBinary));
   ws.on("error", () => ws.terminate());
   ws.on("close", () => {
     if (state.conns.get(c.runId) !== c) return; // replaced: the new socket keeps the lock
+    dropExtractWaits(c.runId); // feature #7: an extraction waiting on this socket ends now
     state.conns.delete(c.runId);
     unlockRun(c.runId);
     // D-rev20 (review 1): another chat's run took the browser (or the socket dropped). After a grace time without a

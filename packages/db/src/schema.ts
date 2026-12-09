@@ -5,9 +5,9 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { HandoverKind, RecipeStep } from "@orchesh/shared";
+import type { ExtractionMap, HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -73,6 +73,12 @@ export interface RunLoopState {
   reset?: boolean;
   /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
   needsRepair?: string;
+  /**
+   * Feature #7 (W6): the extract step's retry state after a lost connection: how many times the page did not answer
+   * (capped, then the owner does the step) and the first page's key of the first attempt (a retry that starts on another
+   * page is flagged "starts later"). Page keys are hashes, never a value. Cleared on success, on another failure and on another step.
+   */
+  extractTry?: { stepId: string; lost: number; firstKey?: string };
   /** CORE2-3 (RC-5): signature of the page a format 4 replay's approve gate opened on (the [Yes] click checks that page). */
   approveSig?: string;
   /** D-rev34: the open approve gate's button label (interface text), so the controller names it when the engine is away. */
@@ -136,6 +142,11 @@ export interface TrainingExtend {
 
 /** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
 export interface TrainingLoopState {
+  /** Feature #7: sources already copied into a file in this run (page signature + the table's place, caption and headers): the same one again is refused, another table on the same page is not. */
+  extractedOn?: string[];
+  /** Feature #7 (W6): the EXTRACT being retried after a lost connection. `key` = next step id + intent; another step or intent starts again. Page keys are hashes, never a value. */
+  /** `source`: which table `firstKey` belongs to (kind, caption, headers): another table of the same step starts clean. */
+  extractTry?: { key: string; lost: number; firstKey?: string; source?: string };
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
   /**
@@ -314,7 +325,13 @@ export type RepairNote =
    * M5 D4: the AI repair found the step's target under a new label (same intent, the page changed its words): the
    * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
    */
-  | { kind: "target"; before: string; role: string; label: string };
+  | { kind: "target"; before: string; role: string; label: string }
+  /**
+   * Feature #7: the extract step's saved map did not fit the page; the repaired map (labels and names only, no value)
+   * replaces it in the next version. `by`: "code" = fitMap (same headers, any order; zero AI turns), "ai" = a labels-only
+   * AI repair. Only a code fit is signed at once (D-ext5); an AI repair is a draft the owner saves. Absent = "ai".
+   */
+  | { kind: "extract_map"; before: string; map: ExtractionMap; by?: "code" | "ai" };
 
 export interface UserSettings {
   monthlyTokenLimit: number;
@@ -514,6 +531,31 @@ export const chatValues = pgTable("chat_values", {
   textHash: text("text_hash").notNull(),
   bindHash: text("bind_hash").notNull(), // with the user's value salt
 }, (t) => [unique().on(t.chatId, t.name)]);
+
+// node-postgres returns a Buffer, PGlite a Uint8Array: both become a Buffer.
+const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  toDriver: (v) => v,
+  fromDriver: (v) => Buffer.from(v),
+});
+
+/**
+ * Feature #7 (D-ext1, migration 0032): the CSV / XLSX a run's extract step wrote. `bytes` is the envelope ciphertext
+ * (packages/vault: v1.<wrapped key>.<sealed file>, AAD = the row id), never the file in clear (R9). Names and counts
+ * only otherwise; the AI never reads the file (R2). Deleted with the run or at `delete_after`.
+ */
+export const extractFiles = pgTable("extract_files", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  rows: integer("rows").notNull(),
+  problems: integer("problems").notNull(),
+  bytes: bytea("bytes").notNull(),
+  dataKeyId: text("data_key_id").notNull(),
+  deleteAfter: ts("delete_after").notNull().default(sql`now() + interval '90 days'`),
+}, (t) => [index("extract_files_run_idx").on(t.runId)]);
 
 /** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
 export const sessionFiles = pgTable("session_files", {

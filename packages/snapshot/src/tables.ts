@@ -1,0 +1,641 @@
+// Feature #7 (D-ext1): the page reader for DATA EXTRACTION. Pure TS over the structural `DomLike` type, so it runs in the
+// content script on the live DOM (and in tests on jsdom or fake nodes).
+//
+//   scanStructure -> PageStructure : headers, captions, row counts, per-column SHAPE counts and the page's controls.
+//                    Never one cell value (R3); the AI sees only this.
+//   readSource    -> ReadResult    : the cell values of the source an ExtractionMap names. Code only (R2).
+//   findNext      -> the enabled next-page control of the map (never a gate control).
+//
+// No word lists: tables are found by tag / ARIA role, headers are matched by exact normalized text, shapes are
+// structural character classes (digits, separators, letter+digit mix), never header or month words.
+//
+// Documented limits (upgrade by need):
+//  - rowspan: a cell with rowspan > 1 repeats its text in the next rows of the same column position (minimal);
+//    colspan: a header cell with colspan k maps to the first of its k columns; a data cell fills k positions.
+//  - a cell that holds an input / textarea / select / contenteditable / ARIA textbox reads as "" (R2: a typed value is
+//    never read; the cell is simply empty).
+//  - list: ul / ol / role=list with >= 2 items. Items with dt/dd pairs, or with children that carry a label (aria-label
+//    with text, or a <label> followed by its sibling), give columns by label; items with only free text give one column
+//    "#1". Nested lists are their own sources.
+//  - the gate check of a next control looks at the control's own labels and whether it wraps a heading, image or list
+//    item (gateOfFacts). It does not look at the form around it.
+import {
+  EXTRACT_LIMITS,
+  type ColShape,
+  type ControlInfo,
+  type ExtractionMap,
+  type ExtractKind,
+  type PageStructure,
+  type ReadResult,
+  type SourceInfo,
+} from "@orchesh/shared";
+import { fnv64, looksLikeValue } from "./core.ts";
+import { VALUE_ROLES, VALUE_TAGS, roleAttr, type DomLike } from "./dom.ts";
+import { gateOfFacts } from "./gates.ts";
+
+const ELEMENT = 1;
+const TEXT = 3;
+const SKIP_TAGS = new Set(["script", "style", "noscript", "template"]);
+const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+const TABLE_ROLES = new Set(["table", "grid", "treegrid"]);
+const CELL_ROLES = new Set(["cell", "gridcell", "rowheader", "columnheader"]);
+const MIN_LIST_ITEMS = 2;
+const LABEL_TAGS = new Set(["dt", "label", "th", "legend", "caption", ...HEADINGS]);
+const LABEL_ROLES = new Set(["heading", "rowheader", "columnheader", "term"]);
+const ATTR_DEPTH = 12;
+
+export interface TableOpts {
+  /** Same contract as `fromDom`: true = not rendered (subtree skipped), "self" = this element's own text is not shown. */
+  isHidden?: (n: DomLike) => boolean | "self";
+}
+export interface ScanOpts extends TableOpts {
+  url_path?: string;
+}
+export interface ReadOpts extends TableOpts {
+  /** Rows kept per page (default EXTRACT_LIMITS.rowsPerPage). */
+  maxRows?: number;
+}
+
+const tagOf = (n: DomLike) => (n.tagName ?? "").toLowerCase();
+const attr = (n: DomLike, a: string) => n.getAttribute?.(a) ?? null;
+const squash = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim();
+/** Header / label comparison: lowercase, squashed spaces, exact equality afterwards. No synonyms. */
+/** Table header key: squashed and lower-cased (not gates.ts `tableLabel`, which keeps case). */
+export const tableLabel = (s: string) => squash(s).toLowerCase();
+const clipTo = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
+const isEl = (n: DomLike) => n.nodeType === ELEMENT;
+const kidsOf = (n: DomLike): DomLike[] => [...Array.from(n.childNodes), ...Array.from(n.shadowRoot?.childNodes ?? [])];
+const elKids = (n: DomLike) => kidsOf(n).filter(isEl);
+
+const editable = (n: DomLike) => { const c = attr(n, "contenteditable"); return c !== null && c.toLowerCase() !== "false"; };
+
+function makeReader(opts: TableOpts) {
+  /** 0 = shown, 1 = skip the subtree, 2 = self not shown (children may be). */
+  const hid = (n: DomLike): 0 | 1 | 2 => {
+    if (!isEl(n)) return 0;
+    if (attr(n, "hidden") !== null || attr(n, "aria-hidden") === "true") return 1;
+    const h = opts.isHidden?.(n);
+    return h === true ? 1 : h === "self" ? 2 : 0;
+  };
+  /** Static text of a node: never a field value, never hidden text, never script / style. */
+  const text = (n: DomLike): string => {
+    if (n.nodeType === TEXT) return n.nodeValue ?? "";
+    if (!isEl(n)) return "";
+    const tag = tagOf(n);
+    if (SKIP_TAGS.has(tag) || VALUE_TAGS.has(tag) || n.isContentEditable || editable(n) || VALUE_ROLES.has(roleAttr(n))) return "";
+    const h = hid(n);
+    if (h === 1) return "";
+    return kidsOf(n).map((c) => (h === 2 && c.nodeType === TEXT ? "" : text(c))).join(" ");
+  };
+  const sq = (n: DomLike) => squash(text(n));
+  /** Text of an element named by aria-labelledby (static text only). */
+  const byRef = (n: DomLike): string => {
+    const ids = (attr(n, "aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+    return squash(ids.map((id) => { const t = n.ownerDocument?.getElementById(id); return t ? text(t) : ""; }).join(" "));
+  };
+  return { hid, text, sq, byRef };
+}
+type Reader = ReturnType<typeof makeReader>;
+/** Rows are kept up to this many JSON characters (the page could be huge). */
+const ROW_CHARS = 4_000_000;
+type Got = Omit<Raw, "index" | "caption" | "el">;
+
+// ---------- shapes ----------
+
+const CURRENCY_ETC = /[\p{Sc},\s()%+\-−]/gu;
+/** Parses as a number after removing currency marks, separators, spaces, brackets, percent and sign. */
+export function isNumeric(v: string): boolean {
+  const s = v.replace(CURRENCY_ETC, "");
+  return /\d/.test(s) && /^(\d+(\.\d*)?|\.\d+)$/.test(s);
+}
+const DATE_SHAPES = [
+  /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/,
+  /^\d{4}[/.-]\d{1,2}[/.-]\d{1,2}$/,
+  /^\d{1,2}[ -][A-Za-z]{3,9}[ ,-]*\d{2,4}$/,
+];
+const TIME_TAIL = /(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)$/;
+/** Looks like a date by shape (digits and separators; a 3+ letter month token is detected structurally, not by name). */
+export function isDateShape(v: string): boolean {
+  const s = v.trim().replace(TIME_TAIL, "");
+  return DATE_SHAPES.some((re) => re.test(s));
+}
+/** Letters and digits mixed, no spaces. */
+export const isIdShape = (v: string) => /^(?=.*\p{L})(?=.*\d)\S+$/u.test(v);
+
+function shapeOf(rows: readonly (readonly string[])[], col: number): ColShape {
+  const s: ColShape = { n: rows.length, empty: 0, num: 0, date: 0, id: 0, len: [0, 0] };
+  let min = Infinity;
+  let max = 0;
+  for (const r of rows) {
+    const v = r[col] ?? "";
+    if (v === "") s.empty++;
+    else {
+      if (isNumeric(v)) s.num++;
+      if (isDateShape(v)) s.date++;
+      if (isIdShape(v)) s.id++;
+    }
+    min = Math.min(min, v.length);
+    max = Math.max(max, v.length);
+  }
+  s.len = [min === Infinity ? 0 : min, max];
+  return s;
+}
+
+// ---------- sources ----------
+
+interface Raw {
+  kind: ExtractKind;
+  index: number;
+  /** The source element (document order, for the next-page control search). */
+  el: DomLike;
+  /** The DATA elements of the source (rows / items / dd). A control inside one is a row action, never a pager. */
+  data: DomLike[];
+  caption?: string;
+  /** Display headers (value-like or empty ones replaced by `#<i+1>`). */
+  headers: string[];
+  /** One array per data row, indexed like `headers`. */
+  rows: string[][];
+  /** Data rows seen, also past `maxRows`. */
+  rowCount: number;
+  cut: boolean;
+}
+
+/** Text that is, or looks like, a value (id, number, date, mixed letters + digits): never shown to the AI as a label. */
+const valueLike = (t: string) => looksLikeValue(t) || isNumeric(t) || isDateShape(t) || isIdShape(t);
+// Residual risk (documented, accepted): header cells are treated as page labels, like control labels in core.ts
+// `keep(..., always)`. A pivot table whose column headers are plain names (no digits, no id shape), e.g. one column
+// per client, is still shown as headers. Only value-shaped headers become `#<i+1>`.
+const displayHeader = (raw: string, i: number): string => {
+  const t = clipTo(squash(raw), EXTRACT_LIMITS.label);
+  return t === "" || valueLike(t) ? `#${i + 1}` : t;
+};
+const isPlaceholder = (h: string) => /^#\d+$/.test(h);
+
+const cellRole = (c: DomLike) => roleAttr(c);
+const isCellEl = (c: DomLike) => {
+  const t = tagOf(c);
+  return t === "td" || t === "th" || CELL_ROLES.has(cellRole(c));
+};
+const isRowEl = (n: DomLike) => tagOf(n) === "tr" || roleAttr(n) === "row";
+const isTableEl = (n: DomLike) => tagOf(n) === "table" || TABLE_ROLES.has(roleAttr(n));
+const isHeaderCell = (c: DomLike) => {
+  const r = cellRole(c);
+  if (r === "columnheader") return true;
+  if (r === "rowheader" || r === "cell" || r === "gridcell") return false;
+  return tagOf(c) === "th" && attr(c, "scope") !== "row";
+};
+/** A row's label cell: th (any scope) or role=rowheader / columnheader. */
+const isLabelCell = (c: DomLike) => tagOf(c) === "th" ? cellRole(c) === "" || cellRole(c) === "rowheader" || cellRole(c) === "columnheader" : cellRole(c) === "rowheader";
+const span = (c: DomLike, a: "colspan" | "rowspan") => {
+  const v = Number.parseInt(attr(c, a) ?? "1", 10);
+  return Number.isFinite(v) && v > 1 ? Math.min(v, EXTRACT_LIMITS.cols) : 1;
+};
+
+/** Rows of a table element: tr / role=row below it, not inside a nested table. `thead` rows are flagged head, `tfoot` rows foot. */
+function tableRows(table: DomLike, rd: Reader): { row: DomLike; head: boolean; foot: boolean }[] {
+  const out: { row: DomLike; head: boolean; foot: boolean }[] = [];
+  const walk = (n: DomLike, head: boolean, foot: boolean) => {
+    for (const c of elKids(n)) {
+      if (rd.hid(c) === 1) continue;
+      if (isRowEl(c)) out.push({ row: c, head, foot });
+      else if (isTableEl(c)) continue;
+      else walk(c, head || tagOf(c) === "thead", foot || tagOf(c) === "tfoot");
+    }
+  };
+  walk(table, false, false);
+  return out;
+}
+const cellsOf = (row: DomLike, rd: Reader) => {
+  const out: DomLike[] = [];
+  const walk = (n: DomLike) => {
+    for (const c of elKids(n)) {
+      if (rd.hid(c) === 1) continue;
+      if (isCellEl(c)) out.push(c);
+      else if (!isRowEl(c) && !isTableEl(c)) walk(c);
+    }
+  };
+  walk(row);
+  return out;
+};
+
+/** A caption from <caption>, aria-label or aria-labelledby only (never a nearby heading: it can hold data). Value-like = dropped. */
+function captionOf(el: DomLike, rd: Reader): string | undefined {
+  let cap = "";
+  for (const c of elKids(el)) if (tagOf(c) === "caption") { cap = rd.sq(c); break; }
+  cap ||= squash(attr(el, "aria-label") ?? "") || rd.byRef(el);
+  cap = clipTo(cap, EXTRACT_LIMITS.label);
+  return cap && !valueLike(cap) ? cap : undefined;
+}
+
+interface Placed { cell: DomLike; r: number; c: number; cs: number; rs: number }
+/** Grid positions of every cell, honoring colspan and rowspan (a spanned position is skipped by the cells after it). */
+function placeGrid(rows: readonly (readonly DomLike[])[]): Placed[][] {
+  const occ = rows.map(() => new Set<number>());
+  return rows.map((cells, r) => {
+    const placed: Placed[] = [];
+    let p = 0;
+    for (const cell of cells) {
+      while (occ[r]!.has(p)) p++;
+      const cs = span(cell, "colspan");
+      const rs = span(cell, "rowspan");
+      placed.push({ cell, r, c: p, cs, rs });
+      for (let rr = r; rr < Math.min(r + rs, rows.length); rr++) for (let cc = p; cc < p + cs; cc++) occ[rr]!.add(cc);
+      p += cs;
+    }
+    return placed;
+  });
+}
+
+/**
+ * A row that holds only controls (a pager written as a list or a row of buttons) is not data: its controls stay
+ * visible to the control search. Any other row / item is data and its controls are row actions.
+ */
+function controlOnly(n: DomLike, rd: Reader): boolean {
+  let found = false;
+  const w = (c: DomLike, depth: number): string => {
+    if (c.nodeType === TEXT) return c.nodeValue ?? "";
+    if (!isEl(c) || depth > 3 * ATTR_DEPTH) return "";
+    if (SKIP_TAGS.has(tagOf(c)) || rd.hid(c) === 1) return "";
+    if (controlOf(c, rd)) { found = true; return ""; }
+    if (VALUE_TAGS.has(tagOf(c))) return "";
+    return kidsOf(c).map((k) => w(k, depth + 1)).join(" ");
+  };
+  const t = squash(kidsOf(n).map((k) => w(k, 0)).join(" "));
+  return found && t === "";
+}
+
+/** Table / grid -> Raw, or a fields source (2-column th/td rows), or undefined (no header, no rows). */
+function readTable(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
+  const rows = tableRows(el, rd);
+  const info = rows.filter((r) => !r.foot).map((r) => ({ ...r, cells: cellsOf(r.row, rd) })).filter((r) => r.cells.length > 0);
+  if (info.length === 0) return undefined;
+  // fields: every row is exactly a label cell then a value cell
+  if (info.every((r) => r.cells.length === 2 && isLabelCell(r.cells[0]!) && !isHeaderCell(r.cells[1]!) && !isLabelCell(r.cells[1]!) && !r.head)) {
+    const headers = info.map((r, i) => displayHeader(rd.sq(r.cells[0]!), i));
+    return { kind: "fields", headers, rows: [info.map((r) => clipTo(rd.sq(r.cells[1]!), EXTRACT_LIMITS.cell))], rowCount: 1, cut: false, data: info.map((r) => r.row) };
+  }
+  const isHeaderRow = (r: (typeof info)[number]) => r.head || r.cells.every(isHeaderCell);
+  const firstData = info.findIndex((r) => !isHeaderRow(r));
+  const H = firstData < 0 ? info.length : firstData;
+  if (H === 0) return undefined;
+  const grid = placeGrid(info.map((r) => r.cells));
+  // Header grid over ALL header rows: each column's header is the path of distinct header texts covering it, top to bottom.
+  const cover: (Placed | undefined)[][] = Array.from({ length: H }, () => []);
+  let width = 0;
+  for (let r = 0; r < H; r++) {
+    for (const pl of grid[r]!) {
+      width = Math.max(width, pl.c + pl.cs);
+      for (let rr = r; rr < Math.min(r + pl.rs, H); rr++) for (let cc = pl.c; cc < pl.c + pl.cs; cc++) cover[rr]![cc] = pl;
+    }
+  }
+  const headText = (c: DomLike) => rd.sq(c) || squash(attr(c, "aria-label") ?? "") || squash(attr(c, "title") ?? "");
+  const headCols: { text: string; pos: number }[] = [];
+  for (let c = 0; c < width && headCols.length < EXTRACT_LIMITS.cols; c++) {
+    const bottom = cover[H - 1]![c];
+    if (bottom && bottom === cover[H - 1]![c - 1]) continue; // a colspan in the bottom header row: one column, the first
+    const parts: string[] = [];
+    const seenPl = new Set<Placed>();
+    let any = false;
+    for (let h = 0; h < H; h++) {
+      const pl = cover[h]![c];
+      if (!pl || seenPl.has(pl)) continue;
+      seenPl.add(pl);
+      any = true;
+      const t = clipTo(headText(pl.cell), EXTRACT_LIMITS.label);
+      if (t !== "" && !valueLike(t) && !parts.includes(t)) parts.push(t);
+    }
+    if (any) headCols.push({ text: parts.join(" / "), pos: c });
+  }
+  const headers = headCols.map((h, i) => displayHeader(h.text, i));
+  const out: string[][] = [];
+  const data: DomLike[] = [];
+  let rowCount = 0;
+  let chars = 0;
+  const carry = new Map<number, { text: string; left: number }>();
+  for (let ri = H; ri < info.length; ri++) {
+    const r = info[ri]!;
+    const byPos = new Map<number, string>();
+    for (const [cc, g] of carry) {
+      byPos.set(cc, g.text);
+      if (--g.left <= 0) carry.delete(cc);
+    }
+    if (isHeaderRow(r)) continue;
+    if (!controlOnly(r.row, rd)) data.push(r.row);
+    rowCount++;
+    if (out.length >= maxRows || chars >= ROW_CHARS) continue; // counted, not read
+    for (const pl of grid[ri]!) {
+      const t = clipTo(rd.sq(pl.cell), EXTRACT_LIMITS.cell);
+      for (let cc = pl.c; cc < pl.c + pl.cs; cc++) {
+        byPos.set(cc, t);
+        if (pl.rs > 1) carry.set(cc, { text: t, left: pl.rs - 1 });
+      }
+    }
+    const row = headCols.map((h) => byPos.get(h.pos) ?? "");
+    chars += JSON.stringify(row).length;
+    out.push(row);
+  }
+  return { kind: "table", headers, rows: out, rowCount, cut: rowCount > out.length, data };
+}
+
+/** dl: dt -> dd. Several dd after one dt are joined by a space. */
+function readDl(el: DomLike, rd: Reader): Got | undefined {
+  const pairs: { label: string; value: string }[] = [];
+  const dds: DomLike[] = [];
+  const walk = (n: DomLike) => {
+    for (const c of elKids(n)) {
+      if (rd.hid(c) === 1 || tagOf(c) === "dl") continue;
+      const t = tagOf(c);
+      if (t === "dt") pairs.push({ label: rd.sq(c), value: "" });
+      else if (t === "dd") { dds.push(c); const p = pairs[pairs.length - 1]; if (p) p.value = squash(`${p.value} ${rd.sq(c)}`); }
+      else walk(c);
+    }
+  };
+  walk(el);
+  if (pairs.length === 0) return undefined;
+  return {
+    kind: "fields",
+    headers: pairs.map((p, i) => displayHeader(p.label, i)),
+    rows: [pairs.map((p) => clipTo(p.value, EXTRACT_LIMITS.cell))],
+    rowCount: 1,
+    cut: false,
+    data: dds,
+  };
+}
+
+/** Labelled values inside one list item: dt/dd pairs, elements with an aria-label and text, a <label> then its sibling. */
+function itemPairs(item: DomLike, rd: Reader): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  const walk = (n: DomLike, depth: number) => {
+    if (depth > ATTR_DEPTH) return;
+    const ks = kidsOf(n);
+    for (let i = 0; i < ks.length; i++) {
+      const c = ks[i]!;
+      if (!isEl(c) || rd.hid(c) === 1) continue;
+      const t = tagOf(c);
+      if (t === "dt") {
+        const dd = ks.slice(i + 1).find((k) => isEl(k) && tagOf(k) === "dd");
+        out.push({ label: rd.sq(c), value: dd ? rd.sq(dd) : "" });
+        continue;
+      }
+      if (t === "dd") continue;
+      if (t === "label") {
+        const next = ks.slice(i + 1).find(isEl);
+        if (next) { out.push({ label: rd.sq(c), value: rd.sq(next) }); i = ks.indexOf(next); }
+        continue;
+      }
+      // An aria-label is a column label only on label-like markup (heading, term, header cell); on any other element it
+      // can name a person or a thing (an avatar), which is data.
+      const al = LABEL_TAGS.has(t) || LABEL_ROLES.has(roleAttr(c)) ? squash(attr(c, "aria-label") ?? "") : "";
+      const v = rd.sq(c);
+      if (al && v && !VALUE_TAGS.has(t)) { out.push({ label: al, value: v }); continue; }
+      walk(c, depth + 1);
+    }
+  };
+  walk(item, 0);
+  return out;
+}
+
+function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
+  const items: DomLike[] = [];
+  const walk = (n: DomLike) => {
+    for (const c of elKids(n)) {
+      if (rd.hid(c) === 1) continue;
+      if (tagOf(c) === "li" || roleAttr(c) === "listitem") items.push(c);
+      else if (!isListEl(c) && !isTableEl(c)) walk(c);
+    }
+  };
+  walk(el);
+  if (items.length < MIN_LIST_ITEMS) return undefined;
+  const labels: string[] = [];
+  const parsed = items.map((it) => {
+    const pairs = itemPairs(it, rd).filter((p) => squash(p.label) !== "" && !valueLike(clipTo(squash(p.label), EXTRACT_LIMITS.label)));
+    return pairs.length > 0 ? pairs : [{ label: "", value: rd.sq(it) }];
+  });
+  const rawHeaders: string[] = [];
+  for (const ps of parsed) for (const p of ps) if (p.label !== "" && !labels.includes(p.label)) labels.push(p.label);
+  if (labels.length === 0) rawHeaders.push("");
+  else rawHeaders.push(...labels.slice(0, EXTRACT_LIMITS.cols));
+  const headers = rawHeaders.map((h, i) => displayHeader(h, i));
+  const rows: string[][] = [];
+  let chars = 0;
+  for (const ps of parsed) {
+    if (rows.length >= maxRows || chars >= ROW_CHARS) break;
+    const row = rawHeaders.map((h) => clipTo(ps.find((p) => p.label === h)?.value ?? "", EXTRACT_LIMITS.cell));
+    chars += JSON.stringify(row).length;
+    rows.push(row);
+  }
+  return { kind: "list", headers, rows, rowCount: items.length, cut: items.length > rows.length, data: items.filter((it) => !controlOnly(it, rd)) };
+}
+const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
+
+/** Every source of the page in page order (internal: carries the cell texts). */
+function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
+  const rd = makeReader(opts);
+  const out: Raw[] = [];
+  const visit = (n: DomLike) => {
+    if (!isEl(n) || out.length >= EXTRACT_LIMITS.sources) return;
+    const tag = tagOf(n);
+    if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
+    let got: Got | undefined;
+    if (isTableEl(n)) got = readTable(n, rd, maxRows);
+    else if (tag === "dl") got = readDl(n, rd);
+    else if (isListEl(n)) got = readList(n, rd, maxRows);
+    if (got && got.headers.length > 0) {
+      const caption = captionOf(n, rd);
+      out.push({ ...got, index: out.length, el: n, ...(caption ? { caption } : {}) });
+    }
+    for (const c of kidsOf(n)) visit(c);
+  };
+  visit(root);
+  return out;
+}
+
+/** Structure of the page for the AI (R3): headers, captions, counts, shapes, controls. No cell value. */
+export function scanStructure(root: DomLike, opts: ScanOpts = {}): PageStructure {
+  const raws = collect(root, opts, Number.POSITIVE_INFINITY);
+  const sources: SourceInfo[] = raws.map((r) => ({
+    index: r.index,
+    kind: r.kind,
+    ...(r.caption ? { caption: r.caption } : {}),
+    headers: r.headers,
+    rows: r.rowCount,
+    shapes: r.headers.map((_, i) => shapeOf(r.rows, i)),
+  }));
+  const controls = listControls(root, opts, { skip: dataOf(raws) }).map((c) => c.info);
+  return { url_path: clipTo(opts.url_path ?? "", 500), sources, controls };
+}
+
+// ---------- finding the mapped source ----------
+
+interface Locatable { kind: ExtractKind; index: number; caption?: string | undefined; headers: readonly string[] }
+
+/** `#k` placeholder headers (value-like or empty) carry no information: they do not count when `skip` is set. */
+function matchCount(wanted: readonly string[], have: readonly string[], skip: boolean): number {
+  const pool = have.map((h) => (skip && isPlaceholder(h) ? "\u0000" : tableLabel(h)));
+  let n = 0;
+  for (const w of (skip ? wanted.filter((x) => !isPlaceholder(x)) : wanted).map(tableLabel)) {
+    const i = pool.indexOf(w);
+    if (i >= 0) { n++; pool[i] = "\u0000"; }
+  }
+  return n;
+}
+
+function pick<T extends Locatable>(items: readonly T[], map: ExtractionMap): T | undefined {
+  const want = map.source.headers;
+  const cap = map.source.caption === undefined ? undefined : tableLabel(map.source.caption);
+  const skip = want.some((w) => !isPlaceholder(w)); // a map of only placeholders can still match by placeholders
+  const need = skip ? want.filter((w) => !isPlaceholder(w)).length : want.length;
+  const scored = items
+    .filter((s) => s.kind === map.source.kind)
+    .map((s) => ({ s, m: matchCount(want, s.headers, skip) }))
+    .filter((x) => x.m * 2 >= need && x.m > 0);
+  if (scored.length === 0) return undefined;
+  const best = Math.max(...scored.map((x) => x.m));
+  const tied = scored.filter((x) => x.m === best).map((x) => x.s);
+  const sameCap = cap === undefined ? [] : tied.filter((s) => s.caption !== undefined && tableLabel(s.caption) === cap);
+  const pool = sameCap.length > 0 ? sameCap : tied;
+  return [...pool].sort((a, b) => Math.abs(a.index - map.source.index) - Math.abs(b.index - map.source.index) || a.index - b.index)[0];
+}
+
+/** The source of a scanned structure that the map names (most map headers match by exact normalized text), or undefined. */
+export function findSource(sources: readonly SourceInfo[], map: ExtractionMap): SourceInfo | undefined {
+  return pick(sources, map);
+}
+
+// ---------- controls ----------
+
+interface Control { el: DomLike; info: ControlInfo; disabled: boolean; /** After the end of the mapped source in document order. */ after: boolean }
+const dataOf = (raws: readonly Raw[]) => new Set(raws.flatMap((r) => r.data));
+
+const BUTTON_INPUTS = new Set(["submit", "button"]);
+function controlOf(n: DomLike, rd: Reader): { role: "button" | "link"; labels: string[]; nested: boolean } | undefined {
+  const tag = tagOf(n);
+  const role = roleAttr(n);
+  const type = (attr(n, "type") ?? "").toLowerCase();
+  let r: "button" | "link" | undefined;
+  if (role === "link" || (tag === "a" && attr(n, "href") !== null && role === "")) r = "link";
+  else if (role === "button" || (role === "" && (tag === "button" || (tag === "input" && BUTTON_INPUTS.has(type))))) r = "button";
+  if (!r) return undefined;
+  const own = [rd.byRef(n), squash(attr(n, "aria-label") ?? ""), squash(attr(n, "title") ?? ""),
+    tag === "input" ? squash(attr(n, "value") ?? "") : "", tag === "input" ? "" : rd.sq(n)];
+  const labels = own.filter(Boolean);
+  if (labels.length === 0 && tag !== "input") {
+    const inner = innerLabel(n, 0);
+    if (inner) labels.push(inner);
+  }
+  return { role: r, labels, nested: hasNested(n, 0) };
+}
+function innerLabel(n: DomLike, depth: number): string | undefined {
+  if (depth > 4) return undefined;
+  for (const c of elKids(n)) {
+    const got = ["alt", "aria-label", "title"].map((a) => squash(attr(c, a) ?? "")).find(Boolean) ?? innerLabel(c, depth + 1);
+    if (got) return got;
+  }
+  return undefined;
+}
+function hasNested(n: DomLike, depth: number): boolean {
+  if (depth > 4) return false;
+  return elKids(n).some((c) => HEADINGS.has(tagOf(c)) || ["img", "li", "svg"].includes(tagOf(c)) || hasNested(c, depth + 1));
+}
+
+interface ListOpts {
+  /** Data rows / items / dd values of the sources: no control inside is listed (row actions are not page controls). */
+  skip?: Set<DomLike>;
+  /** No cap and no dedupe (the next-page search must see every control). */
+  all?: boolean;
+  /** The mapped source: controls met after its subtree get `after`. */
+  src?: DomLike | undefined;
+}
+function listControls(root: DomLike, opts: TableOpts, lo: ListOpts = {}): Control[] {
+  const rd = makeReader(opts);
+  const out: Control[] = [];
+  const seen = new Set<string>();
+  let passed = lo.src === undefined;
+  const visit = (n: DomLike) => {
+    if (!isEl(n) || (!lo.all && out.length >= EXTRACT_LIMITS.controls)) return;
+    if (SKIP_TAGS.has(tagOf(n)) || rd.hid(n) === 1 || lo.skip?.has(n)) return;
+    const c = controlOf(n, rd);
+    if (c) {
+      const label = clipTo(c.labels[0] ?? "", EXTRACT_LIMITS.label);
+      if (label && !valueLike(label)) {
+        const disabled = attr(n, "disabled") !== null || n.disabled === true || attr(n, "aria-disabled") === "true";
+        const key = `${c.role}|${tableLabel(label)}|${disabled}`;
+        if (lo.all || !seen.has(key)) {
+          seen.add(key);
+          out.push({ el: n, disabled, after: passed, info: { role: c.role, label, ...(disabled ? { disabled: true } : {}) } });
+        }
+      }
+    }
+    for (const k of kidsOf(n)) visit(k);
+    if (n === lo.src) passed = true;
+  };
+  visit(root);
+  return out;
+}
+
+/** True when the element is, or is guarded as, a gate control (payment, submit, OTP, ...): extract never clicks it. */
+function gated(n: DomLike, opts: TableOpts): boolean {
+  const rd = makeReader(opts);
+  const c = controlOf(n, rd);
+  if (!c) return true;
+  return gateOfFacts({ tag: tagOf(n), type: attr(n, "type"), role: attr(n, "role"), labels: c.labels, nested: c.nested }) !== undefined;
+}
+
+interface NextHit { el: DomLike; disabled: boolean }
+/**
+ * The next-page control of the map: every control is searched (no cap); controls inside data rows are ignored. With
+ * several matches the one nearest AFTER the mapped source in document order wins, then the nearest before it.
+ */
+function locateNext(root: DomLike, map: ExtractionMap, opts: TableOpts, raws: readonly Raw[]): NextHit | undefined {
+  const next = map.pagination?.next;
+  if (!next) return undefined;
+  const want = tableLabel(next.label);
+  const src = pick(raws, map);
+  const hits = listControls(root, opts, { skip: dataOf(raws), all: true, src: src?.el })
+    .filter((c) => c.info.role === next.role && tableLabel(c.info.label) === want && !gated(c.el, opts));
+  const live = hits.find((h) => h.after) ?? hits[hits.length - 1];
+  return live ? { el: live.el, disabled: live.disabled } : undefined;
+}
+
+/** The enabled next-page control the map names (role + exact normalized label), or undefined (absent, disabled, a gate). */
+export function findNext(root: DomLike, map: ExtractionMap, opts: TableOpts = {}): DomLike | undefined {
+  const hit = locateNext(root, map, opts, collect(root, opts, 0));
+  return hit && !hit.disabled ? hit.el : undefined;
+}
+
+// ---------- reading ----------
+
+const emptyResult = (error: "no_source" | "bad_map" | "read_failed"): ReadResult => ({
+  ok: false, error, missing: [], rows: [], next: "absent", page_key: fnv64("[]"),
+});
+
+/** Reads the values of the source the map names, one row per item, cells in `map.columns` order (R2: code only). */
+export function readSource(root: DomLike, map: ExtractionMap, opts: ReadOpts = {}): ReadResult {
+  try {
+    const maxRows = Math.min(opts.maxRows ?? EXTRACT_LIMITS.rowsPerPage, EXTRACT_LIMITS.rowsPerPage);
+    const raws = collect(root, opts, maxRows);
+    const src = pick(raws, map);
+    if (!src) return emptyResult("no_source");
+    const used = new Set<number>();
+    const missing: string[] = [];
+    const idx = map.columns.map((c) => {
+      const want = tableLabel(c.header);
+      const i = src.headers.findIndex((h, k) => !used.has(k) && tableLabel(h) === want);
+      if (i < 0) { missing.push(c.header); return -1; }
+      used.add(i);
+      return i;
+    });
+    const rows = src.rows.map((r) => idx.map((i) => (i < 0 ? "" : r[i] ?? "")));
+    const hit = map.pagination ? locateNext(root, map, opts, raws) : undefined;
+    return {
+      ok: true,
+      missing,
+      rows,
+      ...(src.cut ? { cut: true } : {}),
+      next: !hit ? "absent" : hit.disabled ? "disabled" : "enabled",
+      page_key: fnv64(JSON.stringify(rows)),
+    };
+  } catch {
+    return emptyResult("read_failed"); // no error text: it could quote page content
+  }
+}

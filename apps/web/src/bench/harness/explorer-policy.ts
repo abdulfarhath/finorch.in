@@ -27,7 +27,7 @@ export interface ExplorerView {
 
 export type ExploreAnswer = {
   op: string; reason: string; target_id?: number; value?: string; option?: string; url?: string;
-  ask?: { name: string; label: string }; gate?: string; plan_step?: number;
+  ask?: { name: string; label: string }; gate?: string; plan_step?: number; format?: "csv" | "xlsx";
 };
 export type ExplorerScript = (v: ExplorerView) => ExploreAnswer;
 
@@ -218,12 +218,49 @@ export function liteScript(o: { start?: string } = {}): ExplorerScript {
   };
 }
 
+// ── books.test: pull the invoice table into a file (feature #7) ────────────────────────────────────────────
+
+/** Opens the invoices page, then asks code to EXTRACT (the model never reads a cell), then DONE. */
+export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string; /** Name no format (the real explorer tool has none: D-ext8). */ noFormat?: boolean; /** Word each EXTRACT's reason another way, in turn (a real model may). */ reasons?: string[] } = {}): ExplorerScript {
+  let n = 0;
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: o.start ?? "https://books.test/invoices", reason: "open the invoices page" };
+    if (did(v, /pull the invoice|extract/i)) return { op: "DONE", reason: "the table is in the file" };
+    const reason = o.reasons?.length ? o.reasons[n++ % o.reasons.length]! : "pull the invoice table";
+    return o.noFormat ? { op: "EXTRACT", reason } : { op: "EXTRACT", format: o.format ?? "xlsx", reason };
+  };
+}
+
+/** A looping explorer (L4): after the first EXTRACT it asks for the same page again once, then DONE. */
+export function invoicesTwiceScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
+  let again = 0;
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: "https://books.test/invoices", reason: "open the invoices page" };
+    if (did(v, /pull the invoice|extract/i)) {
+      if (again++ === 0) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table again" };
+      return { op: "DONE", reason: "the table is in the file" };
+    }
+    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+  };
+}
+
+/** Two tables on one page (twoTables): the invoices table, then the credit notes table, then DONE. */
+export function invoicesTwoTablesScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: "https://books.test/invoices", reason: "open the invoices page" };
+    if (did(v, /credit notes/i)) return { op: "DONE", reason: "both tables are in files" };
+    if (did(v, /invoice table/i)) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the credit notes table" };
+    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
-export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
+export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
     const v = viewOf(req);
     const goal = v.goal.toLowerCase();
-    const s = v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
+    const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
+      : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt
       : scripts.wa;
     if (!s) return stuck("no script for this site");

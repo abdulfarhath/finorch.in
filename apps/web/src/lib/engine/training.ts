@@ -68,6 +68,11 @@ import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
+import { extractOnce } from "../extract/step";
+import { EXTRACT_LOST_MAX } from "./extract-limits";
+import { setOrderAction } from "../order-action";
+import { withExtract } from "../extract/goal";
+import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
   cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
@@ -99,7 +104,7 @@ import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
-import { zRecipe } from "@orchesh/shared";
+import { zRecipe, type ExtractionMap } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
@@ -492,7 +497,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withExtract(withPlan(l.goal, cur.ls.plan), cur.ls.orderAction), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
           ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
@@ -842,6 +847,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const guard = await repeatGuard(l, snap, act, undefined, intent);
       return guard === "go" ? openStep(l, act, intent) : guard;
     }
+    case "EXTRACT":
+      return extractStep(l, snap!, act, intent);
     default:
       break;
   }
@@ -972,6 +979,83 @@ async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
   if (path(urlPattern(url)) === path(snap.url_path)) return true;
   const start = (await current(l))?.tr.startUrl;
   return !!start && openHost(start) === l.host && path(urlPattern(start)) === path(urlPattern(url));
+}
+
+/** The page plus the table's place, caption and headers (names, never a value): what "the same table" means for the one-copy guard. */
+const sourceKey = (pageSig: string, m: ExtractionMap) => `${pageSig}|${m.source.kind}|${m.source.index}|${m.source.caption ?? ""}|${m.source.headers.join("\u0001")}`;
+
+/**
+ * Feature #7 (D-ext1): EXTRACT. The explorer asked to copy the page's data into a file. Code does it end to end
+ * (lib/extract/step.ts): scan -> the AI makes a map from labels and shapes only (R3) -> code reads every page (R2) ->
+ * validate -> CSV / XLSX -> the file store. The map is saved as the step (`extract`), so the next run reads with no AI.
+ */
+// shortcut: the learning run awaits the whole extraction (all pages) inside the training chain; a Stop is seen by the run status only after it ends — upgrade: run it off the chain and re-enter with the result
+async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: string): Promise<"again" | "done"> {
+  const cur = await current(l);
+  if (!cur) return "done";
+  if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
+  const alive = async () => (await current(l))?.status === S.running;
+  // W6: the retry state of THIS step (the next step number moves only when a step is saved), kept in the training state:
+  // a reopened socket does not reset it, and neither does the explorer wording its reason another way on the retry.
+  const key = stepIdOf(cur.tr.nextNo);
+  const prev = cur.tr.extractTry?.key === key ? cur.tr.extractTry : { key, lost: 0 };
+  const progress: { firstKey?: string; source?: string } = prev.firstKey ? { firstKey: prev.firstKey, ...(prev.source ? { source: prev.source } : {}) } : {};
+  const copied = cur.tr.extractedOn ?? [];
+  const r = await extractOnce({
+    port: gatewayExtractPort(l.runId, { alive }), alive, db: (fn) => db(l, fn), progress,
+    // L4: one copy of a source per run. The same table of the same page again would write the same file twice (and the explorer may be looping); another table on that page is fine.
+    refuse: (m) => copied.includes(sourceKey(snap.page_sig, m)),
+    userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, ask: { reason: intent, ...(act.format ? { format: act.format } : {}) },
+  });
+  const clearTry = () => db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.extractTry = undefined; }));
+  if (!r.ok) {
+    // Paused or stopped meanwhile: nothing is saved, no card, no try used. The resume or the stop owns what comes next.
+    if (r.why === "stopped") return "done";
+    if (r.why === "duplicate") {
+      await clearTry();
+      await failTry(l, `"${intent}": this table was already copied into a file in this run. Use DONE, or go on to another table or page.`);
+      return "again";
+    }
+    // The page did not answer (timeout, socket dropped or replaced): not a try (R7). A fresh look and the explorer decides
+    // again; capped (the count is durable) so a page that never answers cannot loop for ever.
+    if (r.why === "lost") {
+      const lost = prev.lost + 1;
+      if (lost < EXTRACT_LOST_MAX) {
+        await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.extractTry = { key, lost, ...(progress.firstKey ? { firstKey: progress.firstKey } : {}), ...(progress.source ? { source: progress.source } : {}) }; }));
+        l.snap = undefined;
+        askSnapshot(l, 2_000);
+        return "done";
+      }
+      await clearTry();
+      await failTry(l, `"${intent}": the page did not answer when I tried to read it.`);
+      return "again";
+    }
+    await clearTry();
+    const e = r.aiError;
+    if (e && (e.code === "cap_run" || e.code === "cap_month")) {
+      return pauseWith(l, e.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: e.code === "cap_run" }).then(() => "done" as const);
+    }
+    if (e?.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED").then(() => "done" as const);
+    await failTry(l, `"${intent}": no table or list could be read on this page (${r.why}).`);
+    return "again";
+  }
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      tr.extractTry = undefined;
+      await saveStep(t, l, tr, ls, { id: stepIdOf(tr.nextNo), intent: intent.slice(0, 80), page: snap.page_sig, extract: { map: r.map }, by: "ai" }, "ai");
+      tr.acts += 1; // L4: an EXTRACT counts toward MAX_ACTS like any act
+      tr.extractedOn = [...(tr.extractedOn ?? []), sourceKey(snap.page_sig, r.map)].slice(-20);
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await appendRunCard(t, l.userId, l.sessionId, r.card, l.runId);
+    // Round-6 MED-A: an order read as `download` that copied a table IS an extract task now: the run's stored action
+    // follows what it did (a code fact), so later words read as `extract` ("make it xlsx") stay with this run.
+    if (cur.ls.orderAction === "download") await setOrderAction(t, l.runId, "extract");
+  });
+  l.snap = undefined;
+  askSnapshot(l);
+  return "done";
 }
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {

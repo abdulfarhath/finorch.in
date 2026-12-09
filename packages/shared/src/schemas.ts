@@ -6,6 +6,7 @@ import { z } from "zod";
 import { zActOp, zFeedbackReason, zFeedbackVote, zFieldState, zGateKind, zRuleVerdict, zStepBy } from "./gen/enums.zod.ts";
 import { zCard } from "./legacy-enums.ts";
 import { parseWhen } from "./skill-files.ts";
+import { zExtractStep } from "./extract.ts";
 
 const level = z.enum(["low", "medium", "high"]);
 
@@ -85,7 +86,7 @@ export const zRecipeStart = z.strictObject({
 });
 export type RecipeStart = z.infer<typeof zRecipeStart>;
 /** Step kinds (SPEC-5 §5.3): what the step does, for the postcondition registry (CORE2-4). */
-export const zStepKind = z.enum(["open_url", "search", "open_item", "type", "select", "click", "send", "submit", "play", "gate"]);
+export const zStepKind = z.enum(["open_url", "search", "open_item", "type", "select", "click", "send", "submit", "play", "gate", "extract"]);
 export type StepKind = z.infer<typeof zStepKind>;
 
 export const zRecipeStep = z
@@ -125,13 +126,18 @@ export const zRecipeStep = z
     submit: z.literal(true).optional(),
     /** Feature #8: the file slot this step's download is stored under (`file.gstr2b`); a later UPLOAD step names it. */
     saves_file: z.string().regex(/^file\.[a-z0-9_]{1,60}$/).optional(),
+    /** Feature #7: an extract step (no target, no op): the saved extraction map; replay reads the page with it, no AI call. */
+    extract: zExtractStep.optional(),
   })
   .superRefine((s, ctx) => {
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
     const isGate = s.gate != null;
     const isAction = s.op !== undefined && s.target !== undefined && s.expect !== undefined;
-    if (isGate === isAction)
-      ctx.addIssue({ code: "custom", message: "step must be either a gate step or an op+target+expect step" });
+    // An extract step carries only its map: no gate, op or target. Every other step is a gate xor an action step.
+    const isExtract = s.extract !== undefined;
+    const ok = isExtract ? !isGate && s.op === undefined && s.target === undefined : isGate !== isAction;
+    if (!ok)
+      ctx.addIssue({ code: "custom", message: "step must be either a gate step, an op+target+expect step or an extract step" });
   });
 export type RecipeStep = z.infer<typeof zRecipeStep>;
 

@@ -6,6 +6,7 @@
 // mirrors it.
 import { ENUMS } from "./enums.ts";
 import { zFieldState, zAgentPalette, zRunMode } from "./gen/enums.zod.ts";
+import { zExtractionMap, zPageStructure, zReadResult } from "./extract.ts";
 import { zHandoverKind } from "./legacy-enums.ts";
 import { z } from "zod";
 
@@ -94,6 +95,9 @@ const zApproveTarget = z
   .refine((t) => t.label !== undefined || t.key !== undefined, "label or key");
 export type ApproveTarget = z.infer<typeof zApproveTarget>;
 
+/** Feature #7 request id: made by the server, echoed by `extract_reply`. */
+const zReqId = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
+
 export const zServerFrame = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("start"),
@@ -158,6 +162,14 @@ export const zServerFrame = z.discriminatedUnion("t", [
   }),
   /** M12 J6: the user steered or said stop while a step runs: cancel the act in flight now (`result` failure `aborted`). */
   z.object({ t: z.literal("abort_step"), run_id: z.string(), seq: zSeq }),
+  /**
+   * Feature #7 (D-ext1): read the run tab's page for DATA EXTRACTION, in the content script (top frame). `scan` = the
+   * value-blind structure (R3); `read` = the cell values of `map`'s source (code only, R2); `next` = click `map`'s
+   * next-page control (never a gate control) and wait until the page settles. `map` is required for `read` and `next`.
+   * Answered by `extract_reply` with the same `req_id`.
+   */
+  z.object({ t: z.literal("extract"), run_id: z.string(), seq: zSeq, req_id: zReqId, op: z.enum(["scan", "read", "next"]), map: zExtractionMap.optional() })
+    .refine((f) => f.op === "scan" || f.map !== undefined, "map is required for read and next"),
   /** EXTENSION: side panel counters and the last few steps. Sent after each saved/done step and on reconnect. */
   z.object({
     t: z.literal("progress"),
@@ -324,6 +336,22 @@ export const zClientFrame = z.discriminatedUnion("t", [
   /** M12 J4: the answer to `secret_fill`: the password field was filled (ok) or not (no value, no single field). */
   z.object({ t: z.literal("secret_filled"), run_id: z.string(), seq: zSeq, ok: z.boolean() }),
   z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction, press_id: zPressId.optional() }),
+  /**
+   * Feature #7 (D-ext1): the answer to `extract`. `structure` (scan) carries labels and shapes only; `result` (read)
+   * carries the cell values for CODE on the server (R2: never a prompt, a log or an audit row); `clicked` (next).
+   * `error`: a short code (`no_page`, `bad_request`, `read_failed`, `refused`), never page text.
+   */
+  z.object({
+    t: z.literal("extract_reply"),
+    run_id: z.string(),
+    seq: zSeq,
+    req_id: zReqId,
+    ok: z.boolean(),
+    structure: zPageStructure.optional(),
+    result: zReadResult.optional(),
+    clicked: z.boolean().optional(),
+    error: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+  }),
 ]);
 export type ClientFrame = z.infer<typeof zClientFrame>;
 

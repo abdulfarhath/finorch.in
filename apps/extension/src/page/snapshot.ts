@@ -59,7 +59,7 @@ export let gated: ReadonlyMap<number, GateKind> = new Map();
  * without a box of its own can hold boxed children. Not opacity: styled checkboxes/radios are often opacity:0 inputs
  * under a visible label. aria-hidden and [hidden] are checked by the snapshot core itself.
  */
-function isHidden(n: DomLike): boolean | "self" {
+export function isHidden(n: DomLike): boolean | "self" {
   if (!(n instanceof Element)) return false;
   const cs = getComputedStyle(n);
   if (cs.display === "contents") return false; // no box of its own; children are checked one by one

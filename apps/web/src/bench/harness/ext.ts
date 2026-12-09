@@ -21,6 +21,9 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import type { DomLike } from "@orchesh/snapshot";
+import { relayExtract } from "../../../../extension/src/extract-relay";
+import { runExtractMessage, zExtractRequest } from "../../../../extension/src/page/extract-run";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { fakeShot, realShot, type ShotMode } from "./shot";
@@ -316,6 +319,14 @@ export class FakeExtension {
         return;
       }
       case "do": return this.runDo(f, raw, value);
+      case "extract":
+        // Test hook: the socket drops while the server waits for this call (no reply), then the worker reconnects.
+        if (this.dropOnExtract && (this.dropOnExtract === "any" || this.dropOnExtract === f.op)) { this.dropOnExtract = undefined; this.extractDrops++; this.socket?.close(4001); return; }
+        if (this.dropPlan && this.dropPlan.op === f.op) {
+          const n = (this.extractSeen[f.op] = (this.extractSeen[f.op] ?? 0) + 1);
+          if (n > this.dropPlan.after && this.dropPlan.times > 0) { this.dropPlan.times--; this.extractDrops++; this.socket?.close(4001); return; }
+        }
+        return this.runExtract(f);
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
         this.gate = f.gate;
@@ -472,6 +483,58 @@ export class FakeExtension {
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
     this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
     await this.afterSnapshot(tab, after);
+  }
+
+  /**
+   * Feature #7: the server's `extract` frame, answered by the REAL relay (apps/extension/src/extract-relay.ts) whose page
+   * side is the REAL content-script logic (apps/extension/src/page/extract-run.ts: scan, read, find the next control) on
+   * the jsdom page. Fakes, each named: `isHidden` is "never" (jsdom has no layout, so the real isHidden would hide every
+   * element; the snapshot core still honours [hidden] / aria-hidden); `quiet` (whenQuiet in the browser) waits for the
+   * click of the last `next` to finish and the tab to settle; the click goes through the fake executor like every other
+   * click, AFTER the reply was sent (as the content script does). The log never holds a cell value.
+   */
+  private pendingClick?: Promise<void>;
+  /** Bench hook (M1): the next `extract` frame of this op (or any) gets no reply: the socket drops and reconnects. */
+  dropOnExtract?: "scan" | "read" | "next" | "any";
+  /** Bench hook (fix3): drop the socket on `times` extract frames of `op`, after the first `after` frames of that op passed (counted over the whole run). */
+  dropPlan?: { op: "scan" | "read" | "next"; after: number; times: number };
+  private extractSeen: Partial<Record<"scan" | "read" | "next", number>> = {};
+  /** Bench: how many `extract` frames of an op the fake extension has seen so far (for `dropPlan.after`). */
+  extractSeenCount(op: "scan" | "read" | "next"): number { return this.extractSeen[op] ?? 0; }
+  /** Bench: how many extract frames were dropped by the hooks above (a test asserts the drop really fired). */
+  extractDrops = 0;
+  private async runExtract(f: Extract<ServerFrame, { t: "extract" }>): Promise<void> {
+    const tabOf = async () => { const t = await this.findRunTab(); return t?.dom ? t : undefined; };
+    const log = (tab: Tab, op: string, reply: string) => this.acts.push({ runId: this.runId!, tabId: tab.id, url: tab.url, op, reply, at: tick() });
+    await relayExtract(f, {
+      findTab: async () => (await tabOf())?.id,
+      gateOpen: async () => !!this.gate,
+      sleep: async () => undefined,
+      send: (frame) => this.send(frame),
+      ask: async (_tabId, msg) => {
+        const tab = await tabOf();
+        if (!tab) throw new Error("no page");
+        const req = zExtractRequest.parse(msg);
+        const { reply, after } = await runExtractMessage(req, {
+          root: tab.document.body as unknown as DomLike, url: tab.url, isHidden: () => false,
+          quiet: async () => { await this.pendingClick; await tab.settle(); },
+          click: (el) => {
+            this.pendingClick = (async () => {
+              const at = look(tab);
+              const id = at.refs.indexOf(el);
+              const r = id < 0 ? { reply: { ok: false as const, failure: "no_match" } } : await execAct(tab, at, { op: "CLICK", target_id: id }, undefined);
+              log(tab, "EXTRACT_NEXT", r.reply.ok ? "ok" : r.reply.failure);
+              await tab.settle();
+            })();
+          },
+        });
+        if (req.type === "extract_scan") log(tab, "EXTRACT_SCAN", "ok");
+        else if (req.type === "extract_read") log(tab, "EXTRACT_READ", "ok");
+        else if (!after) log(tab, "EXTRACT_NEXT", "absent");
+        if (after) setImmediate(after);
+        return reply;
+      },
+    });
   }
 
   private async afterSnapshot(tab: Tab, at: Look): Promise<void> {

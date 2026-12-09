@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.4.0
+version: 1.5.0
 model_class: small
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)

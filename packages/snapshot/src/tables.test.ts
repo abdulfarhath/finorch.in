@@ -1,0 +1,331 @@
+// Page reader for data extraction (feature #7): structure scan (value-blind, R3) and cell reading (code only, R2).
+// Real DOM through jsdom (the one the web app already installs), no browser needed.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { zExtractionMap, zPageStructure, zReadResult, type ExtractionMap } from "@orchesh/shared";
+import type { DomLike } from "./dom.ts";
+import { findNext, findSource, readSource, scanStructure, isNumeric, isDateShape } from "./tables.ts";
+
+const { JSDOM } = createRequire(new URL("../../../apps/web/package.json", import.meta.url))("jsdom") as {
+  JSDOM: new (html: string) => { window: { document: { body: unknown } } };
+};
+const body = (html: string) => new JSDOM(`<!doctype html><body>${html}</body>`).window.document.body as unknown as DomLike;
+
+const mk = (o: Partial<ExtractionMap> & Pick<ExtractionMap, "columns">): ExtractionMap =>
+  zExtractionMap.parse({
+    v: 1,
+    source: { kind: "table", headers: o.columns.map((c) => c.header), index: 0, ...o.source },
+    format: "csv",
+    ...o,
+  });
+const col = (header: string, field: string, type: "text" | "number" | "money" | "percent" | "date" | "id" = "text") => ({ header, field, type });
+
+const INVOICES = `
+<h2>Open invoices</h2>
+<table aria-label="Open invoices"><thead><tr><th>Invoice</th><th>Date</th><th>Amount</th></tr></thead><tbody>
+<tr><td>INV7781</td><td>12/01/2026</td><td>₹1,200.50</td></tr>
+<tr><td>INV7782</td><td>13 Jan 2026</td><td>(300.00)</td></tr>
+<tr><td>INV7783</td><td></td><td>77</td></tr>
+</tbody></table>`;
+
+test("thead table: headers, caption from aria-label, shapes", () => {
+  const st = scanStructure(body(INVOICES), { url_path: "/inv" });
+  zPageStructure.parse(st);
+  assert.equal(st.sources.length, 1);
+  const s = st.sources[0]!;
+  assert.deepEqual(s.headers, ["Invoice", "Date", "Amount"]);
+  assert.equal(s.caption, "Open invoices");
+  assert.equal(s.rows, 3);
+  assert.equal(s.kind, "table");
+  assert.equal(s.shapes[0]!.id, 3);
+  assert.equal(s.shapes[1]!.date, 2);
+  assert.equal(s.shapes[1]!.empty, 1);
+  assert.equal(s.shapes[2]!.num, 3);
+});
+
+test("no cell value appears anywhere in the structure (R3)", () => {
+  const html = `${INVOICES}<table><caption>Items</caption><tr><th>Name</th><th>Qty</th></tr><tr><td>Zebra pen</td><td>4242</td></tr></table>`;
+  const json = JSON.stringify(scanStructure(body(html)));
+  for (const v of ["INV7781", "INV7782", "INV7783", "12/01/2026", "13 Jan 2026", "₹1,200.50", "(300.00)", "Zebra pen", "4242"]) {
+    assert.ok(!json.includes(v), `value leaked: ${v}`);
+  }
+});
+
+test("th-first-row table without thead", () => {
+  const st = scanStructure(body("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>x</td></tr><tr><td>2</td><td>y</td></tr></table>"));
+  assert.deepEqual(st.sources[0]!.headers, ["A", "B"]);
+  assert.equal(st.sources[0]!.rows, 2);
+});
+
+test("ARIA grid", () => {
+  const st = scanStructure(body(`<div role="grid" aria-label="Orders"><div role="row"><span role="columnheader">Ref</span><span role="columnheader">Total</span></div>
+    <div role="row"><span role="gridcell">A1</span><span role="gridcell">10</span></div><div role="row"><span role="gridcell">A2</span><span role="gridcell">20</span></div></div>`));
+  const s = st.sources[0]!;
+  assert.deepEqual(s.headers, ["Ref", "Total"]);
+  assert.equal(s.caption, "Orders");
+  assert.equal(s.rows, 2);
+  assert.equal(s.shapes[1]!.num, 2);
+});
+
+test("dl fields and 2-column th/td fields", () => {
+  const st = scanStructure(body(`<dl><dt>Legal name</dt><dd>Acme Traders</dd><dt>Status</dt><dd>Active</dd></dl>
+    <table><tr><th scope="row">Filed on</th><td>01/02/2026</td></tr><tr><th scope="row">Mode</th><td>Online</td></tr></table>`));
+  assert.equal(st.sources.length, 2);
+  assert.equal(st.sources[0]!.kind, "fields");
+  assert.deepEqual(st.sources[0]!.headers, ["Legal name", "Status"]);
+  assert.deepEqual(st.sources[1]!.headers, ["Filed on", "Mode"]);
+  assert.equal(st.sources[1]!.shapes[0]!.date, 1);
+  const r = readSource(body(`<dl><dt>Legal name</dt><dd>Acme Traders</dd><dt>Status</dt><dd>Active</dd></dl>`), mk({ source: { kind: "fields", headers: ["Legal name", "Status"], index: 0 }, columns: [col("Status", "status"), col("Legal name", "name")] }));
+  assert.deepEqual(r.rows, [["Active", "Acme Traders"]]);
+});
+
+test("list: labelled items by label+sibling, and free text gives #1", () => {
+  const html = `<ul><li><label>Party</label><b>Acme</b><label>Due</label><b>500</b></li><li><label>Party</label><b>Beta</b><label>Due</label><b>700</b></li></ul>
+    <ul><li><label>City</label><b>Pune</b></li><li><label>City</label><b>Agra</b></li></ul>
+    <ul><li>just words</li><li>more words</li></ul>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.sources.map((s) => s.headers), [["Party", "Due"], ["City"], ["#1"]]);
+  assert.ok(st.sources.every((s) => s.kind === "list" && s.rows === 2));
+  const r = readSource(body(html), mk({ source: { kind: "list", headers: ["Party", "Due"], index: 0 }, columns: [col("Due", "due", "number"), col("Party", "party")] }));
+  assert.deepEqual(r.rows, [["500", "Acme"], ["700", "Beta"]]);
+});
+
+test("a header that looks like a value becomes #n", () => {
+  const st = scanStructure(body("<table><tr><th>ABCDE1234F</th><th>Name</th><th>9876543210</th></tr><tr><td>a</td><td>b</td><td>c</td></tr></table>"));
+  assert.deepEqual(st.sources[0]!.headers, ["#1", "Name", "#3"]);
+});
+
+test("a caption that looks like a value is dropped", () => {
+  const st = scanStructure(body("<table><caption>ABCDE1234F</caption><tr><th>Name</th></tr><tr><td>b</td></tr></table>"));
+  assert.equal(st.sources[0]!.caption, undefined);
+});
+
+test("readSource maps by header, not by position (page columns in another order)", () => {
+  const r = readSource(body(INVOICES), mk({ columns: [col("Amount", "amount", "money"), col("Invoice", "invoice", "id")] }));
+  zReadResult.parse(r);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.missing, []);
+  assert.deepEqual(r.rows[0], ["₹1,200.50", "INV7781"]);
+  assert.equal(r.rows.length, 3);
+});
+
+test("missing header: ok with empty cells and `missing` filled; no source: ok false", () => {
+  const r = readSource(body(INVOICES), mk({ source: { kind: "table", headers: ["Invoice", "Date", "Amount"], index: 0 }, columns: [col("Invoice", "invoice"), col("Gone", "gone")] }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.missing, ["Gone"]);
+  assert.equal(r.rows[0]![1], "");
+  const none = readSource(body("<p>nothing</p>"), mk({ columns: [col("Invoice", "invoice")] }));
+  assert.equal(none.ok, false);
+  assert.equal(none.error, "no_source");
+});
+
+test("header match is exact on normalized text: no synonyms", () => {
+  const r = readSource(body(INVOICES), mk({ source: { kind: "table", headers: ["Invoice", "Date", "Amount"], index: 0 }, columns: [col("amount ", "a"), col("Total", "t")] }));
+  assert.deepEqual(r.missing, ["Total"]);
+  assert.equal(r.rows[0]![0], "₹1,200.50");
+});
+
+test("source is found by header overlap, not by position", () => {
+  const html = `<table><tr><th>Foo</th><th>Bar</th></tr><tr><td>1</td><td>2</td></tr></table>${INVOICES}`;
+  const map = mk({ source: { kind: "table", headers: ["Invoice", "Date", "Amount"], index: 0 }, columns: [col("Invoice", "invoice")] });
+  const st = scanStructure(body(html));
+  assert.equal(findSource(st.sources, map)?.index, 1);
+  assert.deepEqual(readSource(body(html), map).rows.map((r) => r[0]), ["INV7781", "INV7782", "INV7783"]);
+  // half of the headers must match
+  const weak = mk({ source: { kind: "table", headers: ["Invoice", "X", "Y", "Z"], index: 0 }, columns: [col("Invoice", "invoice")] });
+  assert.equal(findSource(st.sources, weak), undefined);
+});
+
+test("ties go to the caption, then to the nearest index", () => {
+  const t = (cap: string) => `<table aria-label="${cap}"><tr><th>K</th></tr><tr><td>${cap}</td></tr></table>`;
+  const html = t("First") + t("Second");
+  const map = mk({ source: { kind: "table", headers: ["K"], caption: "Second", index: 0 }, columns: [col("K", "k")] });
+  assert.deepEqual(readSource(body(html), map).rows, [["Second"]]);
+  const byIndex = mk({ source: { kind: "table", headers: ["K"], index: 1 }, columns: [col("K", "k")] });
+  assert.deepEqual(readSource(body(html), byIndex).rows, [["Second"]]);
+});
+
+test("colspan header and rowspan cell", () => {
+  const html = `<table><tr><th colspan="2">Name</th><th>Qty</th></tr>
+    <tr><td>Ann</td><td>Lee</td><td>1</td></tr><tr><td rowspan="2">Bob</td><td>Ray</td><td>2</td></tr><tr><td>Sam</td><td>3</td></tr></table>`;
+  const map = mk({ source: { kind: "table", headers: ["Name", "Qty"], index: 0 }, columns: [col("Name", "n"), col("Qty", "q", "number")] });
+  const r = readSource(body(html), map);
+  assert.deepEqual(r.rows, [["Ann", "1"]].concat([["Bob", "2"], ["Bob", "3"]].map((x) => x)).map((x) => x));
+});
+
+test("rows are cut at the limit and header rows inside the body are skipped", () => {
+  const rows = Array.from({ length: 12 }, (_, i) => `<tr><td>r${i}</td></tr>`).join("");
+  const html = `<table><tr><th>K</th></tr>${rows}<tr><th>K</th></tr></table>`;
+  const map = mk({ columns: [col("K", "k")] });
+  const r = readSource(body(html), map, { maxRows: 5 });
+  assert.equal(r.rows.length, 5);
+  assert.equal(r.cut, true);
+  const all = readSource(body(html), map);
+  assert.equal(all.rows.length, 12);
+  assert.equal(all.cut, undefined);
+});
+
+test("input cells read as empty (R2)", () => {
+  const html = `<table><tr><th>Qty</th><th>Note</th></tr><tr><td><input value="SECRET99"></td><td>ok</td></tr>
+    <tr><td><div contenteditable="true">TYPED77</div></td><td><textarea>HIDDEN55</textarea></td></tr></table>`;
+  const r = readSource(body(html), mk({ source: { kind: "table", headers: ["Qty", "Note"], index: 0 }, columns: [col("Qty", "q"), col("Note", "n")] }));
+  assert.deepEqual(r.rows, [["", "ok"], ["", ""]]);
+  assert.ok(!JSON.stringify(scanStructure(body(html))).includes("SECRET99"));
+});
+
+test("hidden rows and hidden cells are not read", () => {
+  const html = `<table><tr><th>K</th></tr><tr><td>shown</td></tr><tr hidden><td>gone</td></tr><tr class="x"><td>gone2</td></tr></table>`;
+  const r = readSource(body(html), mk({ columns: [col("K", "k")] }), {
+    isHidden: (n) => (n as unknown as { className?: string }).className === "x",
+  });
+  assert.deepEqual(r.rows, [["shown"]]);
+});
+
+const PAGER = (next: string) => `<table><tr><th>K</th></tr><tr><td>a</td></tr></table>${next}`;
+const pmap = (label: string, role: "button" | "link" = "button") =>
+  mk({ columns: [col("K", "k")], pagination: { next: { role, label }, max_pages: 5 } });
+
+test("next control: enabled, disabled, absent", () => {
+  const en = body(PAGER("<button>Next page</button>"));
+  assert.equal(readSource(en, pmap("Next page")).next, "enabled");
+  assert.ok(findNext(en, pmap("Next page")));
+  const dis = body(PAGER('<button disabled>Next page</button>'));
+  assert.equal(readSource(dis, pmap("Next page")).next, "disabled");
+  assert.equal(findNext(dis, pmap("Next page")), undefined);
+  const ariaDis = body(PAGER('<a href="#" aria-disabled="true">Next page</a>'));
+  assert.equal(readSource(ariaDis, pmap("Next page", "link")).next, "disabled");
+  const none = body(PAGER("<button>Other</button>"));
+  assert.equal(readSource(none, pmap("Next page")).next, "absent");
+  assert.equal(readSource(en, mk({ columns: [col("K", "k")] })).next, "absent");
+});
+
+test("a gate control is never the next control", () => {
+  const d = body(PAGER("<button>Pay now</button><button>Submit</button>"));
+  assert.equal(readSource(d, pmap("Pay now")).next, "absent");
+  assert.equal(findNext(d, pmap("Pay now")), undefined);
+  assert.equal(findNext(d, pmap("Submit")), undefined);
+});
+
+test("page_key changes with the rows", () => {
+  const a = readSource(body(INVOICES), mk({ columns: [col("Invoice", "i")] }));
+  const b = readSource(body(INVOICES.replace("INV7783", "INV9999")), mk({ columns: [col("Invoice", "i")] }));
+  const a2 = readSource(body(INVOICES), mk({ columns: [col("Invoice", "i")] }));
+  assert.notEqual(a.page_key, b.page_key);
+  assert.equal(a.page_key, a2.page_key);
+});
+
+test("controls: labels only, value-like labels dropped, deduped, disabled flagged", () => {
+  const st = scanStructure(body(`<button>Next</button><button>Next</button><a href="/x">Prev</a><button disabled>Last</button><button>ABCDE1234F</button><input type="submit" value="Go"><input type="text" value="typed">`));
+  assert.deepEqual(st.controls, [
+    { role: "button", label: "Next" },
+    { role: "link", label: "Prev" },
+    { role: "button", label: "Last", disabled: true },
+    { role: "button", label: "Go" },
+  ]);
+});
+
+test("nested tables are their own sources", () => {
+  const html = `<table><tr><th>Outer</th></tr><tr><td><table><tr><th>Inner</th></tr><tr><td>x</td></tr></table></td></tr></table>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.sources.map((s) => s.headers[0]), ["Outer", "Inner"]);
+  assert.equal(st.sources[0]!.rows, 1);
+});
+
+test("number and date shapes are structural", () => {
+  for (const v of ["1,23,456.70", "(300)", "12.5%", "$ 5", "-4", "1 000"]) assert.ok(isNumeric(v), v);
+  for (const v of ["abc", "12/01/2026", "", "1.2.3", "--"]) assert.ok(!isNumeric(v), v);
+  for (const v of ["12/01/2026", "2026-01-12", "12-01-2026", "12.01.2026", "12 Jan 2026", "12-Janvier-26", "2026-01-12T10:30:00"]) assert.ok(isDateShape(v), v);
+  for (const v of ["Jan", "123456", "hello world"]) assert.ok(!isDateShape(v), v);
+});
+
+const GROUPED = `<table><thead><tr><th rowspan="2">Invoice</th><th colspan="2">Amount</th></tr><tr><th>Net</th><th>Tax</th></tr></thead>
+<tbody><tr><td>Zed</td><td>100</td><td>18</td></tr><tr><td>Yak</td><td>200</td><td>36</td></tr></tbody></table>`;
+
+test("H1 grouped multi-row headers: path of header texts, cells placed by grid position", () => {
+  const st = scanStructure(body(GROUPED));
+  assert.deepEqual(st.sources[0]!.headers, ["Invoice", "Amount / Net", "Amount / Tax"]);
+  const map = mk({ source: { kind: "table", headers: ["Invoice", "Amount / Net", "Amount / Tax"], index: 0 }, columns: [col("Amount / Tax", "t"), col("Invoice", "i"), col("Amount / Net", "n")] });
+  assert.deepEqual(readSource(body(GROUPED), map).rows, [["18", "Zed", "100"], ["36", "Yak", "200"]]);
+});
+
+test("H1 data rowspan + colspan are placed by grid position", () => {
+  const html = `<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan="2">a1</td><td colspan="2">b1</td></tr><tr><td>b2</td><td>c2</td></tr></table>`;
+  const map = mk({ source: { kind: "table", headers: ["A", "B", "C"], index: 0 }, columns: [col("A", "a"), col("B", "b"), col("C", "c")] });
+  assert.deepEqual(readSource(body(html), map).rows, [["a1", "b1", "b1"], ["a1", "b2", "c2"]]);
+});
+
+test("H2 controls inside data rows are not listed; controls in header, caption and tfoot are", () => {
+  const html = `<table><caption><a href="/c">Help</a></caption><thead><tr><th>K<button>Sort</button></th></tr></thead>
+    <tbody><tr><td>x<a href="/v">View</a></td></tr><tr><td>y<button>Delete</button></td></tr></tbody>
+    <tfoot><tr><td><button>More</button></td></tr></tfoot></table>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.controls.map((c) => c.label).sort(), ["Help", "More", "Sort"]);
+  assert.equal(st.sources[0]!.rows, 2);
+});
+
+test("H2 a pager written as a list of links is still found", () => {
+  const html = `<table><tr><th>K</th></tr><tr><td>a</td></tr></table><ul><li><a href="/p1">Previous</a></li><li><a href="/p2">Next</a></li></ul>`;
+  const d = body(html);
+  assert.ok(findNext(d, pmap("Next", "link")));
+  assert.deepEqual(scanStructure(d).controls.map((c) => c.label), ["Previous", "Next"]);
+});
+
+test("H3 value-like captions, headers and control labels are hidden; no heading caption", () => {
+  const html = `<h2>Acme Traders</h2><table aria-label="27AAPFU0939F1ZV"><tr><th>2024-01-05</th><th>Name</th><th>Q1</th><th>1,200</th></tr><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table><button>12/01/2026</button><button>INV7781</button><button>Next</button>`;
+  const st = scanStructure(body(html));
+  assert.equal(st.sources[0]!.caption, undefined);
+  assert.deepEqual(st.sources[0]!.headers, ["#1", "Name", "#3", "#4"]);
+  assert.deepEqual(st.controls.map((c) => c.label), ["Next"]);
+  assert.ok(!JSON.stringify(st).includes("Acme Traders"));
+});
+
+test("H3 list aria-label on a non-label element (avatar) is not a column label", () => {
+  const html = `<ul><li><span aria-label="Priya Sharma">PS</span><b>Acme</b></li><li><span aria-label="Ravi Kumar">RK</span><b>Beta</b></li></ul>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.sources[0]!.headers, ["#1"]);
+  assert.ok(!JSON.stringify(st).includes("Priya"));
+});
+
+test("H3 placeholder headers do not count when matching the source", () => {
+  const html = `<table><tr><th>2024</th><th>2025</th><th>Name</th></tr><tr><td>1</td><td>2</td><td>a</td></tr></table>
+    <table><tr><th>X</th><th>Y</th><th>Name</th></tr><tr><td>1</td><td>2</td><td>b</td></tr></table>`;
+  const map = mk({ source: { kind: "table", headers: ["#1", "#2", "Name"], index: 0 }, columns: [col("Name", "n")] });
+  // both tables match only by "Name" (1 of 1 real header); the nearest index wins, placeholders never score
+  assert.deepEqual(readSource(body(html), map).rows, [["a"]]);
+  const map2 = mk({ source: { kind: "table", headers: ["#1", "#2", "Name"], index: 1 }, columns: [col("Name", "n")] });
+  assert.deepEqual(readSource(body(html), map2).rows, [["b"]]);
+});
+
+const TWO = `<table><tr><th>K</th></tr><tr><td>a</td></tr></table><button>Next</button>
+  <table><tr><th>L</th></tr><tr><td>b</td></tr></table><button disabled>Next</button>`;
+test("H4 several Next controls: the one nearest after the mapped source wins; no cap", () => {
+  const m1 = mk({ source: { kind: "table", headers: ["K"], index: 0 }, columns: [col("K", "k")], pagination: { next: { role: "button", label: "Next" }, max_pages: 5 } });
+  const m2 = mk({ source: { kind: "table", headers: ["L"], index: 1 }, columns: [col("L", "l")], pagination: { next: { role: "button", label: "Next" }, max_pages: 5 } });
+  assert.equal(readSource(body(TWO), m1).next, "enabled");
+  assert.equal(readSource(body(TWO), m2).next, "disabled");
+  // 100 buttons before the pager: the cap of listed controls does not hide it
+  const many = Array.from({ length: 100 }, (_, i) => `<button>Opt${String.fromCharCode(97 + (i % 26))}${"z".repeat(1 + Math.floor(i / 26))}</button>`).join("");
+  const d = body(`${many}<table><tr><th>K</th></tr><tr><td>a</td></tr></table><button>Next</button>`);
+  assert.ok(findNext(d, pmap("Next")));
+  assert.ok(scanStructure(d).controls.length <= 80);
+});
+
+test("H4 nearest before the source is the fallback", () => {
+  const d = body(`<button>Next</button><table><tr><th>K</th></tr><tr><td>a</td></tr></table>`);
+  assert.equal(readSource(d, pmap("Next")).next, "enabled");
+});
+
+test("M10 tfoot rows are not data", () => {
+  const html = `<table><thead><tr><th>K</th></tr></thead><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table>`;
+  assert.deepEqual(readSource(body(html), mk({ columns: [col("K", "k")] })).rows, [["a"], ["b"]]);
+  assert.equal(scanStructure(body(html)).sources[0]!.rows, 2);
+});
+
+test("M7 rows stop at the JSON budget and the read is cut", () => {
+  const big = "x".repeat(1500);
+  const rows = Array.from({ length: 2000 }, () => `<tr><td>${big}</td><td>${big}</td><td>${big}</td></tr>`).join("");
+  const r = readSource(body(`<table><tr><th>K</th><th>L</th><th>M</th></tr>${rows}</table>`), mk({ columns: [col("K", "k")] }));
+  assert.equal(r.cut, true);
+  assert.ok(r.rows.length < 2000 && r.rows.length > 100);
+});

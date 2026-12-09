@@ -32,7 +32,8 @@
               "ASK",
               "GATE",
               "DONE",
-              "STUCK"
+              "STUCK",
+              "EXTRACT"
             ]
           },
           "target_id": {
