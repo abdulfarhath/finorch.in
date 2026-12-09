@@ -30,7 +30,7 @@ import {
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS
+  SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, factVersion
 } from "@orchesh/shared";
 import { diffSnapshots, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -43,6 +43,7 @@ import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
+import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
 import { cleanLabel, fillFromOrder, reapplyOrderValues } from "../order-values";
 import { textCard } from "../orchestrator-chat";
@@ -171,6 +172,8 @@ interface Live {
   timer?: ReturnType<typeof setTimeout>;
   /** D-99: next WAIT while the run tab is away. */
   awayTimer?: ReturnType<typeof setTimeout>;
+  /** Never-stuck: looks at the away tab since the run went away (the poll backs off with it). */
+  awayPolls?: number;
   /** `do` frames sent on this socket and not answered yet, in order: results come back in the same order. */
   sent: ("wait" | "act")[];
   chain: Promise<void>;
@@ -1521,7 +1524,23 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   // The act did not run; the `gate` frame (sent before this result) opened the gate. D-core3-a1-2: no gate open means
   // the extension matched no gate (it never opens one by itself now): a failed try like any refusal, never a hand-over.
   if (failure === "gate" && (cur.openGate || cur.tr.phase === "gate" || cur.tr.phase === "review")) return clearInFlight(l, undefined, false);
-  if (failure === "paused" || failure === "taken_over" || failure === "human_step") return clearInFlight(l, undefined, false);
+  if (failure === "paused" || failure === "taken_over" || failure === "human_step") {
+    // Never-stuck: the extension refused on its copy of the run's phase. The server's state decides: a run that runs with
+    // no gate, no human step and no hold means the copy is old (a resume in the chat it missed). Tell it (state_changed),
+    // count a try and look again after a pause; at MAX_TRIES the owner gets a card, never a silent wait.
+    const stale = cur.status === S.running && !cur.openGate && cur.tr.phase !== "stuck" && !cur.tr.held;
+    if (!stale) return clearInFlight(l, undefined, false);
+    await clearInFlight(l, `"${inf.reason}" was refused: ${NEVER_STUCK_TERMS.stalePhase}`, true);
+    sendToRun(l.runId, { t: "state_changed", facts: ["phase"], phase: "running" });
+    const tries = (await current(l))?.tr.tries ?? 0;
+    if (tries >= MAX_TRIES) {
+      await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
+      return pauseWith(l, `${NEVER_STUCK_TERMS.stalePhase} ${NEVER_STUCK_TERMS.next}`, "OPEN_FAILED");
+    }
+    l.snap = undefined;
+    setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), retryMs(tries));
+    return;
+  }
   if (failure === "aborted") {
     // M12 J6: the user stopped this step (abort_step): not a failed try. Look again; the explorer gets the guidance.
     await clearInFlight(l, `"${inf.reason}" was stopped by the user before it finished. Look at the page and follow the user's latest guidance.`, false);
@@ -1532,14 +1551,18 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     const host = openHost(inf.url ?? "");
     // Fix allow-loop (run 01a25c98): the app already allows this host, so the rule flow cannot help: the extension has an old
     // allow-list. A failed try (bounded by MAX_TRIES), a look again later; then the owner, with the one thing that fixes it.
-    if (host && (await db(l, (t) => allowedHosts(t))).includes(host)) {
+    const hosts = host ? await db(l, (t) => allowedHosts(t)) : [];
+    if (host && hosts.includes(host)) {
+      // Never-stuck: the refusal names the copy that decided it (`ver`). The same version as the app's list = the extension
+      // read the current list and still says no (not a stale copy): another try cannot help, the owner gets the card now.
+      const current_ = msg.ver !== undefined && msg.ver === factVersion(hosts);
       await clearInFlight(l, `The extension refused to open ${host} although the app allows it.`, true);
       sendToRun(l.runId, { t: "allowlist_changed" });
-      if (((await current(l))?.tr.tries ?? 0) >= MAX_TRIES) {
+      if (current_ || ((await current(l))?.tr.tries ?? 0) >= MAX_TRIES) {
         await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
         return pauseWith(l, SKILL_MSG_TERMS.extensionCouldNotOpen(host), "OPEN_FAILED");
       }
-      setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+      setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), retryMs((await current(l))?.tr.tries ?? 1));
       return;
     }
     await clearInFlight(l, undefined, false);
@@ -1549,9 +1572,14 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     await clearInFlight(l, undefined, false);
     return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then press done.`, "RULE_STOP");
   }
+  // Never-stuck: a `gate` refusal with no gate open here is the extension's old copy of a gate: close it there too.
+  if (failure === "gate") sendToRun(l.runId, { t: "gate_closed" });
   await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
-  setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+  setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), retryMs((await current(l))?.tr.tries ?? 1));
 }
+
+/** Never-stuck: the pause before an automatic retry grows with the tries (3 s, 6 s, 10 s max: a bench short timer). */
+const retryMs = (tries: number) => Math.min(NO_PAGE_RETRY_MS * 2 ** Math.max(0, tries - 1), 10_000);
 
 /**
  * A click moved the address but the page under it is still the old one (a single-page app that draws the new page
@@ -1768,6 +1796,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
   if (tr.steps.some((s) => s.id === step.id)) return;
   tr.steps.push(step);
   tr.nextNo += 1;
+  noteProgress(l.runId, "step"); // never-stuck: a step saved is progress
   // CORE3-VALS: the owner-facing name is code's (op + the value's label + the element's label); the AI intent stays beside it.
   const valueLabel = step.value ? (await runValueNames(t, l.runId)).find((v) => v.name === step.value)?.label : undefined;
   const label = by === "ai" ? stepLabel({ op: step.op, valueLabel, targetLabel: step.target?.label[0] }) : undefined;
@@ -2912,16 +2941,21 @@ async function adoptRedirectHost(l: Live, host: string, askOwner = false): Promi
 
 function pollAway(l: Live) {
   clearTimeout(l.awayTimer);
+  // Never-stuck: the look at an away tab backs off (3 s for the first looks, then doubling every 5 looks, 60 s at most):
+  // an owner who signs in at once is seen at once; a tab left away for hours is not looked at 20 times a minute.
+  const n = (l.awayPolls = (l.awayPolls ?? 0) + 1);
+  const ms = Math.min(AWAY_POLL_MS * 2 ** Math.floor((n - 1) / 5), 60_000);
   l.awayTimer = setTimeout(() => void enqueue(l, "away poll", async () => {
     const cur = await current(l);
     if (!cur || isTerminal(cur.status) || cur.tr.phase !== "away" || cur.tr.held || cur.status === S.paused) return;
     askSnapshot(l);
-  }), AWAY_POLL_MS);
+  }), ms);
 }
 
 /** The first snapshot from an allowed host after an outside page: save the gate step, then go on (or check the gate). */
 async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   clearTimeout(l.awayTimer);
+  l.awayPolls = 0;
   const cur = await current(l);
   if (!cur || cur.tr.phase !== "away") return "go";
   const a = cur.tr.away;
@@ -3199,7 +3233,8 @@ async function onOpen(runId: string) {
     const cur = await current(l);
     if (!cur) return;
     // An act sent before the socket dropped (or before a restart) may have run: never assumed done (CONTRACT §8 h).
-    if (cur.tr.inFlight) await clearInFlight(l, `"${cur.tr.inFlight.reason}": the connection dropped while it ran. Look at the page before acting again.`, false);
+    // Never-stuck: a failed try (an act whose connection drops every time must reach the owner, not loop).
+    if (cur.tr.inFlight) await clearInFlight(l, `"${cur.tr.inFlight.reason}": the connection dropped while it ran. Look at the page before acting again.`, true);
     const now = (await current(l))!;
     sendProgress(l, now.tr);
     if (now.tr.phase === "stuck" && now.tr.stuck?.done) {
@@ -3322,6 +3357,24 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
     case "secret_filled": return enqueue(l, "secret filled", () => onSecretFilled(l, msg.ok));
   }
 }
+
+/**
+ * Never-stuck (ws/act-guard.ts): the guard stopped this run (a repeated act, no progress, the watchdog). Its acts are
+ * blocked already; here the act in flight is dropped (a failed try) and the run waits for the owner with a card that
+ * says what it tried and what blocked it (SETUP wait: done = look again and go on).
+ */
+setTripHandler("training", async (runId, trip) => {
+  const l = lives.get(runId);
+  if (!l) return releaseTrip(runId); // not driven here: no card can be posted, so no stop is kept
+  await enqueue(l, "never stuck", async () => {
+    const cur = await current(l);
+    if (!cur || isTerminal(cur.status)) return;
+    if (cur.status !== S.running) return holdTrip(runId); // a card is up already: the owner's answer lifts the stop
+    await clearInFlight(l, trip.lines[0], true);
+    l.snap = undefined;
+    await pauseWith(l, trip.lines.join(" "), "OPEN_FAILED");
+  });
+});
 
 setTrainingHandler({
   onOpen,
