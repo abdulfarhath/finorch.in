@@ -81,7 +81,11 @@ export class BrowserHostStack extends cdk.Stack {
       buildArgs: { APP_URL: props.appUrl },
     });
     const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
-    linux.dropCapabilities(ecs.Capability.ALL);
+    // The host process is root only to start Chrome as the `chrome` user (uid 1001) and to own its profile dirs. It keeps just
+    // the capabilities for that and drops the rest of Docker's default set: SETUID, SETGID (switch user), CHOWN,
+    // DAC_OVERRIDE (open files in the chrome-owned profile dir; FOWNER is not needed: chmod runs before chown), KILL (stop Chrome). Chrome itself has none. A root launcher would let the host run
+    // unprivileged (SHORTCUTS 324).
+    for (const c of [ecs.Capability.FOWNER, ecs.Capability.FSETID, ecs.Capability.MKNOD, ecs.Capability.NET_RAW, ecs.Capability.NET_BIND_SERVICE, ecs.Capability.SETFCAP, ecs.Capability.SETPCAP, ecs.Capability.SYS_CHROOT, ecs.Capability.AUDIT_WRITE]) linux.dropCapabilities(c);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host", logRetention: logs.RetentionDays.SIX_MONTHS }),
@@ -91,14 +95,31 @@ export class BrowserHostStack extends cdk.Stack {
         HOST_BIND: "0.0.0.0",
         HOST_PORT: String(HOST_PORT),
         PROFILE_ROOT: "/data/profiles",
-        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with a seccomp profile (chrome.json) and the sandbox ON, or one task per user.
+        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: Chrome runs under another uid (CHROME_UID) without capabilities (the host process is root with a reduced set: SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL), private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
         CHROME_NO_SANDBOX: "1",
       },
-      secrets: { BROWSER_HOST_SECRET: ecs.Secret.fromSecretsManager(props.hostSecret) },
       portMappings: [{ containerPort: HOST_PORT }],
       linuxParameters: linux,
     });
     container.addMountPoints({ containerPath: "/data/profiles", sourceVolume: "profiles", readOnly: false });
+
+    // The secret is a FILE, not an env var of the host container (an env var stays in /proc/<pid>/environ for the life of the
+    // process, and the Chrome renderer runs with --no-sandbox here). A short-lived init container gets it from Secrets
+    // Manager (its own env, gone when it exits), writes it to an ephemeral volume as root, mode 0400; the host container
+    // mounts that volume read-only at /run/secrets and reads BROWSER_HOST_SECRET_FILE (the image's default path).
+    // Not deployed: nothing here has been synthesized against a real account.
+    task.addVolume({ name: "secret" });
+    const init = task.addContainer("secret-init", {
+      // TODO(owner): pin this image by digest (busybox@sha256:...). The digest cannot be determined offline (needs the registry); look it up with `docker buildx imagetools inspect` and paste it.
+      image: ecs.ContainerImage.fromRegistry("public.ecr.aws/docker/library/busybox:1.37"),
+      essential: false,
+      logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host-secret-init" }),
+      secrets: { BROWSER_HOST_SECRET: ecs.Secret.fromSecretsManager(props.hostSecret) },
+      command: ["sh", "-c", 'umask 277 && printf %s "$BROWSER_HOST_SECRET" > /secret/browser_host_secret'],
+    });
+    init.addMountPoints({ containerPath: "/secret", sourceVolume: "secret", readOnly: false });
+    container.addMountPoints({ containerPath: "/run/secrets", sourceVolume: "secret", readOnly: true });
+    container.addContainerDependencies({ container: init, condition: ecs.ContainerDependencyCondition.SUCCESS });
 
     const service = new ecs.FargateService(this, "Service", {
       cluster,

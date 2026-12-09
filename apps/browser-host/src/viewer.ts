@@ -16,9 +16,9 @@ export const zClientMsg = z.discriminatedUnion("k", [
 export type ClientMsg = z.infer<typeof zClientMsg>;
 
 export type ViewerOut =
-  | { t: "hello"; w: number; h: number; takeover: boolean }
+  | { t: "hello"; w: number; h: number; takeover: boolean; until?: number }
   | { t: "frame"; seq: number; data: string; w: number; h: number }
-  | { t: "takeover"; on: boolean }
+  | { t: "takeover"; on: boolean; until?: number }
   | { t: "end"; why: string };
 
 export interface ViewerDeps {
@@ -126,6 +126,11 @@ export class Viewer {
     this.lastAdapt = t;
     const s = this.shown;
     if (s) void this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: q, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s).catch(() => undefined);
+  }
+
+  /** A message from the host (the takeover was released by the time limit, ...). */
+  notify(m: ViewerOut): void {
+    if (!this.ended) this.d.out(m);
   }
 
   /** The run is over (or the client left): stop the screencast, send nothing more. */

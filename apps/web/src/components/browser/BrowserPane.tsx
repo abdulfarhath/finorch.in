@@ -11,7 +11,7 @@ import { Hand, Undo2 } from "lucide-react";
 import { BROWSER_TERMS as B } from "@orchesh/shared";
 
 type Mode = "checking" | "local" | "server";
-type Msg = { t: "hello"; w: number; h: number; takeover: boolean } | { t: "frame"; seq: number; data: string; w: number; h: number } | { t: "end"; why: string };
+type Msg = { t: "hello"; w: number; h: number; takeover: boolean; until?: number } | { t: "takeover"; on: boolean; until?: number } | { t: "frame"; seq: number; data: string; w: number; h: number } | { t: "end"; why: string };
 
 const MODS = (e: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 const BUTTON = ["left", "middle", "right"] as const;
@@ -20,6 +20,13 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
   const [mode, setMode] = useState<Mode>("checking");
   const [state, setState] = useState<"connecting" | "live" | "ended" | "lost">("connecting");
   const [mine, setMine] = useState(false);
+  const [until, setUntil] = useState<number | null>(null); // when the host gives the run back to the agent (the longest hold)
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, [until]);
   const [err, setErr] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
   const sock = useRef<WebSocket | null>(null);
@@ -55,8 +62,9 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
       ws.onmessage = (ev) => {
         let m: Msg;
         try { m = JSON.parse(String(ev.data)) as Msg; } catch { return; }
-        if (m.t === "hello") { size.current = { w: m.w, h: m.h }; setMine(m.takeover); setState("live"); tries = 0; }
-        else if (m.t === "end") { off = true; setState("ended"); setMine(false); }
+        if (m.t === "hello") { size.current = { w: m.w, h: m.h }; setMine(m.takeover); setUntil(m.takeover && m.until ? m.until : null); setState("live"); tries = 0; }
+        else if (m.t === "takeover") { setMine(m.on); setUntil(m.on && m.until ? m.until : null); }
+        else if (m.t === "end") { off = true; setState("ended"); setMine(false); setUntil(null); }
         else if (m.t === "frame") {
           const c = canvas.current;
           const bytes = Uint8Array.from(atob(m.data), (ch) => ch.charCodeAt(0));
@@ -89,7 +97,7 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
     setErr("");
     const r = await fetch("/api/browser/takeover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId, on: !mine }) }).catch(() => null);
     const j = (await r?.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-    if (r?.ok && j?.ok) { setMine(!mine); if (!mine) canvas.current?.focus(); } else setErr(j?.error ?? B.unavailable);
+    if (r?.ok && j?.ok) { setMine(!mine); if (mine) setUntil(null); if (!mine) canvas.current?.focus(); } else setErr(j?.error ?? B.unavailable);
   };
 
   if (mode === "checking") return <section className="bpane is-quiet" aria-busy="true" />;
@@ -109,7 +117,7 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
     <section className="bpane" aria-label={B.live}>
       <div className="bpane__bar">
         <span className="bpane__status" role="status" aria-live="polite">
-          {state === "connecting" ? B.connecting : state === "lost" ? B.lost : state === "ended" ? B.ended : mine ? B.youHaveIt : B.agentHasIt}
+          {state === "connecting" ? B.connecting : state === "lost" ? B.lost : state === "ended" ? B.ended : mine ? `${B.youHaveIt}${until ? ` · ${Math.max(1, Math.ceil((until - now) / 60_000))} ${B.minLeft}` : ""}` : B.agentHasIt}
         </span>
         {live && state !== "ended" && (
           <button type="button" className={`btn btn--sm tpl-btn ${mine ? "btn--primary" : "btn--ghost"}`} disabled={state !== "live"} onClick={() => void toggle()}>
