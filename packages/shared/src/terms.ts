@@ -257,6 +257,14 @@ export const RULES_TERMS = {
   checkDone: "Proposal ready. It shows above under new site, confirm once.",
 } as const;
 
+/** Send / Submit with no button the code could attach (Part A of docs/plans/speed-and-send.md): words of the wait and of the refusal. */
+export const SEND_TERMS = {
+  /** The wait of a SUBMIT gate with no control attached: the owner presses it in the tab, or says which one it is. */
+  pressInTab: "I could not find the button to press. Press it yourself in the tab, or tell me which one it is.",
+  /** "send it" and no control could be found or checked (the old literal of chat/actions.ts approveClick). */
+  noButton: "I don't know which button to press here. Press it yourself in the tab.",
+} as const;
+
 /** Extension start replies (FX4.4, apps/extension CONTRACT.md §3): what the chat says after a run starts. */
 export const EXT_START_TERMS = {
   ok: "Started. The extension picked it up; watch it in your browser tab.",

@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -30,7 +30,7 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
 import { correctedWords, hintHasSecret, steerWords, stillWorkingWords } from "@/lib/engine/hints";
-import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
+import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
@@ -290,6 +290,7 @@ function liveDeps(out: ControlOut): HandleDeps {
     brainOn: brainOn(),
     engineLive: (runId) => !!trainingHeld(runId) || !!replayHeld(runId), // D-rev30
     waitPost: checkWaitPostcondition, // CORE2-2f: before the locked transaction
+    sendWord: (runId, words) => withRequestUser(async (tx) => { await attachSendFromWords(tx, runId, words); }), // Part A (send-word): before the locked transaction
     classify: (chatId, text, view) => withRequestUser(async (tx, user) => {
       let loaded: LoadedFacts | null = null;
       const facts = async () => (loaded ??= await loadBrainFacts(tx, chatId));
@@ -574,7 +575,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       // D-cc2: only the open SUBMIT gate this card names; the extension clicks the saved control only if it still matches.
       // EXT: `cover` = [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own, never the click's).
       const c = await approveCheck(tx, runId, gateId, { cover: cover === true });
-      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : "I don't know which button to press here. Press it yourself in the tab.");
+      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : SEND_TERMS.noButton);
       await auditAs(tx, who(user), "run.approve_click", runId, gateId);
       if (!hasSocket(runId)) return fail("The FINORCH extension is not connected. Open the run's tab, or press the button yourself.");
       out.after.push(() => sendToRun(runId, c.frame));

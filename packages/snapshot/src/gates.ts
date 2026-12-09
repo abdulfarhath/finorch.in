@@ -180,8 +180,55 @@ function nameBoxes(els: readonly SnapEl[], live: readonly SnapEl[], users: reado
   return [...out].filter((e) => !controls.has(e.id) || users.includes(e));
 }
 
+
+/** A button with no name of its own: no label, or the name of an inner icon. Not a list row, a search button, a password box or a disabled control. */
+const sendArrow = (e: SnapEl) => e.role === "button" && !e.row && !e.search && !e.secret && e.state !== "disabled" && (!e.label?.trim() || e.icon === true);
+
+/** How many snapshot rows around a message box a Send control may sit and still be "next to the box". */
+export const SEND_NEAR = 4;
+
+/**
+ * Part A (send-word): the Send / Submit control of the page, by the same rules that guard it. A button or link the scan marks
+ * SUBMIT (a labelled "Submit" that opens a gate, a "Send" or an icon-only arrow that only guards), not disabled, with a name code
+ * can click by (a label or a site key). One that opens a gate comes first; else the one right after a filled box; else the only one.
+ * Never a PAYMENT, OTP, captcha, login or signing control: those are other kinds in the scan. undefined = none, or not one alone.
+ */
+export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(snapshot)): SnapEl | undefined {
+  // A list row (a chat in the list) or a search button is never a Send, even when a gate page marks every button SUBMIT.
+  const named = (e: SnapEl) => (e.role === "button" || e.role === "link") && e.state !== "disabled" && !e.secret && !e.row && !e.search && (!!e.label?.trim() || !!e.key);
+  const all = snapshot.els.filter((e) => named(e) && scan.controls.get(e.id) === K.SUBMIT);
+  // The gate's own order (the control that names the gate first), as the detector always took it.
+  const first = (scan.gates.find((g) => g.kind === K.SUBMIT)?.elementIds ?? []).map((id) => snapshot.els[id]).find((e): e is SnapEl => !!e && all.includes(e));
+  if (first) return first;
+  const after = all.filter((e) => {
+    const i = snapshot.els.indexOf(e);
+    const prev = snapshot.els.slice(0, i).reverse().find((x) => !CONTEXT.has(x.role));
+    return prev?.role === "textbox" && prev.state === "filled" && !prev.secret;
+  });
+  return after.length === 1 ? after[0] : all.length === 1 ? all[0] : undefined;
+}
+
+/**
+ * Part A: may `el` be pressed as the Send of this page on the owner's word? A real control (button or link, not disabled, not
+ * secret) that the scan does NOT give another gate kind (payment, OTP, login, signing stay the owner's), with a name code can
+ * click by, and near a filled ordinary text box (the one the run typed in): within SEND_NEAR rows on either side, only static
+ * text between. The AI only names an id; this check is code.
+ */
+export function sendControlOk(snapshot: Snapshot, el: SnapEl | undefined, scan: GateScan = scanGates(snapshot)): el is SnapEl {
+  if (!el || (el.role !== "button" && el.role !== "link") || el.state === "disabled" || el.secret || el.row || el.search) return false;
+  if (!el.label?.trim() && !el.key) return false;
+  const kind = scan.controls.get(el.id);
+  if (kind && kind !== K.SUBMIT) return false;
+  const word = gateKindOfText(el.label ?? "");
+  if (word && word !== K.SUBMIT) return false; // a label the rules read as another gate word (pay, OTP, login, signing), whatever the scan did with it
+  const i = snapshot.els.indexOf(el);
+  return snapshot.els.some((b, k) => b.role === "textbox" && !b.secret && !b.search && b.state === "filled" && Math.abs(k - i) <= SEND_NEAR
+    && snapshot.els.slice(Math.min(k, i) + 1, Math.max(k, i)).every((x) => CONTEXT.has(x.role) || x.role === "button"));
+}
+
 /** Gates and gate controls of one page. */
 export function scanGates(snapshot: Snapshot): GateScan {
+  const els = snapshot.els;
   const controls = new Map<number, GateKind>();
   const found = new Map<GateKind, number[]>();
   const open = (kind: GateKind, el: SnapEl) => {
@@ -203,6 +250,18 @@ export function scanGates(snapshot: Snapshot): GateScan {
       declaration ||= el.role === "checkbox" && !g.opens && g.kind === K.SUBMIT;
     }
   }
+  // Part A (send-word): an icon-only send arrow has no word the rules above can read (WhatsApp's arrow is a bare svg). Structure
+  // names it: the control right after a filled, ordinary text box (only static text between) that has no name of its own (no
+  // label, or only an inner icon's name) is the box's Send. It guards only (code never acts on it), like a labelled "Send".
+  els.forEach((box, i) => {
+    if (box.role !== "textbox" || box.secret || box.search || box.state !== "filled") return;
+    for (let j = i + 1; j < els.length; j++) {
+      const e = els[j]!;
+      if (CONTEXT.has(e.role)) continue;
+      if (e.role === "button" && sendArrow(e) && !controls.has(e.id)) controls.set(e.id, K.SUBMIT);
+      return;
+    }
+  });
   // Login: a password field (above), or a user name field together with a login button. A link is never enough.
   const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
   const logins = live.filter((e) => e.role === "button" && !e.row && isOwnLabel(e.label ?? "", "button", !!e.icon) && kindOf(e.label ?? "") === K.LOGIN);

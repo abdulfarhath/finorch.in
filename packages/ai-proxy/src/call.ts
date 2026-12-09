@@ -35,6 +35,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   plan: 700, check: 400, confirm: 300,
   // Feature #7: an extraction map copies the source's headers (up to 60) and maps each: a few thousand tokens at most.
   "extraction-map": 6_000,
+  // Part A (send-word): one control id and a short reason.
+  "pick-control": 200,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
