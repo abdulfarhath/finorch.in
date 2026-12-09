@@ -339,7 +339,7 @@ const NOT_A_PLAIN_BOX = '[readonly],[aria-readonly="true"],[role=combobox],[aria
  */
 export function clickedFocusedBox(el: Element, act: Element | null, hit: Element | null): boolean {
   if (!act || !act.matches(TEXT_BOX_SEL) || act.matches(NOT_A_PLAIN_BOX) || act.closest("[role=combobox]")) return false;
-  const labelOfAct = el.tagName === "LABEL" && Array.from((act as HTMLInputElement).labels ?? []).includes(el);
+  const labelOfAct = el.tagName === "LABEL" && Array.from((act as HTMLInputElement).labels ?? []).includes(el as HTMLLabelElement);
   const own = act === el || (el.matches(TEXT_BOX_SEL) && el.contains(act)) || labelOfAct;
   return own && landsOn(el, hit);
 }
