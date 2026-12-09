@@ -18,6 +18,7 @@ import { heldStart } from "./held-start";
 import { auditAs } from "./audit";
 import { isGovHost } from "./gov";
 import { appendCard } from "./orchestrator-chat";
+import { modelOpt } from "./ai/models";
 
 class LegalityError extends Error {
   /** true = the site could not be reached right now (DNS, timeout, 429, 5xx); the user can check again later. */
@@ -401,7 +402,7 @@ export async function checkSite(
   let proposal: Legality;
   try {
     const { output } = await call(
-      { purpose: "legality", prompt: "legality", schema: zLegality,
+      { purpose: "legality", prompt: "legality", schema: zLegality, ...modelOpt("check"),
         vars: { request: `Domain: ${domain}\nActions: ${action === "*" ? "all (read, fill form, upload, API-style call)" : action}`, terms } },
       { tx, userId: user.id },
     );

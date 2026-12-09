@@ -99,6 +99,8 @@ export class World {
       // Q2 / Q4 (quality mode only): the plan, the effect check and the replay confirm say yes unless a scenario says otherwise.
       task_plan: () => ({ steps: ["Open the site", "Do the task", "Check the result shows"] }),
       effect_check: () => ({ happened: "yes", reason: "the page shows it" }),
+      // Part A (send-word): the owner's words name no control unless a row says so.
+      pick_control: () => ({ none_reason: "the bench names none" }),
       replay_confirm: () => ({ right_page: "yes", right_target: "yes", reason: "matches" }),
       ...(o.model ?? {}),
     });

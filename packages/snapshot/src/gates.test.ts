@@ -243,3 +243,105 @@ test("gates: livePaymentOnPage (the live page says payment at a saved approve st
   assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500", state: "disabled" }]), "Send"), false, "disabled controls do not count");
   assert.equal(livePaymentOnPage(undefined, "Send"), false);
 });
+
+// ── Part A (send-word): the icon-only Send arrow, the one finder, the check of a control the owner's words named ─────────────
+import { findSendControl, sendControlOk } from "./gates.ts";
+
+const box = (state: "empty" | "filled" = "filled"): Omit<SnapEl, "id"> => ({ role: "textbox", label: "Type a message", state });
+const arrow: Omit<SnapEl, "id"> = { role: "button", key: "compose-btn" }; // a bare svg arrow: no label, only a site key
+const chat = (els: Omit<SnapEl, "id">[]) => page(els);
+
+test("send-word: a nameless button right after a filled message box is the box's Send (guard only, no gate opens)", () => {
+  const s = chat([box(), arrow]);
+  const scan = scanGates(s);
+  assert.equal(scan.controls.get(1), "SUBMIT");
+  assert.deepEqual(scan.gates, [], "it guards only: no page-wide gate");
+  assert.equal(findSendControl(s, scan)?.id, 1);
+});
+
+test("send-word: an icon-named button (data-icon) after the box is the same Send", () => {
+  const s = chat([box(), { role: "button", label: "send", icon: true }]);
+  assert.equal(scanGates(s).controls.get(1), "SUBMIT");
+});
+
+test("send-word: the same arrow after an EMPTY box, or a labelled button, is not a Send (structure needs a filled box and no name)", () => {
+  assert.equal(scanGates(chat([box("empty"), arrow])).controls.has(1), false);
+  assert.equal(scanGates(chat([box(), { role: "button", label: "Attach file" }])).controls.has(1), false);
+  assert.equal(scanGates(chat([box(), { role: "text", label: "typing" }, { role: "button", label: "Next" }])).controls.has(2), false);
+});
+
+test("send-word: a search box, a password box or a list row never makes a Send", () => {
+  assert.equal(scanGates(chat([{ role: "textbox", label: "Search", state: "filled", search: true }, arrow])).controls.has(1), false);
+  assert.equal(scanGates(chat([{ role: "textbox", label: "Password", state: "filled", secret: true }, arrow])).controls.get(1) === "SUBMIT", false);
+  assert.equal(scanGates(chat([box(), { role: "button", key: "k", row: true }])).controls.has(1), false);
+});
+
+test("send-word: findSendControl prefers a gate-opening Submit, then the control after the box, never a payment", () => {
+  assert.equal(findSendControl(chat([{ role: "button", label: "Submit" }]))?.id, 0);
+  assert.equal(findSendControl(chat([box(), { role: "button", label: "Send" }]))?.label, "Send");
+  assert.equal(findSendControl(chat([{ role: "button", label: "Pay now" }])), undefined, "a payment is never the Send");
+  assert.equal(findSendControl(chat([{ role: "button", label: "Verify OTP" }, { role: "textbox", label: "Enter OTP", state: "filled" }])), undefined);
+  assert.equal(findSendControl(chat([{ role: "button", label: "Send", state: "disabled" }])), undefined, "disabled");
+  assert.equal(findSendControl(chat([{ role: "button", label: "Send" }, { role: "button", label: "Submit" }]))?.label, "Submit", "the one that opens a gate wins");
+});
+
+test("send-word: sendControlOk takes a near unnamed arrow and refuses payment, far, disabled, row, link-less and unnamed-without-key controls", () => {
+  const near = chat([{ role: "heading", label: "chinnu" }, arrow, box()]);
+  assert.equal(sendControlOk(near, near.els[1]), true, "the arrow in the header, box after it: near");
+  const far = chat([arrow, { role: "button", label: "a" }, { role: "button", label: "b" }, { role: "button", label: "c" }, { role: "button", label: "d" }, { role: "button", label: "e" }, box()]);
+  assert.equal(sendControlOk(far, far.els[0]), false, "five rows away");
+  const noBox = chat([arrow, box("empty")]);
+  assert.equal(sendControlOk(noBox, noBox.els[0]), false, "the box holds nothing the run typed");
+  const pay = chat([box(), { role: "button", label: "Pay now" }]);
+  assert.equal(sendControlOk(pay, pay.els[1]), false, "payment stays the owner's");
+  const otp = chat([box(), { role: "button", label: "Verify OTP" }]);
+  assert.equal(sendControlOk(otp, otp.els[1]), false);
+  const login = chat([box(), { role: "button", label: "Sign in" }]);
+  assert.equal(sendControlOk(login, login.els[1]), false);
+  const unnamed = chat([box(), { role: "button" }]);
+  assert.equal(sendControlOk(unnamed, unnamed.els[1]), false, "no label and no key: code could not click it");
+  const row = chat([box(), { role: "button", label: "Amma", row: true }]);
+  assert.equal(sendControlOk(row, row.els[1]), false);
+  const dis = chat([box(), { role: "button", label: "Send", state: "disabled" }]);
+  assert.equal(sendControlOk(dis, dis.els[1]), false);
+  assert.equal(sendControlOk(near, undefined), false);
+  const field = chat([box(), { role: "textbox", label: "x", state: "filled" }]);
+  assert.equal(sendControlOk(field, field.els[1]), false, "a text box is not a control to press");
+});
+
+test("send-word: on a gate page every button is SUBMIT; the Send is the gate's own control, never a chat row", () => {
+  const s = chat([{ role: "button", label: "chinnuuu", row: true }, { role: "button", label: "chinnu", row: true }, box(), { role: "button", label: "Submit report" }]);
+  const scan = scanGates(s);
+  assert.equal(scan.controls.get(0), "SUBMIT", "a gate page guards every button, rows included");
+  assert.equal(findSendControl(s, scan)?.label, "Submit report");
+  const rowsOnly = chat([box(), { role: "button", label: "Submit", row: true }]);
+  assert.equal(findSendControl(rowsOnly), undefined, "a row is never the Send");
+});
+
+test("send-word: on an OTP / captcha / payment page an unnamed arrow keeps the page's gate kind and is never a Send", () => {
+  const pages: [string, Omit<SnapEl, "id">[]][] = [
+    ["OTP", [{ role: "heading", label: "Enter the OTP" }, { role: "textbox", label: "Enter OTP", state: "filled" }, { role: "button", key: "go" }]],
+    ["CAPTCHA", [{ role: "textbox", label: "Type the characters shown in the image", state: "filled" }, { role: "button", key: "go" }]],
+    ["PAYMENT", [{ role: "textbox", label: "UPI ID", state: "filled" }, { role: "button", label: "Pay now" }, { role: "button", key: "go" }]],
+  ];
+  for (const [kind, els] of pages) {
+    const s = chat(els);
+    const scan = scanGates(s);
+    const id = s.els.length - 1;
+    assert.notEqual(scan.controls.get(id), "SUBMIT", `${kind}: the arrow is not a SUBMIT`);
+    assert.equal(findSendControl(s, scan), undefined, `${kind}: no Send control`);
+    assert.equal(sendControlOk(s, s.els[id], scan), false, `${kind}: the owner's words cannot name it either`);
+  }
+});
+
+test("send-word: a control the scan marks PAYMENT is refused by its kind even with an innocent label", () => {
+  const s = chat([{ role: "textbox", label: "Note", state: "filled" }, { role: "button", label: "Pay now" }, { role: "button", label: "Go" }]);
+  assert.equal(scanGates(s).controls.get(2), "PAYMENT");
+  assert.equal(sendControlOk(s, s.els[2]), false);
+});
+
+test("send-word: a login page with a filled user name, an icon arrow and a Login button keeps the arrow a LOGIN control", () => {
+  const s = chat([{ role: "textbox", label: "User ID", state: "filled" }, { role: "button", key: "go" }, { role: "button", label: "Login" }]);
+  assert.equal(scanGates(s).controls.get(1), "LOGIN");
+  assert.equal(findSendControl(s), undefined);
+});

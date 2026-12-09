@@ -14,7 +14,7 @@ import { runById, lastCard, lastRun, runSkill, savedSubagent, typedOn, waOrder, 
 import { messages, putRunValue, uuidv7, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { decodePng } from "@/lib/ai/png";
-import { MODEL_IDS } from "@/lib/ai/models";
+import { MODEL_IDS, setModelTier } from "@/lib/ai/models";
 import { verifyBlack } from "@orchesh/snapshot";
 import { tagOf } from "../harness/model";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
@@ -37,7 +37,7 @@ export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContex
   scenario(name, o, async (w, t) => {
     setQualityFirst(process.env.QUALITY_PROOF === "off" && !invariant ? false : on);
     setLeanShots(false); // these rows test the mask pipeline: a screenshot before every explorer call (lean mode: lean-tab.bench.ts)
-    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); delete process.env.QUALITY_PAGE_MODEL; }
+    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); setModelTier(null); delete process.env.QUALITY_PAGE_MODEL; }
   });
 }
 
@@ -45,15 +45,34 @@ const OPUS = MODEL_IDS.opus;
 const SONNET = MODEL_IDS.sonnet;
 const reqs = (w: World, tool: string) => w.model.byTool(tool);
 
-q("models-map-opus-for-check-sonnet-for-pages", {}, async (w) => {
+q("models-map-all-opus-by-default", {}, async (w) => {
+  // OPUS-ALL (owner 10 Dec 2026): a learning run's explore calls (page reading), checks, plans and chat replies are all Opus.
+  await w.human.say(WA);
+  const models = (tool: string) => [...new Set(reqs(w, tool).map((r) => r.model))];
+  assert.ok(reqs(w, "explore_act").length > 0, "the explorer ran");
+  assert.deepEqual(models("explore_act"), [OPUS], "pages: Opus");
+  assert.deepEqual(models("effect_check"), [OPUS], "checks: Opus");
+  assert.deepEqual(models("brain_reply"), [OPUS], "the chat brain: Opus");
+  assert.deepEqual(models("route_skill"), [OPUS], "skill route: Opus");
+  assert.ok(reqs(w, "effect_check").length > 0, "the check ran");
+  assert.ok(reqs(w, "explore_act").every((r) => r.effort !== "low"), "no explore call at low effort");
+  // QUALITY_PAGE_MODEL cannot lower the accurate tier.
+  process.env.QUALITY_PAGE_MODEL = "sonnet";
+  const from = w.model.log.length;
+  await w.human.newChat();
+  await w.human.say("message husn saying hello on whatsapp");
+  assert.deepEqual([...new Set(w.model.log.slice(from).filter((r) => r.tool === "explore_act").map((r) => r.model))], [OPUS], "override ignored: pages on Opus");
+});
+
+q("models-map-fast-tier-sonnet-for-pages", {}, async (w) => {
+  setModelTier("fast");
   await w.human.say(WA);
   const models = (tool: string) => [...new Set(reqs(w, tool).map((r) => r.model))];
   assert.deepEqual(models("explore_act"), [SONNET], "pages: Sonnet");
   assert.deepEqual(models("effect_check"), [OPUS], "checks: Opus");
   assert.deepEqual(models("brain_reply"), [OPUS], "the chat brain: Opus");
   assert.deepEqual(models("route_skill"), [OPUS], "skill route: Opus");
-  assert.ok(reqs(w, "effect_check").length > 0, "the check ran");
-  // The ONE switch: page reading on Opus.
+  // The fast tier's page-reading switch: page reading on Opus.
   process.env.QUALITY_PAGE_MODEL = "opus";
   const from = w.model.log.length;
   await w.human.newChat();
@@ -240,7 +259,19 @@ q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: 
 
 // ── Q4 / Q5: replay confirm and repair ────────────────────────────────────────────────────────────────────────────────
 
+q("replay-confirms-are-opus-by-default", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  const asked = w.model.log.length;
+  w.model.use({ replay_confirm: () => ({ right_page: "yes", right_target: "yes", reason: "ok" }) });
+  await runSkill(w, sub.id, WA);
+  const confirms = w.model.log.slice(asked).filter((r) => r.tool === "replay_confirm");
+  assert.ok(confirms.length >= 1, "a confirm before the acts");
+  assert.ok(confirms.every((r) => r.model === OPUS), "every confirm: Opus");
+});
+
 q("replay-confirms-before-act", {}, async (w) => {
+  setModelTier("fast"); // the Sonnet quick confirm + Opus look on doubt is the fast tier
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   const asked = w.model.log.length;
@@ -295,7 +326,7 @@ q("screenshot-fields-masked-black", {}, async (w) => {
   await w.human.say(WA);
   const sent = shots(w);
   assert.ok(sent.length > 0, "the page-reading calls carried a screenshot");
-  assert.ok(sent.every((r) => r.tool !== "explore_act" || r.model === SONNET));
+  assert.ok(sent.every((r) => r.tool !== "explore_act" || r.model === OPUS));
   assert.ok(sent.every((r) => r.imageTokens > 0), "image tokens are counted");
   const fake = w.ext.shotsSent.find((s) => s.rects.length > 0)!;
   const img = decodePng(Buffer.from(fake.png, "base64"))!;
@@ -405,16 +436,16 @@ import { runCase, scorecard, table, writeReport } from "../harness/scorecard";
 const withQuality = (name: string, fn: (t: TestContext) => Promise<void>, timeout = 600_000) =>
   test(name, { timeout }, async (t) => {
     setQualityFirst(process.env.QUALITY_PROOF === "off" ? false : true);
-    try { await fn(t); } finally { setQualityFirst(null); delete process.env.QUALITY_PAGE_MODEL; }
+    try { await fn(t); } finally { setQualityFirst(null); setModelTier(null); delete process.env.QUALITY_PAGE_MODEL; }
   });
 
 withQuality("quality-scorecard", async (t) => {
+  setModelTier("fast");
   const sonnet = await scorecard(3, { model: "sonnet" });
-  process.env.QUALITY_PAGE_MODEL = "opus";
+  setModelTier(null);
   const opus = await scorecard(3, { model: "opus" });
-  delete process.env.QUALITY_PAGE_MODEL;
   const note = "Page reading by model. The explorer's answers are scripted for BOTH models (fixtures/page-reading.json adds no mistakes), so the two tables can only differ by run-to-run noise: this bench cannot measure which real model reads pages better.";
-  if (process.env.QUALITY_PROOF !== "off") writeReport("quality-scorecard.md", [{ title: "Quality mode, page reading on Sonnet (PAGE_READING default)", rows: sonnet, note }, { title: "Quality mode, page reading on Opus (QUALITY_PAGE_MODEL=opus)", rows: opus }]);
+  if (process.env.QUALITY_PROOF !== "off") writeReport("quality-scorecard.md", [{ title: "Quality mode, fast tier, page reading on Sonnet", rows: sonnet, note }, { title: "Quality mode, accurate tier (default), page reading on Opus", rows: opus }]);
   console.error(`\nquality scorecard, Sonnet page reading\n${table(sonnet)}\n\nquality scorecard, Opus page reading\n${table(opus)}`);
   t.diagnostic(`\n${table(sonnet)}\n---\n${table(opus)}`);
   for (const rows of [sonnet, opus]) {
@@ -427,6 +458,7 @@ withQuality("quality-scorecard", async (t) => {
 
 withQuality("scorecard-sees-a-weaker-page-reader", async () => {
   // A page reader that picks a wrong target on every 2nd answer must show in the numbers (else the scorecard measures nothing).
+  setModelTier("fast");
   const good = await runCase("whatsapp", { model: "sonnet" });
   const bad = await runCase("whatsapp", { model: "sonnet", fumbleEvery: 2 });
   assert.ok(good.ok, "the scripted reader works");
