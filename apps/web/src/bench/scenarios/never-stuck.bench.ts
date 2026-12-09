@@ -191,6 +191,18 @@ scenario("never-stuck:worker-restart-mid-replay (guard)", ROW, async (w) => {
   await neverStuck(w, (await lastRun(w))!.id);
 });
 
+scenario("never-stuck:replay-tab-falls-back-before-a-gate-step (review round 2)", ROW, async (w) => {
+  // The portal's session resets the tab to its first page just before the replay reaches its Send gate: the gate's page
+  // never comes up. The replay looks a few times, then the gate is the owner's, with its card.
+  const sub = await saved(w);
+  let typed = 0;
+  w.ext.beforeDo = (op) => {
+    if (op === "TYPE" && ++typed === 2) setTimeout(() => { const t = w.ext.tab; if (t) void w.browser.load(t, "https://whatsapp.test/", "GET", new URLSearchParams()); }, 0);
+  };
+  await runSkill(w, sub, WA);
+  await neverStuck(w, (await lastRun(w))!.id);
+});
+
 // ── portal-shaped hazards ────────────────────────────────────────────────────────────────────────────────────
 
 const PAGE = `<!doctype html><html><head><title>Home</title></head><body><main><h1>Home</h1>

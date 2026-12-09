@@ -851,7 +851,13 @@ async function steps(st: RunState): Promise<void> {
         continue;
       }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
-      if (behind) return poll(st, WATCH_POLL_MS);
+      // Never-stuck (review round 2): a few looks, then the gate is the owner's with its card (as an action step that
+      // is off its page), never an endless quiet watch while the chat says working.
+      if (behind) {
+        if (st.offPage?.stepId !== step.id) st.offPage = { stepId: step.id, polls: 0 };
+        if (st.offPage.polls++ < OFF_PAGE_POLLS) return poll(st, WATCH_POLL_MS);
+        return handToHuman(st, gk, step.id);
+      }
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
       if (gk === G.SUBMIT && (await reviewStop(st, baseId(step.id)))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first

@@ -544,7 +544,11 @@ export class FakeExtension {
         const el = act.target_id !== undefined ? at.snapshot.els[act.target_id] : undefined;
         const started = tick();
         const file = act.op === "UPLOAD" && act.file ? await this.fetchFile?.(runId, act.file) : undefined;
-        const r = await execAct(tab, at, act, value, file);
+        // A tab closed under the act (the world closing while a late job runs): the real worker answers no_page, never throws.
+        const r = await execAct(tab, at, act, value, file).catch((e: unknown) => {
+          if (tab!.closed) return { reply: { ok: false as const, failure: "no_page" }, el: undefined };
+          throw e;
+        });
         if (file && r.reply.ok) this.uploads.push({ runId, key: act.file!, name: file.name, size: file.bytes.length, mime: file.mime, sha256: createHash("sha256").update(file.bytes).digest("hex") });
         // fix6: the site's download starts at the click whatever the page does after it (a download button often changes no page)
         if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);

@@ -29,6 +29,10 @@ export const GUARD = {
   NO_PROGRESS_ACTS: 16,
   WAIT_CAP: 40,
   WAITING_LOOKS: 300,
+  /** Paced looks (a watch while the owner works) on pages already seen, while running. */
+  WATCH_LOOKS: 300,
+  /** Acts over the run's whole life, whatever progress (a backstop above HARD_CAP, which counts since a step). */
+  LIFE_CAP: 20_000,
   REFUSAL_CAP: 8,
   SILENT_MS: 3 * 60_000,
   STALL_MS: 8 * 60_000,
@@ -59,6 +63,8 @@ interface Watch {
   sinceProgress: number;
   waitsSinceProgress: number;
   waitingLooks: number;
+  pacedLooks: number;
+  life: number;
   refusals: number;
   repeats: Map<string, number>;
   lastAct?: LastAct;
@@ -69,6 +75,8 @@ interface Watch {
   lastActivityAt: number;
   lastProgressAt: number;
   ai: number;
+  /** Bumped on every status event (recheck() never overwrites a newer event with an older read). */
+  statusAt: number;
   /** The run is not running (it waits for the owner, or is paused): acts are not counted. */
   waiting: boolean;
   tripped?: Trip;
@@ -104,7 +112,7 @@ function watch(runId: string, training?: boolean): Watch {
   let w = state.runs.get(runId);
   if (!w) {
     const now = state.now();
-    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, refusals: 0, repeats: new Map(), seen: new Set(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
+    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, pacedLooks: 0, life: 0, statusAt: 0, refusals: 0, repeats: new Map(), seen: new Set(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
     state.runs.set(runId, w);
     ensureSweep();
   } else if (training !== undefined) w.training = training;
@@ -169,7 +177,13 @@ export function beforeAct(runId: string, frame: ActFrame, training?: boolean): T
   // A look the loop paced itself (a watch while the owner works on the page: prepare mode, a gate's page not up yet):
   // the owner's time, bounded in rate by its own pace. Activity, never a counted act, never a stall.
   const waitMs = (frame as { wait_ms?: unknown }).wait_ms;
-  if (wait && typeof waitMs === "number" && waitMs >= GUARD.PACED_MS) { w.lastProgressAt = w.lastActivityAt; return undefined; }
+  // Review round 2: still bounded: WATCH_LOOKS paced looks on pages already seen (15 min at 3 s) end in a card.
+  if (wait && typeof waitMs === "number" && waitMs >= GUARD.PACED_MS) {
+    if (w.waiting) return undefined;
+    w.lastProgressAt = w.lastActivityAt;
+    w.pacedLooks += 1;
+    return w.pacedLooks > GUARD.WATCH_LOOKS ? trip(runId, w, "no_progress", GUARD.WATCH_LOOKS) : undefined;
+  }
   // The loops send a real act only while the run runs: a status event the guard missed (a move to running with no
   // event) must not leave it counting the run as waiting (the watchdog would skip it).
   if (!wait) w.waiting = false;
@@ -183,7 +197,9 @@ export function beforeAct(runId: string, frame: ActFrame, training?: boolean): T
   if (!wait) {
     w.lastAct = { op: a.op, reason: a.reason, ...(a.host ? { host: a.host } : {}) };
     w.total += 1;
+    w.life += 1;
     if (w.total > GUARD.HARD_CAP) return trip(runId, w, "hard_cap", GUARD.HARD_CAP);
+    if (w.life > GUARD.LIFE_CAP) return trip(runId, w, "hard_cap", GUARD.LIFE_CAP);
   }
   if (wait) {
     w.waitsSinceProgress += 1;
@@ -202,6 +218,7 @@ function progress(w: Watch): void {
   w.sinceProgress = 0;
   w.waitsSinceProgress = 0;
   w.waitingLooks = 0;
+  w.pacedLooks = 0;
   w.refusals = 0;
   w.repeats.clear();
   w.lastRefusal = undefined;
@@ -214,7 +231,8 @@ export function noteProgress(runId: string, why: "step" | "owner"): void {
   if (!w) return;
   progress(w);
   w.seen.clear();
-  if (why === "owner") { w.total = 0; w.tripped = undefined; }
+  w.total = 0; // HARD_CAP counts acts since the last saved step or owner answer (review round 2: long healthy lists)
+  if (why === "owner") { w.life = 0; w.tripped = undefined; }
 }
 
 type InFrame = { t: string; ok?: boolean; failure?: string; host?: string; auto?: boolean; action?: string; snapshot?: unknown };
@@ -257,9 +275,10 @@ export function noteStatus(runId: string, status: string, terminal: boolean, o: 
   const w = o.register ? watch(runId, o.training) : state.runs.get(runId);
   if (!w) return;
   const waiting = status !== "running" && status !== "queued";
+  w.statusAt += 1;
   if (waiting && w.tripped) w.tripHeld = true;
   // The run waited after a trip (its card was up) and runs again: the owner answered (Continue on the card).
-  if (!waiting && w.waiting && w.tripped && w.tripHeld) { w.tripped = undefined; w.tripHeld = false; progress(w); w.seen.clear(); w.total = 0; }
+  if (!waiting && w.waiting && w.tripped && w.tripHeld) { w.tripped = undefined; w.tripHeld = false; progress(w); w.seen.clear(); w.total = 0; w.life = 0; }
   // Back from any owner wait: the wait itself is no silence.
   if (!waiting && w.waiting) w.lastActivityAt = w.lastProgressAt = state.now();
   w.waiting = waiting;
@@ -283,8 +302,9 @@ export function sweep(now = state.now()): Trip[] {
 }
 
 async function recheck(runId: string, w: Watch): Promise<void> {
+  const at = w.statusAt;
   const status = await state.readStatus(runId).catch(() => undefined);
-  if (status === undefined) return;
+  if (status === undefined || w.statusAt !== at) return; // a status event came meanwhile: it is newer than this read
   if (isTerminal(status as never)) { state.runs.delete(runId); return; }
   if (status === "running") w.waiting = false;
 }

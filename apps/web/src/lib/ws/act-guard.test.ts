@@ -116,9 +116,9 @@ test("a wait with its card up still looks at most WAITING_LOOKS times (backstop)
   assert.equal(guardOf("r13")?.tripped, undefined, "the owner's answer lifts it");
 });
 
-test("review HIGH 2: the hard cap counts between owner answers; healthy progress plus an owner answer never stops a long run", () => {
-  for (let i = 0; i < GUARD.HARD_CAP; i++) { assert.equal(beforeAct("h2", click(i % 3)), undefined); noteProgress("h2", "step"); }
-  assert.equal(beforeAct("h2", click(1))?.kind, "hard_cap");
+test("review HIGH 2: the hard cap counts acts with no saved step; an owner answer lifts it", () => {
+  for (let i = 0; i < GUARD.HARD_CAP; i++) { assert.equal(beforeAct("h2", click(i % 3)), undefined); afterFrame("h2", { t: "snapshot", host: "a.test", snapshot: { page_sig: `p${i}`, url_path: "/" } }); }
+  assert.equal(beforeAct("h2", click(1))?.kind, "hard_cap", "new pages but no step for HARD_CAP acts");
   noteStatus("h2", "waiting_human", false);
   noteStatus("h2", "running", false); // the owner pressed done
   for (let i = 0; i < 50; i++) { assert.equal(beforeAct("h2", click(i % 3)), undefined, `after the answer, act ${i}`); noteProgress("h2", "step"); }
@@ -150,9 +150,30 @@ test("review MED 1: a page that flips between two states is not progress", () =>
   assert.ok(t, "stopped");
 });
 
-test("a look the loop paces itself (a watch while the owner works) is never counted", () => {
-  for (let i = 0; i < 2000; i++) assert.equal(beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 }), undefined);
-  now += GUARD.STALL_MS + 1;
-  beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 });
-  assert.deepEqual(sweep(), [], "a watch is not a stall");
+test("a look the loop paces itself (a watch while the owner works) is not an act: no act cap, no stall; never counted while waiting", () => {
+  for (let i = 0; i < GUARD.WATCH_LOOKS; i++) assert.equal(beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 }), undefined);
+  assert.equal(guardOf("p1")?.total, 0);
+  now += GUARD.STALL_MS - 1;
+  beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 }); // the 301st (past the cap) is refused below
+  noteStatus("p2", "waiting_human", false, { register: true });
+  for (let i = 0; i < 2000; i++) assert.equal(beforeAct("p2", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 }), undefined);
+});
+
+test("review round 2: paced looks while running are bounded too (a watch on one page ends in a card)", () => {
+  let t: Trip | undefined;
+  for (let i = 0; i <= GUARD.WATCH_LOOKS && !t; i++) t = beforeAct("r2a", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 });
+  assert.equal(t?.kind, "no_progress");
+});
+
+test("review round 2: the hard cap counts since the last saved step (a long healthy list never stops)", () => {
+  for (let i = 0; i < GUARD.HARD_CAP * 3; i++) { assert.equal(beforeAct("r2b", click(i % 5)), undefined, `act ${i}`); if (i % 3 === 2) noteProgress("r2b", "step"); }
+});
+
+test("review round 2: a status event during recheck wins over the older read", async () => {
+  resetGuard(() => now, async () => { noteStatus("r2c", "waiting_human", false); return "running"; });
+  noteStatus("r2c", "waiting_human", false, { register: true });
+  now += GUARD.SILENT_MS + 1;
+  sweep();
+  await flush();
+  assert.equal(guardOf("r2c")?.waiting, true, "the newer event kept the run waiting");
 });
