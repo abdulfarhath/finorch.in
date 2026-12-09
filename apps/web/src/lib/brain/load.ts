@@ -29,6 +29,9 @@ export type LoadedFacts = {
   sessionId: string | null;
 };
 
+/** Fix allow-loop: a run waits for the user's allow only while the host has no allow rule. */
+export const ruleWaits = (host: string, allowed: readonly string[]): boolean => !allowed.includes(host);
+
 /** The run of a chat task as the brain sees it (status, steps done, what it waits for). */
 async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
   const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
@@ -50,7 +53,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
   else if (tr?.phase === "away" && tr.away) waitingFor = { kind: "away", host: tr.away.host };
   // Fix allow-loop: "waits for the user to allow <host>" only while the host has no allow rule. A host that is already allowed
   // (free mode wrote the rule, the run is between its own OPEN tries) is not waiting for the user: say nothing false.
-  else if (tr?.phase === "rule" && tr.rule && !(await allowedHosts(tx)).includes(tr.rule)) waitingFor = { kind: "rule", host: tr.rule };
+  else if (tr?.phase === "rule" && tr.rule && ruleWaits(tr.rule, await allowedHosts(tx))) waitingFor = { kind: "rule", host: tr.rule };
   const current = tr?.inFlight?.reason;
   const secretField = pageHasSecret(liveSnap(runId));
   return {

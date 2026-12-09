@@ -2854,10 +2854,33 @@ function awayKind(host: string, before: Snapshot | undefined): "LOGIN" | "PAYMEN
  * to do, no AI call and no snapshot while away (the extension refuses there), a `do WAIT` every few seconds. The
  * first snapshot from an allowed host ends it (backFromAway), as does "i did it, continue" when the tab is back.
  */
+/** The extension refuses or reports "away" for a host the app allows (an allow-list that predates the rule). Bounded by MAX_TRIES. */
+async function staleExtension(l: Live, host: string) {
+  sendToRun(l.runId, { t: "allowlist_changed" });
+  const cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  if (cur.tr.phase === "away") {
+    await db(l, async (t) => {
+      await updateTraining(t, l.runId, (tr) => { tr.phase = "explore"; tr.away = undefined; });
+      await moveTo(l, t, S.running);
+    });
+  }
+  await clearInFlight(l, `The extension does not know ${host} yet although the app allows it.`, true);
+  if (((await current(l))?.tr.tries ?? 0) >= MAX_TRIES) {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
+    return pauseWith(l, SKILL_MSG_TERMS.extensionCouldNotOpen(host), "OPEN_FAILED");
+  }
+  l.snap = undefined;
+  setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+}
+
 async function enterAway(l: Live, rawHost: string | undefined, siteMade = false) {
   const host = (rawHost ?? "").toLowerCase().slice(0, 253);
   let cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
+  // Fix allow-loop: the extension says the tab is "away" on a host the app already allows: its list is old (it never learned the
+  // rule). Not a sign-in page, nobody to wait for: tell it to read the list again, count a try, then the reload card.
+  if (host && (await db(l, (t) => allowedHosts(t))).includes(host)) return staleExtension(l, host);
   if (cur.tr.phase === "away") {
     // The owner said go on while the tab is on a page that is not a sign-in: it is the task's site now.
     // Only the host the owner was shown (tr.away.host): another host than the one the card named gets no consent.

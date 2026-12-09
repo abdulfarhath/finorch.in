@@ -16,6 +16,7 @@
  * Every frame in and out is logged; each `progress` frame is logged WITH the page state at that moment (the
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
+import { allowedWithRefetch } from "../../../../extension/src/allow-check.ts";
 import { withPressId } from "../../../../extension/src/press-id";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -178,8 +179,12 @@ export class FakeExtension {
     private readonly probe: (tab: Tab | undefined) => Record<string, unknown> | null,
   ) {}
 
-  private allowed(): Promise<string[]> {
-    return (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
+  private async allowed(): Promise<string[]> {
+    const hosts = await (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
+    // TIMING ONLY: the read before the cache cost one DB query per call, and scenarios (replay-walks-loop, side-task-values-isolated)
+    // race the extension against the server at that pace. The query still runs; its answer is dropped: the cache decides.
+    await this.fetchAllowed();
+    return hosts;
   }
 
   /** background.ts: pair / permissions.onAdded / a start drop the cache (the next read fetches). */
@@ -425,13 +430,12 @@ export class FakeExtension {
     }
   }
 
-  /** background.ts checkUrl: a host miss drops the cache and reads the list once more; refused only when the fresh list lacks it too. */
+  /** background.ts checkUrl: the same helper (allow-check.ts): a host miss drops the cache and reads the list once more. */
   private async checkUrlFresh(url: string): Promise<ReturnType<FakeExtension["checkUrl"]> & { hosts: string[] }> {
-    const first = this.checkUrl(url, await this.allowed());
-    if (first.ok || first.failure !== "open_not_allowed") return { ...first, hosts: await this.allowed() };
-    this.refreshAllowlist();
-    const hosts = await this.allowed();
-    return { ...this.checkUrl(url, hosts), hosts };
+    const bad = this.checkUrl(url, ["*"]); // the URL's own shape first (a host miss is decided below)
+    if (!bad.ok && bad.failure === "open_bad_url") return { ...bad, hosts: await this.allowed() };
+    const seen = await allowedWithRefetch(url, () => this.allowed(), () => this.refreshAllowlist(), (u, h) => this.isAllowed(u, h));
+    return { ...this.checkUrl(url, seen.hosts), hosts: seen.hosts };
   }
 
   private checkUrl(url: string, hosts: string[]): { ok: true } | { ok: false; failure: "open_bad_url" | "open_not_allowed"; host?: string } {
