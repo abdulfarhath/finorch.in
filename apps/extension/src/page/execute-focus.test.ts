@@ -62,3 +62,12 @@ test("review 3: an overlay over the focused box is not ok", async () => {
   const r = await focusedClick('<input id="s" type="text"><div id="cover"></div>', "s", "cover");
   assert.deepEqual(r, { ok: false, failure: "no_effect" });
 });
+
+test("round 3: a wrapper combobox around the focused input is not ok; a WhatsApp-like search box still is", async () => {
+  const wrapped = await focusedClick('<div role="combobox"><input id="s" type="text"></div>', "s");
+  assert.deepEqual(wrapped, { ok: false, failure: "no_effect" });
+  // WhatsApp's chat search: a contenteditable role=textbox with an aria-label, no combobox / expanded / haspopup
+  // (the repo has no search fixture; the simulator chat fixture's message box has the same shape).
+  const wa = await focusedClick('<div id="s" tabindex="0" contenteditable="true" role="textbox" aria-label="Search input textbox"></div>', "s");
+  assert.deepEqual(wa, { ok: true, way: "focused" });
+});

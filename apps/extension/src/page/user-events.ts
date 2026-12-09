@@ -107,8 +107,44 @@ export function nextEditableWay(tried: EditableWay | undefined, took: boolean, e
 }
 
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
-/** Compare form (local only): no zero-width chars, lower case, no spaces and no separators ` , - / ( ) .` (PAN case, 1,00,000, dates, phones). */
-const compareForm = (x: string): string => x.replace(ZERO_WIDTH, "").toLowerCase().replace(/[\s,\-/().]+/g, "");
+const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
+
+/**
+ * Compare form (local only): no zero-width chars, lower case, no spaces, no commas between digits (1,00,000), "/" as
+ * "-" (dates). The decimal point, a minus and brackets are kept ("10.00" is not "1000", "-500" is not "500").
+ * `gap[k]` says a space stood right before character k (gap[length] = trailing), so "+91 9876" still has a border.
+ */
+function compareForm(x: string): { s: string; gap: boolean[] } {
+  const src = Array.from(x.replace(ZERO_WIDTH, ""));
+  let s = "";
+  const gap: boolean[] = [];
+  let space = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (/\s/.test(c)) { space = true; continue; }
+    if (c === ",") {
+      let n = i + 1;
+      while (n < src.length && /\s/.test(src[n]!)) n++;
+      if (isDigit(s[s.length - 1]) && isDigit(src[n])) continue;
+    }
+    gap.push(space);
+    space = false;
+    s += c === "/" ? "-" : c.toLowerCase();
+  }
+  gap.push(space);
+  return { s, gap };
+}
+
+/** A digit-like value must not run into digits, a decimal part, a minus or a bracket the page added next to it. */
+function bordersOk(ns: { s: string; gap: boolean[] }, at: number, len: number, nv: string): boolean {
+  const end = at + len;
+  if (isDigit(nv[0]) && at > 0 && !ns.gap[at] && /[\d\-(.]/.test(ns.s[at - 1]!)) return false;
+  if (isDigit(nv[nv.length - 1]) && end < ns.s.length && !ns.gap[end]) {
+    const after = ns.s.slice(end);
+    if (isDigit(after[0]) || /^[.,]\d*[1-9]/.test(after) || after[0] === ")") return false;
+  }
+  return true;
+}
 
 /** The visible text of a box (content script only): text nodes, `<img alt>` (WhatsApp emoji), no zero-width chars. */
 export function boxText(node: Node): string {
@@ -128,17 +164,23 @@ export function boxText(node: Node): string {
  * An empty value (a clear) passes when the box is empty.
  */
 export const typedOk = (shown: string, value: string, before = ""): boolean => {
-  const ns = compareForm(shown);
-  const nv = compareForm(value);
+  const sh = compareForm(shown);
+  const ns = sh.s;
+  const nv = compareForm(value).s;
   if (value.trim() === "") return ns === "";
   if (nv === "") return shown.replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim() === value.replace(/\s+/g, " ").trim();
   if (ns === nv) return true;
-  const at = ns.indexOf(nv);
-  if (at < 0) return false;
-  const nb = compareForm(before);
-  if (nb === "" || nv.startsWith(nb)) return true; // the old text is the start of the value (a retype)
-  if (ns === nb) return false; // nothing changed: the old text is all there is
-  return !(ns.slice(0, at) + ns.slice(at + nv.length)).includes(nb);
+  const nb = compareForm(before).s;
+  for (let at = ns.indexOf(nv); at >= 0; at = ns.indexOf(nv, at + 1)) {
+    if (!bordersOk(sh, at, nv.length, nv)) continue;
+    const prefix = ns.slice(0, at);
+    const suffix = ns.slice(at + nv.length);
+    if (nb === "") return true;
+    // The old text starts the value (a retype): it is only the value itself when nothing of the old text is in front or behind.
+    if (nv.startsWith(nb)) { if (at === 0 && !suffix.includes(nb)) return true; continue; }
+    if (ns !== nb && !(prefix + suffix).includes(nb)) return true;
+  }
+  return false;
 };
 
 /** The typed text is in the box (whitespace folded; the box may hold more, e.g. a signature). Content script only. */

@@ -149,3 +149,32 @@ test("boxText reads img alt (emoji) and mention chips by their text", () => {
   assert.equal(boxText(root), "hi \u{1F600}@Chinnu");
   assert.equal(typedOk(boxText(root), "hi \u{1F600}@Chinnu", ""), true);
 });
+
+test("round 3: old text that starts the value and is still in front is not typed", () => {
+  assert.equal(typedOk("hihi there", "hi there", "hi"), false);
+  assert.equal(typedOk("chinchinnu", "chinnu", "chin"), false);
+  assert.equal(typedOk("500500", "500", "500"), false);
+  assert.equal(typedOk("5500", "500", "5"), false);
+  assert.equal(typedOk("1,00,0001", "1", "1"), false);
+  assert.equal(typedOk("hi there", "hi there", "hi"), true, "the value alone");
+  assert.equal(typedOk("hi there kumar", "hi there", "hi"), true, "the page added a suffix after the value");
+});
+
+test("round 3: digits, a decimal point, a minus and brackets are not folded away", () => {
+  assert.equal(typedOk("10.00", "1000", ""), false);
+  assert.equal(typedOk("-500", "500", ""), false);
+  assert.equal(typedOk("(500)", "500", ""), false);
+  assert.equal(typedOk("12/03", "1203", ""), false);
+  assert.equal(typedOk("1000", "10.00", ""), false, "the value has a point: shown must keep it");
+  assert.equal(typedOk("-500", "-500", "7"), true);
+  assert.equal(typedOk("1,00,000", "100000", ""), true);
+  assert.equal(typedOk("01/02/2026", "01-02-2026", ""), true);
+});
+
+test("round 3: in an empty box a digit value must not touch added digits", () => {
+  assert.equal(typedOk("5000", "500", ""), false);
+  assert.equal(typedOk("15000", "500", ""), false);
+  assert.equal(typedOk("500.00", "500", ""), true, "a .00 suffix");
+  assert.equal(typedOk("+91 9876543210", "9876543210", ""), true, "a non-digit prefix with a space");
+  assert.equal(typedOk("₹500", "500", ""), true);
+});

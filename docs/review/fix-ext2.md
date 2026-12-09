@@ -1,4 +1,4 @@
-STATUS: READY aefd6bab
+STATUS: READY TBD
 
 # fix-ext2 (extension: focused-click and TYPE read-back)
 
@@ -17,3 +17,11 @@ All edits under apps/extension/src/page. Tests (jsdom, real executor) fail witho
 Kept: never Enter/Space in a message box; password returns gate before read-back; value cleared in finishType/typeEditable finally. `before` text is a local variable only (never sent or logged).
 
 Known limit: if the old text is very short (e.g. "91") and the page adds a prefix containing it ("+91"), the check can fail the first try; the select-all retry also fails, so the step reports not_typed (safe side).
+
+## Round 3
+- typedOk: old text that starts the value passes only if it is not in front or behind (hihi there, chinchinnu, 500500, 5500, 1,00,0001 fail). Tests "round 3: old text that starts the value..." (user-events.test.ts), failed on the old code.
+- compareForm keeps ".", "-", "(" ")" and treats "/" as "-"; strips only spaces, zero-width and commas between digits. 10.00/1000, -500/500, (500)/500, 12/03/1203 fail. Test "round 3: digits, a decimal point...".
+- Digit-like values: no digit/point/minus/bracket touching the match unless a space separates it (+91 9876... ok, 500.00 ok, 5000 and 15000 fail). Test "round 3: in an empty box...".
+- clickedFocusedBox also checks act.closest("[role=combobox]"). The repo has no WhatsApp search fixture (only the message box); the test uses the usual shape (contenteditable role=textbox aria-label, no combobox/expanded/haspopup) and stays ok. Not verified against the live WhatsApp DOM: if it carries aria-expanded the click would return no_effect again.
+- `before` is cleared in finally blocks (typeEditable, typeTrusted, synthetic path).
+- Left as is (noted): label lookups and boxText perf. Known: shown "(022) 1234" for value "0221234" is not matched (brackets are kept), safe side not_typed.

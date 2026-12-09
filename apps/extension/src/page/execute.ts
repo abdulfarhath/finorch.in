@@ -338,7 +338,7 @@ const NOT_A_PLAIN_BOX = '[readonly],[aria-readonly="true"],[role=combobox],[aria
  * click on the row look done. Exported for the unit test.
  */
 export function clickedFocusedBox(el: Element, act: Element | null, hit: Element | null): boolean {
-  if (!act || !act.matches(TEXT_BOX_SEL) || act.matches(NOT_A_PLAIN_BOX)) return false;
+  if (!act || !act.matches(TEXT_BOX_SEL) || act.matches(NOT_A_PLAIN_BOX) || act.closest("[role=combobox]")) return false;
   const labelOfAct = el.tagName === "LABEL" && Array.from((act as HTMLInputElement).labels ?? []).includes(el);
   const own = act === el || (el.matches(TEXT_BOX_SEL) && el.contains(act)) || labelOfAct;
   return own && landsOn(el, hit);
@@ -442,7 +442,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
   const editor = !!el.closest(EDITOR) || !!el.querySelector(EDITOR);
-  const before = boxText(el); // local only: tells old text left behind from text the page added
+  let before = boxText(el); // local only: tells old text left behind from text the page added
   const sel = getSelection();
   const caret = () => {
     el.focus();
@@ -494,6 +494,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   } finally {
     v.value = "";
     init.data = "";
+    before = "";
   }
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -539,11 +540,13 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
   if (el.disabled || el.readOnly) return fail("no_match");
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
-  const before = el.value; // local only: tells old text left behind from text the page added
+  let before = el.value; // local only: tells old text left behind from text the page added
   el.focus();
   el.select(); // the new text replaces what is there, as when a user selects all and types
   if (cdpAvailable() && !SET_ONLY_TYPES.has(el.type)) return typeTrusted(el, req, v, before);
-  return finishType(el, req, v, typeSynthetic(el, v, before));
+  const took = typeSynthetic(el, v, before);
+  before = "";
+  return finishType(el, req, v, took);
 }
 
 /** Boxes Chrome does not fill through Input.insertText (pickers, spinners): the synthetic native-value setter only. */
@@ -563,25 +566,29 @@ function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: s
 
 /** B1: Input.insertText through the worker (trusted), read back; a refusal or a miss falls back to the synthetic way. */
 async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, before: string): Promise<ExecReply> {
-  const r = await cdpAsk({ op: "text", text: v.value });
-  if (!r.ok && r.reason === "held") {
-    v.value = "";
-    return fail("gate");
-  }
-  const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
-  let took = sent && typedOk(el.value, v.value, before); // a real read-back: the value is there and the old text is gone
-  if (!took && r.ok && el.value !== "") {
-    // The box kept old text and the new text was added (or the selection was lost): select all and replace once more.
-    el.focus();
-    el.select();
-    const again = await cdpAsk({ op: "text", text: v.value });
-    if (!again.ok && again.reason === "held") {
+  try {
+    const r = await cdpAsk({ op: "text", text: v.value });
+    if (!r.ok && r.reason === "held") {
       v.value = "";
       return fail("gate");
     }
-    took = typedOk(el.value, v.value, before);
+    const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
+    let took = sent && typedOk(el.value, v.value, before); // a real read-back: the value is there and the old text is gone
+    if (!took && r.ok && el.value !== "") {
+      // The box kept old text and the new text was added (or the selection was lost): select all and replace once more.
+      el.focus();
+      el.select();
+      const again = await cdpAsk({ op: "text", text: v.value });
+      if (!again.ok && again.reason === "held") {
+        v.value = "";
+        return fail("gate");
+      }
+      took = typedOk(el.value, v.value, before);
+    }
+    return finishType(el, req, v, took || (!sent && typeSynthetic(el, v, before)));
+  } finally {
+    before = "";
   }
-  return finishType(el, req, v, took || (!sent && typeSynthetic(el, v, before)));
 }
 
 function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, took: boolean): ExecReply | Promise<ExecReply> {
