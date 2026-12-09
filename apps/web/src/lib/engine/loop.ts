@@ -83,7 +83,7 @@ import { gatewayExtractPort } from "../ws/extract-port";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount, loginUserToType } from "./swapin";
 import { pageHost } from "./hands-rules";
-import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
+import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
@@ -188,8 +188,9 @@ interface RunState {
   /** L3: how many times the Q4 look found the page moved (the loop then re-checks the new page). */
   confirmMoves?: number;
   loadedSig?: string;
-  /** L2: the probe looks of a step showed another page and the loop started again (`n` times); `waited` = what a found target cost. */
-  reenter?: { stepId: string; n: number; waited?: number };
+  /** D-integ-learn: ms the back-off paid in this loading wait so far; what it paid before `stepId`'s page was ready (learnPost records it). */
+  loadWaitedMs?: number;
+  loadPaid?: { stepId: string; ms: number };
   noted: Set<string>;
   /** Static text sets by page signature, as last read (sent with WAIT frames). */
   staticSets: Map<string, string[]>;
@@ -866,16 +867,25 @@ async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise
   const n = st.loadWaits ?? 0;
   // A page that shows a gate has loaded (training opens the gate before its wait): the step meets the gate at once.
   const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, gate: showsGate(snap) });
-  // ONE owner of the wait: this back-off (learnPre only prefers an element and never waits, L2).
-  if (d === "go") { st.loadWaits = undefined; return "go"; }
-  if (d === "few_ok") { st.loadedSig = snap.page_sig; st.loadWaits = undefined; return "go"; }
+  // ONE owner of the wait: this back-off (learnPre only prefers an element and never waits, L2). D-integ-learn: it is also where
+  // the L2 wait is learned and used: what it paid before the page was ready goes to learnPost (runStep), and its first look on a
+  // still-loading page is the step's learned wait when that is longer, so a known slow page costs one look, not the ladder.
+  if (d === "go" || d === "few_ok") {
+    if (d === "few_ok") st.loadedSig = snap.page_sig;
+    // Kept over the loop's own re-polls (retakeWithSet, off-page polls): those come back here with n = 0. runStep takes it.
+    if (n > 0 && st.loadWaitedMs) st.loadPaid = { stepId: step.id, ms: st.loadWaitedMs };
+    st.loadWaits = st.loadWaitedMs = undefined;
+    return "go";
+  }
   if (d === "wait") {
+    const ms = n === 0 ? Math.max(LOAD_BACKOFF_MS[0]!, await learnedWaitSafe(learnCtx(st), step)) : LOAD_BACKOFF_MS[n]!;
     st.loadWaits = n + 1;
-    console.log(`replay: run ${st.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s (${n + 1}/${LOAD_BACKOFF_MS.length})`);
-    poll(st, LOAD_BACKOFF_MS[n]!);
+    st.loadWaitedMs = (st.loadWaitedMs ?? 0) + ms;
+    console.log(`replay: run ${st.runId} page loading (${controls} controls), look again in ${ms / 1000} s (${n + 1}/${LOAD_BACKOFF_MS.length})`);
+    poll(st, ms);
     return "stop";
   }
-  st.loadWaits = undefined;
+  st.loadWaits = st.loadWaitedMs = st.loadPaid = undefined;
   await handToHuman(st, G.BLOCKED, step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" }, why: CANT_READ });
   return "stop";
 }
@@ -1029,7 +1039,6 @@ function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
   st.planDone = planDoneAfter(st.plan, st.planDone ?? 0, step.intent, { aiStep: by === "code" });
 }
 
-const REENTER_MAX = 2;
 /**
  * Feature #7 (D-ext1): replays one extract step. Code scans the page, fits the saved map (same headers, any order) and
  * reads every page: no AI call. When the page changed, the map is repaired from labels only (one AI call, purpose
@@ -1125,27 +1134,13 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
   const pre = await learnPreSafe(learnCtx(st), step, snap, { noProbe: true }); // L2: the element that worked last time; loadWait owns the wait
-  // L2 (MED-1): the probe looks may have shown ANOTHER page (the human moved on, a redirect): this step is then not resolved on it.
-  // The loop starts again on the fresh look, so behind / here(step) / offPath run on the page that is really up.
-  // The re-entry is counted per step: a page whose controls keep changing (a live list) is not looped on forever. After REENTER_MAX
-  // the fresh look is used only when it is this step's page, else the step goes to the human (page_left). A target the probe FOUND
-  // is a wait learned: it is carried to the re-entered step (`reenter.waited`), which records it (the new control changes the page_sig).
-  if (pre.snap.page_sig !== snap.page_sig) {
-    const n = st.reenter?.stepId === step.id ? st.reenter.n : 0;
-    const there = st.v4 ? v4Pages(st.v4, st.host, pre.snap).has(step.page) : pre.snap.page_sig === step.page;
-    if (n < REENTER_MAX) {
-      st.reenter = { stepId: step.id, n: n + 1, ...(pre.found && pre.waited > 0 ? { waited: pre.waited } : st.reenter?.stepId === step.id && st.reenter.waited ? { waited: st.reenter.waited } : {}) };
-      poll(st, 0);
-      return true;
-    }
-    if (!there) return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(pre.snap.page_sig), ok: false, failureClass: "page_left" } }).then(() => true);
-  } else if (st.reenter) {
-    // The page held still: the re-entry run is over (the count starts again, also after a halt, pause or cap + resume). The wait paid
-    // before it is applied only when the target is there at once; a real miss now (pre.missed) is what is recorded.
-    const w = st.reenter.stepId === step.id ? st.reenter.waited : undefined;
-    st.reenter = undefined;
-    if (w && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = w; }
-  }
+  // D-integ-learn: lane/learn's probe re-entry (REENTER_MAX, MED-1 / LOW-B / MED-A) is gone: with noProbe learnPre never looks, so
+  // pre.snap is always this snapshot. Its three cases now belong to loadWait, which re-enters the loop on every fresh look: another
+  // page is judged by behind / here(step) / offPath, the looks are bounded by LOAD_BACKOFF_MS, and the wait it paid before this
+  // step's page was ready (it may span page_sig changes) is carried here and recorded by learnPost only when the step works.
+  const paid = st.loadPaid?.stepId === step.id ? st.loadPaid.ms : 0;
+  st.loadPaid = undefined;
+  if (paid > 0 && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = paid; }
   snap = pre.snap;
   // Q4 (quality mode): confirm the page and the target before acting (never for a gate step, a WAIT or a Prepare run).
   if (qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
@@ -1175,7 +1170,6 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
 
   if (r.ok) {
     await learnPostSafe(learnCtx(st), pre, step, { ok: true, targetId: r.act.target_id, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
-    if (st.reenter?.stepId === step.id) st.reenter = undefined;
     tick(st, step, "code");
     await tx(st, async (t) => {
       await rec(t, st, step.id, { ...base, ok: true, failureClass: null });

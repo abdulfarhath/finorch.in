@@ -3,7 +3,9 @@
  *
  *   before: `learnPre`  - the element that worked last time is preferred; when the step's element is not on the page
  *           yet, the learned wait comes first (one look of that many ms), or, with nothing learned, a short ladder of
- *           looks (500 ms, then 1 s) so a slow page is waited for instead of healed.
+ *           looks (500 ms, then 1 s) so a slow page is waited for instead of healed. The replay calls it with
+ *           `noProbe` (D-fixg / D-integ-learn): loop.ts `loadWait` owns every wait there, starts with the learned wait
+ *           (`learnedWaitSafe`) and hands what it paid to `learnPost`.
  *   after:  `learnPost` - records the element (role, label as a template), the tries, the wait and what a heal changed.
  *
  * The step's own target is the SAVED label, so an element is recorded under `<op>:<saved label>` and a heal that
@@ -133,6 +135,19 @@ export async function learnPreSafe(c: LearnCtx, step: RecipeStep, snap: Snapshot
 }
 export async function learnPostSafe(...a: Parameters<typeof learnPost>): Promise<void> {
   try { await learnPost(...a); } catch (e) { console.warn(`[learn] learnPost skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`); }
+}
+
+/**
+ * D-integ-learn: the step's learned page-ready wait (ms, 0 = none) for loop.ts `loadWait`, the one wait owner: its first look
+ * on a still-loading page is this long. A gate step or a store error gives 0 (M2: learning never fails a replay).
+ */
+export async function learnedWaitSafe(c: LearnCtx, step: RecipeStep): Promise<number> {
+  const key = stepKeyOf(step);
+  if (!c.site || !key || step.gate) return 0;
+  try { return (await c.run((t) => recallStep(t, c.userId, c.site!, key))).waitMs; } catch (e) {
+    console.warn(`[learn] learned wait skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`);
+    return 0;
+  }
 }
 
 /**
