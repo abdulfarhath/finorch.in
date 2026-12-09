@@ -111,7 +111,7 @@ test("a failed param step marks its role + page row stale, so the next replay is
   const d: ResolveDeps = {
     cache, binds: new Set(), sessionTags: async () => ({ names: new Map() }), execute: async () => page,
     aiResolve: async () => ({ op: zActOp.enum.BLOCKED, reason: "x" }),
-    strict: () => ({ failure: "no_match" }), sigOnly: { page: "p", key: "k" },
+    strict: () => ({ failure: "no_match", detail: "none" }), sigOnly: { page: "p", key: "k" },
   };
   cache.rows.set("p|k", { role: "button", sig: "Q" });
   assert.equal((await resolve(st, page, d)).ok, false);
