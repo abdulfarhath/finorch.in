@@ -500,7 +500,7 @@ export const SAVE_SUBAGENT_TERMS = {
   update: (name: string) => `Update ${name}`,
   saveNew: "Save as new",
   notSimilar: "That skill does not work on this site. Save it as a new skill.",
-  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old version is kept.`,
+  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old one is kept.`,
 } as const;
 
 /** Files page (FX8.5, Files.html). Files only; work values are never listed here (R2, R3). */
@@ -1035,6 +1035,31 @@ export const CONTROL_TERMS = {
     retry_step: "ask me to do it again", approve: "say yes", decline: "say no", new_order: "give a new task",
     side_task: "give a task to do first", stop: "stop", pause: "pause", resume: "resume", rule: "teach me a rule",
     save: "save it", question: "ask me something",
+  },
+} as const;
+
+/**
+ * FIND (lane/find): the card that asks which saved skill an order means, and the Skills page's "Merge into..." action.
+ * Names and plain words only (R2, R3).
+ */
+export const FIND_TERMS = {
+  /** "Use **name**?" asked when the finder is not sure (or two skills fit about the same). */
+  ask: (name: string, site?: string | null) => `Use **${name}**${site ? ` on ${site}` : ""}? I am not sure this order means it.`,
+  yes: "Yes",
+  other: "Other skill",
+  otherPick: "Other skill...",
+  learn: "Learn new",
+  closed: "This question is over. Use the newest card.",
+  gone: "That skill is not available any more.",
+  merge: {
+    heading: "Merge into another skill",
+    note: "The skill you pick stays. This skill's ways of asking move to it, and this one is retired (never deleted).",
+    action: "Merge into...",
+    pick: "Pick the skill to keep",
+    button: "Merge",
+    done: (kept: string) => `Merged into ${kept}. This skill is retired.`,
+    refused: "I could not merge these skills.",
+    none: "You have no other saved skill to merge into.",
   },
 } as const;
 

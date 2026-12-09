@@ -4,7 +4,7 @@
  * offers [Update <skill>] (the draft becomes its next version) and [Save as new], never a silent second skill.
  * Names and ids only (R2). Code compares hosts and the action word the router read; no word lists.
  */
-import { and, desc, eq, isNotNull, ne, skills, subagents, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, isNull, ne, skills, subagents, type Tx } from "@orchesh/db";
 import { skillOrderAction } from "./order-action";
 import { sameHost } from "./route-skill-check";
 import { savedSkillHosts } from "./site-check";
@@ -21,7 +21,7 @@ export async function similarSkill(
   if (!o.action || !o.domains.length) return null;
   const saved = await tx.selectDistinct({ id: subagents.id, name: subagents.name, at: subagents.createdAt }).from(subagents)
     .innerJoin(skills, and(eq(skills.subagentId, subagents.id), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
-    .where(and(eq(subagents.userId, o.userId), ne(subagents.id, o.excludeSubagentId), ...(o.only ? [eq(subagents.id, o.only)] : []))).orderBy(desc(subagents.createdAt)).limit(MAX_COMPARE);
+    .where(and(eq(subagents.userId, o.userId), isNull(subagents.mergedInto), ne(subagents.id, o.excludeSubagentId), ...(o.only ? [eq(subagents.id, o.only)] : []))).orderBy(desc(subagents.createdAt)).limit(MAX_COMPARE);
   for (const s of saved) {
     if ((await skillOrderAction(tx, s.id)) !== o.action) continue;
     const hosts = await savedSkillHosts(tx, s.id);

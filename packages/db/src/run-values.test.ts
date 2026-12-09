@@ -78,4 +78,6 @@ test("0022 in the journal: before 0023, with increasing `when` (a lower `when` i
   const j = journal.entries.findIndex((x) => x.tag === "0023_learn_memory");
   if (j >= 0) assert.ok(i < j, "0022 comes before 0023");
   for (let k = 1; k < journal.entries.length; k++) assert.ok(journal.entries[k]!.when > journal.entries[k - 1]!.when, `${journal.entries[k]!.tag} has a larger when than the one before`);
+  // Every earlier entry runs before it; every later one (0024 skill_find, FIND) has a greater `when` and the next idx.
+  for (const x of journal.entries) if (x !== e) assert.ok(x.idx < e.idx ? x.when < e.when : x.when > e.when, `${x.tag} is ordered around 0022`);
 });

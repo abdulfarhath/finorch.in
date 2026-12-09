@@ -8,7 +8,15 @@ import { REPEAT_MAX } from "./engine/extend-types";
 export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "other"] as const;
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
-export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[]; /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */ repeats?: boolean; /** L1: the version row and the labels text its meaning vector is made from (lib/skills/similar.ts). */ skillId?: string; doc?: string };
+export type RouteSkillEntry = {
+  id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[];
+  /** FIND (layer 2): the one line and the ways to ask, written at save from labels only (skills.description / desc_examples). */
+  description?: string; examples?: string[];
+  /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */
+  repeats?: boolean;
+  /** L1: the version row and the labels text its meaning vector is made from (lib/skills/similar.ts). */
+  skillId?: string; doc?: string;
+};
 /** EXT (lane X): how the order sits next to the picked skill: the same task, the skill plus more, or another task. */
 export const ROUTE_FITS = ["same", "extends", "unrelated"] as const;
 export type RouteFit = (typeof ROUTE_FITS)[number];
@@ -17,7 +25,12 @@ export const ROUTE_EXTRAS = ["repeat", "add_step", "other"] as const;
 export type RouteExtra = (typeof ROUTE_EXTRAS)[number];
 
 /** `fit`, `extra` and `repeat_count` are read as unknown: code checks their shape (checkFit), a bad one never fails the call. */
-export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction; fit?: unknown; extra?: unknown; repeat_count?: unknown };
+export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction; fit?: unknown; extra?: unknown; repeat_count?: unknown; confidence?: unknown };
+
+/** FIND (layer 3): how sure the model is of its pick. A missing or unknown word counts as "high" (today's behaviour). */
+export const ROUTE_CONFIDENCE = ["high", "medium", "low"] as const;
+export type RouteConfidence = (typeof ROUTE_CONFIDENCE)[number];
+export const checkConfidence = (c: unknown): RouteConfidence => ((ROUTE_CONFIDENCE as readonly unknown[]).includes(c) ? (c as RouteConfidence) : "high");
 
 /**
  * EXT (lane X): the model's reading of how the order fits the skill, checked by shape only (no word lists):

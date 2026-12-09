@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import {
-  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skillFiles, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
+  agents, and, approveAndSign, desc, eq, inArray, isNull, ne, runs, skillFiles, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
 } from "@orchesh/db";
 import { ENUMS, SAVE_SUBAGENT_TERMS as T, type Recipe } from "@orchesh/shared";
 // Relative import (not "@/"): the node test runner does not resolve the app alias.
@@ -21,6 +21,7 @@ import { loadAgents } from "./shell-data";
 import { liveFiles, versionFiles } from "./skill-pages";
 import { keywordTokens, recipeTexts } from "./teach-check";
 import { similarSkill } from "./similar-skill";
+import { describeSkill } from "./skills/find/describe";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -32,6 +33,14 @@ export const zSave = z.strictObject({
   ]),
 });
 type SaveInput = z.infer<typeof zSave>;
+
+/**
+ * FIND (layer 2): one small-model call writes the skill version's description (labels only, checked by code). It never stops a
+ * save: a model failure or a refused answer leaves no description, and the skill is described the first time it is listed.
+ */
+async function describeAfterSave(tx: Tx, userId: string, skillId: string): Promise<void> {
+  try { await tx.transaction((sp) => describeSkill(sp, { userId }, skillId)); } catch { /* the save stands; the lazy backfill tries again */ }
+}
 
 /** A refusal the user can read (draft gone, already signed, agent gone, check failed). */
 export class SaveRefused extends Error {}
@@ -62,7 +71,7 @@ export async function saveDraft(
   if (!skill) throw new SaveRefused(T.notFound);
   if (skill.status !== "draft") throw new SaveRefused(T.notDraft);
   const [sub] = await tx.select().from(subagents).where(eq(subagents.id, skill.subagentId)).for("update");
-  if (!sub) throw new SaveRefused(T.notFound);
+  if (!sub || sub.mergedInto) throw new SaveRefused(T.notFound); // a skill merged into another takes no new version (round 2, MED-2)
   const others = await tx.select({ id: skills.id, status: skills.status }).from(skills).where(eq(skills.subagentId, sub.id));
   const newVersion = others.some((o) => o.id !== skill.id && o.status !== "draft");
 
@@ -96,6 +105,7 @@ export async function saveDraft(
 
   const signed = await deps.sign(tx, { skillId: skill.id, userId });
   await auditAs(tx, who, "skill.approve", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
+  await describeAfterSave(tx, userId, signed.id);
   return { subagentId: sub.id, skillId: signed.id, version: signed.version, status: signed.status };
 }
 
@@ -113,8 +123,10 @@ export async function updateFromDraft(
   if (draft.status !== "draft") throw new SaveRefused(T.notDraft);
   if (draft.subagentId === input.subagentId) throw new SaveRefused(T.notFound);
   const [target] = await tx.select({ id: subagents.id, name: subagents.name }).from(subagents)
-    .where(and(eq(subagents.id, input.subagentId), eq(subagents.userId, userId)));
+    .where(and(eq(subagents.id, input.subagentId), eq(subagents.userId, userId), isNull(subagents.mergedInto)));
   if (!target) throw new SaveRefused(T.notFound);
+  const [own] = await tx.select({ m: subagents.mergedInto }).from(subagents).where(eq(subagents.id, draft.subagentId)).limit(1);
+  if (own?.m) throw new SaveRefused(T.notFound);
   const files = await deps.files(tx, draft);
   if (!files) throw new SaveRefused(T.checkFailed);
   // The server decides, never the client's id: the target must be the skill of the same site AND the same action as the draft's run.
@@ -139,6 +151,7 @@ export async function updateFromDraft(
   }).catch(() => false);
   if (!gone) await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, draft.id));
   await auditAs(tx, who, "skill.update", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
+  await describeAfterSave(tx, userId, signed.id);
   return { subagentId: target.id, skillId: signed.id, version: signed.version, name: target.name };
 }
 
@@ -179,7 +192,7 @@ async function rankPlacement(tx: Tx, recipe: Recipe, excludeSubagentId?: string)
   const rows = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);
   const subs = (await tx.select({
     id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples,
-  }).from(subagents)).filter((s) => s.id !== excludeSubagentId);
+  }).from(subagents).where(isNull(subagents.mergedInto))).filter((s) => s.id !== excludeSubagentId);
   const domains = new Map<string, string[]>();
   for (const s of subs) {
     const live = await liveFiles(tx, s.id);

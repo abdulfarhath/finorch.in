@@ -8,13 +8,14 @@
  * `subagents` row placed under the chat's agent, else the agent of the site (CORE2-5 RN-2, `suggestPlacement`), and
  * `runs.skill_id` = the draft (written in the same tx that ends the run, so the replay loop never loads it).
  */
-import { agents, approveAndSign, audit, chatAgentSkill, eq, RunError, runs, setChatAgentSkill, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
+import { agents, and, approveAndSign, audit, chatAgentSkill, eq, isNull, RunError, runs, setChatAgentSkill, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
 import { ENUMS, type Recipe, type RecipeStep, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
 import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 import { similarSkill, type SimilarSkill } from "../similar-skill";
+import { finderCandidate } from "../skills/find/near";
 import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
@@ -86,7 +87,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   // D-rev25 (3): a re-learn is saved as the next version of the skill it re-learns (same subagent, same agent): its
   // failed replays stay on the old version, so it is not due any more, and route_skill reads the new version.
   const relearnOf = own?.ls?.training?.relearnOf;
-  const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(eq(subagents.id, relearnOf)).limit(1) : [];
+  const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(and(eq(subagents.id, relearnOf), isNull(subagents.mergedInto))).limit(1) : []; // a merged-away skill takes no next version: the draft is a new skill
   if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old);
   const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
   const hint = chat?.agentId ?? d.agentId;
@@ -113,8 +114,12 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   }).returning({ id: subagents.id });
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
-  // ONE update path (D-fixg): a saved skill of the same site and the same action is offered as [Update] / [Save as new].
-  const similar: SimilarSkill | null = await similarSkill(tx, { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
+  // D-fixg: a saved skill of the same site and the same action already exists: the card offers [Update] / [Save as new].
+  // FIND: the finder's best skill for this order (its own past orders, its description; no model call) is offered first;
+  // the site-and-action rule below stays the one rule and the one update path (updateFromDraft re-checks it).
+  const near = await finderCandidate(tx, d.goal, sub!.id);
+  const base = { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id };
+  const similar = (near ? await similarSkill(tx, { ...base, only: near }) : null) ?? await similarSkill(tx, base);
   return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}), ...(similar ? { similar } : {}) });
 }
 
@@ -179,7 +184,7 @@ export const finishExtend: FinishExtend = async (tx, runId, choice, o) => {
     return { choice: "none", written: false } satisfies FinishExtendResult;
   }
   const [old] = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples })
-    .from(subagents).where(eq(subagents.id, ex.subagentId)).limit(1);
+    .from(subagents).where(and(eq(subagents.id, ex.subagentId), isNull(subagents.mergedInto))).limit(1);
   if (!old) throw new RunError("not_found", "The skill this run extended is gone.");
   let target = old.id;
   let name = old.name;

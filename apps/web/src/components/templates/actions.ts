@@ -50,6 +50,9 @@ const zTemplateOwnAction = [
     /** D-rev32 (5): the order's action the router read, stored on the learning run. */
     orderAction: z.enum(ROUTE_ACTIONS).optional(),
   }),
+  // FIND (layer 4): the answer to "Use <skill>?". The server reads the order, the candidate and the list from the stored card;
+  // the client sends only its choice and, for [Other skill], one id (checked against the card's own list).
+  z.strictObject({ type: z.literal("skill_pick"), choice: z.enum(["yes", "other", "new"]), subagentId: Id.optional() }),
   // EXT (lane X): the extend card's [Use skill + learn the extra]. The card (stored by the server) holds the order, the kinds of
   // "more" and the count: nothing of it comes from the client. [Learn from scratch] is teach_start, [Just replay] is run_start.
   z.strictObject({ type: z.literal("extend_start"), subagentId: Id }),

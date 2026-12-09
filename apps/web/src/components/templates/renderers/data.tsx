@@ -7,7 +7,7 @@ import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, type RendererProps } from "../ui";
-import { EXTEND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
+import { EXTEND_TERMS, FIND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -110,6 +110,23 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           >
             learn again
           </Btn>
+        </div>
+      )}
+      {data.pick && !data.pick.closed && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "skill_pick", choice: "yes" })}>{FIND_TERMS.yes}</Btn>
+          {data.pick.others.length > 0 && (
+            <select
+              className="btn"
+              aria-label={FIND_TERMS.other}
+              defaultValue=""
+              onChange={(e) => { if (e.target.value) onAction({ type: "skill_pick", choice: "other", subagentId: e.target.value }); }}
+            >
+              <option value="" disabled>{FIND_TERMS.otherPick}</option>
+              {data.pick.others.map((o) => <option key={o.subagentId} value={o.subagentId}>{o.name}</option>)}
+            </select>
+          )}
+          <Btn onClick={() => onAction({ type: "skill_pick", choice: "new" })}>{FIND_TERMS.learn}</Btn>
         </div>
       )}
       {data.extend && !data.extend.closed && (

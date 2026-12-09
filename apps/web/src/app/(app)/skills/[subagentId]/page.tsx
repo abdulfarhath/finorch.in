@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { agents, and, desc, eq, inArray, isNotNull, rules, runs, skills, sql, subagents } from "@orchesh/db";
-import { HISTORY_TERMS, SUBAGENT_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
+import { FIND_TERMS, HISTORY_TERMS, SUBAGENT_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
 import { Avatar, StatusChip } from "@/components/Avatar";
 import { RunsTable } from "@/components/lists/RunsTable";
 import { SkillDiff } from "@/components/SkillDiff";
@@ -15,6 +15,8 @@ import { loadAgents } from "@/lib/shell-data";
 import { liveFiles, versionFiles } from "@/lib/skill-pages";
 import { extensionId } from "@/lib/extension-id";
 import { RunSubagentButton } from "./RunSubagentButton";
+import { MergeSkill } from "./MergeSkill";
+import { mergeTargets } from "@/lib/skills/find/merge";
 
 // shortcut: the subagent page keeps the old `/skills/[subagentId]` route — upgrade: move it to `/subagents/[subagentId]` and redirect `/skills/*`
 export const metadata: Metadata = { title: TERMS.subagent };
@@ -64,11 +66,12 @@ export default async function SubagentPage({
       const prev = versions.find((v) => v.version < pick.version) ?? null; // newest first
       diff = { pick, prev, after: await versionFiles(tx, pick), before: prev ? await versionFiles(tx, prev) : null };
     }
+    const targets = hasLive ? await mergeTargets(tx, row.sub.id) : [];
     const who = agentList.find((o) => o.id === row.agent.id)?.who ?? "gst";
-    return { ...row, who, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff };
+    return { ...row, who, targets, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff };
   });
   if (!data) notFound();
-  const { sub, agent, who, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff } = data;
+  const { sub, agent, who, targets, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff } = data;
   const files = live?.files;
   const liveRow = versions.find((v) => v.status === "approved");
   const steps = files?.recipe.steps ?? [];
@@ -249,6 +252,12 @@ export default async function SubagentPage({
             <div className="btns">
               {live && <RunSubagentButton subagentId={sub.id} extensionId={extensionId()} />}
             </div>
+            {hasLive && (
+              <details className="merge">
+                <summary className="link readout">{FIND_TERMS.merge.heading}</summary>
+                <MergeSkill dropId={sub.id} targets={targets} />
+              </details>
+            )}
           </section>
         </div>
       </div>
