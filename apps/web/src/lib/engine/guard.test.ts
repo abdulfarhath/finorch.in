@@ -9,7 +9,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CANT_READ, cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import type { Snapshot } from "@orchesh/snapshot";
+import { CANT_READ, cantReadCard, loadDecision, repeatNote, showsGate, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 
 const RUN = "0190a000-0000-7000-8000-000000000031";
 
@@ -22,6 +23,19 @@ test("C3: the loading wait counts in durable state, so a reconnect does not rest
   assert.equal(loadDecision({ waits: 6, controls: 1, sig: "p1", max }), "few_ok"); // a one-button page goes to the AI
   assert.equal(loadDecision({ waits: 3, controls: 2, sig: "p1", max }), "go");
   assert.equal(loadDecision({ waits: undefined, controls: 0, sig: "p1", loadedSig: "p1", max }), "go");
+});
+
+// D-integ-free-nohost: a Submit page with one button was taken for a loading page by the replay self-heal; its look was
+// refused (the gate was open) and the run went to needs_repair instead of asking at Submit.
+test("a page that shows a gate has loaded, whatever its control count (no loading wait on a one-button Submit page)", () => {
+  const page = (els: Snapshot["els"]): Snapshot => ({ page_sig: "p2", url_path: "/", els, text_hashes: [] });
+  const submit = page([{ id: 0, role: "heading", label: "File return" }, { id: 1, role: "button", label: "Submit" }]);
+  const next = page([{ id: 0, role: "heading", label: "Return, step 1" }, { id: 1, role: "button", label: "Next" }]);
+  assert.equal(showsGate(submit), true);
+  assert.equal(showsGate(next), false);
+  assert.equal(loadDecision({ waits: 0, controls: 1, sig: "p2", max: 8, gate: showsGate(submit) }), "go");
+  assert.equal(loadDecision({ waits: 0, controls: 1, sig: "p2", max: 8, gate: showsGate(next) }), "wait", "a one-button page with no gate still waits");
+  assert.equal(loadDecision({ waits: 0, controls: 0, sig: "p2", max: 8, gate: false }), "wait");
 });
 
 test("C3: the can't-read card says it in plain words and has [I opened it] and [try again] for the run", () => {

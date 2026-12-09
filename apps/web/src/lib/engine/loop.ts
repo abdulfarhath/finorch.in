@@ -70,7 +70,7 @@ import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skill
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { actionableCount, CANT_READ, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS } from "./guard";
+import { actionableCount, CANT_READ, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
@@ -764,7 +764,8 @@ async function steps(st: RunState): Promise<void> {
 async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise<"go" | "stop"> {
   const controls = actionableCount(snap);
   const n = st.loadWaits ?? 0;
-  const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+  // A page that shows a gate has loaded (training opens the gate before its wait): the step meets the gate at once.
+  const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, gate: showsGate(snap) });
   // ONE owner of the wait: this back-off (learnPre only prefers an element and never waits, L2).
   if (d === "go") { st.loadWaits = undefined; return "go"; }
   if (d === "few_ok") { st.loadedSig = snap.page_sig; st.loadWaits = undefined; return "go"; }

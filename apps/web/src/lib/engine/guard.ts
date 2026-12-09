@@ -6,17 +6,19 @@
  * after that note is sent back once before the human step.
  * PRIVACY: counts, intents and fixed words only; no page text, no value.
  */
-import type { Snapshot } from "@orchesh/snapshot";
+import { scanGates, type Snapshot } from "@orchesh/snapshot";
 import type { TemplateCardValue } from "@/components/templates/parse";
 
 /**
  * B1 decision for one fresh snapshot. `waits`: loading waits already done (durable). `loadedSig`: the page the full
  * wait already ran on. "go": act on it; "wait": look again after the next back-off; "cant_read": the wait is over and
  * the page shows no control (C3 card); "few_ok": the wait is over and the page has a control or so (the AI may act).
+ * `gate`: the page shows a gate (a Submit page with one button): it has loaded. Training opens such a gate before its
+ * wait; replay and the self-heal must not take it for a loading page (D-integ-free-nohost).
  */
-export function loadDecision(x: { waits: number | undefined; controls: number; loadedSig?: string; sig: string; max: number; min?: number }):
+export function loadDecision(x: { waits: number | undefined; controls: number; loadedSig?: string; sig: string; max: number; min?: number; gate?: boolean }):
   "go" | "wait" | "cant_read" | "few_ok" {
-  if (x.controls >= (x.min ?? 2) || x.loadedSig === x.sig) return "go";
+  if (x.gate || x.controls >= (x.min ?? 2) || x.loadedSig === x.sig) return "go";
   if ((x.waits ?? 0) < x.max) return "wait";
   return x.controls ? "few_ok" : "cant_read";
 }
@@ -36,6 +38,8 @@ export const LOAD_BACKOFF_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8
 const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
 /** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
 export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
+/** The page shows a gate (captcha, OTP, Submit, payment ...): it has loaded, whatever its control count (loadDecision). */
+export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
 
 export const CANT_READ = "I can't read this page yet.";
 
