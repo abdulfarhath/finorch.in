@@ -35,6 +35,11 @@ export class UidAllocator {
     return true;
   }
 
+  /** The uid of this profile if it has one; nothing is allocated. */
+  peek(profile: string): number | undefined {
+    return this.byProfile.get(profile);
+  }
+
   /** The uid of this profile (the same one every time), or the lowest free one. Throws when the range is used up. */
   uidFor(profile: string): number {
     const have = this.byProfile.get(profile);

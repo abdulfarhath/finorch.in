@@ -56,6 +56,10 @@ services:
       - DAC_OVERRIDE
       - KILL
       - SYS_ADMIN
+    # A compromised Chrome may fork without end: a per-uid process limit (RLIMIT_NPROC counts per uid, so one user cannot starve the others) and a container-wide cap.
+    pids_limit: 8192
+    ulimits:
+      nproc: 2048
     init: true # a reaper as pid 1: killing every process of a user's uid orphans Chrome helpers
     mem_limit: 1536m
     shm_size: 512m

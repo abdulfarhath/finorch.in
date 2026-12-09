@@ -105,6 +105,8 @@ export class BrowserHostStack extends cdk.Stack {
       },
       portMappings: [{ containerPort: HOST_PORT }],
       linuxParameters: linux,
+      // RLIMIT_NPROC counts per uid: a fork bomb in one user's Chrome cannot starve the other users' Chromes or the host.
+      ulimits: [{ name: ecs.UlimitName.NPROC, softLimit: 2048, hardLimit: 2048 }],
     });
     container.addMountPoints({ containerPath: "/data/profiles", sourceVolume: "profiles", readOnly: false });
 

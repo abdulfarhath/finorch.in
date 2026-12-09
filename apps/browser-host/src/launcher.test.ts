@@ -493,3 +493,74 @@ test("launcher (root): a legacy dir of an old uid: BOTH the old owner's and the 
     assert.ok(!log.some((e) => e.startsWith("chown:")) && !log.includes(`kill:${owner}`), `${name}: nothing chowned and the owner uid (the victim's, or the host's own) is never killed: ${log}`);
   }
 });
+
+// launcher-killall
+test("launcher killAllOf: stops everything first (a stopped process cannot fork), kills only when nothing is still running, throws when processes will not die; an unreadable /proc entry counts as alive", () => {
+  const mkL = (list: (u: number) => { pid: number; state: string; unsure: boolean }[], signal: (pid: number, s: string) => void) =>
+    new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-kill-"))), { listProcs: list, signal: signal as never }) as unknown as { killAllOf(u: number): void };
+  // a "fork bomb": every scan finds the old processes plus two new children, until the processes are STOPPED
+  const sent: string[] = [];
+  let stopped = new Set<number>();
+  let next = 100;
+  const bomb = mkL(
+    (u) => {
+      assert.equal(u, 20000);
+      const all = [...stopped, ...(stopped.size >= 6 ? [] : [next++, next++])];
+      return sent.includes("KILL") && stopped.size === 0 ? [] : all.map((pid) => ({ pid, state: stopped.has(pid) ? "T" : "S", unsure: false }));
+    },
+    (pid, s) => {
+      sent.push(s === "SIGSTOP" ? "STOP" : "KILL");
+      if (s === "SIGSTOP") stopped.add(pid);
+      else stopped = new Set();
+    },
+  );
+  stopped = new Set([1, 2]);
+  bomb.killAllOf(20000);
+  const firstKill = sent.indexOf("KILL");
+  assert.ok(firstKill > 0 && sent.slice(0, firstKill).every((x) => x === "STOP"), "all stops come before the first kill");
+  assert.ok(sent.filter((x) => x === "STOP").length > 2, "it kept stopping the new children round after round");
+  // never dies
+  assert.throws(() => mkL(() => [{ pid: 5, state: "S", unsure: false }], () => undefined).killAllOf(20000), /would not die/);
+  // an entry that could not be read (not "gone": e.g. EMFILE) is never reported as dead
+  assert.throws(() => mkL(() => [{ pid: 0, state: "?", unsure: true }], () => undefined).killAllOf(20000), /would not die/);
+});
+
+// launcher-stop-without-entry
+test("launcher: kill after Chrome already exited by itself still kills the user's daemons; kill for a user that never launched allocates no uid and kills nobody", async () => {
+  const r = rig();
+  const a = await r.launcher.handle({ id: 1, t: "launch", userId: "u" });
+  assert.ok(a.ok);
+  r.killed.length = 0;
+  (r.procs[0] as unknown as { kill(s: string): void }).kill("SIGTERM"); // main process exits on its own
+  await r.launcher.handle({ id: 2, t: "kill", userId: "u" });
+  assert.deepEqual(r.killed, [a.uid], "the uid's other processes are killed");
+  r.killed.length = 0;
+  await r.launcher.handle({ id: 3, t: "kill", userId: "u" }); // again: no entry left
+  assert.deepEqual(r.killed, [a.uid], "even with no entry, the uid's processes are killed");
+  r.killed.length = 0;
+  await r.launcher.handle({ id: 4, t: "kill", userId: "never-launched" });
+  assert.deepEqual(r.killed, []);
+  assert.equal(r.launcher.alloc.peek(profileName("never-launched")), undefined, "no uid was allocated for it");
+});
+
+// launcher-dl-owner
+test("launcher (root): a download dir owned by another user's uid (or the host's) is refused: no chown, nothing emptied; the scan also keeps the uid of a download dir whose profile is gone", { skip: process.getuid?.() !== 0 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "finorch-dlown-"));
+  chmodSync(root, 0o755);
+  mkdirSync(join(root, "_downloads", profileName("gone")), { recursive: true, mode: 0o700 });
+  chownSync(join(root, "_downloads", profileName("gone")), 20003, 20003);
+  const log: string[] = [];
+  const l = new Launcher(cfgFor(root, { uidBase: 20000, uidCount: 10, hostUid: 1000, hostGid: 1000 }), { chown: (p, u) => void log.push(`chown:${u}`), emptyDir: async () => (log.push("empty"), true), killUid: () => undefined });
+  assert.equal(l.alloc.peek(profileName("gone")), 20003, "scan claims the uid of an orphaned download dir");
+  assert.notEqual(l.alloc.uidFor(profileName("new-user")), 20003);
+  // a dir of that uid appears under another name's download dir
+  const d = join(root, "_downloads", profileName("thief"));
+  mkdirSync(d, { mode: 0o700 });
+  chownSync(d, 20003, 20003);
+  assert.equal((await l.handle({ id: 1, t: "dl-prepare", userId: "thief" })).ok, false);
+  const h = join(root, "_downloads", profileName("hosty"));
+  mkdirSync(h, { mode: 0o700 });
+  chownSync(h, 1000, 1000);
+  assert.equal((await l.handle({ id: 2, t: "dl-prepare", userId: "hosty" })).ok, false);
+  assert.deepEqual(log, [], "nothing was chowned or emptied");
+});
