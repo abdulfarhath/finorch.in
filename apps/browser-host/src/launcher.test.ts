@@ -1,0 +1,315 @@
+import assert from "node:assert/strict";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkDevtoolsOwner, tcpListeners } from "./devtools-owner.ts";
+import { Launcher, type LauncherConfig } from "./launcher.ts";
+import { profileName } from "./chrome-launch.ts";
+import { dropPrivileges, type PrivOps } from "./privs.ts";
+import { UidAllocator, checkRange } from "./uid-alloc.ts";
+
+// ── uid allocation ───────────────────────────────────────────────────────────────────────────────────────────
+
+// uid-per-user
+test("uid-alloc: one stable uid per user, never shared, none left over the range, the host's own uid kept out", () => {
+  const a = new UidAllocator({ base: 20000, count: 3 });
+  const u1 = a.uidFor("u1");
+  const u2 = a.uidFor("u2");
+  assert.notEqual(u1, u2, "two users never share a uid");
+  assert.equal(a.uidFor("u1"), u1, "the same user always gets the same uid");
+  a.uidFor("u3");
+  assert.throws(() => a.uidFor("u4"), /no free/);
+  assert.equal(a.uidFor("u1"), u1, "a full range still serves known users");
+  // after a restart the map is rebuilt from the dir owners: a claimed uid is not given to anyone else
+  const b = new UidAllocator({ base: 20000, count: 3 });
+  assert.equal(b.claim("old", 20000), true);
+  assert.equal(b.claim("other", 20000), false, "a uid held by another profile cannot be claimed");
+  assert.equal(b.claim("legacy", 1001), false, "an owner outside the range (the old shared chrome uid) is not claimed");
+  assert.notEqual(b.uidFor("new"), 20000);
+  assert.throws(() => checkRange({ base: 20000, count: 100 }, [20050]), /host's own/);
+  assert.throws(() => checkRange({ base: 0, count: 5 }), /uid range/);
+  assert.throws(() => checkRange({ base: 60000, count: 6000 }), /uid range/);
+});
+
+// ── who owns the DevTools socket ─────────────────────────────────────────────────────────────────────────────
+
+const TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:2328 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20001        0 111 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:2329 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20002        0 112 1 0000000000000000 100 0 0 10 0
+   2: 00000000:232A 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20001        0 113 1 0000000000000000 100 0 0 10 0
+   3: 0100007F:232B 0100007F:9999 01 00000000:00000000 00:00000000 00000000 20001        0 114 1 0000000000000000 100 0 0 10 0
+   4: 0100007F:232C 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20001        0 115 1 0000000000000000 100 0 0 10 0
+   5: 0200007F:232C 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20002        0 116 1 0000000000000000 100 0 0 10 0
+`;
+
+// devtools-owner
+test("devtools owner: the port must be a LISTEN on 127.0.0.1 owned by the expected uid, and nothing else may share it", () => {
+  assert.deepEqual(tcpListeners(TCP).map((l) => [l.ip, l.port, l.uid]), [["127.0.0.1", 9000, 20001], ["127.0.0.1", 9001, 20002], ["0.0.0.0", 9002, 20001], ["127.0.0.1", 9004, 20001], ["127.0.0.2", 9004, 20002]], "established sockets are not listeners");
+  const read = () => TCP;
+  checkDevtoolsOwner(9000, 20001, read);
+  checkDevtoolsOwner(9001, 20002, read);
+  assert.throws(() => checkDevtoolsOwner(9001, 20001, read), /another uid/, "a file that names the OTHER user's port is caught");
+  assert.throws(() => checkDevtoolsOwner(9002, 20001, read), /127\.0\.0\.1/, "bound to all addresses");
+  assert.throws(() => checkDevtoolsOwner(9003, 20001, read), /single listener/, "an established socket, not a listener");
+  assert.throws(() => checkDevtoolsOwner(9004, 20001, read), /single listener/, "two listeners on one port");
+  assert.throws(() => checkDevtoolsOwner(1, 20001, read), /single listener/, "nothing listens");
+});
+
+// devtools-owner-real
+test("devtools owner: reads the real kernel table (a socket of this process is owned by this uid)", async () => {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const port = (s.address() as { port: number }).port;
+  try {
+    checkDevtoolsOwner(port, process.getuid!());
+    assert.throws(() => checkDevtoolsOwner(port, process.getuid! () + 1), /another uid/);
+  } finally {
+    s.close();
+  }
+});
+
+// ── dropping root ────────────────────────────────────────────────────────────────────────────────────────────
+
+function privOps(o: { reversible?: boolean; sticky?: boolean } = {}): { ops: PrivOps; log: string[] } {
+  const log: string[] = [];
+  const st = { uid: 0, gid: 0 };
+  return {
+    log,
+    ops: {
+      getuid: () => st.uid,
+      geteuid: () => st.uid,
+      getgid: () => st.gid,
+      setgroups: (g) => void log.push(`groups:${g.length}`),
+      setgid: (g) => void (log.push(`gid:${g}`), (st.gid = g)),
+      setuid: (u) => {
+        log.push(`uid:${u}`);
+        if (u === 0 && !o.reversible) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        if (!(o.sticky && u !== 0)) st.uid = u;
+      },
+    },
+  };
+}
+
+// drop-privileges
+test("privs: groups, then gid, then uid; proves it cannot go back; refuses root and a drop that did not take", () => {
+  const a = privOps();
+  dropPrivileges(1000, 1000, a.ops);
+  assert.deepEqual(a.log, ["groups:0", "gid:1000", "uid:1000", "uid:0"], "supplementary groups first, uid LAST, then the way back is tried and refused");
+  assert.throws(() => dropPrivileges(1000, 1000, privOps({ reversible: true }).ops), /reversible/);
+  assert.throws(() => dropPrivileges(1000, 1000, privOps({ sticky: true }).ops), /did not take effect/);
+  assert.throws(() => dropPrivileges(0, 1000, privOps().ops), /above 0/);
+  assert.throws(() => dropPrivileges(1000, 0, privOps().ops), /above 0/);
+});
+
+// ── the launcher ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const cfgFor = (root: string, o: Partial<LauncherConfig> = {}): LauncherConfig => ({ profileRoot: root, chromeBin: "/bin/chrome", proxy: "http://127.0.0.1:4999", noSandbox: false, uidBase: 20000, uidCount: 100, hostUid: 1000, hostGid: 1000, ...o });
+interface Spawned {
+  bin: string;
+  args: string[];
+  o: { uid?: number; gid?: number; env: NodeJS.ProcessEnv; cwd?: string };
+}
+const fileUid = () => process.getuid!(); // the test cannot chown: files it writes belong to its own uid, which stands for "the user's Chrome"
+/** A fake Chrome. By default it writes its DevToolsActivePort like the real one, on a fresh port that "belongs" to the uid it was started as. */
+function rig(o: { onSpawn?: (dir: string, port: number) => void; tcp?: (table: { port: number; uid: number }[]) => string } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "finorch-launcher-"));
+  chmodSync(root, 0o755);
+  const spawned: Spawned[] = [];
+  const chowned: [string, number, number][] = [];
+  const table: { port: number; uid: number }[] = [];
+  let n = 9000;
+  const procs: { kills: string[] }[] = [];
+  const sp = ((bin: string, args: string[], so: Spawned["o"]) => {
+    const dir = args.find((a) => a.startsWith("--user-data-dir="))!.slice(16);
+    spawned.push({ bin, args, o: so });
+    const port = n++;
+    table.push({ port, uid: so.uid! });
+    if (o.onSpawn) o.onSpawn(dir, port);
+    else writeFileSync(join(dir, "DevToolsActivePort"), `${port}\n/devtools/browser/abcdef12-aaaa-bbbb\n`);
+    const handlers: Record<string, () => void> = {};
+    const p = { exitCode: null as number | null, kills: [] as string[], kill(sig: string) { p.kills.push(sig); p.exitCode = 0; handlers.exit?.(); return true; }, once(e: string, h: () => void) { handlers[e] = h; return p; } };
+    procs.push(p);
+    return p;
+  }) as never;
+  const line = (t: { port: number; uid: number }, i: number) => `   ${i}: 0100007F:${t.port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 ${t.uid}        0 1 1 0000000000000000 100 0 0 10 0`;
+  const readTcp = () => o.tcp?.(table) ?? `  sl  local_address ...\n${table.map(line).join("\n")}\n`;
+  const launcher = new Launcher(cfgFor(root), { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]), readTcp, polls: 3, killGraceMs: 10, fileUid });
+  return { root, spawned, chowned, launcher, table, procs };
+}
+
+// launcher-per-user-uid
+test("launcher: each user's Chrome runs under that user's OWN uid, in a dir of its own, with fixed args, env and the fixed proxy URL", async () => {
+  const r = rig();
+  const a = await r.launcher.handle({ id: 1, t: "launch", userId: "user-a" });
+  const b = await r.launcher.handle({ id: 2, t: "launch", userId: "user-b" });
+  assert.ok(a.ok && b.ok);
+  assert.notEqual(a.uid, b.uid, "two users, two uids");
+  assert.equal(r.spawned[0]!.o.uid, a.uid);
+  assert.equal(r.spawned[0]!.o.gid, a.uid, "gid = uid: no shared group either");
+  assert.equal(r.spawned[1]!.o.uid, b.uid);
+  const dirA = join(r.root, profileName("user-a"));
+  assert.equal(lstatSync(dirA).mode & 0o777, 0o700);
+  assert.deepEqual(r.chowned.filter(([p]) => p === dirA).at(-1), [dirA, a.uid, a.uid], "A's dir ends up owned by A's uid");
+  const s = r.spawned[0]!;
+  assert.ok(s.args.includes("--proxy-server=http://127.0.0.1:4999"), "the proxy URL is the configured one");
+  assert.ok(!s.args.includes("--no-sandbox"), "the sandbox flag comes from the launcher's own config");
+  assert.deepEqual(Object.keys(s.o.env).sort(), ["HOME", "PATH", "TMPDIR"]);
+  assert.equal(s.o.env.TMPDIR, dirA, "temp files go into the user's private dir, not a shared /tmp");
+  assert.equal(s.o.cwd, dirA);
+  assert.equal(a.ok && a.port, 9000);
+  assert.equal(a.ok && a.path, "/devtools/browser/abcdef12-aaaa-bbbb");
+  // the same user again gets the same uid, and the old Chrome is stopped first
+  const again = await r.launcher.handle({ id: 3, t: "launch", userId: "user-a" });
+  assert.ok(again.ok && again.uid === a.uid);
+});
+
+// launcher-input
+test("launcher: it takes a user id and nothing else: no flag, path, env, proxy or extra field gets through", async () => {
+  const r = rig();
+  for (const bad of [
+    { id: 1, t: "launch", userId: "u", args: ["--no-sandbox"] },
+    { id: 1, t: "launch", userId: "u", proxy: "http://evil:1" },
+    { id: 1, t: "launch", userId: "" },
+    { id: 1, t: "launch", userId: "x".repeat(101) },
+    { id: 1, t: "launch" },
+    { id: 1, t: "run", userId: "u" },
+    { id: "1", t: "launch", userId: "u" },
+    null,
+    "launch",
+  ]) {
+    const a = await r.launcher.handle(bad);
+    assert.equal(a.ok, false, JSON.stringify(bad));
+  }
+  assert.equal(r.spawned.length, 0, "nothing was started");
+  // a path-like user id is cleaned to a safe dir name (and never leaves the profile root)
+  const ok = await r.launcher.handle({ id: 2, t: "launch", userId: "../../etc/x" });
+  assert.ok(ok.ok);
+  assert.ok(r.spawned[0]!.args.some((a) => a.startsWith(`--user-data-dir=${r.root}/`) && !a.includes("..")));
+  assert.deepEqual(readdirSync(r.root).every((n) => !n.includes("/")), true);
+});
+
+// launcher-devtools-trust
+test("launcher: a DevToolsActivePort that names ANOTHER user's port, a symlink, or a bad path is refused, and that Chrome is stopped", async () => {
+  // (1) A's Chrome writes the port of B's Chrome (which belongs to B's uid) into its own file
+  const lie = rig({ onSpawn: (dir) => writeFileSync(join(dir, "DevToolsActivePort"), "9000\n/devtools/browser/abcdef12-aaaa-bbbb\n"), tcp: () => `h\n0: 0100007F:2328 00000000:0000 0A 0:0 0:0 0 20000 0 1\n` });
+  assert.equal((await lie.launcher.handle({ id: 2, t: "launch", userId: "user-a" })).ok, true, "sanity: when the socket IS A's own (uid 20000), the same file is accepted");
+  const lie2 = rig({ onSpawn: (dir) => writeFileSync(join(dir, "DevToolsActivePort"), "9000\n/devtools/browser/abcdef12-aaaa-bbbb\n"), tcp: () => `h\n0: 0100007F:2328 00000000:0000 0A 0:0 0:0 0 20001 0 1\n` });
+  const bad = await lie2.launcher.handle({ id: 3, t: "launch", userId: "user-a" });
+  assert.equal(bad.ok, false, "the socket on that port belongs to uid 20001, not A's 20000");
+  assert.deepEqual(lie2.procs[0]!.kills[0], "SIGTERM", "that Chrome is stopped");
+  // (2) a symlink in place of the file: root would read whatever it points at
+  const link = rig({ onSpawn: (dir) => (writeFileSync(join(dir, "real"), "9000\n/devtools/browser/abcdef12-aaaa-bbbb\n"), symlinkSync(join(dir, "real"), join(dir, "DevToolsActivePort"))), tcp: () => `h\n0: 0100007F:2328 00000000:0000 0A 0:0 0:0 0 20000 0 1\n` });
+  assert.equal((await link.launcher.handle({ id: 4, t: "launch", userId: "u" })).ok, false, "symlink");
+  // (3) a path that is not a browser endpoint (a page endpoint, a traversal), and a port below 1024
+  for (const content of ["9000\n/json/list\n", "9000\n/devtools/browser/../../x\n", "80\n/devtools/browser/abcdef12-aaaa\n", "9000 \n/devtools/browser/abcdef12-aaaa\n"]) {
+    const q = rig({ onSpawn: (dir) => writeFileSync(join(dir, "DevToolsActivePort"), content), tcp: () => `h\n0: 0100007F:2328 00000000:0000 0A 0:0 0:0 0 20000 0 1\n` });
+    assert.equal((await q.launcher.handle({ id: 5, t: "launch", userId: "u" })).ok, false, JSON.stringify(content));
+  }
+});
+
+// launcher-profile-dir
+test("launcher: a profile path that is a symlink or a file is refused; a legacy dir of another owner is given to the user, content and all", async () => {
+  const r = rig();
+  const outside = mkdtempSync(join(tmpdir(), "finorch-outside-"));
+  symlinkSync(outside, join(r.root, profileName("evil")));
+  assert.equal((await r.launcher.handle({ id: 1, t: "launch", userId: "evil" })).ok, false, "a symlink in place of the profile dir");
+  assert.equal(r.spawned.length, 0);
+  assert.equal(readdirSync(outside).length, 0, "nothing was written through the link");
+  // legacy: a dir with a nested file, mode 755
+  const dir = join(r.root, profileName("old"));
+  mkdirSync(join(dir, "Default"), { recursive: true });
+  writeFileSync(join(dir, "Default", "Cookies"), "x");
+  chmodSync(dir, 0o755);
+  const a = await r.launcher.handle({ id: 2, t: "launch", userId: "old" });
+  assert.ok(a.ok);
+  const owned = r.chowned.filter((c) => c[1] === a.uid).map((c) => c[0]);
+  assert.ok(owned.includes(dir) && owned.includes(join(dir, "Default")) && owned.includes(join(dir, "Default", "Cookies")), "the whole tree goes to the user's uid");
+  assert.deepEqual(r.chowned.find(([p]) => p === dir), [dir, 0, 0], "first to root (no CAP_FOWNER for the chmod)");
+  assert.equal(lstatSync(dir).mode & 0o777, 0o700);
+});
+
+// launcher-restart-keeps-uid
+test("launcher: after a restart a user keeps the uid that owns the profile dir; a new user never gets it", async () => {
+  const r = rig();
+  const dir = join(r.root, profileName("kept"));
+  mkdirSync(dir, { mode: 0o700 });
+  const st = lstatSync(dir);
+  // the dir is owned by this process's uid: pretend the range starts right there
+  const base = st.uid >= 1000 ? st.uid : undefined;
+  if (base === undefined) return; // root-owned test dir: nothing to claim
+  const l = new Launcher(cfgFor(r.root, { uidBase: base, uidCount: 50, hostUid: 1, hostGid: 1 }), { fileUid, spawn: ((_b: string, args: string[], so: Spawned["o"]) => (writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "9100\n/devtools/browser/abcdef12-aaaa-bbbb\n"), { exitCode: null, kill() { return true; }, once() { return this; } })) as never, chown: () => undefined, readTcp: () => `h\n0: 0100007F:238C 00000000:0000 0A 0:0 0:0 0 ${base} 0 1`, polls: 2 });
+  const a = await l.handle({ id: 1, t: "launch", userId: "kept" });
+  assert.ok(a.ok && a.uid === base, "same uid as the dir's owner");
+  assert.notEqual(l.alloc.uidFor("someone-else"), base);
+});
+
+// launcher-downloads
+test("launcher downloads: a dir of the user's uid; read refuses symlinks, other owners, bad names and big files; wipe stays inside", async () => {
+  const r = rig();
+  const dir = join(r.root, "_downloads", profileName("u"));
+  assert.ok((await r.launcher.handle({ id: 1, t: "dl-prepare", userId: "u" })).ok);
+  assert.equal(lstatSync(dir).mode & 0o777, 0o700);
+  const uid = r.launcher.alloc.uidFor(profileName("u"));
+  assert.deepEqual(r.chowned.at(-1), [dir, uid, uid]);
+  const guid = "aaaaaaaa-1111-2222-3333-444444444444";
+  writeFileSync(join(dir, guid), "hello");
+  const bytes = async (l: Launcher, g: string, max: number) => ((await l.handle({ id: 2, t: "dl-read", userId: "u", guid: g, max })) as { bytes?: Buffer }).bytes?.toString();
+  assert.equal(await bytes(r.launcher, guid, 100), "hello");
+  assert.equal(await bytes(r.launcher, guid, 3), undefined, "over the size cap");
+  // the file belongs to another uid than the user's (a Chrome of another user planted it): refused
+  const other = new Launcher(cfgFor(r.root), { chown: () => undefined, fileUid: () => 424242 });
+  assert.equal(await bytes(other, guid, 100), undefined, "not owned by the user's uid");
+  symlinkSync("/etc/hostname", join(dir, "bbbbbbbb-1111"));
+  assert.equal(await bytes(r.launcher, "bbbbbbbb-1111", 100), undefined, "a symlink is not followed");
+  assert.equal(await bytes(r.launcher, "../../etc/passwd", 100), undefined, "a path is not a guid");
+  assert.deepEqual(await r.launcher.handle({ id: 7, t: "dl-list", userId: "u" }), { id: 7, ok: true, names: readdirSync(dir) });
+  await r.launcher.handle({ id: 8, t: "dl-wipe", userId: "u", guid });
+  assert.ok(!readdirSync(dir).includes(guid));
+  writeFileSync(join(r.root, "keep"), "x");
+  await r.launcher.handle({ id: 9, t: "dl-wipe", userId: "u", guid: "../../keep" });
+  assert.ok(readdirSync(r.root).includes("keep"), "wipe never leaves the user's download dir");
+});
+
+// launcher-kill
+test("launcher: kill stops that user's Chrome only", async () => {
+  const r = rig();
+  await r.launcher.handle({ id: 1, t: "launch", userId: "a" });
+  await r.launcher.handle({ id: 2, t: "launch", userId: "b" });
+  const procs = (r.launcher as unknown as { procs: Map<string, { proc: { kills: string[] } }> }).procs;
+  const [pa, pb] = [procs.get(profileName("a"))!.proc, procs.get(profileName("b"))!.proc];
+  await r.launcher.handle({ id: 3, t: "kill", userId: "a" });
+  assert.deepEqual(pa.kills, ["SIGTERM"]);
+  assert.deepEqual(pb.kills, []);
+});
+
+// host-uses-launcher
+test("host: with a launcher, the host never starts Chrome itself; it connects to the port the launcher returns, hands the launcher's file access to the downloads, and asks it to kill on close", async () => {
+  const { WebSocketServer } = await import("ws");
+  const { BrowserHost } = await import("./host.ts");
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await new Promise((r) => wss.on("listening", r));
+  wss.on("connection", (ws) => ws.on("message", (d) => ws.send(JSON.stringify({ id: (JSON.parse(String(d)) as { id: number }).id, result: { targetInfos: [] } }))));
+  const port = (wss.address() as { port: number }).port;
+  const log: string[] = [];
+  const host = new BrowserHost({
+    profileRoot: "/nonexistent",
+    dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" },
+    appOrigin: "http://localhost",
+    extOrigin: `chrome-extension://${"a".repeat(32)}`,
+    secret: "s".repeat(20),
+    launch: (() => assert.fail("the in-process launcher must not be used")) as never,
+    launcher: { launch: async (u) => (log.push(`launch:${u}`), { port, path: "/x", uid: 20000 }), kill: async (u) => void log.push(`kill:${u}`), downloads: (u) => ({ prepare: async () => void log.push(`prepare:${u}`), read: async () => undefined, wipe: async () => undefined, list: async () => [] }) },
+  });
+  try {
+    const s = await host.session("u1");
+    assert.deepEqual(log.slice(0, 2), ["launch:u1", "prepare:u1"], "the download dir is prepared by the launcher");
+    await host.closeUser("u1");
+    assert.ok(log.includes("kill:u1"));
+    void s;
+  } finally {
+    await host.closeAll();
+    wss.close();
+  }
+});

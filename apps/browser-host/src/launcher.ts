@@ -1,0 +1,271 @@
+// D-srv-harden: the root launcher. A tiny process the host forks BEFORE it drops root. It is the only code that runs as root
+// after start-up, and it does four things only: validate a profile name, give that user's profile dir (and download dir) to
+// that user's own uid, start Chrome as that uid with FIXED args, environment and proxy URL, and hand back the DevTools port.
+// It takes nothing from the host but a user id (and a download file name): no path, flag, environment or command line.
+// Every user gets a uid of their own (uid-alloc.ts), so one compromised Chrome cannot read another user's profile, cookies or
+// DevToolsActivePort, and the host (an unprivileged uid) can read none of them either.
+import { type ChildProcess, spawn } from "node:child_process";
+import { constants, lchownSync, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { chromeArgs, chromeEnv, profileName } from "./chrome-launch.ts";
+import { checkDevtoolsOwner } from "./devtools-owner.ts";
+import { GUID_RE } from "./guid.ts";
+import { UidAllocator, checkRange } from "./uid-alloc.ts";
+
+export interface LauncherConfig {
+  profileRoot: string;
+  chromeBin: string;
+  /** `http://127.0.0.1:PORT` of the egress proxy. Fixed when the launcher is forked; no message can change it. */
+  proxy: string;
+  noSandbox: boolean;
+  uidBase: number;
+  uidCount: number;
+  hostUid: number;
+  hostGid: number;
+}
+
+export interface LauncherDeps {
+  spawn?: typeof spawn;
+  chown?: (path: string, uid: number, gid: number) => void;
+  readTcp?: () => string;
+  /** How many 100 ms polls to wait for the DevTools file. */
+  polls?: number;
+  killGraceMs?: number;
+  /** Tests only: the uid a file written by the (fake) Chrome of `uid` really has, when the test is not root and cannot chown. */
+  fileUid?: (uid: number) => number;
+}
+
+const userId = z.string().min(1).max(100);
+export const zLauncherMsg = z.discriminatedUnion("t", [
+  z.strictObject({ id: z.int(), t: z.literal("launch"), userId }),
+  z.strictObject({ id: z.int(), t: z.literal("kill"), userId }),
+  z.strictObject({ id: z.int(), t: z.literal("dl-prepare"), userId }),
+  z.strictObject({ id: z.int(), t: z.literal("dl-read"), userId, guid: z.string().max(64), max: z.int().min(1).max(64 * 1024 * 1024) }),
+  z.strictObject({ id: z.int(), t: z.literal("dl-wipe"), userId, guid: z.string().max(64) }),
+  z.strictObject({ id: z.int(), t: z.literal("dl-list"), userId }),
+]);
+export type LauncherMsg = z.infer<typeof zLauncherMsg>;
+export type LauncherReply = { id: number; ok: true; port?: number; path?: string; uid?: number; bytes?: Buffer; names?: string[] } | { id: number; ok: false; error: string };
+
+const PATH_RE = /^\/devtools\/browser\/[A-Za-z0-9-]{8,64}$/;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export class Launcher {
+  readonly alloc: UidAllocator;
+  private readonly procs = new Map<string, { proc: ChildProcess; uid: number }>();
+  private readonly sp: typeof spawn;
+  private readonly chown: (p: string, u: number, g: number) => void;
+  private readonly readTcp: () => string;
+  private readonly polls: number;
+  private readonly graceMs: number;
+  private readonly fileUid: (uid: number) => number;
+  private readonly busy = new Map<string, Promise<unknown>>();
+
+  constructor(readonly cfg: LauncherConfig, deps: LauncherDeps = {}) {
+    checkRange({ base: cfg.uidBase, count: cfg.uidCount }, [cfg.hostUid, cfg.hostGid]);
+    if (cfg.hostUid < 1) throw new Error("the host's own uid must not be root");
+    this.alloc = new UidAllocator({ base: cfg.uidBase, count: cfg.uidCount });
+    this.sp = deps.spawn ?? spawn;
+    this.chown = deps.chown ?? lchownSync;
+    this.readTcp = deps.readTcp ?? (() => readFileSync("/proc/net/tcp", "utf8"));
+    this.polls = deps.polls ?? 100;
+    this.graceMs = deps.killGraceMs ?? 3000;
+    this.fileUid = deps.fileUid ?? ((u) => u);
+    this.scan();
+  }
+
+  /** Rebuild the uid map from who owns each existing profile dir (the only record; nothing else is stored). */
+  private scan(): void {
+    mkdirSync(this.cfg.profileRoot, { recursive: true, mode: 0o711 });
+    for (const name of readdirSync(this.cfg.profileRoot)) {
+      if (name.startsWith("_")) continue;
+      const st = lstatSync(join(this.cfg.profileRoot, name));
+      if (st.isDirectory()) this.alloc.claim(name, st.uid);
+    }
+  }
+
+  /** Requests of ONE user run one after the other (a launch racing a kill or a second launch would leave a stray Chrome). */
+  async handle(raw: unknown): Promise<LauncherReply> {
+    const id = typeof (raw as { id?: unknown } | null)?.id === "number" ? (raw as { id: number }).id : -1;
+    const m = zLauncherMsg.safeParse(raw);
+    if (!m.success) return { id, ok: false, error: "bad_request" };
+    const key = m.data.userId;
+    const run = (this.busy.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.run(m.data));
+    this.busy.set(key, run);
+    try {
+      return await run;
+    } catch (e) {
+      console.error("[launcher]", m.data.t, e instanceof Error ? e.message : typeof e); // the message only: never a path or an object
+      return { id, ok: false, error: `${m.data.t}_failed` };
+    } finally {
+      if (this.busy.get(key) === run) this.busy.delete(key);
+    }
+  }
+
+  private async run(m: LauncherMsg): Promise<LauncherReply> {
+    const profile = profileName(m.userId);
+    switch (m.t) {
+      case "launch": {
+        const r = await this.launch(profile);
+        return { id: m.id, ok: true, ...r };
+      }
+      case "kill":
+        await this.stop(profile);
+        return { id: m.id, ok: true };
+      case "dl-prepare":
+        this.dlPrepare(profile);
+        return { id: m.id, ok: true };
+      case "dl-read": {
+        const bytes = this.dlRead(profile, m.guid, m.max);
+        return { id: m.id, ok: true, ...(bytes ? { bytes } : {}) };
+      }
+      case "dl-wipe":
+        this.dlWipe(profile, m.guid);
+        return { id: m.id, ok: true };
+      case "dl-list":
+        return { id: m.id, ok: true, names: this.dlList(profile) };
+    }
+  }
+
+  // ── profile dir ───────────────────────────────────────────────────────────────────────────────────────────
+
+  private chownTree(path: string, uid: number): void {
+    const st = lstatSync(path);
+    this.chown(path, uid, uid); // lchown: a symlink itself is given away, never followed
+    if (st.isDirectory()) for (const n of readdirSync(path)) this.chownTree(join(path, n), uid);
+  }
+
+  /** The profile dir exists as a REAL directory (not a symlink), mode 700, owned by the user's uid. Root has no CAP_FOWNER: chown to root, chmod, chown to the user. */
+  private ensureDir(dir: string, uid: number): void {
+    let st = lstatSync(dir, { throwIfNoEntry: false });
+    if (!st) {
+      mkdirSync(dir, { mode: 0o700 });
+      st = lstatSync(dir);
+    }
+    if (!st.isDirectory()) throw new Error("profile path is not a directory");
+    if ((st.mode & 0o777) === 0o700 && st.uid === uid && st.gid === uid) return;
+    this.chown(dir, 0, 0);
+    chmodSync(dir, 0o700);
+    this.chownTree(dir, uid); // also the legacy files of a dir that belonged to another uid
+  }
+
+  private profileDir = (profile: string): string => join(this.cfg.profileRoot, profile);
+  private dlDir = (profile: string): string => join(this.cfg.profileRoot, "_downloads", profile);
+
+  // ── Chrome ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async launch(profile: string): Promise<{ port: number; path: string; uid: number }> {
+    const uid = this.alloc.uidFor(profile);
+    await this.stop(profile); // one Chrome per user
+    const dir = this.profileDir(profile);
+    this.ensureDir(dir, uid);
+    const file = join(dir, "DevToolsActivePort");
+    rmSync(file, { force: true });
+    const proc = this.sp(this.cfg.chromeBin, chromeArgs(dir, { noSandbox: this.cfg.noSandbox, proxy: this.cfg.proxy }), {
+      stdio: "ignore",
+      cwd: dir,
+      env: chromeEnv(dir, { PATH: "/usr/local/bin:/usr/bin:/bin", TMPDIR: dir }),
+      uid,
+      gid: uid,
+    });
+    this.procs.set(profile, { proc, uid });
+    proc.once("exit", () => {
+      if (this.procs.get(profile)?.proc === proc) this.procs.delete(profile);
+    });
+    try {
+      for (let i = 0; i < this.polls; i++) {
+        if (proc.exitCode !== null) throw new Error("chrome exited at start");
+        const r = this.readActivePort(file, this.fileUid(uid));
+        if (r) {
+          checkDevtoolsOwner(r.port, uid, this.readTcp);
+          return { ...r, uid };
+        }
+        await sleep(100);
+      }
+      throw new Error("chrome did not open its DevTools port");
+    } catch (e) {
+      await this.stop(profile);
+      throw e;
+    }
+  }
+
+  /** The file is written by the user's Chrome: read it as untrusted. No symlink, a regular file of that uid, small, a sane port and path. */
+  private readActivePort(file: string, uid: number): { port: number; path: string } | undefined {
+    let fd: number | undefined;
+    try {
+      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.uid !== uid || st.size > 512) return undefined;
+      const buf = Buffer.alloc(st.size);
+      readSync(fd, buf, 0, st.size, 0);
+      const [p, path] = buf.toString("utf8").split("\n");
+      const port = Number(p);
+      if (!/^\d{1,5}$/.test(p ?? "") || port < 1024 || port > 65535 || !path || !PATH_RE.test(path)) return undefined;
+      return { port, path };
+    } catch {
+      return undefined;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+
+  private async stop(profile: string): Promise<void> {
+    const p = this.procs.get(profile);
+    if (!p) return;
+    this.procs.delete(profile);
+    if (p.proc.exitCode !== null) return;
+    const gone = new Promise<void>((r) => p.proc.once("exit", () => r()));
+    p.proc.kill("SIGTERM");
+    const t = setTimeout(() => p.proc.kill("SIGKILL"), this.graceMs);
+    t.unref();
+    await Promise.race([gone, sleep(this.graceMs + 500)]);
+    clearTimeout(t);
+  }
+
+  killAll(): void {
+    for (const { proc } of this.procs.values()) proc.kill("SIGKILL");
+    this.procs.clear();
+  }
+
+  // ── downloads ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  private dlPrepare(profile: string): void {
+    const uid = this.alloc.uidFor(profile);
+    const root = join(this.cfg.profileRoot, "_downloads");
+    mkdirSync(root, { recursive: true, mode: 0o711 });
+    const dir = this.dlDir(profile);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { mode: 0o700 });
+    this.chown(dir, uid, uid);
+  }
+
+  private dlRead(profile: string, guid: string, max: number): Buffer | undefined {
+    if (!GUID_RE.test(guid)) return undefined;
+    let fd: number | undefined;
+    try {
+      fd = openSync(join(this.dlDir(profile), guid), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.uid !== this.fileUid(this.alloc.uidFor(profile)) || st.size < 1 || st.size > max) return undefined;
+      const buf = Buffer.alloc(st.size);
+      return readSync(fd, buf, 0, st.size, 0) === st.size ? buf : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+
+  private dlWipe(profile: string, guid: string): void {
+    if (!GUID_RE.test(guid)) return;
+    for (const s of ["", ".crdownload"]) rmSync(join(this.dlDir(profile), guid + s), { force: true });
+  }
+
+  private dlList(profile: string): string[] {
+    try {
+      return readdirSync(this.dlDir(profile));
+    } catch {
+      return [];
+    }
+  }
+}

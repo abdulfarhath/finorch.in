@@ -34,20 +34,19 @@ services:
       - "host.docker.internal:host-gateway"
     # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces. Docker's DEFAULT seccomp profile allows clone/unshare with
     # new namespaces only when the container has CAP_SYS_ADMIN, so we add that one capability (documented trade-off, SHORTCUTS 325):
-    # it is in the container's bounding set, but Chrome runs as uid 1001 and keeps no capability across the uid switch. The host
-    # process itself is root WITH SYS_ADMIN and DOES run page-influenced code: every user's extension worker runs in a vm in this
-    # process (not a security boundary, SHORTCUTS 315). Dropping SYS_ADMIN from the host's own sets while Chrome keeps user
-    # namespaces was NOT done: it could not be verified without Docker here (SHORTCUTS 325 has the upgrade path). No custom seccomp profile is shipped (owner decision, 8 Dec 2026).
-    # no-new-privileges is kept: it only blocks gaining privilege by exec-ing a setuid / file-capability binary. The host
-    # (already root, with SETUID/SETGID) switches the Chrome child's uid inside spawn() BEFORE exec, which no-new-privileges
-    # does not forbid; Chrome's own sandbox is the user-namespace one, not the setuid chrome-sandbox helper.
+    # it is in the container's bounding set. Who holds it: the host drops to uid 1000 right after start-up, and the kernel clears a
+    # process's effective and permitted capabilities when it leaves uid 0, so the host (which runs every user's extension worker in a vm,
+    # SHORTCUTS 315) and every Chrome keep NO capability; only the small root launcher (src/launcher.ts, no page or worker data
+    # reaches it) is root with the set below. No custom seccomp profile is shipped (owner decision, 8 Dec 2026).
+    # no-new-privileges is kept: it only blocks gaining privilege by exec-ing a setuid / file-capability binary. The launcher
+    # switches the Chrome child's uid inside spawn() BEFORE exec, which no-new-privileges does not forbid; Chrome's own
+    # sandbox is the user-namespace one, not the setuid chrome-sandbox helper.
     security_opt:
       - "no-new-privileges:true"
-    # The host process is root only to start Chrome as the `chrome` user and to own its profile dirs: it keeps just the
-    # capabilities for that: SETUID/SETGID (switch user), CHOWN (give the profile dir to uid 1001), DAC_OVERRIDE (root must open
-    # files inside the 700 profile dir that the chrome uid owns: DevToolsActivePort), KILL (stop Chrome), SYS_ADMIN (above).
-    # FOWNER is NOT kept: a profile dir already 700 and the chrome uid's is left alone; otherwise root chowns it to itself (CAP_CHOWN), chmods, and chowns it back (chrome-launch.ts).
-    # shortcut: a root launcher process would let the host itself run unprivileged (SHORTCUTS 324); not done yet.
+    # What the root LAUNCHER needs and nothing else: SETUID/SETGID (start Chrome as the user's own uid), CHOWN (give a profile or download
+    # dir to that uid), DAC_OVERRIDE (open and remove files inside a 700 dir that belongs to that uid: DevToolsActivePort, downloads),
+    # KILL (stop Chrome), SYS_ADMIN (above). FOWNER is NOT kept: chown to root, chmod, chown to the user. The host (uid 1000 after the
+    # drop) has none of them. The launcher stays root with this set (Node cannot shrink its own capabilities): upgrade in SHORTCUTS 324.
     cap_drop:
       - ALL
     cap_add:
@@ -61,6 +60,8 @@ services:
     shm_size: 512m
     environment:
       # Dev only: the secret as an env var (the host reads it, then removes it from process.env; Chrome runs as another uid).
+      HOST_UID: "1000" # the host becomes this user after start-up (the image's `node`)
+      HOST_GID: "1000"
       # A deployment mounts it as a file instead (BROWSER_HOST_SECRET_FILE, mode 0400): see infra/src/browser-host-stack.ts.
       BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:?set BROWSER_HOST_SECRET (16+ characters) in .env}"
       BROWSER_HOST_SECRET_FILE: "" # the image sets a path for deployments; empty here so the env var above is used

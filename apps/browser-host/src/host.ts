@@ -8,6 +8,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { Cdp, type CdpLike } from "./cdp.ts";
 import { type Launched, launchChrome } from "./chrome-launch.ts";
+import type { LauncherClient } from "./launcher-client.ts";
 import { type EgressProxy, startEgressProxy } from "./egress-proxy.ts";
 import { downloadDirFor } from "./downloads.ts";
 import { Viewer, type ViewerOut } from "./viewer.ts";
@@ -28,6 +29,8 @@ export interface HostConfig {
   takeoverMaxMs?: number;
   /** Tests give a fake launcher (the real one starts Chrome). */
   launch?: typeof launchChrome;
+  /** The root launcher (launcher.ts): starts each user's Chrome under that user's own uid. Absent = dev: the host starts Chrome itself (same uid). */
+  launcher?: Pick<LauncherClient, "launch" | "kill" | "downloads">;
   /** Dev container only: where the engine really is when APP_URL (localhost) is not reachable from inside it. */
   engineUrl?: string;
   /** Dev and tests only: let Chrome load local / private addresses (a test page on 127.0.0.1). Never set in a deployment. */
@@ -81,16 +84,33 @@ export class BrowserHost {
     return p;
   }
 
+  /** The one egress proxy (started once; main.ts starts it BEFORE the launcher is forked, which needs its URL). */
+  egressProxy(): Promise<EgressProxy> {
+    return (this.egress ??= startEgressProxy({ ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.egressExtraPorts ? { extraPorts: this.cfg.egressExtraPorts } : {}) }));
+  }
+
   private async open(userId: string): Promise<UserSession> {
+    const lc = this.cfg.launcher;
     const c = this.cfg.connect
       ? await this.cfg.connect(userId)
-      : await (async () => {
+      : lc
+        ? await (async () => {
+            // The launcher (root) starts Chrome as this user's own uid; the client has already checked that the DevTools socket belongs to that uid.
+            const e = await lc.launch(userId);
+            try {
+              return { cdp: await Cdp.connect(`ws://127.0.0.1:${e.port}${e.path}`), kill: () => void lc.kill(userId) };
+            } catch (err) {
+              void lc.kill(userId); // no Chrome stays behind when the host could not connect to it
+              throw err;
+            }
+          })()
+        : await (async () => {
           // One egress proxy for every Chrome: it checks the address actually connected to (rebinding, WebSocket).
-          const proxy = await (this.egress ??= startEgressProxy({ ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.egressExtraPorts ? { extraPorts: this.cfg.egressExtraPorts } : {}) }));
+          const proxy = await this.egressProxy();
           const l: Launched = await (this.cfg.launch ?? launchChrome)(this.cfg.profileRoot, userId, undefined, undefined, { proxy: proxy.url });
           return { cdp: await Cdp.connect(l.wsUrl), kill: l.kill };
         })();
-    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, downloadDir: downloadDirFor(this.cfg.profileRoot, userId), ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
+    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, downloadDir: downloadDirFor(this.cfg.profileRoot, userId), ...(lc ? { downloadFiles: lc.downloads(userId) } : {}), ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
     const s = new UserSession(userId, c.cdp, worker, c.kill);
     this.sessions.set(userId, s);
     return s;
