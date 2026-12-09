@@ -50,7 +50,10 @@ import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./ex
 import { isGatePage } from "../ai/shot";
 import { checkEffect, qualityPlan } from "./quality";
 import { shotIds } from "../ai/shot";
-import { qualityFirst } from "../policy";
+import { leanShots, qualityFirst } from "../policy";
+import { shotNeededForExplore } from "./shot-policy";
+import { knownStartSig, noteStartSig, startPath, tabIsOnStartPage } from "./start-reload";
+import { startCheck, takeVerdict, type PendingCheck } from "./step-check";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
@@ -137,6 +140,13 @@ interface Live {
   /** Q6: looks asked for a screenshot before this explorer call (at most 2), and whether the look in flight is one (it keeps `changedFrom`). */
   shotTries?: number;
   shotLook?: boolean;
+  /** Lean tab: a DONE the explorer answered, held while the end-of-task look (with a masked screenshot) is asked; and the page it was asked for. */
+  doneAct?: ExploreAct;
+  doneShotFor?: string;
+  /** Lean tab: the step check (Opus) of the last saved step, running while the next explorer call runs (see holdForCheck). */
+  pendingCheck?: PendingCheck;
+  /** Lean tab: this run's start page was remembered (start-reload.ts). */
+  startNoted?: boolean;
   /** Q2: the plan call was made for this connection (once). */
   planTried?: boolean;
   runId: string;
@@ -342,9 +352,21 @@ async function advance(l: Live): Promise<void> {
     // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
     if (snap && !tr.reset) {
-      const url = tr.acts === 0 && tr.startUrl && l.host && openHost(tr.startUrl) === l.host ? tr.startUrl : undefined;
+      // Lean tab: a tab that is already on the start page (same host and path) and loaded (the page shows its controls, the
+      // document answered) is NOT reloaded: the reload cost ~34 s on WhatsApp Web and rebuilt a heavy app for nothing.
+      // A tab on another page of the site, or still loading, is reloaded as before.
+      const onStart = tabIsOnStartPage({ startUrl: tr.startUrl, startHost: tr.startUrl ? openHost(tr.startUrl) : null, tabHost: l.host, urlPath: snap.url_path, controls: actionableCount(snap), minControls: LOAD_MIN_CONTROLS, status: l.status, sig: snap.page_sig, cleanSig: l.host ? knownStartSig(l.userId, l.host) : undefined });
+      const url = tr.acts === 0 && tr.startUrl && l.host && openHost(tr.startUrl) === l.host && !onStart ? tr.startUrl : undefined;
       await db(l, (t) => updateTraining(t, l.runId, (x) => { x.reset = true; }));
       if (url) { await send(l, snap, { op: "OPEN", url, reason: "start from the start page" }, "start from the start page"); return; }
+    }
+
+    // Lean tab: the start page as the reload (or the clean tab) left it is remembered, so the next run on a tab that shows the
+    // same page needs no reload (start-reload.ts).
+    if (snap && tr.reset && tr.steps.length === 0 && !tr.inFlight && !l.startNoted && l.host && tr.startUrl && openHost(tr.startUrl) === l.host
+      && startPath(tr.startUrl) === snap.url_path && actionableCount(snap) >= LOAD_MIN_CONTROLS) {
+      l.startNoted = true;
+      noteStartSig(l.userId, l.host, snap.page_sig);
     }
 
     if (tr.acts >= MAX_ACTS) return finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`);
@@ -485,8 +507,23 @@ async function advance(l: Live): Promise<void> {
       }
     }
 
-    // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value), once per explorer call.
-    if (snap && (await wantShot(l, snap))) return;
+    // Lean tab: the held DONE is decided on the look that came back with its screenshot (no new explorer call).
+    if (snap && l.doneAct) {
+      const act = l.doneAct;
+      l.doneAct = undefined;
+      l.shotTries = 0;
+      if (l.doneShotFor === snap.page_sig) {
+        l.ownAct = true;
+        let decidedDone: Awaited<ReturnType<typeof decide>>;
+        try { decidedDone = await decide(l, snap, act); } finally { l.ownAct = undefined; }
+        if (decidedDone === "again") continue;
+        return;
+      }
+    }
+
+    // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value). Lean tab: only
+    // after a failure or a doubt (shot-policy.ts); the end-of-task check asks for its own (decide, DONE).
+    if (snap && (shotNeededForExplore(tr) || !leanShots()) && (await wantShot(l, snap))) return;
     l.shotTries = 0;
 
     // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
@@ -561,19 +598,42 @@ async function quickPlan(l: Live, tr: TrainingLoopState) {
 /**
  * Q2: after a saved step that changed the page: did its intended effect happen? A step that ran and changed the page stays
  * saved whatever the check says: its act is done (it may be the step that reached this page), so it is never taken back out
- * and never asked for again (a second Save / Add / Next click would double it). A "no" is only a doubt: it is noted for the
- * explorer (look at the page before acting; do not repeat the act) and costs no try. The FINAL check of the whole task is
- * the one that blocks Done. "unsure" or no answer lets the run go on. Never called for a gate step.
+ * and never asked for again (a second Save / Add / Next click would double it). The FINAL check of the whole task is the one
+ * that blocks Done. "unsure" or no answer lets the run go on. Never called for a gate step.
+ *
+ * Lean tab: the check (Opus, 1.5-3 s) no longer blocks the next step. It starts here and runs while the explorer is asked
+ * for the next act; `holdForCheck` waits for it before ANY act is sent (and before DONE). That is the safe order: a "no"
+ * means the act that followed is never sent, so nothing past a failed check is done or saved; the explorer is asked again on
+ * the page with the note. The answer is captured with the page, shot and step list of NOW (the run goes on while it runs).
  */
-async function stepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }) {
-  const cur = await current(l);
-  if (!cur) return;
-  const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
-  if (v.happened !== "no") return;
+function startStepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }): PendingCheck {
+  const shot = l.shot;
+  const epoch = l.epoch;
+  const run = async () => {
+    const cur = await current(l);
+    if (!cur) return undefined;
+    const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot, ...(epoch !== undefined ? { epoch } : {}) }));
+    return { stepId: job.stepId, no: v.happened === "no", reason: v.reason };
+  };
+  return startCheck(run, (e) => console.warn(`training: run ${l.runId} step check failed to run (${e instanceof Error ? e.message.slice(0, 80) : "error"}), going on`));
+}
+
+/**
+ * Lean tab: wait for the step check started by the last saved step. True = it said "no": the caller must NOT send its act. The
+ * note for the explorer is written here (look first, do not repeat the done act) and the planned acts are dropped.
+ */
+async function holdForCheck(l: Live): Promise<boolean> {
+  const v = await takeVerdict(l);
+  if (!v?.no) return false;
+  let noted = false;
   await db(l, (t) => updateTraining(t, l.runId, (tr) => {
-    if (!tr.steps.some((s) => s.id === job.stepId)) return;
-    tr.lastError = `"${job.intent}": the act was done and is saved, but the check did not see its effect (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page first. Do not repeat that act unless the page clearly still needs it.`.slice(0, 300);
+    const st = tr.steps.find((s) => s.id === v.stepId);
+    if (!st) return;
+    tr.lastError = `"${st.intent}": the act was done and is saved, but the check did not see its effect (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page first. Do not repeat that act unless the page clearly still needs it.`.slice(0, 300);
+    dropBatch(tr);
+    noted = true;
   }));
+  return noted;
 }
 
 /**
@@ -783,6 +843,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   switch (act.op) {
     case "DONE": {
       if (!snap) return "again";
+      if (await holdForCheck(l)) return "again"; // lean tab: the last step's check said no: not Done, look again
       const cur = await current(l);
       const errors = snap.els.filter((e) => e.role === "error").length;
       if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
@@ -791,6 +852,14 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
       if (qualityFirst()) {
+        // Lean tab: the final check looks at a masked screenshot of the page too, taken now (once per page). The DONE is held
+        // while the look is made, then decided on the same act (advance()), with no new explorer call.
+        if (!l.shot && l.doneShotFor !== snap.page_sig && !isGatePage(snap)) {
+          l.doneShotFor = snap.page_sig;
+          l.doneAct = act;
+          if (await wantShot(l, snap)) return "done";
+          l.doneAct = undefined;
+        }
         const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
           await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
@@ -1117,6 +1186,7 @@ async function noSite(l: Live, intent: string) {
  * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
  */
 async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean } = {}): Promise<"again" | "done"> {
+  if (await holdForCheck(l)) return "again"; // lean tab: the check of the last step said no: this act is not sent
   if (l.rung) { o = { ...o, ladder: true }; l.rung = undefined; }
   // CORE3-A2 (plan row 2): a TYPE into a search box (by the page's markup) is followed by Enter, owned by code. Not a
   // Send: no Yes. The AI never names it.
@@ -1619,7 +1689,7 @@ async function settleAct(l: Live, after: Snapshot) {
     });
     if (ask) await askKeepRule(t, l, ask);
   });
-  if (checkJob) await stepCheck(l, checkJob);
+  if (checkJob) l.pendingCheck = startStepCheck(l, checkJob); // lean tab: not awaited; the next act (send) or DONE waits for it
 }
 
 /**

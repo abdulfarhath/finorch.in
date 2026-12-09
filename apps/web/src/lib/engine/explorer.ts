@@ -399,7 +399,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     out = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs, tier, escalateOnInvalid: tier === "small",
         ...(model ? { model } : {}),
-        ...(shot ? { images: [{ mediaType: "image/png" as const, data: shot.png }] } : {}),
+        ...(shot ? { images: [{ mediaType: shot.mime, data: shot.png }] } : {}),
         ...(chat ? { conv: { history: reuse ? conv!.messages : [], ...(follow ? { follow } : {}) } } : {}) },
       { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
     );

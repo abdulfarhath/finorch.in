@@ -26,6 +26,8 @@ import {
   zTrace,
   zTraceEvent,
   withinFrameLimit,
+  SHOT_JPEG_MAX_CHARS,
+  SHOT_JPEG_MAX_EDGE,
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
@@ -1351,6 +1353,10 @@ async function mask(tabId: number, req: MaskRequest): Promise<boolean> {
 }
 
 const PNG_PREFIX = "data:image/png;base64,";
+const JPEG_PREFIX = "data:image/jpeg;base64,";
+/** Lean tab: JPEG quality of a model shot, and how dark / how far from a box edge its pixels are checked (see verifyBlack `lossy`). */
+const SHOT_JPEG_QUALITY = 60;
+const JPEG_BLACK = { inset: 3, max: 48 } as const;
 
 type MaskAnswer = z.infer<typeof zMaskReply>;
 async function maskAsk(tabId: number, req: MaskRequest): Promise<MaskAnswer | null> {
@@ -1393,14 +1399,17 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
     viewProbed: () => viewProbed,
     remove: async () => { await maskAsk(tabId, { type: "mask", op: "off" }); },
     capture: async () => {
-      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }).catch(() => "");
-      if (!url.startsWith(PNG_PREFIX)) return null;
-      b64 = url.slice(PNG_PREFIX.length);
-      let full = await createImageBitmap(await (await fetch(url)).blob()).catch(() => undefined);
+      // Lean tab: a JPEG of the viewport (quality ~60, longest edge <= SHOT_JPEG_MAX_EDGE), not a full-size PNG: much less
+      // to encode, hold and send. The bitmap that is checked black is decoded FROM the bytes that leave (after the last
+      // encode), so what was verified is what is sent.
+      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: SHOT_JPEG_QUALITY }).catch(() => "");
+      if (!url.startsWith(JPEG_PREFIX)) return null;
+      let blob = await (await fetch(url)).blob();
+      let full = await createImageBitmap(blob).catch(() => undefined);
       if (!full) return null;
-      // L-a: a high-DPI window gives a picture the server drops. Scale to the longest edge the server takes; the pixel
-      // ratio is scaled the same way, so the boxes (CSS px) still land on the same pixels.
-      const sc = scaledShot(full.width, full.height, dpr);
+      // L-a: a high-DPI window gives a big picture. Scale to the longest edge; the pixel ratio is scaled the same way, so the
+      // boxes (CSS px) still land on the same pixels.
+      const sc = scaledShot(full.width, full.height, dpr, SHOT_JPEG_MAX_EDGE);
       if (sc.scale !== 1) {
         try {
           const c = new OffscreenCanvas(sc.w, sc.h);
@@ -1409,14 +1418,16 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
           g.imageSmoothingEnabled = true;
           g.drawImage(full, 0, 0, sc.w, sc.h);
           full.close();
-          b64 = toB64(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
-          full = await createImageBitmap(c);
+          blob = await c.convertToBlob({ type: "image/jpeg", quality: SHOT_JPEG_QUALITY / 100 });
+          full = await createImageBitmap(blob);
           dpr = sc.dpr;
         } catch {
           full.close();
           return null; // fail closed: no shot
         }
       }
+      b64 = toB64(await blob.arrayBuffer());
+      if (b64.length > SHOT_JPEG_MAX_CHARS) { full.close(); b64 = ""; return null; } // over the cap: no shot
       bmp = full;
       return bmp;
     },
@@ -1425,7 +1436,7 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       const g = c.getContext("2d");
       if (!g) return false;
       g.drawImage(img, 0, 0);
-      return verifyBlack(g.getImageData(0, 0, img.width, img.height).data, img.width, img.height, boxes, dpr).ok;
+      return verifyBlack(g.getImageData(0, 0, img.width, img.height).data, img.width, img.height, boxes, dpr, JPEG_BLACK).ok;
     },
   };
   const r = await captureMasked(io).catch(() => ({ ok: false as const, reason: "capture_failed" as const }));
@@ -1436,7 +1447,7 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
   const top = snap.parts.find((x) => x.frameId === 0)?.count ?? snap.snapshot.els.length;
   const all = new Set<number>(covered);
   for (let i = top; i < snap.snapshot.els.length; i++) all.add(i);
-  const out: Shot = { png: b64, w: done.w, h: done.h, dpr, rects: done.rects, masked_ids: [...all], epoch: snap.epoch, page_sig: snap.snapshot.page_sig };
+  const out: Shot = { png: b64, fmt: "jpeg", w: done.w, h: done.h, dpr, rects: done.rects, masked_ids: [...all], epoch: snap.epoch, page_sig: snap.snapshot.page_sig };
   b64 = "";
   return out;
 }

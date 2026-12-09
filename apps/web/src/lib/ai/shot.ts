@@ -17,12 +17,15 @@
  * R2/R3: static page text may be seen; every input, every dynamic text and every echoed value is a black box.
  */
 import { scanGates, verifyBlack, withoutSessionText, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
-import { zShot } from "@orchesh/shared";
+import { shotWithinCap, zShot } from "@orchesh/shared";
 import { qualityFirst } from "../policy";
 import { decodePng } from "./png";
+import { jpegSize } from "./jpeg";
 
 export interface VerifiedShot {
   readonly png: string;
+  /** Lean tab: the media type of `png` (the field name is old). */
+  readonly mime: "image/png" | "image/jpeg";
   readonly w: number;
   readonly h: number;
   /** Image tokens as the API counts them (ceil(w/28) * ceil(h/28), platform.claude.com vision docs; an estimate before any downscale): for the log line and the bench; ai_usage has the real count (R11). */
@@ -72,11 +75,22 @@ export function acceptShot(raw: unknown, snap: Snapshot, tags: { exact: Readonly
   const covered = new Set(s.masked_ids);
   if (snap.els.some((e) => (FIELD_ROLES.has(e.role) || e.secret) && !covered.has(e.id))) return { ok: false, reason: "field_not_covered" };
   if (shotIds(snap, tags).some((id) => !covered.has(id))) return { ok: false, reason: "echo_not_covered" };
+  if (s.fmt === "jpeg") {
+    // Lean tab: a JPEG. The server cannot read its pixels; the extension re-decoded the very bytes it sends and checked every
+    // box black (page/vision.ts). Here: a real JPEG of the claimed size, not over the cap, and the same cover rules as above
+    // (every field and echo named covered, rectangles present).
+    if (!shotWithinCap(s)) return { ok: false, reason: "malformed" };
+    const dim = jpegSize(Buffer.from(s.png, "base64"));
+    if (!dim) return { ok: false, reason: "unreadable_png" };
+    if (dim.w !== s.w || dim.h !== s.h) return { ok: false, reason: "size_mismatch" };
+    if (s.masked_ids.length > 0 && s.rects.length === 0) return { ok: false, reason: "not_black" };
+    return { ok: true, shot: { png: s.png, mime: "image/jpeg", w: s.w, h: s.h, tokens: Math.ceil(s.w / 28) * Math.ceil(s.h / 28), boxes: s.rects.length, __verified: true } };
+  }
   const img = decodePng(Buffer.from(s.png, "base64"));
   if (!img) return { ok: false, reason: "unreadable_png" };
   if (img.w !== s.w || img.h !== s.h) return { ok: false, reason: "size_mismatch" };
   const v = verifyBlack(img.rgba, img.w, img.h, s.rects, s.dpr);
   // A page with covered elements but no rectangle in the picture at all was not masked by any box we can see.
   if (!v.ok || (s.masked_ids.length > 0 && s.rects.length === 0)) return { ok: false, reason: "not_black" };
-  return { ok: true, shot: { png: s.png, w: s.w, h: s.h, tokens: Math.ceil(s.w / 28) * Math.ceil(s.h / 28), boxes: s.rects.length, __verified: true } };
+  return { ok: true, shot: { png: s.png, mime: "image/png", w: s.w, h: s.h, tokens: Math.ceil(s.w / 28) * Math.ceil(s.h / 28), boxes: s.rects.length, __verified: true } };
 }
