@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type EditableWay } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, textIs, typeSteps, type EditableWay } from "./user-events.ts";
 
 test("a click is the full pointer sequence of a real mouse click, in order", () => {
   assert.deepEqual(pressEvents(10, 20).map((e) => e.type), [
@@ -107,4 +107,12 @@ test("every way ends and none of them sets the box's text directly", () => {
   // `textContent =` replaces the editor's own nodes: Lexical / Draft lose the text or break (L3).
   const src = readFileSync(new URL("./execute.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /\.textContent\s*=[^=]/);
+});
+
+test("9 Dec: the read-back is exact: old text left in the box is not typed", () => {
+  assert.equal(textIs("chinnu", "chinnu"), true);
+  assert.equal(textIs("  chin\nnu ", "chin nu"), true);
+  assert.equal(textIs("hichinnu", "chinnu"), false, "the old text stayed and the new was added");
+  assert.equal(textIs("hi chinnu", "chinnu"), false);
+  assert.equal(textIs("", "chinnu"), false);
 });

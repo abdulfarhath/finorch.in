@@ -79,6 +79,13 @@ export function pageReacted(before: PageMark, after: PageMark): boolean {
 }
 
 /**
+ * A click on a text box (or the row that holds one) that already has the focus changes nothing: the box is focused,
+ * which is what the step asked for. The reply is ok ("focused"), not `no_effect`, so the explorer does not repeat the
+ * step. `activeIsTextBox`: the focused element is an input, textarea, contenteditable or role=textbox. Never a key press.
+ */
+export const focusedTextBox = (after: PageMark, activeIsTextBox: boolean): boolean => after.focus === SELF_FOCUS && activeIsTextBox;
+
+/**
  * F2 ways to click, in order. Each next way runs only when the page did not react to the one before.
  *   pointer       the pointer + mouse events at the point (F1 target)
  *   other_target  the same events on the clicked element itself when F1 used the point (handlers that check
