@@ -20,7 +20,7 @@ import { withPressId } from "../../../../extension/src/press-id";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, clampMs, factVersion, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import type { DomLike } from "@orchesh/snapshot";
 import { relayExtract } from "../../../../extension/src/extract-relay";
 import { runExtractMessage, zExtractRequest } from "../../../../extension/src/page/extract-run";
@@ -45,6 +45,18 @@ type Phase = "running" | "stuck" | "paused";
 
 export interface ActLog { runId: string; tabId: number | undefined; url: string; op: string; label?: string; role?: string; reply: string; at: number }
 export interface ProgressLog { runId: string; frame: Extract<ServerFrame, { t: "progress" }>; page: Record<string, unknown> | null; at: number }
+
+/** A jsdom window that was closed (its document is gone: its methods throw). */
+function windowGone(tab: Tab): boolean {
+  try { tab.window.getSelection(); return false; } catch { return true; }
+}
+
+/** Never-stuck: the value-free identity of an act (op, target id, host + path; never a query or a value). */
+export function actKey(act: unknown): string {
+  const a = (act ?? {}) as { op?: unknown; target_id?: unknown; url?: unknown };
+  const u = typeof a.url === "string" && URL.canParse(a.url) ? new URL(a.url) : undefined;
+  return `${String(a.op)}|${typeof a.target_id === "number" ? a.target_id : ""}|${u ? u.host + u.pathname : ""}`;
+}
 
 /** A `ws`-like socket: the gateway calls on / send / close / terminate and reads readyState / OPEN. */
 class FakeSocket extends EventEmitter {
@@ -143,6 +155,16 @@ export class FakeExtension {
   allowFetches = 0;
   /** `do` frames with op OPEN the extension received (a loop shows here even when every one is refused: no act is logged). */
   doOpens = 0;
+  /** Never-stuck: every `do` frame received (op + a value-free key: op, target id, host + path), refused ones too. */
+  readonly doFrames: { runId: string; op: string; key: string; page: string }[] = [];
+  /** Never-stuck bench hook: called as each `do` arrives (its op, the run's count of `do` frames so far). */
+  beforeDo?: (op: string, n: number) => void;
+  /** Never-stuck fault: a `do` whose op matches drops the socket before it runs (the worker reconnects, 4001). */
+  dropOnDo?: RegExp;
+  /** Never-stuck fault: a `do` whose op matches is never answered (the socket stays open). */
+  muteDo?: RegExp;
+  /** Never-stuck fault: an extension build that ignores `state_changed` phase (the pre-fix worker): its paused copy stays. */
+  ignorePhase = false;
   /**
    * Bench only: an extension that never learns a rule written mid-run (the pre-fix build, or a worker that missed every
    * refresh): once the list is loaded it is never dropped. BENCH_EXT_STALE=1 sets it for a whole run (mutation proof).
@@ -371,6 +393,11 @@ export class FakeExtension {
       case "allowlist_changed":
         this.refreshAllowlist();
         return;
+      case "state_changed":
+        // Never-stuck (background.ts): drop the old copy of each fact the server names.
+        if (f.facts.includes("allowlist")) this.refreshAllowlist();
+        if (f.facts.includes("phase") && f.phase === "running" && !this.ignorePhase) this.phase = "running";
+        return;
       case "focus_tab": {
         const t = this.tabOf();
         if (t) this.browser.focus(t);
@@ -460,6 +487,13 @@ export class FakeExtension {
   private async runDo(f: Extract<ServerFrame, { t: "do" }>, raw: Record<string, unknown>, value: string | undefined): Promise<void> {
     const runId = this.runId!;
     const t0 = Date.now();
+    const op = (f.act as { op?: string }).op ?? "";
+    this.doFrames.push({ runId, op, key: actKey(f.act), page: this.lastLook?.snapshot.page_sig ?? "" });
+    this.beforeDo?.(op, this.doFrames.filter((d) => d.runId === runId).length);
+    // Never-stuck faults (bench only): the socket drops on this act before it runs (and the worker reconnects), or the
+    // act is never answered (a lost reply on an open socket).
+    if (this.dropOnDo?.test(op)) { this.socket?.close(4001); return; }
+    if (this.muteDo?.test(op)) return;
     const held = this.held();
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
@@ -484,7 +518,8 @@ export class FakeExtension {
       if (this.refuseOpen?.match.test(act.url ?? "")) return this.send({ t: "result", ok: false, failure: this.refuseOpen.failure }); // a bench hook: the browser refuses an OPEN (not granted, ...)
       const u = await this.checkUrlFresh(act.url ?? "");
       const hosts = u.hosts;
-      if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure });
+      // Never-stuck (background.ts): an open_not_allowed refusal names the version of the list copy that decided it.
+      if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure, ...(u.failure === "open_not_allowed" ? { ver: factVersion(hosts) } : {}) });
       const started = tick();
       if (tab && hosts.includes(tab.window.location.hostname)) await this.browser.load(tab, act.url!, "GET", new URLSearchParams());
       else {
@@ -514,7 +549,14 @@ export class FakeExtension {
         const el = act.target_id !== undefined ? at.snapshot.els[act.target_id] : undefined;
         const started = tick();
         const file = act.op === "UPLOAD" && act.file ? await this.fetchFile?.(runId, act.file) : undefined;
-        const r = await execAct(tab, at, act, value, file);
+        // A tab closed under the act (the world closing while a late job runs): the real worker answers no_page, never throws.
+        // The page navigated under the act (jsdom closed the old window: its methods throw): nothing was typed there.
+        const dom0 = tab.dom;
+        const r = await execAct(tab, at, act, value, file).catch((e: unknown) => {
+          if (tab!.closed || windowGone(tab!)) return { reply: { ok: false as const, failure: "no_page" }, el: undefined };
+          if (tab!.dom !== dom0) return { reply: { ok: false as const, failure: "stale_target" }, el: undefined };
+          throw e;
+        });
         if (file && r.reply.ok) this.uploads.push({ runId, key: act.file!, name: file.name, size: file.bytes.length, mime: file.mime, sha256: createHash("sha256").update(file.bytes).digest("hex") });
         // fix6: the site's download starts at the click whatever the page does after it (a download button often changes no page)
         if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);
@@ -673,6 +715,28 @@ export class FakeExtension {
       if (action === "resume" && this.phase === "paused") this.phase = "running";
       this.send({ t: "control", action });
       if (action === "resume" || action === "skip") await this.sendFresh();
+    });
+  }
+
+  /**
+   * Never-stuck fault: the worker restarts and loses its memory (the allow-list cache, the last look). `browser`: the
+   * whole browser restarted, so storage.session is gone too (the gate, the panel's phase, the run tab). The socket drops
+   * and the worker opens a new one for its run (as the 30 s tick alarm does).
+   */
+  restart(o: { browser?: boolean } = {}): Promise<void> {
+    return this.queued(async () => {
+      this.cache = null;
+      this.lastLook = undefined;
+      if (o.browser) {
+        this.gate = null;
+        this.approveGate = null;
+        this.phase = "running";
+        this.runTab = undefined;
+        if (this.runId) this.runTabs.delete(this.runId);
+      }
+      const runId = this.runId;
+      this.socket?.close(1006);
+      if (runId && !this.socket) { this.runId = runId; this.connect(); }
     });
   }
 

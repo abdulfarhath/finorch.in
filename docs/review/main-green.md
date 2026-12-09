@@ -19,13 +19,14 @@ epoch 34. The TYPE leaves with epoch 33; the extension, already on 34, refuses i
 anything is typed). The replay treated `stale_target` as a repair failure: step 7 ("type the message") went to the owner,
 run `needs_repair`, 2 sends instead of 3. The real extension caches the list too, so the race is live, not a bench artefact.
 
-**Fix (code):** `engine/loop.ts` `runStep`: a `stale_target` executor failure means the act never ran (CONTRACT §6, §8 h
-"always re-resolve on the new snapshot"). The step is resolved again on the newest snapshot, at most `STALE_RETRIES = 2`
-times per step (`staleRetryAllowed`); then the usual hand-over. The refused try writes no step row, learns no miss and costs
-no AI call; `inFlight` is cleared (nothing was sent that ran). The fake extension's cache (fix-allow-loop's intent) is
-unchanged.
+**Fix (code):** a `stale_target` executor failure means the act never ran (CONTRACT §6, §8 h "always re-resolve on the new
+snapshot"): the step is done again on the newest look, at most 2 times per step, then the usual hand-over. This lane fixed it
+in `engine/loop.ts` first (`staleRetryAllowed`); lane/never-stuck landed the same fix on main in parallel (`STALE_TARGET_TRIES`,
+with a fresh poll). At the merge of origin/main main's version was kept and this lane's duplicate and its unit test removed, so
+there is one mechanism. The fake extension's cache (fix-allow-loop's intent) is unchanged.
 
-**Proof:** the row alone 3/3 green; unit `engine/stale-retry.test.ts` (bound, per-step count, reset).
+**Proof:** the row alone was red at fbecac6a..e8b82570 and is green with either fix (3/3 here with this lane's, green in the
+post-merge full runs with never-stuck's).
 
 ## 2. `workflow-resume.bench.ts` workflow-skill-start-not-called-on-rollback
 
@@ -81,7 +82,7 @@ checked and do not leak between rows.
   under load. Fix: judged by order: the 100 ms timer and the immediate both ran while the ~1 s sweep was still pending (a
   blocking sweep could not allow that).
 
-## Gate (on lane/main-green 3173576d before the main merge, then on the merge 04be87c6)
+## Gate (on lane/main-green 3173576d before the main merges, then on each merge of origin/main)
 
 | Check | Result |
 |---|---|

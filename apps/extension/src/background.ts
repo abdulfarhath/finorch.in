@@ -29,6 +29,7 @@ import {
   SHOT_JPEG_MAX_CHARS,
   SHOT_JPEG_MAX_EDGE,
   PROTOCOL_VERSION,
+  factVersion,
 } from "@orchesh/shared";
 import { z } from "zod";
 import { buildCdpCall, createCdpInput, mayAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
@@ -322,6 +323,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "pause") {
     if (!runId) return { ok: true };
+    ownerHeldAt = Date.now();
     await pauseGate();
     await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "running" ? "paused" : v.phase }));
     void cdp.release(); // B1: paused: no trusted input, and the bar goes
@@ -330,6 +332,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "take_over") {
     if (!runId) return { ok: true };
+    ownerHeldAt = Date.now();
     await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
     void cdp.release(); // B1: the user drives: no trusted input, and the bar goes
     await stopStuckRecorder();
@@ -589,6 +592,11 @@ async function beginRun(runId: string, view: RunView): Promise<void> {
 // ── FX5.3 start + OPEN ─────────────────────────────────────────────────────────────────────────────────────
 
 type StartMsg = Extract<z.infer<typeof zAppMessage>, { t: "start" }>;
+/** Never-stuck: when the owner last pressed pause / take over in the panel, and how long that press beats the server's "running". */
+let ownerHeldAt = 0;
+const OWNER_HOLD_GRACE_MS = 15_000;
+/** Never-stuck: the version (factVersion) of the allow-list copy the last OPEN check used; sent with an open_not_allowed refusal. */
+let refusedOnVer: string | undefined;
 type UrlCheck = { ok: true; url: string } | { ok: false; failure: "open_bad_url" | "open_not_allowed" | "open_not_granted"; host?: string };
 
 /**
@@ -605,6 +613,7 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
     return { ok: false, failure: "open_bad_url" };
   // Fix allow-loop: a miss drops the cache and fetches once more (a rule written mid-run is on the server, not in the cache).
   const seen = await allowedWithRefetch(u.href, loadAllowlist, () => { allowlist = null; }, isAllowedUrl);
+  refusedOnVer = factVersion(seen.hosts); // never-stuck: the refusal says which copy of the list decided it
   if (!seen.ok) return { ok: false, failure: "open_not_allowed", host: u.hostname };
   if (!SITE_ACCESS_ALL && !(await chrome.permissions.contains({ origins: [originPattern(u.hostname)] })))
     return { ok: false, failure: "open_not_granted", host: u.hostname };
@@ -785,7 +794,7 @@ async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<vo
   if (await startOpened(f.run_id)) return; // A4: opened once already (by the app's start or an earlier connect)
   if ((await awayHost(await rememberedTab())) !== undefined) return; // X13: the run tab is on a sign-in page: no second tab
   const c = await checkUrl(f.start_url);
-  if (!c.ok) return void send({ t: "result", ok: false, failure: c.failure });
+  if (!c.ok) return void send({ t: "result", ok: false, failure: c.failure, ...(c.failure === "open_not_allowed" && refusedOnVer ? { ver: refusedOnVer } : {}) });
   await markStartOpened(f.run_id);
   const tabId = await openUrl(c.url, undefined);
   if (tabId === undefined) return void send({ t: "result", ok: false, failure: "no_page" });
@@ -1154,7 +1163,7 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   // M12 J6: the user stopped this step: no snapshot; the server asks for a fresh look with the user's guidance.
   if (failure === "aborted") return void send({ t: "result", ok: false, failure });
   // An OPEN refused by the guard did not touch the page: no snapshot needed, the server sees the reason.
-  if (failure?.startsWith("open_")) return void send({ t: "result", ok: false, failure });
+  if (failure?.startsWith("open_")) return void send({ t: "result", ok: false, failure, ...(failure === "open_not_allowed" && refusedOnVer ? { ver: refusedOnVer } : {}) });
   const snap = tabId === undefined ? null : await snapshotTab(tabId, x);
   if (!snap || tabId === undefined) {
     // X13: the act (an OPEN, a click on "sign in") sent the tab to a host outside the allow-list.
@@ -1686,6 +1695,30 @@ setFrameHandler((msg, raw) => {
   if (msg.t === "allowlist_changed") {
     allowlist = null;
     void loadAllowlist().then(injectOpenTabs);
+    return;
+  }
+  // Never-stuck: the server says a fact this worker keeps a copy of changed (or a refusal used an old copy). Queued, so
+  // it is applied before the act the server sends after it.
+  if (msg.t === "state_changed") {
+    const { run_id, facts, phase } = msg;
+    void queued(async () => {
+      if (facts.includes("allowlist")) {
+        allowlist = null;
+        await loadAllowlist();
+      }
+      if (facts.includes("phase") && phase === "running") {
+        const v = await getRunView();
+        if (v?.runId !== run_id || v.phase === "running") return;
+        // The owner's own pause / take over a moment ago wins: this "running" may have crossed it on the wire. If the
+        // server did not take the pause, its next refusal check sends this again after the grace.
+        if ((v.phase === "paused" || v.phase === "taken_over") && Date.now() - ownerHeldAt < OWNER_HOLD_GRACE_MS) return;
+        if (v.phase === "stuck") {
+          await stopStuckRecorder();
+          await chrome.storage.session.remove(STUCK_STEP_KEY);
+        }
+        await updateRunView(run_id, (r) => ({ ...r, phase: "running", stuck: undefined }));
+      }
+    });
     return;
   }
   // M12 J6: not queued: it must reach the act that is running now (the queue waits for it).

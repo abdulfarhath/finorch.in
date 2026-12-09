@@ -11,6 +11,24 @@ import { zHandoverKind } from "./legacy-enums.ts";
 import { z } from "zod";
 
 const zSeq = z.int().min(1);
+/** Never-stuck: the facts the extension keeps a copy of that the server can tell it changed (`state_changed`). */
+export const zStateFact = z.enum(["allowlist", "phase"]);
+export type StateFact = z.infer<typeof zStateFact>;
+/** Never-stuck: a fact version (8 hex, `factVersion`). */
+export const zFactVer = z.string().regex(/^[0-9a-f]{8}$/);
+
+/**
+ * Never-stuck: the version of a list-shaped fact (the allow-list): FNV-1a 32 over the sorted, lower-cased entries.
+ * Both sides compute it the same way, so a refusal can say which copy decided it. Not a security check.
+ */
+export function factVersion(list: readonly string[]): string {
+  let h = 0x811c9dc5;
+  for (const ch of [...new Set(list.map((x) => x.toLowerCase()))].sort().join("\n")) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
 /**
  * D-rev24 (1): the extension's id of one user press (side panel continue / control / [Yes]), made once and kept with
  * the frame in its outbox: the server's event id, so a resend runs once and a new press after a reconnect is new.
@@ -127,6 +145,17 @@ export const zServerFrame = z.discriminatedUnion("t", [
   z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
   /** Fix allow-loop: a site rule was confirmed during the run (free-mode auto-allow, a card): the extension reads its allow-list again. */
   z.object({ t: z.literal("allowlist_changed"), run_id: z.string(), seq: zSeq }),
+  /**
+   * Never-stuck (D-never-stuck): a fact the extension keeps a copy of changed on the server, or the extension refused an
+   * act on a copy the server says is old. `allowlist`: read the allow-list again. `phase`: the run's phase on the server
+   * is `phase` (only `running` is sent: a paused / taken over / human-step copy in the extension is dropped). Gates keep
+   * their own frames (`gate`, `gate_closed`).
+   */
+  z.object({
+    t: z.literal("state_changed"), run_id: z.string(), seq: zSeq,
+    facts: z.array(zStateFact).min(1).max(4),
+    phase: z.literal("running").optional(),
+  }),
   /** EXTENSION: the gate was closed in the app (chat or run page "continue"): drop the panel's gate, the run goes on. */
   z.object({ t: z.literal("gate_closed"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: the AI is stuck (3 failed tries or STUCK): the user does ONE step, the extension records it. */
@@ -319,6 +348,12 @@ export const zClientFrame = z.discriminatedUnion("t", [
      * outside page). Host only, never a path, query or page content; absent when the browser hides it.
      */
     host: z.string().max(253).regex(/^[a-z0-9.-]+$/).optional(),
+    /**
+     * Never-stuck: with a refusal decided on a cached fact (`open_not_allowed`): the version of the copy that decided
+     * (`factVersion` of the allow-list). The server compares it with its own: a different version = a stale copy, the
+     * same = a real no. A bad value parses to absent (never costs the frame).
+     */
+    ver: zFactVer.optional().catch(undefined),
   }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind }),
   z.object({

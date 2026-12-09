@@ -38,7 +38,7 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
-  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS, NEVER_STUCK_TERMS,
 } from "@orchesh/shared";
 import type { FailureRule, SkillRules } from "@orchesh/shared";
 import { RuleStopError, endByRule, ruleStopFor } from "./rule-stop";
@@ -55,6 +55,7 @@ import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
+import { holdTrip, noteOwnerWatch, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { isHumanDoneStep } from "./human-done";
 import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
@@ -167,6 +168,10 @@ interface RunState {
   stale?: boolean;
   /** D-core2-5h: lost looks in a row (no page); at NO_PAGE_PAUSE_AT the run waits for its tab (snap-fail.ts lostLook). */
   lostLooks?: number;
+  /** Never-stuck: refusals on an old copy in the extension (paused / gate the server does not hold) since the last act that ran. */
+  staleRefusals?: number;
+  /** Never-stuck: `stale_target` answers for one step (the page moved on before the act came; nothing ran). */
+  staleTarget?: { stepId: string; n: number };
   /** `gate` and `continue` frames are handled one at a time, in arrival order. */
   human?: Promise<void>;
   /** Replies expected, in send order (one act in flight; WAITs queue behind it). */
@@ -189,8 +194,6 @@ interface RunState {
   loadWaits?: number;
   /** L3: how many times the Q4 look found the page moved (the loop then re-checks the new page). */
   confirmMoves?: number;
-  /** main-green: `stale_target` re-looks spent on this step (the act did not run; STALE_RETRIES, then the usual hand-over). */
-  staleTries?: { stepId: string; n: number };
   loadedSig?: string;
   /** D-integ-learn: ms the back-off paid in this loading wait so far; what it paid before `stepId`'s page was ready (learnPost records it). */
   loadWaitedMs?: number;
@@ -287,6 +290,7 @@ const stepsTotal = (recipe: Recipe, off: Set<string>) => recipe.steps.filter((s)
 /** recordStep with the step's recipe position (run page order). */
 const rec = async (t: Tx, st: RunState, stepId: string, row: StepRecord) => {
   const out = await recordStep(t, st.runId, stepId, { ...row, position: st.recipe.steps.findIndex((s) => s.id === stepId) });
+  if (row.ok) noteProgress(st.runId, "step"); // never-stuck: a step done is progress
   // Lane rules #11: the run's audit trail, one row per logged step (names and labels only).
   await writeTrail(t, st.runId, st.userId, trailOfStep(st.recipe.steps.find((s) => s.id === stepId), stepId, row, st.valueHashes));
   return out;
@@ -395,6 +399,7 @@ function poll(st: RunState, waitMs: number, pageSig?: string) {
   const w = enqueue(st, false, (r) => {
     if (r.ok) {
       st.lostLooks = 0;
+      st.staleRefusals = 0;
       return kick(st);
     }
     if (r.failure === "halt" || r.failure === "timeout") return; // no socket / resync: onOpen polls again
@@ -411,7 +416,10 @@ function poll(st: RunState, waitMs: number, pageSig?: string) {
     }
     // `gate`: the extension holds a gate and refused the WAIT at once, but sent a snapshot. Look at it after the
     // usual wait, not at once: with no gate open on the server (capped, or not written yet) that would spin.
-    else if (r.failure === "gate") setTimeout(() => kick(st), WATCH_POLL_MS);
+    else if (r.failure === "gate") {
+      setTimeout(() => kick(st), WATCH_POLL_MS);
+      later("replay: stale gate", () => staleCopy(st, "gate"));
+    }
     else kick(st);
   });
   const sig = pageSig ?? st.snap?.page_sig;
@@ -843,7 +851,13 @@ async function steps(st: RunState): Promise<void> {
         continue;
       }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
-      if (behind) return poll(st, WATCH_POLL_MS);
+      // Never-stuck (review round 2): a few looks, then the gate is the owner's with its card (as an action step that
+      // is off its page), never an endless quiet watch while the chat says working.
+      if (behind) {
+        if (st.offPage?.stepId !== step.id) st.offPage = { stepId: step.id, polls: 0 };
+        if (st.offPage.polls++ < OFF_PAGE_POLLS) return poll(st, WATCH_POLL_MS);
+        return handToHuman(st, gk, step.id);
+      }
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
       if (gk === G.SUBMIT && (await reviewStop(st, baseId(step.id)))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
@@ -877,6 +891,7 @@ async function steps(st: RunState): Promise<void> {
         if (st.changedSeen !== snap.page_sig) { st.changedSeen = snap.page_sig; return poll(st, WATCH_POLL_MS); }
         return pauseRun(st, `${PAUSE_REPAIR}: the portal changed this page and the skill no longer matches it.`, undefined, "PAGE_CHANGED");
       }
+      noteOwnerWatch(st.runId); // never-stuck: the owner does the steps here; this look is their time, not a loop
       return poll(st, WATCH_POLL_MS);
     }
 
@@ -1036,21 +1051,6 @@ const healContext = (st: RunState, step: RecipeStep) => {
 };
 
 /** L3: the page moved under a Q4 look. True = look again (up to 3 moves in a row); the 4th resets the count (L-c) so a resumed run starts fresh, and the caller hands to the user. */
-/** main-green: re-looks one step may take after `stale_target` before it goes to the owner as a repair. */
-const STALE_RETRIES = 2;
-
-/**
- * main-green (CONTRACT §6 `stale_target`, §8 h "always re-resolve on the new snapshot"): the page refused the act before it ran,
- * because its look is newer than the one the act was resolved on (a WAIT the loop sent for a look crossed the act, the page
- * re-rendered). Nothing ran, so the step is resolved again on the newest snapshot, a few times per step; then the owner.
- */
-export function staleRetryAllowed(st: { staleTries?: { stepId: string; n: number } }, stepId: string): boolean {
-  const n = st.staleTries?.stepId === stepId ? st.staleTries.n + 1 : 1;
-  if (n > STALE_RETRIES) { st.staleTries = undefined; return false; }
-  st.staleTries = { stepId, n };
-  return true;
-}
-
 export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
   if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return true;
   st.confirmMoves = undefined;
@@ -1262,7 +1262,6 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
 
   if (r.ok) {
-    st.staleTries = undefined;
     await learnPostSafe(learnCtx(st), pre, step, { ok: true, targetId: r.act.target_id, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
     tick(st, step, "code");
     await tx(st, async (t) => {
@@ -1282,10 +1281,17 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   }
   const exec = st.execFailure;
   if (exec === "halt") return true; // paused, gate open or socket gone before anything was sent
-  if (exec === "stale_target" && staleRetryAllowed(st, step.id)) {
-    // main-green: the act never ran (the page's epoch check refused it). No step row, no miss learned: look again and re-resolve.
-    if (st.inFlight === step.id) { st.inFlight = undefined; await tx(st, (t) => saveState(t, st)); }
-    return false;
+  // Never-stuck: `stale_target` = the extension's page moved on (a newer look) before this act came: nothing ran. Look
+  // again and do the step on the page as it is now, at most STALE_TARGET_TRIES times per step (each a counted try).
+  if (exec === "stale_target") {
+    const n = (st.staleTarget?.stepId === step.id ? st.staleTarget.n : 0) + 1;
+    st.staleTarget = { stepId: step.id, n };
+    if (n <= STALE_TARGET_TRIES) {
+      st.inFlight = undefined;
+      await tx(st, (t) => saveState(t, st));
+      poll(st, 0);
+      return true;
+    }
   }
   // The value was empty at typing time ("" or invalid), or the extension could not fetch the file: the act did not
   // type anything. Ask in the chat and wait; the step runs again after the value is saved.
@@ -1631,6 +1637,16 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     else st.execFailure ??= "halt";
     throw e instanceof Error ? new Error(e.name) : new Error("execute");
   }
+  if (st.queue.length > 0) {
+    // A look went out while this act was built (a snapshot with no waiter kicked the loop, and a poll followed): the
+    // extension answers that look first, so this act would carry an old epoch (stale_target, nothing run). Do not send
+    // it; the look's answer drives this step again on the page as it is then.
+    built.extra.value = undefined;
+    st.inFlight = undefined;
+    await tx(st, (t) => saveState(t, st));
+    st.execFailure = "halt";
+    throw new Error("look pending");
+  }
   const reply = new Promise<{ r: ExecResult; s?: Snapshot }>((res) => enqueue(st, true, (r, s) => res({ r, s })));
   const w = st.queue[st.queue.length - 1]!;
   const sent = sendToRun(st.runId, built.frame, built.extra);
@@ -1887,10 +1903,33 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   else await tx(st, down);
 }
 
+/**
+ * Never-stuck: the extension refused an act on its own copy of the run's phase (paused, taken over, a human step) or of
+ * a gate. The server's state decides: running with no open gate means the copy is old (a resume or continue it missed).
+ * The copy is told (state_changed / gate_closed) and the run looks again after a growing pause; after STALE_MAX such
+ * refusals with no act that ran, the owner gets a card. Before: "halt" stopped the loop quietly, the chat said working.
+ */
+const STALE_MAX = 3;
+const STALE_TARGET_TRIES = 2;
+async function staleCopy(st: RunState, failure: string): Promise<void> {
+  const [r] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
+  const [open] = await tx(st, (t) => t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1));
+  if (!r || r.status !== S.running || open || states.get(st.runId) !== st) return; // a real hold: resume / continue polls again
+  if (failure === "gate" && st.extGate) return; // the extension just announced this gate (onGate): it is real, never closed here (R4)
+  st.staleRefusals = (st.staleRefusals ?? 0) + 1;
+  sendToRun(st.runId, failure === "gate" ? { t: "gate_closed" } : { t: "state_changed", facts: ["phase"], phase: "running" });
+  if (st.staleRefusals > STALE_MAX) {
+    st.staleRefusals = 0;
+    return pauseRun(st, `${failure === "gate" ? NEVER_STUCK_TERMS.blocker("gate", undefined) : NEVER_STUCK_TERMS.stalePhase} ${NEVER_STUCK_TERMS.next}`, undefined, "OPEN_FAILED");
+  }
+  setTimeout(() => poll(st, 0), Math.min(NO_PAGE_RETRY_MS * 2 ** (st.staleRefusals - 1), 10_000));
+}
+
 function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
   const head = st.queue[0];
   if (!head || head.result) return;
   const parsed = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
+  if (parsed && HELD.has(parsed)) later("replay: stale copy", () => staleCopy(st, parsed));
   // v3: a held extension (pause / take over) refused the act; it did not run. Stop quietly; resume polls again.
   const failure = parsed && HELD.has(parsed) ? "halt" : parsed;
   head.result = { ok: msg.ok, failure };
@@ -1993,3 +2032,19 @@ onRunStatus((runId, status) => {
 });
 
 setRunHandler({ onOpen, onFrame });
+
+/**
+ * Never-stuck (ws/act-guard.ts): the guard stopped this run (a repeated act, no progress, the watchdog). Its acts are
+ * blocked already (the loop reads that as "halt" and stops quietly); here the run waits for the owner with a card that
+ * says what it tried and what blocked it (SETUP wait: done = try again, as for a page FINORCH could not open).
+ */
+setTripHandler("loop", async (runId, trip) => {
+  const st = states.get(runId);
+  if (!st) return releaseTrip(runId); // not driven here: no card can be posted, so no stop is kept
+  failAll(st, "halt");
+  await st.loop;
+  const [r] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)));
+  if (!r || isTerminal(r.status)) return;
+  if (r.status !== S.running) return holdTrip(runId); // a card is up already: the owner's answer lifts the stop
+  await pauseRun(st, trip.lines.join(" "), undefined, "OPEN_FAILED");
+});

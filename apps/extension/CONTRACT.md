@@ -147,6 +147,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `gate` | `gate` (12 kinds), **EXT** `step_id?`, **EXT D-core2-2d** `gate_id?`, `approve?: true` | The server (explorer `GATE` op, or a recipe gate step) hands a gate to the user (§6). With `approve` + `gate_id`: the chat asks "Click <label> on <site>?" [Yes] [No] for this SUBMIT gate; the side panel shows the same question and its main button is that [Yes] (it sends `approve`) |
 | `focus_tab` | — | Bring the run tab to the front (e.g. with a `gate`) |
 | `allowlist_changed` | — | A site rule was confirmed during the run (free-mode auto-allow, a card): the extension drops its cached allow-list and reads it again at once (fix allow-loop). A host miss in an OPEN / start check also refetches once before `open_not_allowed` |
+| `state_changed` | `facts` (`allowlist` / `phase`), `phase?` (`running`) | Never-stuck: a fact the extension keeps a copy of changed on the server, or the extension refused an act on a copy the server says is old. `allowlist`: drop the cached list and read it again. `phase: running`: drop a local paused / taken over / human-step phase (the run was resumed or continued in the chat). Sent on every move of the run to running and after a held refusal (`paused`, `taken_over`, `human_step`) the server does not hold. Queued: applied before the act sent after it |
 | `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on. **D-rev11**: also the ack of an `auto` continue (the extension then drops its gate and sends a fresh snapshot) |
 | **EXT** `stuck` | `intent` (1–120 chars, plain words), `step_id?`, `tries?` | 3 failed tries or explorer `STUCK`: the user does one step (§7) |
 | **EXT** `progress` | `saved` (int), `total?`, `tokens?`, `steps: [{ intent, state, method?, turns? }]` (≤ 12, newest last) | After every saved / done step and after each reconnect. `state`: `working` \| `saved` \| `done` \| `failed` \| `next_gate` \| `you`; `method`: `replay` \| `cache` \| `rule` \| `ai` \| `repair` \| `human`. Shown in the side panel only; intents must not hold values |
@@ -248,7 +249,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `tab_gone` | **D-rev20** a PINNED run has no usable tab: its pinned tab is closed, the tab id now shows another site (`tab_origin`), or an OPEN while the tab is on a sign-in page. Nothing ran, no other tab was used, no snapshot follows; the server holds the run ("the tab closed") |
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |
-| `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm` |
+| `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm`. Carries `ver` (never-stuck): `factVersion` of the allow-list copy that decided, so the server tells a stale copy from a real no |
 | `open_not_granted` | `ask` build only: OPEN host has a rule but the user has not pressed **allow** in the side panel → tell the user |
 | `human_step` | The user is doing the stuck step: no act runs, no snapshot |
 | `paused` | The user pressed pause: no act runs, no snapshot |

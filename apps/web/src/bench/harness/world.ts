@@ -13,6 +13,7 @@ import { liteRoute } from "../../../../simulator/src/lite";
 import { invoicesPage, type InvoiceOptions } from "../../../../simulator/src/invoices";
 import { waPage, waWorld, ytPage, ytWorld, type WaOptions, type WaState, type YtOptions, type YtState } from "../../../../simulator/src/fixtures/index";
 import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
+import { resetGuard, sweep } from "@/lib/ws/act-guard";
 import { laterIdle } from "@/lib/later";
 import "@/lib/engine/loop";
 import "@/lib/engine/training";
@@ -180,8 +181,18 @@ export class World {
     return this.browser.events.filter((e) => e.kind === "opened").map((e) => String(e.data.contact));
   }
 
+  /**
+   * Never-stuck: the progress watchdog's sweep, as if `ms` went by with nothing new (the bench does not wait minutes).
+   * Then the world settles (a stopped run posts its card).
+   */
+  async watchdog(ms: number): Promise<void> {
+    sweep(Date.now() + ms);
+    await this.idle().catch(() => undefined); // a run that waits for the owner may poll its away tab (short timers)
+  }
+
   async close(): Promise<void> {
     await this.idle().catch(() => undefined);
+    resetGuard(); // never-stuck: this world's runs leave the act guard (the next scenario starts clean)
     this.model.uninstall();
     setSearchTemplates([]);
     for (const t of this.browser.liveTabs()) this.browser.close(t);
