@@ -1,4 +1,4 @@
-STATUS: READY pending-sha
+STATUS: READY b5a221f0
 
 # fix-relearn2 (review of 2bc5fb3d)
 
