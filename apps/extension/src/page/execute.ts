@@ -11,7 +11,7 @@ import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
 import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
-import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textIs, typeSteps, type PressEvent } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, boxText, typedOk, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -329,6 +329,21 @@ const noCommandSent = (r: { ok: boolean; reason?: string }): boolean => r.ok ===
 /** B1: the element at the point is the target or inside it, so a real click lands on it (else synthetic, reported). */
 const landsOn = (el: Element, hit: Element | null): boolean => !!hit && (hit === el || el.contains(hit));
 
+/** Inputs whose click must open something (a list, a picker) or that take no text: a focus alone is not the click's effect. */
+const NOT_A_PLAIN_BOX = '[readonly],[aria-readonly="true"],[role=combobox],[aria-haspopup]:not([aria-haspopup="false"]),[aria-expanded]';
+
+/**
+ * Review 9 Dec: the focused element is a plain text box AND it is what the click was on (the target itself, inside it,
+ * or its label), and the click point landed on it. Never through the row: a row holding a message box would make a
+ * click on the row look done. Exported for the unit test.
+ */
+export function clickedFocusedBox(el: Element, act: Element | null, hit: Element | null): boolean {
+  if (!act || !act.matches(TEXT_BOX_SEL) || act.matches(NOT_A_PLAIN_BOX)) return false;
+  const labelOfAct = el.tagName === "LABEL" && Array.from((act as HTMLInputElement).labels ?? []).includes(el);
+  const own = act === el || (el.matches(TEXT_BOX_SEL) && el.contains(act)) || labelOfAct;
+  return own && landsOn(el, hit);
+}
+
 async function clickWays_(el: Element): Promise<ExecReply> {
   if (looksLikeGate(el)) return fail("gate");
   if ((el as HTMLButtonElement).disabled) return fail("no_match");
@@ -403,8 +418,7 @@ async function clickWays_(el: Element): Promise<ExecReply> {
     const last = markPage(self, root);
     if (leave.left() || (first && pageReacted(first, last))) return { ok: true, way: "late" };
     // Owner 9 Dec: a click on a text box that already had focus changes nothing, and that is the right result.
-    const act = deepActive();
-    if (focusedTextBox(last, !!act && act.matches(TEXT_BOX_SEL))) return { ok: true, way: "focused" };
+    if (focusedTextBox(last, clickedFocusedBox(el, deepActive(), a.hit))) return { ok: true, way: "focused" };
     return fail("no_effect");
   } finally {
     leave.stop();
@@ -428,6 +442,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
   const editor = !!el.closest(EDITOR) || !!el.querySelector(EDITOR);
+  const before = boxText(el); // local only: tells old text left behind from text the page added
   const sel = getSelection();
   const caret = () => {
     el.focus();
@@ -455,7 +470,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
       if (!r.ok && r.reason === "held") return fail("gate");
       await settleText();
       sentText = !r.ok && !noCommandSent(r);
-      took = (r.ok || sentText) && el.isConnected && textIs(el.innerText ?? el.textContent ?? "", v.value);
+      took = (r.ok || sentText) && el.isConnected && typedOk(boxText(el), v.value, before);
     }
     for (let way = took || sentText ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
       const range = caret();
@@ -474,7 +489,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
         el.dispatchEvent(new InputEvent("input", init));
       }
       await settleText();
-      took = el.isConnected && textIs(el.innerText ?? el.textContent ?? "", v.value);
+      took = el.isConnected && typedOk(boxText(el), v.value, before);
     }
   } finally {
     v.value = "";
@@ -524,36 +539,37 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
   if (el.disabled || el.readOnly) return fail("no_match");
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
+  const before = el.value; // local only: tells old text left behind from text the page added
   el.focus();
   el.select(); // the new text replaces what is there, as when a user selects all and types
-  if (cdpAvailable() && !SET_ONLY_TYPES.has(el.type)) return typeTrusted(el, req, v);
-  return finishType(el, req, v, typeSynthetic(el, v));
+  if (cdpAvailable() && !SET_ONLY_TYPES.has(el.type)) return typeTrusted(el, req, v, before);
+  return finishType(el, req, v, typeSynthetic(el, v, before));
 }
 
 /** Boxes Chrome does not fill through Input.insertText (pickers, spinners): the synthetic native-value setter only. */
 const SET_ONLY_TYPES = new Set(["number", "date", "month", "time", "datetime-local"]);
 
-const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean =>
-  textIs(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string, before: string): boolean =>
+  typedOk(el.value, value, before) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
 
-function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: string }): boolean {
+function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: string }, before: string): boolean {
   for (const s of typeSteps(v.value)) {
     if ("set" in s) setNativeValue(el, v.value);
     else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
   }
   // Owner 6 Dec 2026: read back (a controlled field can put its old value back); the value stays in this script.
-  return readBack(el, v.value);
+  return readBack(el, v.value, before);
 }
 
 /** B1: Input.insertText through the worker (trusted), read back; a refusal or a miss falls back to the synthetic way. */
-async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }): Promise<ExecReply> {
+async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, before: string): Promise<ExecReply> {
   const r = await cdpAsk({ op: "text", text: v.value });
   if (!r.ok && r.reason === "held") {
     v.value = "";
     return fail("gate");
   }
   const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
-  let took = sent && textIs(el.value, v.value); // a real read-back: only text-like boxes reach here, and it must be exactly the value
+  let took = sent && typedOk(el.value, v.value, before); // a real read-back: the value is there and the old text is gone
   if (!took && r.ok && el.value !== "") {
     // The box kept old text and the new text was added (or the selection was lost): select all and replace once more.
     el.focus();
@@ -563,9 +579,9 @@ async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: Exec
       v.value = "";
       return fail("gate");
     }
-    took = textIs(el.value, v.value);
+    took = typedOk(el.value, v.value, before);
   }
-  return finishType(el, req, v, took || (!sent && typeSynthetic(el, v)));
+  return finishType(el, req, v, took || (!sent && typeSynthetic(el, v, before)));
 }
 
 function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, took: boolean): ExecReply | Promise<ExecReply> {

@@ -106,14 +106,39 @@ export function nextEditableWay(tried: EditableWay | undefined, took: boolean, e
   return undefined;
 }
 
+const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
+/** Compare form (local only): no zero-width chars, lower case, no spaces and no separators ` , - / ( ) .` (PAN case, 1,00,000, dates, phones). */
+const compareForm = (x: string): string => x.replace(ZERO_WIDTH, "").toLowerCase().replace(/[\s,\-/().]+/g, "");
+
+/** The visible text of a box (content script only): text nodes, `<img alt>` (WhatsApp emoji), no zero-width chars. */
+export function boxText(node: Node): string {
+  if (node.nodeType === 3) return (node as Text).data;
+  if (node.nodeType !== 1) return "";
+  const el = node as Element;
+  if (el.tagName === "IMG") return el.getAttribute("alt") ?? "";
+  if (el.tagName === "BR") return " ";
+  return Array.from(el.childNodes).map(boxText).join("");
+}
+
 /**
- * 9 Dec: the box holds EXACTLY the value (whitespace folded, trimmed). A box that kept its old text and got the new
- * text added ("hi" + "chinnu") is not typed: the read-back must fail so the next way selects all and replaces again.
+ * Owner 9 Dec: is the typed value in the box, and did the OLD text go? `before` is the box text before the TYPE (local
+ * only: never sent, logged or stored). Pass when the shown text equals the value after normalisation, or it contains
+ * the value and none of the old text (that was not part of the value) is left; so page-added text (autocomplete
+ * "chin" -> "chinnu kumar", "+91 ", an affix, a quote block) passes while "hi" left in front of "chinnu" fails.
+ * An empty value (a clear) passes when the box is empty.
  */
-export const textIs = (shown: string, value: string): boolean => {
-  const fold = (x: string) => x.replace(/\s+/g, " ").trim();
-  const v = fold(value);
-  return v.length > 0 && fold(shown) === v;
+export const typedOk = (shown: string, value: string, before = ""): boolean => {
+  const ns = compareForm(shown);
+  const nv = compareForm(value);
+  if (value.trim() === "") return ns === "";
+  if (nv === "") return shown.replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim() === value.replace(/\s+/g, " ").trim();
+  if (ns === nv) return true;
+  const at = ns.indexOf(nv);
+  if (at < 0) return false;
+  const nb = compareForm(before);
+  if (nb === "" || nv.startsWith(nb)) return true; // the old text is the start of the value (a retype)
+  if (ns === nb) return false; // nothing changed: the old text is all there is
+  return !(ns.slice(0, at) + ns.slice(at + nv.length)).includes(nb);
 };
 
 /** The typed text is in the box (whitespace folded; the box may hold more, e.g. a signature). Content script only. */

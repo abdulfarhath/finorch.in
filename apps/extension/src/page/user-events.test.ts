@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, textIs, typeSteps, type EditableWay } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typedOk, boxText, typeSteps, type EditableWay } from "./user-events.ts";
 
 test("a click is the full pointer sequence of a real mouse click, in order", () => {
   assert.deepEqual(pressEvents(10, 20).map((e) => e.type), [
@@ -109,10 +109,43 @@ test("every way ends and none of them sets the box's text directly", () => {
   assert.doesNotMatch(src, /\.textContent\s*=[^=]/);
 });
 
-test("9 Dec: the read-back is exact: old text left in the box is not typed", () => {
-  assert.equal(textIs("chinnu", "chinnu"), true);
-  assert.equal(textIs("  chin\nnu ", "chin nu"), true);
-  assert.equal(textIs("hichinnu", "chinnu"), false, "the old text stayed and the new was added");
-  assert.equal(textIs("hi chinnu", "chinnu"), false);
-  assert.equal(textIs("", "chinnu"), false);
+test("old text left behind fails; the value alone passes", () => {
+  assert.equal(typedOk("chinnu", "chinnu", "hi"), true);
+  assert.equal(typedOk("hichinnu", "chinnu", "hi"), false, "the old text stayed and the new was added");
+  assert.equal(typedOk("hi chinnu", "chinnu", "hi"), false);
+  assert.equal(typedOk("hi", "chinnu", "hi"), false, "value missing");
+  assert.equal(typedOk("chinnu kumar", "chinnu", "chinnu kumar"), false, "nothing changed");
+  assert.equal(typedOk("", "chinnu"), false);
+});
+
+test("page-added text passes: autocomplete suffix, +91 prefix, affixes, url scheme, quote block", () => {
+  assert.equal(typedOk("chinnu kumar", "chin", "hi"), true);
+  assert.equal(typedOk("+91 98765 43210", "9876543210", ""), true);
+  assert.equal(typedOk("\u20b91,00,000", "100000", "5"), true);
+  assert.equal(typedOk("https://sbcllp.in", "sbcllp.in", "x"), true);
+  assert.equal(typedOk("hello\n\nOn Mon, Chinnu wrote: ...", "hello", ""), true);
+});
+
+test("normalised compare: PAN case, Indian commas, date slashes, phone spaces, zero-width chars", () => {
+  assert.equal(typedOk("ABCDE1234F", "abcde1234f", "old"), true);
+  assert.equal(typedOk("1,00,000", "100000", "7"), true);
+  assert.equal(typedOk("01/02/2026", "01-02-2026", ""), true);
+  assert.equal(typedOk("98765 43210", "9876543210", ""), true);
+  assert.equal(typedOk("chin\u200bnu", "chinnu", ""), true);
+});
+
+test("a clear passes when the box is empty and not otherwise", () => {
+  assert.equal(typedOk("", "", "old"), true);
+  assert.equal(typedOk("\u200b ", "", "old"), true);
+  assert.equal(typedOk("old", "", "old"), false);
+});
+
+test("boxText reads img alt (emoji) and mention chips by their text", () => {
+  const n = (type: number, o: object) => ({ nodeType: type, ...o }) as unknown as Node;
+  const text = (data: string) => n(3, { data });
+  const img = n(1, { tagName: "IMG", getAttribute: () => "\u{1F600}", childNodes: [] });
+  const chip = n(1, { tagName: "SPAN", childNodes: [text("@Chinnu")] });
+  const root = n(1, { tagName: "DIV", childNodes: [text("hi "), img, chip] });
+  assert.equal(boxText(root), "hi \u{1F600}@Chinnu");
+  assert.equal(typedOk(boxText(root), "hi \u{1F600}@Chinnu", ""), true);
 });

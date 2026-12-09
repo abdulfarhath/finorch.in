@@ -34,3 +34,31 @@ test("a click on a plain button that changes nothing is still no_effect", async 
   el.focus();
   assert.deepEqual(await click(el), { ok: false, failure: "no_effect" });
 });
+
+const focusedClick = async (html: string, target: string, hitId = target) => {
+  document.body.innerHTML = html;
+  const el = document.getElementById(target) as HTMLElement;
+  at = document.getElementById(hitId);
+  const box = document.getElementById("s") as HTMLElement;
+  if (el !== box) el.addEventListener("focus", () => box.focus());
+  box.focus();
+  return click(el);
+};
+
+test("review 1: a click on a row that only holds the focused message box is no_effect", async () => {
+  // A chat row (tabindex container): the page hands its focus to the message box inside, so the box is focused.
+  const r = await focusedClick('<div id="row" tabindex="0"><div id="s" tabindex="0" contenteditable="true" role="textbox"></div></div>', "row");
+  assert.deepEqual(r, { ok: false, failure: "no_effect" });
+});
+
+test("review 2: a readonly or combobox box that has focus is not ok on click", async () => {
+  for (const attrs of ['readonly', 'role="combobox"', 'aria-haspopup="listbox"', 'aria-expanded="false"', 'aria-readonly="true"']) {
+    const r = await focusedClick(`<input id="s" type="text" ${attrs}>`, "s");
+    assert.deepEqual(r, { ok: false, failure: "no_effect" }, attrs);
+  }
+});
+
+test("review 3: an overlay over the focused box is not ok", async () => {
+  const r = await focusedClick('<input id="s" type="text"><div id="cover"></div>', "s", "cover");
+  assert.deepEqual(r, { ok: false, failure: "no_effect" });
+});
