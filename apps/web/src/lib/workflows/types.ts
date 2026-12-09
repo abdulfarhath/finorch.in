@@ -3,9 +3,8 @@
  * block. The engine owns order, status per block, onFail, conditions and waits; an executor does ONE block and returns
  * what happened. Executors get values by NAME through `WorkflowScope` (code reads the vault; the AI never sees a value).
  *
- * Interfaces for the lanes not in this base (lane/listloop, lane/extract, lane/downloads): `LoopExecutor`,
- * `ExtractExecutor` and `WorkflowFiles`. Here they are stubs that return outcome "failed" with a plain note; the
- * integrator wires the real ones in `executors.ts` without touching the engine.
+ * The loop block runs on lane/listloop's driver (loop.ts) and the extract block on the sheet readers (extract.ts); both are
+ * the defaults in `executors.ts` (D-integ-wf).
  */
 import type { Tx } from "@orchesh/db";
 import type {
@@ -32,6 +31,8 @@ export interface WorkflowScope {
   put(name: string, label: string, value: string): Promise<void>;
   /** A file's name, type and bytes, or null. */
   file(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
+  /** Saves a file under `name` (`file.x`, an executor's output: an extract table, a skill run's download). */
+  putFile?(name: string, fileName: string, mime: string, bytes: Uint8Array): Promise<void>;
 }
 
 /** What one block did. */
@@ -64,8 +65,14 @@ export interface BlockExecutor<B extends WorkflowBlock = WorkflowBlock> {
    * A started block whose run(s) ended: read their statuses, copy the declared outputs into the workflow's scope by
    * name, and say the outcome. Only for executors that return "started".
    */
-  finish?(tx: Tx, ctx: WorkflowCtx, block: B, scope: WorkflowScope, runIds: string[]): Promise<{ outcome: WorkflowOutcome; note?: string }>;
+  finish?(tx: Tx, ctx: WorkflowCtx, block: B, scope: WorkflowScope, runIds: string[]): Promise<FinishResult>;
 }
+
+/**
+ * What `finish` says: the block's outcome, or (a loop block, D-integ-wf) the NEXT skill run it started: the engine keeps the
+ * block running and waits for that run (its id replaces the ended ones on the block).
+ */
+export type FinishResult = { outcome: WorkflowOutcome; note?: string } | { more: string[]; note?: string };
 
 type Of<K extends WorkflowBlock["kind"]> = Extract<WorkflowBlock, { kind: K }>;
 

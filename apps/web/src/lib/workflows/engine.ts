@@ -24,7 +24,7 @@ import {
 import { appDb } from "../db";
 import { later } from "../later";
 import { guardedScope, ScopeError, sessionScope } from "./scope";
-import type { BlockResult, Executors, WorkflowCtx } from "./types";
+import type { BlockResult, Executors, FinishResult, WorkflowCtx } from "./types";
 
 export class WorkflowError extends Error {
   constructor(readonly code: "not_found" | "bad_value" | "conflict" | "integrity", message: string) {
@@ -248,7 +248,7 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
     if (fin && st.status !== "pending") {
       const f = fin;
       fin = null;
-      let r: { outcome: WorkflowOutcome; note?: string };
+      let r: FinishResult;
       if ("result" in f) {
         r = f.result; // a send that ended (completeSend) or was given up (recoverSends)
       } else {
@@ -260,6 +260,14 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
         } catch (e) {
           r = { outcome: "failed", note: noteOfError(e) };
         }
+      }
+      if ("more" in r) {
+        // D-integ-wf: a loop block started its next row's run: the block keeps running and waits for THAT run.
+        if (r.more.length) {
+          states[cursor] = { ...st, status: "running", runIds: r.more, ...(r.note ? { note: r.note.slice(0, 300) } : {}) };
+          break;
+        }
+        r = { outcome: "failed", note: "The block started nothing." }; // fail closed: never wait on no run
       }
       if (end(r.outcome, r.note) === "stop") break;
       continue;

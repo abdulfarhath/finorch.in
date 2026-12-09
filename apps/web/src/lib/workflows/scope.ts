@@ -5,11 +5,14 @@
  * input, an e-mail body); nothing here logs or returns it to a model (R2).
  */
 import { putSessionValue, readValueForTyping, sessionFile, type Tx } from "@orchesh/db";
-import { isSecretName, isSessionFileName, isSessionValueName } from "@orchesh/shared";
+import { DOWNLOAD_MAX_BYTES, isSecretName, isSessionFileName, isSessionValueName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
+import { putSessionBytes } from "../sessions-api";
 import type { WorkflowScope } from "./types";
 
 const VALUE_MAX = 4096;
+/** A file a block saves (an extract table, a copied download): the download cap. */
+const FILE_MAX = DOWNLOAD_MAX_BYTES;
 
 /** A scope refusal. The message holds a NAME or a plain reason, never a value. */
 export class ScopeError extends Error {
@@ -40,6 +43,11 @@ export function sessionScope(tx: Tx, o: { userId: string; sessionId: string }): 
       const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
       return bytes ? { fileName: f.fileName, mime: f.mime, bytes } : null;
     },
+    async putFile(name, fileName, mime, bytes) {
+      if (!isSessionFileName(name)) throw new ScopeError(`${name.slice(0, 80)} is not a file name.`);
+      if (!bytes.length || bytes.length > FILE_MAX) throw new ScopeError(`The file ${name} is empty or too big.`);
+      await putSessionBytes(tx, { id: o.userId }, { sessionId: o.sessionId, name, fileName, mime, bytes: Buffer.from(bytes) });
+    },
   };
 }
 
@@ -60,5 +68,10 @@ export function guardedScope(inner: WorkflowScope, o: { reads: readonly string[]
       await inner.put(name, label, value);
     },
     file: async (name) => { canRead(name); return inner.file(name); },
+    putFile: async (name, fileName, mime, bytes) => {
+      if (!writes.has(name)) throw new ScopeError(`This block does not make ${name.slice(0, 80)}.`);
+      if (!inner.putFile) throw new ScopeError("This block cannot save files.");
+      await inner.putFile(name, fileName, mime, bytes);
+    },
   };
 }
