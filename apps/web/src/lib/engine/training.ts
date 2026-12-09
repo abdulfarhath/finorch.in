@@ -2042,7 +2042,7 @@ async function onApproved(l: Live, ok: boolean) {
  * again on this page until the AI asks to click it. Returns the run (the caller sends gate_closed and tells the
  * listeners after commit) and whether the words were taken.
  */
-export async function declineSubmit(tx: Tx, runId: string, words: string | undefined): Promise<{ run: Awaited<ReturnType<typeof closeGate>>; steered: boolean } | null> {
+export async function declineSubmit(tx: Tx, runId: string, words: string | undefined): Promise<{ run: Awaited<ReturnType<typeof closeGate>>; steered: boolean; gateId: string | null } | null> {
   const [r] = await tx.select({ mode: runs.mode }).from(runs).where(eq(runs.id, runId));
   if (r?.mode !== "training") return null;
   const steered = words?.trim() ? (await steerRun(tx, runId, words)).took !== "no" : false;
@@ -2057,7 +2057,8 @@ export async function declineSubmit(tx: Tx, runId: string, words: string | undef
     return true;
   });
   if (!ok) return null;
-  return { run: await closeGate(tx, runId), steered };
+  const [open] = await tx.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  return { run: await closeGate(tx, runId), steered, gateId: open?.id ?? null }; // the gate id goes to the audit row (integ LOW 4)
 }
 
 // ── M12 J6: interrupt now (D-cc7) ──────────────────────────────────────────

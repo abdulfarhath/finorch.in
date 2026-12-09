@@ -144,17 +144,26 @@ export async function learnedWithOwnerSubmit(tx: Tx, skill: { subagentId: string
     .where(and(eq(skills.subagentId, skill.subagentId), sql`${skills.version} <= ${skill.version}`, eq(runs.mode, M.training)))
     .orderBy(desc(skills.version), desc(runs.createdAt)).limit(1);
   if (!learn) return false;
-  const gates = await tx.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt, closedAt: gateEvents.closedAt }).from(gateEvents)
+  const gates = await tx.select({ id: gateEvents.id, kind: gateEvents.kind, openedAt: gateEvents.openedAt, closedAt: gateEvents.closedAt }).from(gateEvents)
     .where(eq(gateEvents.runId, learn.id)).orderBy(asc(gateEvents.openedAt));
-  const declines = await tx.select({ at: auditLog.at }).from(auditLog)
+  const declines = await tx.select({ at: auditLog.at, target: auditLog.target }).from(auditLog)
     .where(and(eq(auditLog.action, "run.reject_click"), sql`${auditLog.target} like ${`${learn.id}%`}`));
-  return ownerFinalLearned(gates, declines.map((d) => d.at));
+  // the audit target is "<run id> · <gate id>" (actions.ts declineSubmit); an older row has no gate id
+  return ownerFinalLearned(gates, declines.map((d) => ({ at: d.at, gateId: d.target?.split(" · ")[1] ?? null })));
 }
 
 /** D-integ-review3 (LOW-2): the gates the owner did not decline, in order; true when one of them is the owner's final act. Pure. */
-export function ownerFinalLearned(gates: readonly { kind: string; openedAt: Date; closedAt: Date | null }[], declinedAt: readonly Date[]): boolean {
-  const declined = (g: { openedAt: Date; closedAt: Date | null }) =>
-    declinedAt.some((at) => at >= g.openedAt && (!g.closedAt || at.getTime() <= g.closedAt.getTime() + 1000));
+export function ownerFinalLearned(
+  gates: readonly { id?: string; kind: string; openedAt: Date; closedAt: Date | null }[],
+  declines: readonly (Date | { at: Date; gateId?: string | null })[],
+): boolean {
+  // A decline that names its gate (followups-lows, integ LOW 4) drops exactly that gate; one with no gate id (an older audit
+  // row, or a bare time) keeps the time-window match.
+  const named = new Set(declines.flatMap((d) => (d instanceof Date || !d.gateId ? [] : [d.gateId])));
+  const unnamed = declines.flatMap((d) => (d instanceof Date ? [d] : d.gateId ? [] : [d.at]));
+  const declined = (g: { id?: string; openedAt: Date; closedAt: Date | null }) =>
+    (g.id !== undefined && named.has(g.id)) ||
+    unnamed.some((at) => at >= g.openedAt && (!g.closedAt || at.getTime() <= g.closedAt.getTime() + 1000));
   const kept = gates.filter((g) => !declined(g));
   return kept.some((_, i) => ownerFinalAt(kept, i, (g) => g.kind));
 }
