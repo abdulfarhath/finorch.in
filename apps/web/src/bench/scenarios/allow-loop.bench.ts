@@ -62,23 +62,38 @@ scenario("server-allows-host-extension-keeps-refusing-stops-with-reload-card", R
   assert.equal(run?.status, "waiting_human", "the run waits for the owner");
 });
 
+// send()'s own cap: free mode OFF, the run waits on a rule card holding an OPEN; the counter reaches the cap meanwhile; the
+// owner's Allow runs onRunning -> sendWake -> send() (advance() is skipped). Without the cap in send() that OPEN goes out.
 scenario("send-stops-the-run-at-max-acts-on-any-path", ROW, async (w) => {
+  await setFree(w, false);
   w.browser.serve("cap.test", () => ({ html: CHAT_HTML }));
-  let n = 0;
-  w.model.use({ explore_act: async (req) => {
-    const v = viewOf(req);
-    if (v.noPage) return { op: "OPEN", url: "https://cap.test/", reason: "open the page" };
-    if (++n === 1) {
-      // The counter reaches the cap behind the loop's back (advance() already looked): only send() can stop this act.
-      await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,acts}', '60'::jsonb) where mode = 'training'`).catch((e: unknown) => { console.log("CAUSE", (e as { cause?: unknown }).cause); throw e; });
-    }
-    const b = v.rows.find((r) => r.role === "button");
-    return { op: "CLICK", target_id: b!.id, reason: "press the button" };
-  } });
-  const id = await start(w, "cap.test", "press the button on cap.test");
+  w.browser.serve("other.test", () => ({ html: CHAT_HTML }));
+  w.model.use({ explore_act: (req) => viewOf(req).noPage
+    ? { op: "OPEN", url: "https://cap.test/", reason: "open the page" }
+    : { op: "OPEN", url: "https://other.test/", reason: "open the other site" } });
+  const id = await start(w, "cap.test", "do a thing on other.test");
+  const [rule] = await w.db.owner.select({ id: rules.id }).from(rules).where(eq(rules.domain, "other.test"));
+  assert.ok(rule, `the run waits on a rule card for other.test (phase ${(await runById(w, id))?.loopState.training?.phase})`);
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,acts}', '60'::jsonb) where id = ${id}`);
+  const before = w.ext.doOpens;
+  await w.human.action({ type: "confirm_rule", ruleId: rule.id, verdict: "allow" });
   await w.idle(8000).catch(() => undefined);
   const run = await runById(w, id);
-  assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, "the act past the cap was never sent");
+  assert.equal(w.ext.doOpens, before, "the held OPEN past the cap was never sent");
   assert.equal(run?.loopState.training?.acts, 60, "acts did not pass the cap");
-  assert.ok(["done", "failed", "stopped"].includes(run!.status) || run?.loopState.training?.phase === "finishing" || run?.loopState.training?.phase === "review", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase})`);
+  assert.ok(["done", "failed", "stopped"].includes(run!.status) || ["finishing", "review"].includes(run?.loopState.training?.phase ?? ""), `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase})`);
+});
+
+// Reviewer MED-2: the live path: a start-page redirect to a host the app allows, an extension that never learns it: tries, then the card.
+scenario("stale-extension-redirect-ends-with-the-reload-card", ROW, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("old.test", () => ({ go: "https://new.test/" }));
+  w.browser.serve("new.test", () => ({ html: CHAT_HTML }));
+  w.model.use({ explore_act: (req) => viewOf(req).noPage ? { op: "OPEN", url: "https://old.test/", reason: "open the page" } : { op: "WAIT", reason: "wait" } });
+  const id = await start(w, "old.test", "do a thing on old.test", { stale: true });
+  await w.idle(30000).catch(() => undefined);
+  const run = await runById(w, id);
+  const text = JSON.stringify(await w.human.cards());
+  assert.ok(text.includes(SKILL_MSG_TERMS.extensionCouldNotOpen("new.test")), `the reload card (phase ${run?.loopState.training?.phase}, tries ${run?.loopState.training?.tries}, acts ${run?.loopState.training?.acts})`);
+  assert.ok(!text.includes("sign-in or an outside page"), "no false away card");
 });

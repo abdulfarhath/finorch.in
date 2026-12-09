@@ -880,7 +880,7 @@ async function awayHost(tabId: number | undefined): Promise<string | undefined> 
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return undefined;
   const url = tab.pendingUrl ?? tab.url; // a tab still loading counts by where it goes
-  if (isAllowedUrl(url, await loadAllowlist())) return undefined;
+  if (url && URL.canParse(url) && (await allowedWithRefetch(url, loadAllowlist, () => { allowlist = null; }, isAllowedUrl)).ok) return undefined; // fix allow-loop: a miss refetches once
   if (!url || !URL.canParse(url)) return "";
   const u = new URL(url);
   if (u.origin === APP_ORIGIN) return undefined; // the app itself is never the run tab (pickTab drops it)
@@ -1685,7 +1685,7 @@ setFrameHandler((msg, raw) => {
   // Fix allow-loop: the server confirmed a site rule during the run (free-mode auto-allow, a card): read the list again now.
   if (msg.t === "allowlist_changed") {
     allowlist = null;
-    void loadAllowlist().then(injectOpenTabs);
+    void loadAllowlist().catch(() => undefined); // loadAllowlist injects the open tabs itself
     return;
   }
   // M12 J6: not queued: it must reach the act that is running now (the queue waits for it).
