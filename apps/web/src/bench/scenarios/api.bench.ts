@@ -707,37 +707,80 @@ scenario("api-gov-read-only-skill-done", { invariants: { skip: ["I6"] }, world: 
   });
 });
 
-// D-integ-review2 (MED-2): a government Submit gate the saved steps do not mark (the site now shows a declaration with its own
-// Submit first) makes the run owe the owner's Submit. The owner presses it on the page and Continues; the next look shows the page
-// moved on, so the owner's Submit is recorded (audited) and the run, which then finishes its steps, is done on the API.
-scenario("api-gov-unmarked-submit-gate-recorded-on-continue", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 180_000 }, async (w) => {
+// D-integ-review3 (MED-1): a government Submit gate the saved steps do not mark (the site now shows a declaration with its own Submit
+// first) makes the run owe the owner's Submit. The owner presses it and Continues: the page moving on is NOT taken as the filing (a
+// timeout, a back step or an error page move it too), so the run ends still owing it, with the owner's card; the owner's own
+// [I submitted it] then makes it done. A press on the card while the run still goes writes nothing (LOW-1).
+async function unmarkedGateRun(w: World, k: string, ownerDoes: "agree" | "expire") {
+  const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: await learnedStatus(w), values: { arn: "AA0799000123" } } });
+  assert.equal(started.status, 201, started.text);
+  const runId = started.json.id as string;
+  await w.idle();
+  const one = async () => (await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, runId)))[0]!;
+  const r = await one();
+  assert.equal(r.status, "waiting_human", `the declaration's Submit is the owner's: ${JSON.stringify(r)}`);
+  assert.equal(r.owed, true, "an owner-final gate opened on a government page: the Submit is owed");
+  assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 0, "code never pressed it");
+  // LOW-1: the card's answer is for an ENDED run only: a press now writes nothing.
+  assert.deepEqual(await withUser(appDb(), w.user.id, (tx) => ownerSubmitPressed(tx, w.user.id, runId, true)), { live: true });
+  assert.equal((await one()).at, null, "nothing written for a live run");
+  await w.human.pressInPage(ownerDoes === "agree" ? "#agree" : "#expire");
+  await w.human.pressContinue();
+  await w.idle();
+  return { runId, one };
+}
+
+let statusSkill: string | undefined;
+const learnedStatus = async (w: World) => (statusSkill ??= await learnGov(w, "status"));
+
+scenario("api-gov-unmarked-submit-gate-stays-owed-after-continue", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 180_000 }, async (w) => {
+  statusSkill = undefined;
   launchInBench(w);
   await serveGov(w);
-  const sub = await learnGov(w, "status");
+  await learnedStatus(w);
   await setFree(w, true);
   statusSite.consent = true;
   const k = await key(w);
   await govMode("fill", async () => {
-    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub, values: { arn: "AA0799000123" } } });
-    assert.equal(started.status, 201, started.text);
-    const runId = started.json.id as string;
-    await w.idle();
-    const one = async () => (await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, runId)))[0]!;
+    const { runId, one } = await unmarkedGateRun(w, k, "agree");
     let r = await one();
-    assert.equal(r.status, "waiting_human", `the declaration's Submit is the owner's: ${JSON.stringify(r)}`);
-    assert.equal(r.owed, true, "an owner-final gate opened on a government page: the Submit is owed");
-    assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 0, "code never pressed it");
-    await w.human.pressInPage("#agree");
-    await w.human.pressContinue();
-    await w.idle();
-    r = await one();
     assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 1, "the owner pressed it once");
-    assert.ok(r.at, `the page moved on after the owner's Continue: the owner's Submit is recorded (${JSON.stringify(r)})`);
-    assert.equal(r.status, "done", "the run then finished its saved steps");
-    const v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    assert.equal(r.status, "done", "the run finished its saved steps");
+    assert.equal(r.owed, true);
+    assert.equal(r.at, null, "a page that moved on after the owner's Continue is not taken as the filing");
+    let v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    assert.equal(v.status, "needs_owner");
+    assert.equal(v.needs_owner?.kind, "SUBMIT");
+    // The owner's own word on the card ends it.
+    const [c] = await w.db.owner.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, runId));
+    const btn = await w.human.button(GOV_SUBMIT_TERMS.submitted, c!.chatId!);
+    assert.ok(btn, "the run's chat has the owner's [I submitted it]");
+    await w.human.action(btn.action as Record<string, unknown>, c!.chatId!);
+    r = await one();
+    assert.ok(r.at, "recorded by the owner's press");
+    v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
     assert.equal(v.status, "done");
-    const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.owner_submit"));
-    assert.ok(audits.some((a) => a.target?.startsWith(runId) && /moved on/.test(a.target)), `audited: ${JSON.stringify(audits)}`);
+  });
+});
+
+// D-integ-review3 (MED-1): the session times out to the login page while the declaration's Submit is open; the owner Continues there.
+// The page changed, but nothing was filed: the run stays owed (no owner_submit_at).
+scenario("api-gov-unmarked-submit-gate-timeout-stays-owed", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 180_000 }, async (w) => {
+  statusSkill = undefined;
+  launchInBench(w);
+  await serveGov(w);
+  await learnedStatus(w);
+  await setFree(w, true);
+  statusSite.consent = true;
+  const k = await key(w);
+  await govMode("fill", async () => {
+    const { runId, one } = await unmarkedGateRun(w, k, "expire");
+    const r = await one();
+    assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 0, "the declaration was never submitted");
+    assert.equal(r.owed, true);
+    assert.equal(r.at, null, "a timeout to the login page is never the owner's Submit");
+    const v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    assert.notEqual(v.status, "done", JSON.stringify(v));
   });
 });
 

@@ -8,9 +8,9 @@ import { sql, workflowRuns, type Tx } from "@orchesh/db";
 import { ownerSubmitAnswer } from "./gov";
 import { resumeFromRun } from "./workflows/engine";
 
-export async function ownerSubmitPressed(tx: Tx, userId: string, runId: string, submitted: boolean): Promise<{ status: string } | null> {
+export async function ownerSubmitPressed(tx: Tx, userId: string, runId: string, submitted: boolean): Promise<{ status: string } | { live: true } | null> {
   const r = await ownerSubmitAnswer(tx, userId, runId, submitted);
-  if (!r) return null;
+  if (!r || "live" in r) return r; // not found / answered, or (D-integ-review3) the run has not ended: nothing written
   const held = await tx.select({ id: workflowRuns.id }).from(workflowRuns)
     .where(sql`${workflowRuns.status} = 'waiting_owner' and ${workflowRuns.blocks} @> ${JSON.stringify([{ runIds: [runId] }])}::jsonb`);
   for (const w of held) {

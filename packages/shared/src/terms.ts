@@ -1050,6 +1050,8 @@ export const GOV_SUBMIT_TERMS = {
   answeredSubmitted: "Noted: you submitted it.",
   answeredNothing: "Noted: there was nothing to submit.",
   closed: "This was already answered.",
+  /** D-integ-review3: the run is still going: answer when it has ended. */
+  notEnded: "The run is still going. Answer this once it has ended.",
 } as const;
 
 export const WORKFLOW_TERMS = {

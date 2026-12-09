@@ -33,9 +33,12 @@ const statusResult = (searchForm: boolean) => `<h1>Application status</h1><p>App
 const statusForm = (searchForm: boolean) => `<h1>Track application status</h1>
 <label>ARN <input aria-label="ARN" type="text"></label>
 <button id="chk" onclick="window.__fixture.log('checked', {}); document.querySelector('main').innerHTML = ${JSON.stringify(statusResult(searchForm)).replace(/"/g, "&quot;")}">Check status</button>`;
+/** The site's own session timeout (the bench presses the hidden #expire): its login page. */
+const EXPIRED = `<h1>Session expired</h1><p>Your session timed out. Log in again.</p><label>User name <input aria-label="User name" type="text"></label><label>Password <input aria-label="Password" type="password"></label><button id="login">Login</button>`;
 /** With `consent`: the site first shows a declaration with its own "Submit" (a gate the saved steps do not know); pressing it shows the form. */
 const statusPage = (searchForm: boolean, consent: boolean) => `<!doctype html><html><head><title>Track</title></head><body><main>${consent
-  ? `<h1>Declaration</h1><p>I agree to the terms of this portal.</p><button id="agree" onclick="window.__fixture.log('agreed', {}); document.querySelector('main').innerHTML = ${JSON.stringify(statusForm(searchForm)).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">Submit</button>`
+  ? `<h1>Declaration</h1><p>I agree to the terms of this portal.</p><button id="agree" onclick="window.__fixture.log('agreed', {}); document.querySelector('main').innerHTML = ${JSON.stringify(statusForm(searchForm)).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">Submit</button>
+<span id="expire" onclick="document.querySelector('main').innerHTML = ${JSON.stringify(EXPIRED).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"></span>`
   : statusForm(searchForm)}</main></body></html>`;
 
 /** D-integ-review2 (MED-1): after learning, the status site's result page also shows a "Submit" search form (never pressed). */

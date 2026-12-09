@@ -2227,6 +2227,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "owner_submit": {
         // Owner only (RLS), once (a second press finds nothing), audited; a workflow held for this run goes on in the same transaction.
         const out = await withRequestUser((tx, user) => ownerSubmitPressed(tx, user.id, a.runId, a.submitted));
+        if (out && "live" in out) return { error: GOV_SUBMIT_TERMS.notEnded };
         return out ? paths({ status: a.submitted ? GOV_SUBMIT_TERMS.answeredSubmitted : GOV_SUBMIT_TERMS.answeredNothing }) : { error: GOV_SUBMIT_TERMS.closed };
       }
 

@@ -1,7 +1,7 @@
 // D-free (8 Dec): free mode never changes R12; anyGovHost names the hosts where a Send / Submit / File is never auto-approved.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { anyGovHost, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, recipeOwesSubmit } from "./gov";
+import { anyGovHost, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, ownerFinalLearned, recipeOwesSubmit } from "./gov";
 
 test("anyGovHost: gov.in / nic.in and their subdomains, with or without a port; never a look-alike", () => {
   assert.equal(anyGovHost(["reg.gov.in"]), true);
@@ -62,4 +62,16 @@ test("D-integ-review1 (L4): govOrUnknownHosts: any gov host, an unclean host, or
   assert.equal(govOrUnknownHosts(["whatsapp.test", "reg.gov.in:443"]), true);
   assert.equal(govOrUnknownHosts([null, undefined, ""]), true, "no host known: fail closed");
   assert.equal(govOrUnknownHosts(["bad host!"]), true);
+});
+
+test("D-integ-review3 (LOW-2): a learning run's gates: a declined Submit does not count; DSC / EVC only as the last filing gate", () => {
+  const t = (m: number) => new Date(Date.UTC(2026, 11, 9, 9, m));
+  const g = (kind: string, open: number, close: number | null) => ({ kind, openedAt: t(open), closedAt: close === null ? null : t(close) });
+  assert.equal(ownerFinalLearned([g("LOGIN", 0, 1), g("SUBMIT", 2, 3)], []), true, "the owner did the Submit while learning");
+  assert.equal(ownerFinalLearned([g("LOGIN", 0, 1), g("SUBMIT", 2, 3)], [t(3)]), false, "declined ('No, do this instead') while it was open");
+  assert.equal(ownerFinalLearned([g("SUBMIT", 2, 3), g("SUBMIT", 5, 6)], [t(3)]), true, "a later Submit the owner did counts");
+  assert.equal(ownerFinalLearned([g("LOGIN", 0, 1), g("OTP", 2, 3)], []), false, "no filing gate");
+  assert.equal(ownerFinalLearned([g("EVC", 2, 3)], []), true, "EVC as the last filing gate is the filing");
+  assert.equal(ownerFinalLearned([g("DSC", 2, 3), g("PAYMENT", 4, 5)], []), false, "a sign before a payment is not the filing; a payment alone never is");
+  assert.equal(ownerFinalLearned([g("DSC", 2, 3), g("SUBMIT", 4, 5)], [t(5)]), true, "the declined Submit drops out: the DSC is then the last filing gate");
 });

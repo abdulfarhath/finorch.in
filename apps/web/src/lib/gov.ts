@@ -8,8 +8,8 @@
  * Non-government sites are never affected by the flag. Hosts come from the verified skill's recipe.json `domains`
  * (or the training start URL). Every doubt resolves to prepare (fail closed).
  */
-import { and, audit, eq, gateEvents, inArray, isNull, loadVerifiedSkill, runs, skills, type Tx } from "@orchesh/db";
-import { zActOp, zRunMode, type Act, type Gates, type Recipe, type RunMode } from "@orchesh/shared";
+import { and, asc, audit, auditLog, desc, eq, gateEvents, inArray, isNull, isTerminal, loadVerifiedSkill, runs, skills, sql, type Tx } from "@orchesh/db";
+import { zActOp, zRunMode, type Act, type Gates, type Recipe, type RunMode, type RunStatus } from "@orchesh/shared";
 
 const M = zRunMode.enum;
 const GOV_SUFFIXES = ["gov.in", "nic.in"] as const;
@@ -78,7 +78,7 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
       // (download GSTR-2B, check an ARN) ends done; the loop still marks a run whose live page opens such a gate (loop.ts handToHuman).
       // D-integ-review2 (MED-1): or a skill whose LEARNING met the owner's final Submit there (the owner pressed it by hand and the
       // saved steps stop before it): the replay ends on the unfiled page, so the Submit is still the owner's.
-      if (anyGov(recipe.domains) && (recipeOwesSubmit(recipe, gates) || (await learnedWithOwnerSubmit(sp, skill.subagentId)))) await markGovSubmitOwed(sp, run.id);
+      if (anyGov(recipe.domains) && (recipeOwesSubmit(recipe, gates) || (await learnedWithOwnerSubmit(sp, skill)))) await markGovSubmitOwed(sp, run.id);
       return mode;
     });
   } catch {
@@ -132,14 +132,31 @@ export function recipeOwesSubmit(recipe: Pick<Recipe, "steps">, gates: Gates): b
 }
 
 /**
- * D-integ-review2 (MED-1): a learning run (mode training; its `skill_id` is the draft it saved) of any version of this skill met an
- * owner-final gate (SUBMIT, DSC, EVC). Facts from the owner's own learning, under RLS; no page words.
+ * D-integ-review2 (MED-1), narrowed by D-integ-review3 (LOW-2): the LEARNING run behind this skill version met the owner's final
+ * Submit. Only the newest learning run of the version's lineage counts (a training run whose `skill_id` is this version or, for a
+ * version made by a repair or an upgrade, the newest earlier version that has one); a Submit the owner declined ("No, do this
+ * instead": an audited run.reject_click while that gate was open) does not count; and DSC / EVC count only as the last filing
+ * gate (isOwnerFinalGate over the learning run's gates in order). Facts of the owner's own learning, under RLS; no page words.
  */
-export async function learnedWithOwnerSubmit(tx: Tx, subagentId: string): Promise<boolean> {
-  const versions = tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, subagentId));
-  const learned = tx.select({ id: runs.id }).from(runs).where(and(eq(runs.mode, M.training), inArray(runs.skillId, versions)));
-  const rows = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(inArray(gateEvents.runId, learned));
-  return rows.some((g) => isOwnerFinalGate(g.kind, null));
+// shortcut: owed-from-learning is read from the learning run's gate rows at every run start — upgrade: store an `owes_submit` flag on the signed skill version when it is saved (SHORTCUTS 379)
+export async function learnedWithOwnerSubmit(tx: Tx, skill: { subagentId: string; version: number }): Promise<boolean> {
+  const [learn] = await tx.select({ id: runs.id }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId))
+    .where(and(eq(skills.subagentId, skill.subagentId), sql`${skills.version} <= ${skill.version}`, eq(runs.mode, M.training)))
+    .orderBy(desc(skills.version), desc(runs.createdAt)).limit(1);
+  if (!learn) return false;
+  const gates = await tx.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt, closedAt: gateEvents.closedAt }).from(gateEvents)
+    .where(eq(gateEvents.runId, learn.id)).orderBy(asc(gateEvents.openedAt));
+  const declines = await tx.select({ at: auditLog.at }).from(auditLog)
+    .where(and(eq(auditLog.action, "run.reject_click"), sql`${auditLog.target} like ${`${learn.id}%`}`));
+  return ownerFinalLearned(gates, declines.map((d) => d.at));
+}
+
+/** D-integ-review3 (LOW-2): the gates the owner did not decline, in order; true when one of them is the owner's final act. Pure. */
+export function ownerFinalLearned(gates: readonly { kind: string; openedAt: Date; closedAt: Date | null }[], declinedAt: readonly Date[]): boolean {
+  const declined = (g: { openedAt: Date; closedAt: Date | null }) =>
+    declinedAt.some((at) => at >= g.openedAt && (!g.closedAt || at.getTime() <= g.closedAt.getTime() + 1000));
+  const kept = gates.filter((g) => !declined(g));
+  return kept.some((_, i) => ownerFinalAt(kept, i, (g) => g.kind));
 }
 
 /**
@@ -155,12 +172,16 @@ export async function recordOwnerSubmit(tx: Tx, runId: string, by?: { userId: st
 }
 
 /**
- * D-integ-review2 (closes SHORTCUTS 378): the owner's own word on an ended government run that still owes the Submit, from the
+ * D-integ-review2 (closes SHORTCUTS 378): the owner's own word on an ENDED government run that still owes the Submit, from the
  * code-built card ([I submitted it] / [Nothing to submit]). Owner only (RLS: another user's run is not found), once: a second
  * press finds nothing (null). `submitted` writes owner_submit_at; "nothing" clears the owed mark. Audited either way.
+ * D-integ-review3 (LOW-1): a run that has not ended is never answered here: `{ live: true }`, nothing written.
  */
-export async function ownerSubmitAnswer(tx: Tx, userId: string, runId: string, submitted: boolean): Promise<{ status: string } | null> {
-  const owed = and(eq(runs.id, runId), eq(runs.userId, userId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt));
+export async function ownerSubmitAnswer(tx: Tx, userId: string, runId: string, submitted: boolean): Promise<{ status: string } | { live: true } | null> {
+  const [cur] = await tx.select({ status: runs.status }).from(runs).where(and(eq(runs.id, runId), eq(runs.userId, userId))).for("update");
+  if (!cur) return null;
+  if (!isTerminal(cur.status as RunStatus)) return { live: true };
+  const owed = and(eq(runs.id, runId), eq(runs.userId, userId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt), inArray(runs.status, [...ENDED]));
   const [r] = submitted
     ? await tx.update(runs).set({ ownerSubmitAt: new Date() }).where(owed).returning({ status: runs.status })
     : await tx.update(runs).set({ govSubmitOwed: false }).where(owed).returning({ status: runs.status });
@@ -168,6 +189,9 @@ export async function ownerSubmitAnswer(tx: Tx, userId: string, runId: string, s
   await audit(tx, { userId, actor: "user", action: submitted ? "run.owner_submit" : "run.owner_nothing_to_submit", target: runId, detail: "the owner's word on the run card" });
   return { status: r.status };
 }
+
+/** The run statuses of an ended run (the SQL twin of @orchesh/db isTerminal). */
+const ENDED: readonly RunStatus[] = ["done", "failed", "stopped"];
 
 /** True when any host is a government host or not a clean hostname (fail closed), or there is none: a cover or a code approval is refused there. */
 export const govOrUnknownHosts = (hosts: readonly (string | null | undefined)[]): boolean => {

@@ -47,7 +47,7 @@ import { lostLook } from "./snap-fail";
 import { CHECK_POLL_MS, checkFailedMessage, checkVerdict, missingWords } from "./check-rules";
 import { finalCheck } from "./final-check";
 import { later } from "../later";
-import { livePaymentOnPage, scanGates, textHash, type Snapshot } from "@orchesh/snapshot";
+import { livePaymentOnPage, textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, anyGovHost, assertActAllowed, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
@@ -148,10 +148,6 @@ interface RunState {
   repeatAsk?: "missing" | "invalid" | "over_cap";
   /** D-integ-api: this run was marked as owing the owner's government Submit (memory only: one write per run). */
   govOwed?: boolean;
-  /** D-integ-review2 (MED-2): an unmarked owner-final gate is open: its kind and the page it opened on. */
-  ownerGateOpen?: { kind: string; sig: string };
-  /** D-integ-review2 (MED-2): the owner's Continue at that gate: the next snapshot checks the page moved on. */
-  ownerGateLook?: { kind: string; sig: string };
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, HandoverKind>;
@@ -537,9 +533,8 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
       await markGovSubmitOwed(t, st.runId);
       st.govOwed = true;
     }
-    // D-integ-review2 (MED-2): an owner-final gate the recipe does not mark: its confirmHuman never records it, so the page it opened
-    // on is kept; after the owner's Continue a page that moved on records the owner's Submit (ownerGateMovedOn).
-    if (final && !(known && gateOf(st, known)) && knownGovHost(st)) st.ownerGateOpen = { kind, sig: st.snap?.page_sig ?? "" };
+    // D-integ-review3 (MED-1): an owner-final gate the recipe does not mark is never recorded from the page (a timeout to the login
+    // page, the owner going back or an error page all change it): the run stays owed and ends with the owner's own card.
     if (prev?.kind !== kind) await writeTrail(t, st.runId, st.userId, { stepId, action: "GATE", target: kind, outcome: "gate" }); // lane rules #11: one trail row per gate opened
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
@@ -1778,19 +1773,6 @@ async function govCheck(st: RunState) {
   await pauseRun(st, "government portal with ORCHESH_GOV_AUTOMATION off: prepare mode (copy buttons, you type)", async (t) => setRunMode(t, st.runId, M.prepare), "RULE_STOP");
 }
 
-/**
- * D-integ-review2 (MED-2): the first look after the owner's Continue at an owner-final gate the recipe does not mark. The page
- * moved on and no longer shows that gate: the owner's own Submit is recorded (only on a run that owes it; audited). Still shown:
- * nothing is recorded (the gate is asked again as before).
- */
-async function ownerGateMovedOn(st: RunState, snap: Snapshot, host: string | undefined): Promise<void> {
-  const look = st.ownerGateLook!;
-  st.ownerGateLook = undefined;
-  const shown = scanGates(snap).gates.some((g) => g.kind === look.kind);
-  if (shown || snap.page_sig === look.sig || !anyGovHost(host ? [host] : st.recipe.domains)) return;
-  await tx(st, (t) => recordOwnerSubmit(t, st.runId, { userId: st.userId, how: `the page moved on after the owner's Continue at a ${look.kind} gate` }));
-}
-
 async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   const head = st.queue[0];
   const parsed = zSnapshotFrame.safeParse(raw);
@@ -1799,8 +1781,6 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
     return;
   }
   const { snapshot, epoch, host } = parsed.data;
-  // D-integ-review2 (MED-2): before this snapshot is used for any decision (a done end included), so the record comes first.
-  if (st.ownerGateLook) await ownerGateMovedOn(st, snapshot, host).catch((e: unknown) => logErr("owner submit", st.runId, e));
   st.snap = snapshot;
   st.shot = parsed.data.shot;
   st.epoch = epoch;
@@ -1886,20 +1866,10 @@ async function onContinue(st: RunState, auto?: boolean) {
     // M10 I5 (D-hands2): the extension went on by itself: only a LOGIN / OTP / CAPTCHA gate (never SUBMIT / PAYMENT, D-108).
     if (auto && !mayAutoContinue(open?.kind)) return null;
     if (auto) await writeReplayCard(t, st.userId, st.sessionId, textCard(autoGoOnWords(open!.kind)));
-    return { run: await closeGate(t, st.runId), stepId: open?.stepId, kind: open?.kind };
+    return { run: await closeGate(t, st.runId), stepId: open?.stepId };
   });
   if (!got) return;
   st.extGate = undefined;
-  // D-integ-review2 (MED-2): the owner went on (Continue) after an owner-final gate the recipe does not mark was opened (its
-  // confirmHuman never records it; the gate open now may be a later one on the same page, a BLOCKED step). The page decides: moved
-  // on from the page the gate opened on, with no such gate shown, = the owner pressed it (code never presses one on a government
-  // portal), so the owner's Submit is recorded (audited).
-  const opened = st.ownerGateOpen;
-  st.ownerGateOpen = undefined;
-  if (!auto && opened) {
-    st.ownerGateLook = opened;
-    if (st.snap && st.snap.page_sig !== opened.sig) await ownerGateMovedOn(st, st.snap, st.host).catch((e: unknown) => logErr("owner submit", st.runId, e));
-  }
   // D-rev11: the ack of an auto continue (the extension keeps its gate until it), before the `do` that poll sends.
   if (auto) sendToRun(st.runId, { t: "gate_closed" });
   const { run, stepId } = got;
