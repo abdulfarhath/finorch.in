@@ -1,6 +1,6 @@
 # Send on your word (Part A of docs/plans/speed-and-send.md)
 
-STATUS: built (after merging origin/main, the explorer prompt is 1.7.0; every bench file alone: 600 pass + the one failing `api` file, which cannot import `@finorch/sdk` on main either; web unit tests 1441 pass)
+STATUS: built (after merging origin/main, the explorer prompt is 1.7.0; every bench file alone: 616 pass + the one failing `api` file, which cannot import `@finorch/sdk` on main either; web unit tests 1450 pass)
 Built on `lane/send-word`; PR to main (see the PR). Reviewed twice by an Opus reviewer (round 1: 1 HIGH, 3 MED, 4 LOW, all HIGH/MED fixed; round 2: no HIGH/MED; its 2 LOW fixed).
 
 ## What changed
