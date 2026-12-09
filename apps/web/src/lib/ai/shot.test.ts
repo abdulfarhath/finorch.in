@@ -81,3 +81,32 @@ test("L-d: a shot whose epoch differs from the snapshot's epoch is refused (same
   assert.deepEqual(v.ok ? "ok" : v.reason, "other_page");
   assert.equal(acceptShot(frame({ epoch: 3 }), S, tags, { epoch: 3 }).ok, true);
 });
+
+// Lean tab: a JPEG shot. The server checks the header, size and cover rules; the extension checked the pixels of the bytes it sends.
+import { fakeJpeg, jpegSize } from "./jpeg";
+function jframe(o: { w?: number; h?: number; ids?: number[]; rects?: number[][]; big?: boolean } = {}) {
+  const png = fakeJpeg(100, 60);
+  return { png: o.big ? Buffer.concat([png, Buffer.alloc(400_000)]).toString("base64") : png.toString("base64"), fmt: "jpeg" as const, w: o.w ?? 100, h: o.h ?? 60, dpr: 1, rects: o.rects ?? [[10, 10, 50, 20]], masked_ids: o.ids ?? [0, 1], epoch: 3, page_sig: SIG };
+}
+
+test("lean tab: a JPEG of the claimed size, with every field covered, is accepted with its own media type", () => {
+  setQualityFirst(true);
+  assert.deepEqual(jpegSize(fakeJpeg(100, 60)), { w: 100, h: 60 });
+  const v = acceptShot(jframe(), S, tags, { epoch: 3 });
+  assert.ok(v.ok);
+  if (v.ok) assert.equal(v.shot.mime, "image/jpeg");
+});
+
+test("lean tab: a JPEG that is not one, has the wrong size, is over the cap or leaves a field uncovered is refused", () => {
+  setQualityFirst(true);
+  const why = (raw: unknown) => { const v = acceptShot(raw, S, tags); assert.equal(v.ok, false); return v.ok ? "" : v.reason; };
+  assert.equal(why({ ...jframe(), png: Buffer.from("not a jpeg at all").toString("base64") }), "unreadable_png");
+  assert.equal(why({ ...jframe(), png: frame().png }), "unreadable_png", "a PNG labelled jpeg");
+  assert.equal(why(jframe({ w: 99 })), "size_mismatch");
+  assert.equal(why(jframe({ big: true })), "malformed");
+  assert.equal(why(jframe({ ids: [0] })), "field_not_covered");
+  assert.equal(why(jframe({ rects: [] })), "not_black");
+  assert.equal(why({ ...jframe(), page_sig: "fedcba9876543210" }), "other_page");
+  assert.equal(acceptShot(frame(), S, tags).ok && true, true, "a PNG still goes through the pixel check");
+  assert.equal(why(frame({ black: false })), "not_black");
+});

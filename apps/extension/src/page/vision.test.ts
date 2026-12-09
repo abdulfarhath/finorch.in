@@ -110,3 +110,21 @@ test("L-a: a big capture is scaled to the longest edge 1568 and the pixel ratio 
   assert.equal(s.dpr, 1);
   assert.ok(s.w / s.dpr === 1568, "css width = image width / dpr is unchanged");
 });
+
+// Lean tab: the JPEG path. The boxes are painted black onto the picture before it is encoded, and a dark unmasked field fails the check.
+import { JPEG_BLACK, paintBoxes } from "./vision.ts";
+test("lean tab: paintBoxes fills every box (scaled by the picture's pixel ratio) with black", () => {
+  const fills: unknown[][] = [];
+  const g = { fillStyle: "", fillRect: (...a: number[]) => { fills.push(a); } };
+  paintBoxes(g, [[10, 20, 30, 8], [0, 0, 5, 5]], 0.5);
+  assert.equal(g.fillStyle, "#000");
+  assert.deepEqual(fills, [[5, 10, 16, 5], [0, 0, 4, 4]]);
+});
+
+test("lean tab: a dark-theme field whose mask did not render is refused by the JPEG check; a black box passes", () => {
+  const W = 120, H = 60;
+  const fill = (v: [number, number, number]) => { const px = new Uint8Array(W * H * 4); for (let i = 0; i < W * H; i++) { px[i * 4] = v[0]; px[i * 4 + 1] = v[1]; px[i * 4 + 2] = v[2]; px[i * 4 + 3] = 255; } return px; };
+  const rects: [number, number, number, number][] = [[10, 10, 100, 30]];
+  assert.equal(verifyBlack(fill([32, 33, 36]), W, H, rects, 1, JPEG_BLACK).ok, false, "#202124 is a dark page, not a mask");
+  assert.equal(verifyBlack(fill([4, 4, 4]), W, H, rects, 1, JPEG_BLACK).ok, true, "JPEG noise around black is fine");
+});

@@ -121,7 +121,7 @@ interface CallReq<S extends z.ZodType> {
    * Quality mode (Q6): masked screenshots (PNG, base64) added to the first user message. The caller has verified every
    * one (apps/web lib/ai/shot.ts); call() only sends them. Their tokens are in the API's usage, so in the ai_usage row (R11).
    */
-  images?: { mediaType: "image/png"; data: string }[];
+  images?: { mediaType: "image/png" | "image/jpeg"; data: string }[];
   /** CORE3 B2: with `tier: "small"`, a schema failure sends the one fix retry to the large model. */
   escalateOnInvalid?: boolean;
   /** FAST-LEARN C7: effort for this request (code's choice, e.g. "low" for a routine explorer step); default = the prompt's own. */

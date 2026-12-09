@@ -46,3 +46,29 @@ test("a slow page never trips: the count starts again each second", () => {
   const tripped = createBreaker();
   for (let s = 0; s < 20; s++) assert.equal(tripped(BREAKER_PER_SEC, s * 1001), false);
 });
+
+// Lean tab: bounded work on a big, fast-mutating page.
+import { SCAN_MAX, WINDOW_RECORD_CAP, createWindowCap } from "./settle.ts";
+
+test("lean tab: a burst of 10 000 decoration records is scanned at most SCAN_MAX times", () => {
+  let calls = 0;
+  const target = { closest: () => (calls++, {}) };
+  const records = Array.from({ length: 10_000 }, () => ({ type: "attributes", target }));
+  assert.equal(countsAsChange(records), false);
+  assert.ok(calls <= SCAN_MAX, `closest ran ${calls} times`);
+});
+
+test("lean tab: a real change at the head or the tail of a big burst is still seen", () => {
+  const deco = { closest: () => ({}) };
+  const real = { closest: () => null };
+  const mk = (at: number) => Array.from({ length: 5000 }, (_, i) => ({ type: "childList", target: i === at ? real : deco }));
+  assert.equal(countsAsChange(mk(3)), true, "head");
+  assert.equal(countsAsChange(mk(4999)), true, "tail");
+});
+
+test("lean tab: the window cap trips once, then stays tripped", () => {
+  const over = createWindowCap();
+  assert.equal(over(WINDOW_RECORD_CAP), false);
+  assert.equal(over(1), true);
+  assert.equal(over(1), true);
+});
