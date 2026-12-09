@@ -107,18 +107,20 @@ scenario("learn:replay-uses-learned-wait", { world: { wa: { rotate: false, newOn
   slow(w, 3000); // the page shows its chats only after 3 s (tonight: WhatsApp acted on before it was loaded)
   // The element is missing at the first look and the helper names an id that is not on the page: a real element-class failure
   // (stale_target), not BLOCKED (BLOCKED is what the helper says on a login / captcha / payment page: never counted).
-  const good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
   const lost = () => ({ op: "CLICK", target_id: 9999, reason: "the search box" });
-  w.model.use({ act: lost, explore_act: lost });
+  w.model.use({ act: lost, explore_act: lost }); // any helper call fails the step: the saved steps alone must do it
+  const n0 = w.ext.waits.length;
   const first = await runSkill(w, sub.id, WA, { approve: true });
-  // Integrated with lane/fixg: the readiness back-off (loadWait: 0.5 + 1 + 2 s looks) owns the wait and learnPre never probes
-  // (noProbe), so the first replay succeeds by itself and no heal runs.
+  // D-integ-learn (with lane/fixg): the readiness back-off (loadWait: 0.5 + 1 + 2 s looks) owns the wait and learnPre never
+  // probes (noProbe), so the first replay succeeds by itself, and what the back-off paid is the step's learned wait.
   assert.equal(first?.status, "done", "the first replay waited for the page with the back-off");
-  // The same replay again: the same back-off, never learnPre's own 0.5 s + 1 s probes, no heal, the saved steps do it.
+  assert.deepEqual(w.ext.waits.slice(n0).map((x) => x.ms).filter((ms) => ms > 0), [500, 1000, 2000], "nothing learned yet: the back-off ladder");
+  assert.equal((await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs, 3500, "code learned what the back-off paid");
+  // The same replay again: one look of the learned wait (loadWait's first look), never the ladder, no second probe ladder, no heal.
   const n = w.ext.waits.length, explored = heals(w);
   const second = (await runSkill(w, sub.id, WA, { approve: true }))!;
   assert.equal(second.status, "done", "the second replay succeeds on the slow page");
-  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [500, 1000, 2000], "one owner of the wait: the back-off ladder, no second probe ladder");
+  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3500], "one owner of the wait: one look of the learned 3.5 s");
   assert.equal(heals(w), explored, "no heal: no explorer turn");
   assert.ok((await methodsOf(w, second.id)).every((m) => /^(rule|cache|human):true$/.test(m)), `every step by the saved steps: ${(await methodsOf(w, second.id)).join(", ")}`);
 });
@@ -203,7 +205,10 @@ scenario("learn:n14-training-stores-the-page-before-the-act", { world: { wa: { r
 scenario("learn:n15-a-cap-stop-is-not-counted", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const sub = await learned(w);
   slow(w, 3000);
-  // The run's AI token cap is spent: the first helper call of the replay stops the run (LIMIT_REACHED), not the element.
+  // D-integ-learn: loadWait now waits the slow page out, so the saved search box would be found with no helper call. The box is
+  // renamed: the step needs the helper (AI repair), and the run's AI token cap is spent: that first helper call stops the run
+  // (LIMIT_REACHED), not the element. The back-off it paid on the slow page must not be recorded either.
+  (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
   await w.db.owner.execute(sql`update users set settings = jsonb_set(settings, '{runTokenCap}', '1'::jsonb) where id = ${w.user.id}`);
   const before = (await stepRows(w)).map((r) => `${r.stepKey}|${r.role}|${r.label}|${r.fails}|${r.waitMs}`).sort();
   const run = await runSkill(w, sub.id, WA, { approve: true });
@@ -333,27 +338,29 @@ scenario("learn:memory-rows-set-updated-at", {}, async (w) => {
   assert.ok((await stepRows(w)).find((r) => r.role === "textbox")!.updatedAt > old, "a failure update refreshed updated_at");
 });
 
-// R5 MED-A: a wait the probe or the learned look paid is recorded although the new control changes the page_sig (the loop starts again).
+// R5 MED-A: a wait paid before the step's page was ready is recorded although the page that came changed the page_sig (the loop
+// started again on each fresh look). D-integ-learn: loadWait pays it (and re-enters the loop at each look), learnPost records it.
 scenario("learn:learned-wait-stays-over-three-replays", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const sub = await learned(w);
   slow(w, 3000);
-  const good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
-  const lost = () => ({ op: "CLICK", target_id: 9999, reason: "the search box" });
-  w.model.use({ act: lost, explore_act: lost });
   const first = await runSkill(w, sub.id, WA, { approve: true });
-  w.model.use(good);
-  await w.human.action({ type: "run_stop", runId: first!.id }).catch(() => undefined);
+  assert.equal(first?.status, "done", "the first replay waited the slow page out");
   const wait = async () => (await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs ?? 0;
-  assert.equal(await wait(), 3000);
+  assert.equal(await wait(), 3500, "the back-off paid 0.5 + 1 + 2 s before the chats came");
   for (let i = 0; i < 3; i++) {
+    const n = w.ext.waits.length;
     const r = (await runSkill(w, sub.id, WA, { approve: true }))!;
     assert.equal(r.status, "done", `replay ${i + 1} done`);
+    assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3500], `replay ${i + 1}: one look of the learned wait`);
     assert.ok(await wait() >= 3000, `replay ${i + 1}: the stored wait is still ${await wait()} (>= 3000)`);
   }
 });
 
-// R5 LOW-B: a page whose controls keep changing is re-entered at most twice per step, then the step goes to the human (page_left).
-scenario("learn:reentry-is-capped", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+// R5 LOW-B: a page whose controls keep changing (a live list) is not looped on forever: the step goes to the human.
+// D-integ-learn: lane/learn's probe re-entry cap (REENTER_MAX, page_left) is gone with the probes (noProbe). The one wait owner,
+// loadWait, re-enters the loop at each fresh look; its looks are bounded (LOAD_BACKOFF_MS) and it stops waiting once the page has
+// controls. The step is then resolved once on the page as it is and, with the step's element still missing, handed to the human.
+scenario("learn:live-page-is-not-looped-on", { invariants: false, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const sub = await learned(w);
   slow(w, 3000);
   let loads = 0;
@@ -364,10 +371,11 @@ scenario("learn:reentry-is-capped", { invariants: false, world: { wa: { rotate: 
     const win = tab.window as unknown as { __wake?: (ms: number) => void };
     if (win.__wake) win.__wake = () => { if (++loads < 40) tab.document.body.insertAdjacentHTML("beforeend", `<button>live ${loads}</button>`); };
   };
+  const n = w.ext.acts.length;
   const r = await runSkill(w, sub.id, WA, { approve: true }).catch(() => undefined);
-  assert.ok(loads <= 6, `3 runs of the step x 2 probe looks at most, saw ${loads} looks`);
+  assert.ok(loads >= 1 && loads <= 6, `a bounded number of looks, saw ${loads}`);
   assert.notEqual(r?.status, "done");
-  const why = await w.db.owner.select({ f: runSteps.failureClass }).from(runSteps).where(eq(runSteps.runId, r!.id));
-  assert.ok(why.some((x) => x.f === "page_left"), `the step was handed over as page_left: ${JSON.stringify(why)}`);
+  const rows = await w.db.owner.select({ m: runSteps.method, ok: runSteps.ok, f: runSteps.failureClass }).from(runSteps).where(eq(runSteps.runId, r!.id));
+  assert.ok(rows.some((x) => x.m === "human" && x.ok === false), `the step was handed to the human: ${JSON.stringify(rows)}`);
+  assert.deepEqual(w.ext.acts.slice(n).filter((a) => a.op !== "OPEN" && /^live /.test(a.label ?? "")), [], "nothing was acted on the live list");
 });
-
