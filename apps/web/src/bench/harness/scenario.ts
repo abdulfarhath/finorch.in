@@ -13,6 +13,22 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { assertInvariants, noEmptySend, type CheckOptions } from "./invariants";
 import { world, type World, type WorldOptions } from "./world";
+import { setFreeModeForTest, setLeanShots, setQualityFirst } from "@/lib/policy";
+import { setModelTier } from "@/lib/ai/models";
+
+/**
+ * main-green: the process-wide test switches (quality mode, lean shots, model tier, free mode, the page-model env) a row
+ * sets. They hold for the row's WHOLE life: its body, `w.idle()`, the invariants and `w.close()` (the run's own work that
+ * is still going when the body returns, such as a step check off the hot path, must see the same switches), and are reset
+ * here after the world closed, so nothing leaks into the next row of the file. A row sets them in `before` (or its body).
+ */
+export function resetTestSwitches(): void {
+  setQualityFirst(null);
+  setLeanShots(null);
+  setModelTier(null);
+  setFreeModeForTest(null);
+  delete process.env.QUALITY_PAGE_MODEL;
+}
 
 export interface ScenarioOptions {
   /** The CORE2 item(s) whose fix turns this scenario green ("CORE2-1", or "CORE2-1+CORE2-3" when both are needed). */
@@ -20,13 +36,18 @@ export interface ScenarioOptions {
   world?: WorldOptions;
   invariants?: CheckOptions | false;
   timeout?: number;
+  /** Sets the row's test switches (setQualityFirst, setLeanShots, ...) before its world is made; reset after it closed. */
+  before?: () => void;
 }
 
 const short = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6).join(" | ").slice(0, 600);
 
 export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>): void {
   test(name, { timeout: o.timeout ?? 60_000 }, async (t) => {
-    const w = await world(o.world);
+    resetTestSwitches(); // a row starts from the env's switches, whatever an earlier test of the file left
+    o.before?.();
+    let w: World;
+    try { w = await world(o.world); } catch (e) { resetTestSwitches(); throw e; }
     let err: unknown;
     // The server's own waits (the A4 hello wait in ws/gateway.ts) are unref'd timers: in the bench nothing else may hold
     // the event loop open, and node then ends the test as "Promise resolution is still pending". A live server always has
@@ -42,7 +63,7 @@ export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: Tes
       err = e;
     } finally {
       clearInterval(keepAlive);
-      await w.close();
+      await w.close().finally(resetTestSwitches);
     }
     if (o.knownRed) {
       // Only a failed CHECK is the known bug. A crash of the scenario or the harness (TypeError, "bench: no … card",

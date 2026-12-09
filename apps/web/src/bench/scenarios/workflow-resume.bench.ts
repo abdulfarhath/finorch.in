@@ -569,12 +569,15 @@ scenario("workflow-skill-start-not-called-on-rollback", { world: { wa: { rotate:
       throw new Error("boom");
     })), /boom/);
     assert.equal(made, "started", "the run was made inside the transaction that then rolled back");
-    await new Promise((ok) => setTimeout(ok, 700));
+    // main-green: the bench clock (harness/clock.ts) turns every short timer into 1 ms, so a fixed "700 ms" sleep was a 1 ms
+    // sleep, shorter than the 300 ms (1 ms) start timer plus its database read whenever PGlite was busy (the full run): wait
+    // for every scheduled job and query to finish instead. A start that was ever going to happen has happened by then.
+    await w.idle();
     assert.deepEqual(started, [], "a rolled-back creation never calls the starter");
     // A committed one does.
     const ok = await w.as(() => withUser(appDb(), w.user.id, async (tx) => skillExecutor.run(tx, await ctx(tx), block, scope)));
     assert.equal(ok.kind, "started");
-    await new Promise((r) => setTimeout(r, 700));
+    await w.idle();
     assert.deepEqual(started, (ok as { runIds: string[] }).runIds, "a committed creation starts its run");
   } finally {
     setRunStarter(null);

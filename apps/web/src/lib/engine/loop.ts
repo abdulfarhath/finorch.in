@@ -189,6 +189,8 @@ interface RunState {
   loadWaits?: number;
   /** L3: how many times the Q4 look found the page moved (the loop then re-checks the new page). */
   confirmMoves?: number;
+  /** main-green: `stale_target` re-looks spent on this step (the act did not run; STALE_RETRIES, then the usual hand-over). */
+  staleTries?: { stepId: string; n: number };
   loadedSig?: string;
   /** D-integ-learn: ms the back-off paid in this loading wait so far; what it paid before `stepId`'s page was ready (learnPost records it). */
   loadWaitedMs?: number;
@@ -1034,6 +1036,21 @@ const healContext = (st: RunState, step: RecipeStep) => {
 };
 
 /** L3: the page moved under a Q4 look. True = look again (up to 3 moves in a row); the 4th resets the count (L-c) so a resumed run starts fresh, and the caller hands to the user. */
+/** main-green: re-looks one step may take after `stale_target` before it goes to the owner as a repair. */
+const STALE_RETRIES = 2;
+
+/**
+ * main-green (CONTRACT §6 `stale_target`, §8 h "always re-resolve on the new snapshot"): the page refused the act before it ran,
+ * because its look is newer than the one the act was resolved on (a WAIT the loop sent for a look crossed the act, the page
+ * re-rendered). Nothing ran, so the step is resolved again on the newest snapshot, a few times per step; then the owner.
+ */
+export function staleRetryAllowed(st: { staleTries?: { stepId: string; n: number } }, stepId: string): boolean {
+  const n = st.staleTries?.stepId === stepId ? st.staleTries.n + 1 : 1;
+  if (n > STALE_RETRIES) { st.staleTries = undefined; return false; }
+  st.staleTries = { stepId, n };
+  return true;
+}
+
 export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
   if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return true;
   st.confirmMoves = undefined;
@@ -1245,6 +1262,7 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
 
   if (r.ok) {
+    st.staleTries = undefined;
     await learnPostSafe(learnCtx(st), pre, step, { ok: true, targetId: r.act.target_id, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
     tick(st, step, "code");
     await tx(st, async (t) => {
@@ -1264,6 +1282,11 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   }
   const exec = st.execFailure;
   if (exec === "halt") return true; // paused, gate open or socket gone before anything was sent
+  if (exec === "stale_target" && staleRetryAllowed(st, step.id)) {
+    // main-green: the act never ran (the page's epoch check refused it). No step row, no miss learned: look again and re-resolve.
+    if (st.inFlight === step.id) { st.inFlight = undefined; await tx(st, (t) => saveState(t, st)); }
+    return false;
+  }
   // The value was empty at typing time ("" or invalid), or the extension could not fetch the file: the act did not
   // type anything. Ask in the chat and wait; the step runs again after the value is saved.
   if (exec === "missing_data" || exec === "file_unavailable") {

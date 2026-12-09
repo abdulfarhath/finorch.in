@@ -15,11 +15,12 @@ import type { World } from "../harness/world";
 const WA = "message chinnu saying hi on whatsapp";
 
 function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>): void {
-  scenario(name, o, async (w, t) => {
+  // main-green: the switches hold until the world closed (scenario.ts resets them), not only while the body runs.
+  scenario(name, { ...o, before: () => {
+    o.before?.();
     setQualityFirst(process.env.QUALITY_PROOF === "off" ? false : true);
     setLeanShots(false); // the mask pipeline rows: a screenshot before every explorer call (lean mode: lean-tab.bench.ts)
-    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); }
-  });
+  } }, fn);
 }
 const imageCalls = (w: World) => w.model.log.filter((r) => r.images > 0);
 const asked = (w: World) => w.ext.framesIn.filter((f) => "shot_ids" in f.raw).length;
