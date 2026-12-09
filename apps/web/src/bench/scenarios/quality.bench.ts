@@ -10,7 +10,7 @@ import { setFreeModeForTest, setQualityFirst } from "@/lib/policy";
 import { modeForHosts } from "@/lib/gov";
 import { SIM } from "../../../../simulator/src/pages";
 import { q as sql } from "../harness/checks";
-import { lastCard, lastRun, runSkill, savedSubagent, typedOn, waOrder, ytOrder } from "../harness/flows";
+import { runById, lastCard, lastRun, runSkill, savedSubagent, typedOn, waOrder, ytOrder } from "../harness/flows";
 import { messages, putRunValue, uuidv7, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { decodePng } from "@/lib/ai/png";
@@ -458,9 +458,13 @@ q("replay-look-moved-page-is-rechecked", {}, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   const looks = (from: number) => w.ext.framesIn.slice(from).filter((f) => "shot_ids" in f.raw).length;
-  let from = w.ext.framesIn.length;
   await runSkill(w, sub.id, WA, { approve: true });
+  // Integ: the baseline stops at Send like the moved run below (a run that goes on to the end also takes the final check's look, lane rules + Q2).
+  let from = w.ext.framesIn.length;
+  const base = await runSkill(w, sub.id, WA);
   const plain = looks(from);
+  await w.human.action({ type: "run_stop", runId: base!.id }).catch(() => undefined);
+  await w.idle();
   assert.ok(plain > 0, "the replay asks for looks with a screenshot");
   w.ext.moveOnLook = (tab) => {
     const b = tab.window.document.createElement("button");
@@ -471,4 +475,22 @@ q("replay-look-moved-page-is-rechecked", {}, async (w) => {
   await runSkill(w, sub.id, WA);
   assert.equal(w.ext.moveOnLook, undefined, "the page moved under a look");
   assert.ok(looks(from) > plain, `a moved page is looked at again before any step is resolved on it (${looks(from)} looks, ${plain} without the move)`);
+});
+
+// Integ (lane/rules #10 + Q2): the replay's final check is quality's effect check. "no" = the run is not Done (check failed, with the
+// model's reason); "yes" = Done. Fail-without-fix: the hook returned ok always and the replay said Done.
+q("replay-final-check-is-the-quality-check", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "no", reason: "the message is not in the chat" } : { happened: "yes", reason: "ok" }) });
+  const bad = await runSkill(w, sub.id, WA, { approve: true });
+  await w.idle();
+  const ended = await runById(w, bad!.id);
+  assert.equal(ended?.status, "failed", "a replay the final check says no to is not Done");
+  assert.match(ended?.outcome ?? "", /^Check failed: the final check does not see the result/);
+  w.model.use({ effect_check: () => ({ happened: "yes", reason: "ok" }) });
+  const good = await runSkill(w, sub.id, WA, { approve: true });
+  await w.idle();
+  assert.equal((await runById(w, good!.id))?.status, "done", "a yes is Done");
+  assert.ok(reqs(w, "effect_check").filter((r) => /whole task/.test(r.text)).length >= 2, "the replay asked the final check each time");
 });
