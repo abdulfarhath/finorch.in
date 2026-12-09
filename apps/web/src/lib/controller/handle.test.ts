@@ -801,10 +801,10 @@ test("EXT: [Yes, N] reaches approveClick as the boolean true; a plain Yes passes
 test("EXT: the brain's steer repeat_count (1..20) goes to the run; another number is dropped and the steer goes on", async () => {
   const good = world(ROWS.running, () => ({ intent: "steer", hint: "stop after 5", repeat_count: 5 }) as Intent);
   await handleUserEvent("chat-1", say("stop after 5"), good.deps);
-  assert.deepEqual(good.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 5", 5]);
+  assert.deepEqual(good.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 5", 5, "stop after 5"], "the user's own words go along (fix-ordervals correction)");
   for (const bad of [25, 0, -1, 2.5, "5"]) {
     const w = world(ROWS.running, () => ({ intent: "steer", hint: "stop after 25", repeat_count: bad }) as unknown as Intent);
     await handleUserEvent("chat-1", say("stop after 25"), w.deps);
-    assert.deepEqual(w.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 25"], `${String(bad)} dropped`);
+    assert.deepEqual(w.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 25", undefined, "stop after 25"], `${String(bad)} dropped`);
   }
 });
