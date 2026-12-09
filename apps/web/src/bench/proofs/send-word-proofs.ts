@@ -22,7 +22,7 @@ const BENCH = "apps/web/src/bench/scenarios/send-word.bench.ts";
 const TRAINING = "apps/web/src/lib/engine/training.ts", HANDLE = "apps/web/src/lib/controller/handle.ts", GATES = "packages/snapshot/src/gates.ts", HANDS = "apps/extension/src/hands.ts", PICK = "apps/web/src/lib/engine/send-pick.ts";
 
 const NO_ATTACH = P(TRAINING, 'if (kind === "SUBMIT" && !o.target && snap && scan) {', 'if (false && kind === "SUBMIT" && !o.target && snap && scan) {');
-const NO_FINDER = P(GATES, "return after.length === 1 ? after[0] : all.length === 1 ? all[0] : undefined;", "return undefined;");
+const NO_FINDER = P(GATES, "if (after.length === 1) return after[0];", "return undefined;");
 const NO_STRUCT = P(GATES, 'if (e.role === "button" && sendArrow(e) && !controls.has(e.id)) controls.set(e.id, K.SUBMIT);', "void sendArrow;");
 const NO_PAY_A = P(GATES, "  if (kind && kind !== K.SUBMIT) return false;\n", "");
 const CLICKCHECK = "apps/extension/src/page/click-check.ts";
@@ -48,13 +48,15 @@ export const PROOFS: Proof[] = [
   { row: "send-word:free-mode-with-no-control-picks-from-the-order", break: "free mode never asks the picker at the gate", patches: [P(TRAINING, "(free ? await db(l, (t) => pickSendControl(", "(false ? await db(l, (t) => pickSendControl(")] },
   { row: "send-word:payment-is-never-pressed-even-if-the-model-names-it", break: "code, extension and the live element check let a payment control pass", patches: [NO_PAY_A, NO_PAY_B, NO_EXT, NO_LIVE] },
   { row: "send-word:gov-submit-still-asks", break: "free mode ignores the government host", patches: [P(TRAINING, "const free = (await db(l, (t) => freeMode(t, l.userId))) &&", "const free = true ||")] },
+  { row: "send-word: on an OTP / captcha / payment page an unnamed arrow", break: "structural rule ignores the page's own gate", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "if (found.size > 0 || declaration || controls.has(box.id)) return;", "if (false) return;")] },
+  { row: "send-word: a control the scan marks PAYMENT is refused by its kind", break: "scan kind not checked in sendControlOk", unit: "packages/snapshot/src/gates.test.ts", patches: [NO_PAY_A, P(GATES, "  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return false; // another gate owns this page\n", ""), NO_PAY_B] },
   // Unit rows (snapshot / extension packages).
   { row: "send-word: findSendControl prefers a gate-opening Submit", break: "the gate's own order is ignored (snapshot order)", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "const first = (scan.gates.find((g) => g.kind === K.SUBMIT)?.elementIds ?? []).map((id) => snapshot.els[id]).find((e): e is SnapEl => !!e && all.includes(e));", "const first = all[0] && (scan.gates.find((g) => g.kind === K.SUBMIT)?.elementIds ?? []).length ? all[0] : undefined;")] },
   { row: "send-word: a nameless button right after a filled message box is the box's Send", break: "no structural rule", unit: "packages/snapshot/src/gates.test.ts", patches: [NO_STRUCT] },
   { row: "send-word: sendControlOk takes a near unnamed arrow", break: "distance not checked", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "Math.abs(k - i) <= SEND_NEAR", "true")] },
   { row: "send-word: sendControlOk takes a near unnamed arrow", break: "another gate kind passes (scan)", unit: "packages/snapshot/src/gates.test.ts", patches: [NO_PAY_A, NO_PAY_B] },
   { row: "send-word: findSendControl prefers a gate-opening Submit", break: "the gate-opening Submit is not preferred", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "  if (first) return first;", "")] },
-  { row: "send-word: on a gate page every button is SUBMIT", break: "a list row can be the Send", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "&& !e.secret && !e.row && !e.search && (!!e.label", "&& !e.secret && (!!e.label")] },
+  { row: "send-word: on a gate page every button is SUBMIT", break: "a list row can be the Send (finder and check)", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "&& !e.secret && !e.row && !e.search && (!!e.label", "&& !e.secret && (!!e.label"), P(GATES, "|| el.secret || el.row || el.search) return false;", "|| el.secret || el.search) return false;")] },
   { row: "send-word: an arrow the owner's words named is clicked only next to a filled box", break: "extension takes any SUBMIT-less control", unit: "apps/extension/src/hands.test.ts", patches: [P(HANDS, "&& !sendControlOk(snap, el, scan)", "&& false")] },
 ];
 

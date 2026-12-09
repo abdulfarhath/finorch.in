@@ -198,14 +198,17 @@ export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(s
   const named = (e: SnapEl) => (e.role === "button" || e.role === "link") && e.state !== "disabled" && !e.secret && !e.row && !e.search && (!!e.label?.trim() || !!e.key);
   const all = snapshot.els.filter((e) => named(e) && scan.controls.get(e.id) === K.SUBMIT);
   // The gate's own order (the control that names the gate first), as the detector always took it.
+  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return undefined; // another gate owns this page (OTP, captcha, payment, login, signing)
   const first = (scan.gates.find((g) => g.kind === K.SUBMIT)?.elementIds ?? []).map((id) => snapshot.els[id]).find((e): e is SnapEl => !!e && all.includes(e));
   if (first) return first;
+  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return undefined; // another gate owns this page
   const after = all.filter((e) => {
     const i = snapshot.els.indexOf(e);
     const prev = snapshot.els.slice(0, i).reverse().find((x) => !CONTEXT.has(x.role));
-    return prev?.role === "textbox" && prev.state === "filled" && !prev.secret;
+    return prev?.role === "textbox" && prev.state === "filled" && !prev.secret && !scan.controls.has(prev.id);
   });
-  return after.length === 1 ? after[0] : all.length === 1 ? all[0] : undefined;
+  if (after.length === 1) return after[0];
+  return all.length === 1 && sendControlOk(snapshot, all[0], scan) ? all[0] : undefined; // never a lone control far from any typed box
 }
 
 /**
@@ -217,12 +220,13 @@ export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(s
 export function sendControlOk(snapshot: Snapshot, el: SnapEl | undefined, scan: GateScan = scanGates(snapshot)): el is SnapEl {
   if (!el || (el.role !== "button" && el.role !== "link") || el.state === "disabled" || el.secret || el.row || el.search) return false;
   if (!el.label?.trim() && !el.key) return false;
+  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return false; // another gate owns this page
   const kind = scan.controls.get(el.id);
   if (kind && kind !== K.SUBMIT) return false;
   const word = gateKindOfText(el.label ?? "");
   if (word && word !== K.SUBMIT) return false; // a label the rules read as another gate word (pay, OTP, login, signing), whatever the scan did with it
   const i = snapshot.els.indexOf(el);
-  return snapshot.els.some((b, k) => b.role === "textbox" && !b.secret && !b.search && b.state === "filled" && Math.abs(k - i) <= SEND_NEAR
+  return snapshot.els.some((b, k) => b.role === "textbox" && !b.secret && !b.search && b.state === "filled" && !scan.controls.has(b.id) && Math.abs(k - i) <= SEND_NEAR
     && snapshot.els.slice(Math.min(k, i) + 1, Math.max(k, i)).every((x) => CONTEXT.has(x.role) || x.role === "button"));
 }
 
@@ -253,7 +257,10 @@ export function scanGates(snapshot: Snapshot): GateScan {
   // Part A (send-word): an icon-only send arrow has no word the rules above can read (WhatsApp's arrow is a bare svg). Structure
   // names it: the control right after a filled, ordinary text box (only static text between) that has no name of its own (no
   // label, or only an inner icon's name) is the box's Send. It guards only (code never acts on it), like a labelled "Send".
+  // Only on a page with no gate signal (an OTP / captcha / payment page keeps the gate kinds its page-wide rule gives), and never
+  // after a box that is itself a gate control.
   els.forEach((box, i) => {
+    if (found.size > 0 || declaration || controls.has(box.id)) return;
     if (box.role !== "textbox" || box.secret || box.search || box.state !== "filled") return;
     for (let j = i + 1; j < els.length; j++) {
       const e = els[j]!;

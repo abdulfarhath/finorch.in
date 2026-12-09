@@ -160,7 +160,7 @@ const gateOnly = (v: ExplorerView) => (v.noPage ? { op: "OPEN", url: v.req.text.
 // the detector says nothing, the explorer answers GATE SUBMIT, the AI names the control. Payment and OTP stay the owner's.
 const PAY = `<!doctype html><html><head><title>Vendor</title></head><body><main><h1>Vendor</h1><label>Note <input aria-label="Note" value="march invoice"></label><button onclick="window.__fixture.log('paid', {})">Send ₹500 to the vendor for the march invoice number forty two now please</button></main></body></html>`;
 const SUBMIT = `<!doctype html><html><head><title>Return</title></head><body><main><h1>File return</h1><button onclick="window.__fixture.log('submitted', {})">Submit</button></main></body></html>`;
-const OTP = `<!doctype html><html><head><title>Verify</title></head><body><main><h1>Verify</h1><label>Note <input aria-label="Note" value="march return"></label><button onclick="window.__fixture.log('verified', {})"><span data-icon="otp">o</span></button></main></body></html>`;
+const OTP = `<!doctype html><html><head><title>Verify</title></head><body><main><h1>Verify</h1><label>Note <input aria-label="Note" value="march return"></label><button onclick="window.__fixture.log('verified', {})"><span data-icon="otp"></span></button></main></body></html>`;
 
 
 // A control the owner's words name but that is not next to the box the run typed in: refused by code (and again by the extension).
@@ -216,3 +216,17 @@ scenario("send-word:otp-gate-answer-stays-the-owners", { invariants: { skip: ["I
 });
 
 void isNull; void gateEvents;
+
+// An OTP page on an ordinary host: the owner types the code, the nameless arrow beside it is the OTP's: the explorer CLICKs it, code opens
+// no Send for it, free mode never presses it.
+const OTP_ARROW = `<!doctype html><html><head><title>Verify</title></head><body><main><h1>Enter the OTP</h1><label>Enter OTP <input aria-label="Enter OTP" value="123456"></label><button data-testid="go" onclick="window.__fixture.log('verified', {})"><svg width="8" height="8"></svg></button></main></body></html>`;
+scenario("send-word:an-arrow-on-an-otp-page-is-never-pressed", { invariants: { skip: ["I6"] }, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("bank.test", () => ({ html: OTP_ARROW }));
+  w.model.use({ explore_act: (req) => { const v = viewOf(req); if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" }; const b = v.rows.find((r) => r.role === "button"); return b ? { op: "CLICK", target_id: b.id, reason: "go on" } : { op: "GATE", gate: "SUBMIT", reason: "final" }; }, pick_control: arrow });
+  const id = await startOn(w, "bank.test", "verify on bank.test");
+  await w.human.say("send it");
+  await w.idle();
+  assert.equal(w.browser.events.filter((e) => e.kind === "verified").length, 0, "the OTP arrow was never pressed");
+  assert.equal((await runById(w, id))?.status, "waiting_human");
+});
