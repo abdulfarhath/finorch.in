@@ -19,10 +19,8 @@ const WA = "message chinnu saying hi on whatsapp";
 const NO_ROTATE = { wa: { rotate: false, newOnTop: false } };
 
 function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>): void {
-  scenario(name, o, async (w, t) => {
-    setQualityFirst(true);
-    try { await fn(w, t); } finally { setQualityFirst(null); }
-  });
+  // main-green: the switch holds until the world closed (scenario.ts resets it), not only while the body runs.
+  scenario(name, { ...o, before: () => { o.before?.(); setQualityFirst(true); } }, fn);
 }
 const calls = (w: World, from: number, tool?: string) => w.model.log.slice(from).filter((r) => !tool || r.tool === tool);
 

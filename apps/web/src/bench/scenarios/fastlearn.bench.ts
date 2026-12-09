@@ -243,8 +243,8 @@ scenario("off-screen-controls-are-one-line", {}, async (w) => {
 scenario("quality-page-reading-is-opus-and-not-low-by-default", {}, async (w) => {
   // OPUS-ALL (owner 10 Dec 2026): the accurate tier (default): a learning run's explorer calls are ALL Opus, none at low effort.
   const run = await aRun(w);
-  setQualityFirst(true);
-  try {
+  setQualityFirst(true); // main-green: until the world closed (scenario.ts resets it)
+  {
     let stuck = false;
     w.model.use({ explore_act: () => ({ acts: [stuck ? { op: "STUCK", reason: "nothing fits" } : { op: "CLICK", target_id: 0, reason: "go on" }] }) });
     await look(w, run.id, run.sessionId, snapOf(3));
@@ -257,16 +257,16 @@ scenario("quality-page-reading-is-opus-and-not-low-by-default", {}, async (w) =>
     const all = calls(w).slice(-5); // the five looks above (earlier calls are the run set-up, before quality was switched on)
     assert.equal(all.length, 5, "five explorer calls");
     for (const c of all) { assert.equal(c.model, MODEL_IDS.opus, "every explore call: Opus"); assert.notEqual(c.effort, "low", "no low effort"); }
-  } finally { setQualityFirst(null); }
+  }
 });
 
 scenario("quality-page-reading-is-fast-unless-stuck", {}, async (w) => {
   // C7 (review, mutation f), FINORCH_MODEL_TIER=fast only: in quality mode a routine page read goes to Sonnet at LOW effort; a retry-ladder look (last
   // error) and the look after a STUCK answer go to Opus at the prompt's own effort (not low).
   const run = await aRun(w);
-  setQualityFirst(true);
+  setQualityFirst(true); // main-green: both switches hold until the world closed (scenario.ts resets them)
   setModelTier("fast");
-  try {
+  {
     let stuck = false;
     w.model.use({ explore_act: () => ({ acts: [stuck ? { op: "STUCK", reason: "nothing fits" } : { op: "CLICK", target_id: 0, reason: "go on" }] }) });
     await look(w, run.id, run.sessionId, snapOf(3));
@@ -287,5 +287,5 @@ scenario("quality-page-reading-is-fast-unless-stuck", {}, async (w) => {
     await look(w, run.id, run.sessionId, snapOf(3), { done: ["x", "y", "z", "w"] });
     assert.equal(calls(w).at(-1)!.model, MODEL_IDS.sonnet, "back to routine: Sonnet");
     assert.equal(calls(w).at(-1)!.effort, "low");
-  } finally { setQualityFirst(null); setModelTier(null); }
+  }
 });

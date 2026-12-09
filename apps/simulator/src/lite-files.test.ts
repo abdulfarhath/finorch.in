@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { test } from "node:test";
 import { CANARY } from "@orchesh/shared";
 import { MAX_UPLOAD, PERIODS, arnOf, gstr2bPdf } from "./lite-files.ts";
@@ -132,13 +133,24 @@ test("Submit needs an uploaded file, then shows the ARN and the acknowledgement 
 });
 
 test("HTTP: real Content-Disposition attachment, content types, 10 MB upload reaches the page check", async () => {
-  const port = 4300 + Math.floor(Math.random() * 500);
-  const child = spawn("npx", ["tsx", "src/server.ts"], { cwd: import.meta.dirname + "/..", env: { ...process.env, SIM_PORT: String(port) }, stdio: "ignore", detached: true });
+  // main-green: a port the OS says is free (a random 4300-4799 port could be held by another test file of the same run: the
+  // simulator then died at once, the checks ran against nothing and the cleanup's kill threw ESRCH, hiding why).
+  const port = await new Promise<number>((ok, no) => {
+    const srv = createServer().once("error", no).listen(0, "127.0.0.1", () => { const a = srv.address(); srv.close(() => ok(typeof a === "object" && a ? a.port : 0)); });
+  });
+  // The simulator uses its own tsconfig: `pnpm test` sets TSX_TSCONFIG_PATH (relative, for apps/web) for its unit stage, and in
+  // this cwd that path does not exist (tsx exits 1 at once).
+  const { TSX_TSCONFIG_PATH: _web, ...env } = process.env;
+  const child = spawn("npx", ["tsx", "src/server.ts"], { cwd: import.meta.dirname + "/..", env: { ...env, SIM_PORT: String(port) }, stdio: "ignore", detached: true });
+  let exited: number | null | undefined;
+  child.once("exit", (code) => { exited = code; });
   try {
     const base = `http://localhost:${port}`;
-    for (let i = 0; i < 100; i++) {
-      try { await fetch(base + "/lite/login"); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+    let up = false;
+    for (let i = 0; i < 200 && !up && exited === undefined; i++) {
+      try { await fetch(base + "/lite/login"); up = true; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
+    assert.ok(up, `the simulator answered on port ${port} (exit code ${String(exited)})`);
     const login = await fetch(base + "/lite/login", {
       method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ username: SIM.username, password: SIM.password, captcha: SIM.captcha }),
@@ -159,6 +171,7 @@ test("HTTP: real Content-Disposition attachment, content types, 10 MB upload rea
     assert.equal(p.status, 200);
     assert.match(await p.text(), /larger than 10 MB/);
   } finally {
-    if (child.pid) process.kill(-child.pid); // the whole group: npx and tsx start a node child
+    // the whole group: npx and tsx start a node child. Already gone (it exited) is not an error of this test.
+    if (child.pid) try { process.kill(-child.pid); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") console.error("simulator cleanup:", (e as Error).message); }
   }
 });

@@ -9,7 +9,7 @@
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "eslint .",
-    "test": "tsx --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" && pnpm bench",
+    "test": "TSX_TSCONFIG_PATH=apps/web/tsconfig.json tsx --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" && pnpm bench",
     "bench": "TSX_TSCONFIG_PATH=apps/web/tsconfig.json tsx --test \"apps/web/src/bench/scenarios/*.bench.ts\"",
     "gen:enums": "tsx scripts/gen-enums.ts",
     "sim": "pnpm --filter @orchesh/simulator run sim",

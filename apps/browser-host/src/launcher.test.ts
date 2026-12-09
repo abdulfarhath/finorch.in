@@ -622,11 +622,15 @@ test("launcher: while one user's kill is still sweeping, another user's request 
   let release!: () => void;
   const slow = new Launcher(cfgFor(r.root), { listProcs: () => [{ pid: 9, state: "S", unsure: false }], signal: (() => undefined) as never });
   const t0 = Date.now();
-  const stuck = (slow as unknown as { killAllOf(u: number): Promise<void> }).killAllOf(20000).catch(() => "threw");
+  let settled = false;
+  const stuck = (slow as unknown as { killAllOf(u: number): Promise<void> }).killAllOf(20000).catch(() => "threw").finally(() => { settled = true; });
   void release;
-  await new Promise((res) => setTimeout(res, 100)); // the sweep is in its sleeps now
+  await new Promise((res) => setTimeout(res, 100)); // the sweep is in its sleeps now (40 rounds of 25 ms)
   const answered = Date.now();
   await new Promise<void>((res) => setImmediate(res)); // the event loop is free: a timer/immediate ran while the sweep is pending
-  assert.ok(Date.now() - answered < 50 && answered - t0 >= 100, "the event loop was not blocked by the sweep");
+  // main-green: judged by order, not by a wall-clock bound (a "< 50 ms" setImmediate failed under the full run's load). A sweep
+  // that blocked the loop (a sync sleep) would have ended before the 100 ms timer or the immediate could run.
+  assert.ok(answered - t0 >= 100, "the timer ran after its 100 ms");
+  assert.equal(settled, false, "the event loop was not blocked by the sweep: the timer and the immediate ran while it was pending");
   assert.equal(await stuck, "threw");
 });

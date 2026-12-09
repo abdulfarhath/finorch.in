@@ -34,11 +34,12 @@ const LITE_VALUES = {
  * Targeted per-row breaks of the product code: src/bench/proofs/quality-proofs.ts (docs/review/quality-proofs.md).
  */
 export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>, on = true, invariant = false): void {
-  scenario(name, o, async (w, t) => {
+  // main-green: the switches hold until the world closed; scenario.ts resets them (and the model tier, QUALITY_PAGE_MODEL).
+  scenario(name, { ...o, before: () => {
+    o.before?.();
     setQualityFirst(process.env.QUALITY_PROOF === "off" && !invariant ? false : on);
     setLeanShots(false); // these rows test the mask pipeline: a screenshot before every explorer call (lean mode: lean-tab.bench.ts)
-    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); setModelTier(null); delete process.env.QUALITY_PAGE_MODEL; }
-  });
+  } }, fn);
 }
 
 const OPUS = MODEL_IDS.opus;

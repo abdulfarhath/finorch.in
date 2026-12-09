@@ -17,10 +17,8 @@ import type { World } from "../harness/world";
 const WA = "message chinnu saying hi on whatsapp";
 
 function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>): void {
-  scenario(name, o, async (w, t) => {
-    setQualityFirst(true);
-    try { await fn(w, t); } finally { setQualityFirst(null); }
-  });
+  // main-green: the switch holds until the world closed (scenario.ts resets it), not only while the body runs.
+  scenario(name, { ...o, before: () => { o.before?.(); setQualityFirst(true); } }, fn);
 }
 const asked = (w: World) => w.ext.framesIn.filter((f) => "shot_ids" in f.raw).length;
 
@@ -100,8 +98,8 @@ q("lean:big-page-many-acts-bounded-shots", { world: { wa: { contacts: Array.from
 // ── JPEG frames (what the lean-tab extension sends): the server's refusals, through the whole run ─────────────────────────
 // Lean mode is off here only so that a WhatsApp run (fields, echoed values) asks for pictures often; the frames are JPEG.
 const jpegRow = (mode: ShotMode, sent: boolean) => q(`lean:jpeg-frame-${mode}`, {}, async (w) => {
-  setLeanShots(false);
-  try {
+  setLeanShots(false); // until the world closed (scenario.ts resets it)
+  {
     w.ext.shotMode = mode;
     await w.human.say(WA);
     assert.ok(w.ext.shotsSent.length > 0 && w.ext.shotsSent.every((s) => s.png.length > 0), "JPEG frames were sent");
@@ -113,7 +111,7 @@ const jpegRow = (mode: ShotMode, sent: boolean) => q(`lean:jpeg-frame-${mode}`, 
       assert.ok(images <= clean, `images ${images} <= clean looks ${clean}`);
       assert.ok(w.ext.shotsSent.some((s) => s.dyn.length > 0), "the run had looks with dynamic text");
     } else assert.equal(images, 0, `a JPEG frame that breaks a rule reaches no model (${mode})`);
-  } finally { setLeanShots(null); }
+  }
 });
 jpegRow("jpeg-ok", true);
 jpegRow("jpeg-field-skipped", false);
