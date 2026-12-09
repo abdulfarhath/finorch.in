@@ -7,9 +7,11 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setQualityFirst } from "@/lib/policy";
+import { setLeanShots, setQualityFirst } from "@/lib/policy";
 import { ytOrder } from "../harness/flows";
+import { liteScript, siteScript, viewOf, whatsappScript, youtubeScript } from "../harness/explorer-policy";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
+import type { ShotMode } from "../harness/shot";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -93,4 +95,61 @@ q("lean:big-page-many-acts-bounded-shots", { world: { wa: { contacts: Array.from
   assert.ok(acts >= 9, `many acts (${acts})`);
   assert.ok(asked(w) <= 3, `screenshots asked stay bounded (${asked(w)} for ${calls} explorer calls and ${acts} acts)`);
   assert.ok(w.ext.shotsSent.length <= 3, `and few were taken (${w.ext.shotsSent.length})`);
+});
+
+// ── JPEG frames (what the lean-tab extension sends): the server's refusals, through the whole run ─────────────────────────
+// Lean mode is off here only so that a WhatsApp run (fields, echoed values) asks for pictures often; the frames are JPEG.
+const jpegRow = (mode: ShotMode, sent: boolean) => q(`lean:jpeg-frame-${mode}`, {}, async (w) => {
+  setLeanShots(false);
+  try {
+    w.ext.shotMode = mode;
+    await w.human.say(WA);
+    assert.ok(w.ext.shotsSent.length > 0 && w.ext.shotsSent.every((s) => s.png.length > 0), "JPEG frames were sent");
+    const images = w.model.log.filter((r) => r.images > 0).length;
+    if (sent) assert.ok(images > 0, "a covered JPEG of the right size reaches the page-reading call");
+    else if (mode === "jpeg-dyn-skipped") {
+      // Only looks of a page with no dynamic text (a sent bubble, a chat row) may carry a picture, as with PNG (quality-vision.bench.ts).
+      const clean = w.ext.shotsSent.filter((s) => s.dyn.length === 0).length;
+      assert.ok(images <= clean, `images ${images} <= clean looks ${clean}`);
+      assert.ok(w.ext.shotsSent.some((s) => s.dyn.length > 0), "the run had looks with dynamic text");
+    } else assert.equal(images, 0, `a JPEG frame that breaks a rule reaches no model (${mode})`);
+  } finally { setLeanShots(null); }
+});
+jpegRow("jpeg-ok", true);
+jpegRow("jpeg-field-skipped", false);
+jpegRow("jpeg-echo-skipped", false);
+jpegRow("jpeg-dyn-skipped", false);
+jpegRow("jpeg-other-page", false);
+jpegRow("jpeg-size-mismatch", false);
+jpegRow("jpeg-no-boxes", false);
+
+// ── the check is held before DONE, and a planned list of acts is dropped ──────────────────────────────────────────────
+q("lean:failed-last-step-check-blocks-done", {}, async (w) => {
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "yes", reason: "ok" } : { happened: "no", reason: "cannot see it" }) });
+  await ytOrder(w, "play husn song on youtube");
+  const checks = stepChecks(w);
+  const final = w.model.log.find((r) => r.tool === "effect_check" && /whole task/.test(r.text));
+  assert.ok(final && checks.length > 0, "step checks and a final check ran");
+  const last = checks.at(-1)!;
+  const reask = explores(w).find((e) => e.n > last.n && e.n < final.n && /did not see its effect/.test(e.text));
+  assert.ok(reask, "between the last step check (no) and the final check the explorer looked again: DONE was held back once");
+});
+
+q("lean:failed-step-check-drops-the-rest-of-a-planned-list", { world: { yt: { enterIgnored: true } } }, async (w) => {
+  const base = siteScript({ wa: whatsappScript(), yt: youtubeScript(), lite: liteScript() });
+  w.model.use({ explore_act: (req: Parameters<typeof base>[0]) => {
+    const one = base(req);
+    const v = viewOf(req);
+    const btn = v.rows.find((r) => r.role === "button" && r.label === "Search");
+    return { acts: one.op === "TYPE" && btn ? [one, { op: "CLICK", target_id: btn.id, reason: "start the search" }] : [one] };
+  } });
+  let said = 0;
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) || said++ > 0 ? { happened: "yes", reason: "ok" } : { happened: "no", reason: "cannot see it" }) });
+  await ytOrder(w, "play husn song on youtube");
+  const no = stepChecks(w).find((r) => (r.answer as { happened?: string } | undefined)?.happened === "no");
+  assert.ok(no, "a step check said no");
+  const reask = explores(w).find((e) => e.n > no.n && /did not see its effect/.test(e.text));
+  assert.ok(reask, "the explorer was asked again with the note");
+  const next = w.ext.acts.find((a) => a.at > no.at && a.op !== "OPEN");
+  assert.ok(next && next.at > reask.at, "the second act of the old list was not sent before the new answer");
 });

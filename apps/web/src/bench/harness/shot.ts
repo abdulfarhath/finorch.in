@@ -4,15 +4,24 @@
  * apps/extension/src/page/vision.test.ts; here the SERVER gate (lib/ai/shot.ts) is what is under test.
  */
 import type { Snapshot } from "@orchesh/snapshot";
+import { fakeJpeg } from "@/lib/ai/jpeg";
 import { encodePng } from "@/lib/ai/png";
 import { captureMasked, type Box, type VisionIo } from "../../../../extension/src/page/vision";
 
 /** `real:*` modes run the REAL extension orchestration (captureMasked, page/vision.ts) over a fake page; the others fake the frame. */
 export type RealShotMode = "real:ok" | "real:focused-secret" | "real:view-moved" | "real:view-moved-once" | "real:boxes-moved" | "real:boxes-moved-once";
-export type ShotMode = RealShotMode | "ok" | "unmasked" | "partial" | "echo-skipped" | "dyn-skipped" | "no-boxes" | "field-skipped" | "other-page" | "bad-png" | "size-mismatch";
+/** `jpeg-X`: the frame of mode X as the lean-tab extension sends it (`fmt: "jpeg"`; the server reads no pixels of it). */
+export type JpegShotMode = "jpeg-ok" | "jpeg-field-skipped" | "jpeg-echo-skipped" | "jpeg-dyn-skipped" | "jpeg-other-page" | "jpeg-size-mismatch" | "jpeg-no-boxes";
+export type ShotMode = RealShotMode | JpegShotMode | "ok" | "unmasked" | "partial" | "echo-skipped" | "dyn-skipped" | "no-boxes" | "field-skipped" | "other-page" | "bad-png" | "size-mismatch";
 const FIELD = new Set(["textbox", "combobox", "file"]);
 
-export function fakeShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: readonly number[]) {
+export function fakeShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: readonly number[]): ReturnType<typeof fakePngShot> & { fmt?: "jpeg" } {
+  if (!mode.startsWith("jpeg-")) return fakePngShot(snap, epoch, mode, asked);
+  const f = fakePngShot(snap, epoch, mode.slice(5) as ShotMode, asked);
+  return { ...f, png: fakeJpeg(f.w === 321 ? 320 : f.w, f.h).toString("base64"), fmt: "jpeg" };
+}
+
+function fakePngShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: readonly number[]) {
   const fields = snap.els.filter((e) => FIELD.has(e.role) || e.secret).map((e) => e.id);
   const dyn = new Set(snap.els.filter((e) => e.shape !== undefined && e.label === undefined).map((e) => e.id));
   const named = mode === "echo-skipped" ? [] : mode === "dyn-skipped" ? asked.filter((id) => !dyn.has(id)) : asked; // dyn-skipped: covers what echoes, skips the dynamic text

@@ -66,7 +66,7 @@ import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
-import { captureMasked, scaledShot, shotAllowed, type VisionIo } from "./page/vision.ts";
+import { captureMasked, JPEG_BLACK, paintBoxes, scaledShot, shotAllowed, type Box, type VisionIo } from "./page/vision.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
@@ -1354,9 +1354,8 @@ async function mask(tabId: number, req: MaskRequest): Promise<boolean> {
 
 const PNG_PREFIX = "data:image/png;base64,";
 const JPEG_PREFIX = "data:image/jpeg;base64,";
-/** Lean tab: JPEG quality of a model shot, and how dark / how far from a box edge its pixels are checked (see verifyBlack `lossy`). */
+/** Lean tab: JPEG quality of a model shot. */
 const SHOT_JPEG_QUALITY = 60;
-const JPEG_BLACK = { inset: 3, max: 48 } as const;
 
 type MaskAnswer = z.infer<typeof zMaskReply>;
 async function maskAsk(tabId: number, req: MaskRequest): Promise<MaskAnswer | null> {
@@ -1382,6 +1381,7 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
   let covered: number[] = [];
   let viewDrawn: string | null = null;
   let viewProbed: string | null = null;
+  let drawnBoxes: Box[] = [];
   let bmp: ImageBitmap | undefined;
   let b64 = "";
   const io: VisionIo<ImageBitmap> = {
@@ -1392,6 +1392,7 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       dpr = r.dpr ?? 1;
       covered = r.ids ?? [];
       viewDrawn = r.view ?? null;
+      drawnBoxes = r.boxes as Box[];
       return r.boxes;
     },
     probe: async () => { const r = await maskAsk(tabId, { type: "mask", op: "probe", vision: true }); viewProbed = r?.view ?? null; return r?.ok ? r.boxes ?? null : null; },
@@ -1404,27 +1405,28 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       // encode), so what was verified is what is sent.
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: SHOT_JPEG_QUALITY }).catch(() => "");
       if (!url.startsWith(JPEG_PREFIX)) return null;
-      let blob = await (await fetch(url)).blob();
-      let full = await createImageBitmap(blob).catch(() => undefined);
-      if (!full) return null;
+      const first = await createImageBitmap(await (await fetch(url)).blob()).catch(() => undefined);
+      if (!first) return null;
       // L-a: a high-DPI window gives a big picture. Scale to the longest edge; the pixel ratio is scaled the same way, so the
-      // boxes (CSS px) still land on the same pixels.
-      const sc = scaledShot(full.width, full.height, dpr, SHOT_JPEG_MAX_EDGE);
-      if (sc.scale !== 1) {
-        try {
-          const c = new OffscreenCanvas(sc.w, sc.h);
-          const g = c.getContext("2d");
-          if (!g) throw new Error("canvas");
-          g.imageSmoothingEnabled = true;
-          g.drawImage(full, 0, 0, sc.w, sc.h);
-          full.close();
-          blob = await c.convertToBlob({ type: "image/jpeg", quality: SHOT_JPEG_QUALITY / 100 });
-          full = await createImageBitmap(blob);
-          dpr = sc.dpr;
-        } catch {
-          full.close();
-          return null; // fail closed: no shot
-        }
+      // boxes (CSS px) still land on the same pixels. The picture ALWAYS goes through the canvas: the mask boxes are painted
+      // black on it (by construction), it is encoded once, and the bitmap that is checked is decoded from the encoded bytes.
+      const sc = scaledShot(first.width, first.height, dpr, SHOT_JPEG_MAX_EDGE);
+      let blob: Blob;
+      let full: ImageBitmap;
+      try {
+        const c = new OffscreenCanvas(sc.w, sc.h);
+        const g = c.getContext("2d");
+        if (!g) throw new Error("canvas");
+        g.imageSmoothingEnabled = true;
+        g.drawImage(first, 0, 0, sc.w, sc.h);
+        paintBoxes(g, drawnBoxes, sc.dpr);
+        blob = await c.convertToBlob({ type: "image/jpeg", quality: SHOT_JPEG_QUALITY / 100 });
+        full = await createImageBitmap(blob);
+        dpr = sc.dpr;
+      } catch {
+        return null; // fail closed: no shot
+      } finally {
+        first.close();
       }
       b64 = toB64(await blob.arrayBuffer());
       if (b64.length > SHOT_JPEG_MAX_CHARS) { full.close(); b64 = ""; return null; } // over the cap: no shot

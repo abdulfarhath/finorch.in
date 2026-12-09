@@ -8,6 +8,7 @@
  * the bench's own knowledge of the page. Scenarios swap policies (a "bad model") with `model.use({...})`.
  */
 import { setModelTransport, type ModelTransport } from "@orchesh/ai-proxy";
+import { jpegSize } from "@/lib/ai/jpeg";
 import { tick } from "./browser";
 import type { AiPurpose } from "@orchesh/shared";
 
@@ -138,7 +139,11 @@ export class ScriptedModel {
     // A fix request of call() (schema error) is the last message; in the growing explorer chat later messages are plain turns.
     const retry = params.messages.length > 1 && /Invalid tool input|tool now with your answer/.test(msgs.at(-1) ?? "") ? msgs.slice(1).join("\n") : "";
     const imgs = params.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => (b as { type?: string }).type === "image") as { source: { data: string } }[];
-    const imageTokens = imgs.reduce((n, b) => { const h = Buffer.from(b.source.data.slice(0, 48), "base64"); return n + Math.ceil(h.readUInt32BE(16) / 28) * Math.ceil(h.readUInt32BE(20) / 28); }, 0);
+    const imageTokens = imgs.reduce((n, b) => {
+      const h = Buffer.from(b.source.data, "base64");
+      const d = h.length >= 24 && h[0] === 0x89 ? { w: h.readUInt32BE(16), h: h.readUInt32BE(20) } : jpegSize(h); // a PNG header, else a JPEG's frame header (lean tab)
+      return n + (d ? Math.ceil(d.w / 28) * Math.ceil(d.h / 28) : 0);
+    }, 0);
     const req: ModelRequest = {
       images: imgs.length, imageTokens, imageData: imgs.map((b) => b.source.data),
       n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs[0] ?? "", msgs, model: params.model, retry, toolSchema: tool?.input_schema,

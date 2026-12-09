@@ -91,3 +91,17 @@ export const scaledShot = (w: number, h: number, dpr: number, max = SHOT_MAX_EDG
   const k = shotScale(w, h, max);
   return k === 1 ? { w, h, dpr, scale: 1 } : { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)), dpr: dpr * k, scale: k };
 };
+
+/** Lean tab: how a JPEG shot is checked after the last encode: dark enough, and this far (px) in from a box edge (past a JPEG block edge). */
+export const JPEG_BLACK = { inset: 8, max: 16 } as const;
+
+/**
+ * Lean tab: paint every mask box opaque black onto the picture that is about to be encoded (`d` = pixels per CSS px of THAT
+ * picture). The page's own cover layer already made them black; this makes it so by construction, so a layer that did not
+ * render in the capture (a dark theme, a late repaint) can never leave a field readable in the JPEG. The check after the
+ * encode (`verifyBlack`, JPEG_BLACK) then looks at the bytes that leave.
+ */
+export function paintBoxes(g: { fillStyle: unknown; fillRect(x: number, y: number, w: number, h: number): void }, boxes: readonly Box[], d: number): void {
+  g.fillStyle = "#000";
+  for (const [x, y, w, h] of boxes) g.fillRect(Math.floor(x * d), Math.floor(y * d), Math.ceil(w * d) + 1, Math.ceil(h * d) + 1);
+}

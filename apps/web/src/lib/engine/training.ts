@@ -131,6 +131,8 @@ const NO_PAGE_RETRY_MS = 3_000;
 const AWAY_POLL_MS = 3_000;
 /** B3: explorer calls in a row on the same page with no saved step; then the human step, no more AI calls. */
 const MAX_IDLE_CALLS = 4;
+/** Lean tab: looks with a screenshot for the end-of-task check, per run (a page that keeps changing under it must not loop). */
+const DONE_LOOKS_MAX = 2;
 
 interface Live {
   /** D-free: gates auto-approved this run (stepId|page_sig): the same gate asked again is NOT clicked a second time (no double send). */
@@ -147,6 +149,10 @@ interface Live {
   pendingCheck?: PendingCheck;
   /** Lean tab: this run's start page was remembered (start-reload.ts). */
   startNoted?: boolean;
+  /** Lean tab: the last act was held back by a failed step check (sendWake wakes the run; advance clears it). */
+  heldNo?: boolean;
+  /** Lean tab: end-of-task looks asked in this run (at most DONE_LOOKS_MAX). */
+  doneLooks?: number;
   /** Q2: the plan call was made for this connection (once). */
   planTried?: boolean;
   runId: string;
@@ -338,9 +344,24 @@ const plain = (intent: string) => `"${intent.slice(0, 80)}"`;
 
 // ── The explore turn ───────────────────────────────────────────────────────
 
+/**
+ * Lean tab: `send` for the callers that go on as if an act was sent (they return, and the act's own result wakes the run). When
+ * the act was held back by a failed step check nothing is in flight, so the run is woken with a fresh look here.
+ */
+async function sendWake(...a: Parameters<typeof send>): Promise<"again" | "done"> {
+  const r = await send(...a);
+  if (r === "again" && a[0].heldNo) {
+    a[0].heldNo = undefined;
+    a[0].snap = undefined;
+    askSnapshot(a[0]);
+  }
+  return r;
+}
+
 /** The next thing to do for the run, after a fresh snapshot (or after a state change that may let it go on). */
 async function advance(l: Live): Promise<void> {
   for (let guard = 0; guard < MAX_TRIES + 2; guard++) {
+    l.heldNo = undefined;
     const cur = await current(l);
     if (!cur || isTerminal(cur.status)) return;
     const { tr, status } = cur;
@@ -358,7 +379,7 @@ async function advance(l: Live): Promise<void> {
       const onStart = tabIsOnStartPage({ startUrl: tr.startUrl, startHost: tr.startUrl ? openHost(tr.startUrl) : null, tabHost: l.host, urlPath: snap.url_path, controls: actionableCount(snap), minControls: LOAD_MIN_CONTROLS, status: l.status, sig: snap.page_sig, cleanSig: l.host ? knownStartSig(l.userId, l.host) : undefined });
       const url = tr.acts === 0 && tr.startUrl && l.host && openHost(tr.startUrl) === l.host && !onStart ? tr.startUrl : undefined;
       await db(l, (t) => updateTraining(t, l.runId, (x) => { x.reset = true; }));
-      if (url) { await send(l, snap, { op: "OPEN", url, reason: "start from the start page" }, "start from the start page"); return; }
+      if (url) { await sendWake(l, snap, { op: "OPEN", url, reason: "start from the start page" }, "start from the start page"); return; }
     }
 
     // Lean tab: the start page as the reload (or the clean tab) left it is remembered, so the next run on a tab that shows the
@@ -633,6 +654,7 @@ async function holdForCheck(l: Live): Promise<boolean> {
     dropBatch(tr);
     noted = true;
   }));
+  if (noted) l.heldNo = true;
   return noted;
 }
 
@@ -854,8 +876,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (qualityFirst()) {
         // Lean tab: the final check looks at a masked screenshot of the page too, taken now (once per page). The DONE is held
         // while the look is made, then decided on the same act (advance()), with no new explorer call.
-        if (!l.shot && l.doneShotFor !== snap.page_sig && !isGatePage(snap)) {
+        if (!l.shot && l.doneShotFor !== snap.page_sig && (l.doneLooks ?? 0) < DONE_LOOKS_MAX && !isGatePage(snap)) {
           l.doneShotFor = snap.page_sig;
+          l.doneLooks = (l.doneLooks ?? 0) + 1;
           l.doneAct = act;
           if (await wantShot(l, snap)) return "done";
           l.doneAct = undefined;
@@ -1012,7 +1035,7 @@ async function searchBefore(l: Live, snap: Snapshot, el: SnapEl): Promise<"done"
   if (guard !== "go") return guard;
   const row = textHash(el.label);
   await db(l, (t) => updateTraining(t, l.runId, (x) => { x.searched = [...(x.searched ?? []), row].slice(-20); }));
-  await send(l, snap, act, act.reason);
+  await sendWake(l, snap, act, act.reason);
   return "done";
 }
 
@@ -1376,12 +1399,12 @@ async function healStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promise
   const box = searchBoxOf(snap);
   if (h.kind === "open_item" && set?.size && !searched && box) {
     const words = labelOfName(h.name).toLowerCase();
-    await send(l, snap, { op: "TYPE", target_id: box.id, value: h.name, reason: `search the ${words}` }, `search the ${words}`);
+    await sendWake(l, snap, { op: "TYPE", target_id: box.id, value: h.name, reason: `search the ${words}` }, `search the ${words}`);
     return true;
   }
   await db(l, (t) => updateTraining(t, l.runId, (x) => { x.heal = undefined; }));
   if (h.kind !== "open_item" || rows.length !== 1) return false;
-  await send(l, snap, { op: "CLICK", target_id: rows[0]!.id, reason: h.intent.slice(0, 120) }, h.intent, { post: { kind: "open_item", header: `{${param}}` }, heal: true });
+  await sendWake(l, snap, { op: "CLICK", target_id: rows[0]!.id, reason: h.intent.slice(0, 120) }, h.intent, { post: { kind: "open_item", header: `{${param}}` }, heal: true });
   return true;
 }
 
@@ -3107,7 +3130,7 @@ async function onRunning(l: Live) {
   if (open && openHost(open)) {
     // D-101: the rule was just allowed: the OPEN the run waited for goes now (no explorer call, not a failed try).
     const host = openHost(open)!;
-    await send(l, l.snap, { op: "OPEN", url: open, reason: `open ${host}`.slice(0, 120) }, `open ${host}`);
+    await sendWake(l, l.snap, { op: "OPEN", url: open, reason: `open ${host}`.slice(0, 120) }, `open ${host}`);
     return;
   }
   l.snap = undefined; // look at the page again

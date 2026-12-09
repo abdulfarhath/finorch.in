@@ -79,7 +79,7 @@ test("lean tab: a page that mutates without end is counted up to the cap, then t
 });
 
 // Lean tab, "big page" row: a large page that mutates all the time (a chat list that re-renders), many acts one after the other.
-test("lean tab: big fast-mutating page, 40 acts: records counted per window and in all stay bounded, nothing stays armed", async () => {
+test("lean tab: big fast-mutating page, 40 acts: records counted per window and in all stay bounded, nothing stays armed", { timeout: 60_000 }, async () => {
   const list = document.getElementById("list")!;
   for (let i = 0; i < 3000; i++) list.appendChild(document.createElement("li")); // a big page
   const churn = setInterval(() => { // fast: a burst of 200 node changes every 2 ms
@@ -101,4 +101,13 @@ test("lean tab: big fast-mutating page, 40 acts: records counted per window and 
   const cap = 2000 + 200 * 3; // the cap plus the callback that crossed it (a few bursts at most)
   assert.ok(perWindow.every((n) => n <= cap), `no window counted more than the cap (max ${Math.max(...perWindow)})`);
   assert.ok(watchStats.capped >= 1, "the cap was reached on this page");
-}, { timeout: 60_000 });
+});
+
+test("lean tab: two quiet waits at once: the first to end does not drop the watcher under the second", async () => {
+  const a = whenQuiet();
+  const b = whenQuiet();
+  await a;
+  assert.equal(watchStats.armed, true, "the second wait is still being watched");
+  await b;
+  assert.equal(watchStats.armed, false);
+});
