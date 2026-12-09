@@ -422,15 +422,17 @@ export async function listFacts(tx: Tx, listId: string): Promise<ListFacts | nul
 export async function resultCsv(tx: Tx, userId: string, listId: string): Promise<{ ok: true; name: string; body: string } | Refused> {
   const [l] = await tx.select().from(listRuns).where(eq(listRuns.id, listId)).limit(1);
   if (!l || l.userId !== userId) return refused(LIST_WORDS.noList);
+  // followups-lows (listloop L8): a sheet that is gone or replaced no longer blocks the result: the owner gets the row numbers,
+  // statuses and notes alone (no sheet cell, so nothing can sit next to the wrong row).
   const f = await sheetFile(tx, userId, l.fileId);
-  if (!f) return refused(LIST_WORDS.fileGone);
-  const sheet = await readSheet(f, l.fileSha256);
-  if (!("headers" in sheet)) return sheet;
-  if (sheet.rows.length !== l.rowCount) return refused(LIST_WORDS.fileChanged);
+  const read = f ? await readSheet(f, l.fileSha256) : null;
+  const sheet = read && "headers" in read && read.rows.length === l.rowCount ? read : null;
   const rows = await tx.select({ idx: listRows.idx, status: listRows.status, note: listRows.note }).from(listRows).where(eq(listRows.listId, listId)).orderBy(asc(listRows.idx));
   const by = new Map(rows.map((r) => [r.idx, r]));
-  const head = [...sheet.headers, LIST_WORDS.csv.row, LIST_WORDS.csv.status, LIST_WORDS.csv.note];
-  const body = toCsv(head, sheet.rows.map((cells, idx) => [...cells, String(idx + 1), LIST_WORDS.rowStatus[by.get(idx)?.status ?? "queued"], by.get(idx)?.note ?? ""]));
+  const tail = (idx: number) => [String(idx + 1), LIST_WORDS.rowStatus[by.get(idx)?.status ?? "queued"], by.get(idx)?.note ?? ""];
+  const body = sheet
+    ? toCsv([...sheet.headers, LIST_WORDS.csv.row, LIST_WORDS.csv.status, LIST_WORDS.csv.note], sheet.rows.map((cells, idx) => [...cells, ...tail(idx)]))
+    : toCsv([LIST_WORDS.csv.row, LIST_WORDS.csv.status, LIST_WORDS.csv.note], Array.from({ length: l.rowCount }, (_, idx) => tail(idx)));
   const base = l.fileName.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^A-Za-z0-9 _-]/g, "").trim().slice(0, 60) || "list";
   return { ok: true, name: `${base} result.csv`, body };
 }
