@@ -1,4 +1,4 @@
-STATUS: BLOCKED push refused: this session's permission settings deny `git push` (tried 3 times, incl. after the owner's "try again"); code is READY at d08d749 on local branch lane/api (from origin/lane/integ 052c91d)
+STATUS: READY d08d749 (code; pushed to origin/lane/api, no force, after the owner allowed lane pushes on 9 Dec)
 
 # #15 Public API and SDK — lane/api review
 
@@ -52,7 +52,7 @@ Units (each file alone, green): `lib/api/keys.test.ts` (4), `status.test.ts` (3)
 
 ## Open items
 
-1. **Push**: refused by this session's permission settings; branch lane/api exists only in this container. Someone must allow `git push` or push it.
+1. **Push**: done 9 Dec after the owner changed the push deny rule (only --force, -f and main are denied).
 2. No workflows exist in the product: `workflow_id` → 501 `workflows_not_available` (scope `workflows:run` enforced).
 3. SHORTCUTS 322: with no FINORCH server browser configured an API run waits (`browser: waiting`); the owner's extension is not told. Needs a start inbox the extension polls.
 4. SHORTCUTS 323: `startApiRun` repeats the steps of `startSubagentRun` (a "use server" file).
