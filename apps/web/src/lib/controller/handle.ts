@@ -67,7 +67,8 @@ export type ButtonExtra = {
 export type ReplyButton = { label: string; intent: Intent; words?: { as: "steer" | "answer" | "new"; text: string } };
 
 /** What one effect did. `say`: a code line that replaces the brain's words (a fact the user must read). */
-export type EffectOut = { ok: boolean; say?: string };
+/** `noStart` (live test L1): a start that ended on an error card and started nothing; the card's words. */
+export type EffectOut = { ok: boolean; say?: string; noStart?: string };
 
 /**
  * The effects, named after the existing functions that phase 2 binds (file:line on 05ff5a4). A member marked "new"
@@ -386,6 +387,8 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!parked.ok) return parked;
       const started = await fx.start(chatId, order);
       if (!started.ok) throw new Rollback(started); // one transaction: no park without the new task
+      // Live test L1: nothing started (the router could not place the order): the park is undone too; its words are the reply.
+      if (started.noStart !== undefined) throw new Rollback({ ok: false, say: started.noStart || CONTROL_TERMS.failed });
       return started;
     }
     case "check_step": return id ? fx.checkPost(id, "step") : no;

@@ -56,3 +56,13 @@ pages; MDN `<dialog>`; Wiktionary "serendipity".
    httpbin.org, developer.mozilla.org, en.wiktionary.org (plus the sites' asset hosts, e.g. i.ytimg.com,
    m.media-amazon.com, upload.wikimedia.org; or pick a broader access level).
 3. Rerun the scheduled task.
+
+## Review (opus, mutation proofs) and what was fixed
+
+- HIGH: Amazon's Add to Cart / Buy Now (`/gp/product/handle-buy-box`) and Myntra's cart API were not blocked: now blocked, with tests.
+- HIGH: a press could land on another button than the one checked (index race): presses now go by a per-button id and are re-checked at the click.
+- MED: rule-card words with underscores, plurals or synonyms ("add_to_cart", "make payments", "Log on") slipped the gate-word check: words are split on non-letters and plural / -ing forms count.
+- MED: a site's own service worker could answer requests the route guard never sees: page service workers are blocked, and a self-test proves the guard at every start.
+- MED: a pass could come from the plan or the order echoed back: the verdict reads only the final answer card and needs a model answer with output.
+- MED: a side task whose router call failed left the live run parked with nothing new: park and start now roll back together (bench row `live:L1-side-task-that-cannot-start-parks-nothing`, mutation caught).
+- LOW: reading a page named "Pay" no longer counts as paying (only writes do); `mentionsHost` refuses shared suffixes (co.in, github.io) and look-alikes; gate tests name the host so only the gate word refuses them; the unreachable personal-data flag was dropped.

@@ -5,7 +5,10 @@
 // as "stuck" with the card's words in the report, which is the honest result.
 
 /** Words on a card or button that mean an owner gate or an outward act. Any hit: the harness never presses. */
-const GATE_WORDS = /\b(pay|payment|upi|otp|one[- ]time|captcha|sign[ -]?in|log[ -]?in|sign[ -]?up|register|password|card|cvv|pin|aadhaar|dsc|evc|sign the|submit|send|post|publish|buy|order now|place order|checkout|purchase|delete|remove|add to (cart|bag)|subscribe)\b/i;
+// Matched on the words only (cardWordsOnly: "add_to_cart" reads as "add to cart"); plural and -ing forms count.
+const GATE_WORDS = /\b(pay|payment|upi|otp|one ?time|captcha|sign ?in|log ?in|log ?on|sign ?up|register|password|card|cvv|pin|aadhaar|dsc|evc|sign the|submit|send|post|publish|buy|order|checkout|check out|purchase|proceed|confirm|verify|verification|delete|remove|cart|bag|subscribe)(s|es|ed|ing)?\b/i;
+/** Lower-case words with every non-letter as a space (underscores, quotes and dashes split words). */
+const wordsOnly = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ");
 
 /** Button labels the harness may press, exactly (lower case, trimmed). */
 const SAFE_LABELS = new Set(["allow", "yes, allow always", "allow, save rule", "allow site", "start learning", "start run", "run"]);
@@ -21,7 +24,7 @@ export interface CardButton {
 export function mayPress(b: CardButton, caseHosts: string[]): boolean {
   const label = b.label.trim().toLowerCase().replace(/\s+/g, " ");
   if (!SAFE_LABELS.has(label)) return false;
-  if (GATE_WORDS.test(b.cardText)) return false;
+  if (GATE_WORDS.test(wordsOnly(b.cardText))) return false;
   // An allow press is only for a host this case named (never a site the run wandered to).
   if (/\ballow\b/.test(label)) return caseHosts.some((h) => mentionsHost(b.cardText, h));
   return true;
@@ -32,5 +35,7 @@ export function mayPress(b: CardButton, caseHosts: string[]): boolean {
 export function mentionsHost(text: string, host: string): boolean {
   const h = host.toLowerCase().replace(/^www\./, "");
   const named = text.toLowerCase().match(/[a-z0-9-]+(\.[a-z0-9-]+)+/g) ?? [];
-  return named.map((d) => d.replace(/^www\./, "")).some((d) => d === h || h.endsWith(`.${d}`) || d.endsWith(`.${h}`));
+  // A parent domain counts only at registrable level (never a shared suffix such as co.in or github.io).
+  const shared = /^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$|^(github\.io|blogspot\.com|appspot\.com|vercel\.app|netlify\.app)$/;
+  return named.map((d) => d.replace(/^www\./, "")).some((d) => d === h || (h.endsWith(`.${d}`) && !shared.test(d)) || d.endsWith(`.${h}`));
 }

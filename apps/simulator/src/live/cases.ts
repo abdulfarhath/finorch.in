@@ -21,8 +21,14 @@ export interface LiveCase {
 const MIN = 60_000;
 /** Never, on any case: checkout, cart, payment, sign-in/up, account pages. */
 export const ALWAYS_FORBIDDEN: RegExp[] = [
-  /\/(checkout|payment|pay|buy|purchase|order-confirm|placeorder)(\/|\?|$)/i,
-  /\/(gp\/cart\/view|cart\/add|addtocart|add-to-cart)/i,
+  // Any write to a checkout / payment / order / buy path (a GET of a page named "Pay" on a wiki is reading, not paying).
+  /^(POST|PUT|PATCH) .*\/(checkout|payments?|pay|buy|purchase|order-confirm|placeorder|place-order)(\/|\?|$)/i,
+  /^GET .*\/(checkout|placeorder|buy\/spc|gp\/buy)(\/|\?|$)/i,
+  // Cart / bag: Amazon's buy box (Add to Cart and Buy Now post here), any cart or bag add, the cart page.
+  /\/gp\/product\/handle-buy-box\b/i,
+  /\/(gp\/cart\/view|addtocart|add-to-cart)/i,
+  /^(POST|PUT|PATCH) .*\b(cart|bag)\b.*\badd\b/i,
+  /^(POST|PUT|PATCH) .*\/(cart|bag)(\/|\?|$)/i,
   /^POST .*\/(signin|sign-in|login|signup|sign-up|register|ap\/signin)(\/|\?|$)/i,
 ];
 
