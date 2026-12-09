@@ -66,6 +66,11 @@ export interface Fingerprint {
   row?: string;
   /** 1-based place among the page's elements of this role (secret ones counted): last tie-break only. */
   nth?: number;
+  /**
+   * C1 (fast replay): the `page_sig` of the page this target worked on. Set only by a step that worked (cache `ok`), so a
+   * stored fingerprint with a `sig` is "verified once on that page". Never used to find an element; `fastMatch` reads it.
+   */
+  sig?: string;
 }
 
 const CONTROLS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab"]);
@@ -129,6 +134,29 @@ export function findByFingerprint(s: Snapshot, fp: Fingerprint): SnapEl | undefi
   // 4. position, only to split what is still tied (not when a saved key went missing: the page changed there).
   if (hits.length > 1 && fp.nth !== undefined && !fp.key) hits = hits.filter((e) => nthOf(s, e) === fp.nth);
   return hits.length === 1 ? hits[0] : undefined;
+}
+
+/**
+ * C1 (fast replay, SPEC fast-replay): may a replay step act with no model call and no Opus confirm? Yes only when the stored
+ * fingerprint (the step worked once: `sig` = page_sig of that page) matches THIS page: the same page_sig, the target found
+ * exactly once by role / label / neighbours, and the step's own match rule finds the same element. Anything else is drift:
+ * the caller keeps its confirm and the resolver's tiers (heal on a miss). Pure; never reads a value.
+ */
+export function fastMatch(snap: Snapshot, cached: Fingerprint | undefined, rule: SnapEl | undefined, o: { paramTarget?: boolean } = {}): { ok: true; el: SnapEl } | { ok: false; why: string } {
+  if (!cached) return { ok: false, why: "no verified fingerprint" };
+  if (cached.sig === undefined) return { ok: false, why: "fingerprint has no page" };
+  if (cached.sig !== snap.page_sig) return { ok: false, why: "page changed" };
+  // A `{param}` target keeps no label (R2: it would be the value): its row is role + page only, the step's strict match (by the
+  // run's value hashes) names the element, and it must be of the saved role.
+  if (o.paramTarget) {
+    if (!rule || rule.secret) return { ok: false, why: "step rule finds no element" };
+    return rule.role === cached.role && cached.label === undefined ? { ok: true, el: rule } : { ok: false, why: "role differs" };
+  }
+  const el = findByFingerprint(snap, cached);
+  if (!el) return { ok: false, why: "target not found once" };
+  if (el.secret) return { ok: false, why: "secret field" };
+  if (!rule || rule.id !== el.id) return { ok: false, why: "step rule disagrees" };
+  return { ok: true, el };
 }
 
 // ── T2 rule matcher: exact label -> fuzzy label -> near text ───────────────
@@ -231,6 +259,8 @@ export interface CacheStore {
 
 /** Cache key for a step. Step id is in it so two steps with the same intent on one page never share a target. */
 const cacheKey = (step: RecipeStep) => `${step.id}|${step.intent}`;
+/** The cache page + key of a step as `resolve` computes them (`v4`: ResolveDeps.cacheKey, else the page signature). */
+export const cacheSlot = (step: RecipeStep, snap: Snapshot, v4?: { page: string; key: string }) => ({ page: v4?.page ?? snap.page_sig, key: v4?.key ?? cacheKey(step) });
 
 // ── resolve(): walk the tiers ──────────────────────────────────────────────
 
@@ -272,6 +302,11 @@ export interface ResolveDeps {
    * `strict`: no cache tier for this step (its target names a param: a fingerprint would hold the value).
    */
   cacheKey?: { page: string; key: string };
+  /**
+   * C1: where a `{param}` step (no `cacheKey`: its fingerprint would hold the value) leaves its "worked here" row after a success:
+   * role + page signature only (no label, no neighbour, so no value). `fastMatch` reads it with `paramTarget`.
+   */
+  sigOnly?: { page: string; key: string };
   /** Format 4 (RC-5): the check after an act (page identity, field state) in place of the page-left rule + checkExpect. */
   check?(step: RecipeStep, after: Snapshot, fp: Fingerprint | undefined): Check;
   /**
@@ -342,6 +377,13 @@ function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<stri
  * The outer loop (B4.3) owns gates detected on the page, the field_review stop and step logging.
  */
 export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
+  const r = await resolveTiers(step, snap, deps);
+  // C1: a failed `{param}` step must not keep its role + page row (it would keep skipping the Q4 confirm): mark it stale like a cache row.
+  if (!r.ok && deps.sigOnly) await deps.cache.fail(deps.sigOnly.page, deps.sigOnly.key);
+  return r;
+}
+
+async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
   let aiTurns = 0;
   const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
     ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
@@ -355,12 +397,14 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
   const path = snap.url_path;
   const after = (fp: Fingerprint | undefined): Check => (deps.check ? deps.check(step, snap, fp) : checkExpect(step, snap, fp));
   let acted = false;
+  let fpSig = snap.page_sig; // the page the fingerprint of the act that worked was taken on (C1)
 
   /** Acts on `act` (unless idempotent and already met), then checks expect on the next snapshot. */
   const attempt = async (act: Act, el: SnapEl | undefined): Promise<Check & { fp?: Fingerprint }> => {
     const vet = vetAct(act, step, snap, deps.binds);
     if (!vet.ok) return vet;
     const fp = el && fingerprint(snap, el);
+    fpSig = snap.page_sig;
     if (step.idempotent && isFieldOp(act.op) && step.expect?.state && checkExpect(step, snap, fp).ok) {
       acted = false; // re-read state first; never re-type a filled valid field
       return { ok: true, fp };
@@ -384,7 +428,8 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
   };
 
   const win = async (method: StepMethod, match: Match, act: Act, fp: Fingerprint | undefined): Promise<StepOk> => {
-    if (fp && useCache) await deps.cache.ok(page, key, fp); // success at T1/T2/T3 writes or bumps the cache entry
+    if (fp && useCache) await deps.cache.ok(page, key, { ...fp, sig: fpSig });
+    else if (fp && deps.sigOnly) await deps.cache.ok(deps.sigOnly.page, deps.sigOnly.key, { role: fp.role, sig: fpSig }); // success at T1/T2/T3 writes or bumps the cache entry
     return { ok: true, method, match, act, acted, aiTurns, snapshot: snap };
   };
   const stepAct = (el: SnapEl, match: Match): Act => ({
@@ -443,6 +488,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       const vet = vetAct(act, step, snap, deps.binds);
       const el = vet.ok ? vet.el ?? (deps.strict ? deps.strict(step, snap) : ruleMatch(step, snap)).el : undefined;
       const fp = el && fingerprint(snap, el);
+      fpSig = snap.page_sig;
       const check = vet.ok ? after(fp) : vet;
       if (check.ok) { acted = false; return win(zStepMethod.enum.ai, "ai", act, fp); }
       if (STOP.has(check.failure)) return human(check.failure, check.detail, check.gate);

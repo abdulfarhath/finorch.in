@@ -114,13 +114,13 @@ scenario("learn:replay-uses-learned-wait", { world: { wa: { rotate: false, newOn
   // D-integ-learn (with lane/fixg): the readiness back-off (loadWait: 0.5 + 1 + 2 s looks) owns the wait and learnPre never
   // probes (noProbe), so the first replay succeeds by itself, and what the back-off paid is the step's learned wait.
   assert.equal(first?.status, "done", "the first replay waited for the page with the back-off");
-  assert.deepEqual(w.ext.waits.slice(n0).map((x) => x.ms).filter((ms) => ms > 0), [500, 1000, 2000], "nothing learned yet: the back-off ladder");
-  assert.equal((await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs, 3500, "code learned what the back-off paid");
+  assert.deepEqual(w.ext.waits.slice(n0).map((x) => x.ms).filter((ms) => ms > 0), [250, 500, 1000, 2000], "nothing learned yet: the back-off ladder");
+  assert.equal((await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs, 3750, "code learned what the back-off paid");
   // The same replay again: one look of the learned wait (loadWait's first look), never the ladder, no second probe ladder, no heal.
   const n = w.ext.waits.length, explored = heals(w);
   const second = (await runSkill(w, sub.id, WA, { approve: true }))!;
   assert.equal(second.status, "done", "the second replay succeeds on the slow page");
-  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3500], "one owner of the wait: one look of the learned 3.5 s");
+  assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3750], "one owner of the wait: one look of the learned 3.75 s");
   assert.equal(heals(w), explored, "no heal: no explorer turn");
   assert.ok((await methodsOf(w, second.id)).every((m) => /^(rule|cache|human):true$/.test(m)), `every step by the saved steps: ${(await methodsOf(w, second.id)).join(", ")}`);
 });
@@ -346,12 +346,12 @@ scenario("learn:learned-wait-stays-over-three-replays", { invariants: false, wor
   const first = await runSkill(w, sub.id, WA, { approve: true });
   assert.equal(first?.status, "done", "the first replay waited the slow page out");
   const wait = async () => (await stepRows(w)).find((r) => r.role === "" && r.stepKey === "type:search")?.waitMs ?? 0;
-  assert.equal(await wait(), 3500, "the back-off paid 0.5 + 1 + 2 s before the chats came");
+  assert.equal(await wait(), 3750, "the back-off paid 0.25 + 0.5 + 1 + 2 s before the chats came");
   for (let i = 0; i < 3; i++) {
     const n = w.ext.waits.length;
     const r = (await runSkill(w, sub.id, WA, { approve: true }))!;
     assert.equal(r.status, "done", `replay ${i + 1} done`);
-    assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3500], `replay ${i + 1}: one look of the learned wait`);
+    assert.deepEqual(w.ext.waits.slice(n).map((x) => x.ms).filter((ms) => ms > 0), [3750], `replay ${i + 1}: one look of the learned wait`);
     assert.ok(await wait() >= 3000, `replay ${i + 1}: the stored wait is still ${await wait()} (>= 3000)`);
   }
 });

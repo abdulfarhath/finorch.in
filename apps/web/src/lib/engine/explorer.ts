@@ -25,7 +25,7 @@ import { runValueNames } from "../sessions";
 import { fileSlotNames } from "../file-slots";
 import { guideWithRules } from "../memory/memory";
 import { qualityFirst, rulesForUser } from "../policy";
-import { modelFor } from "../ai/models";
+import { MODEL_IDS, modelFor } from "../ai/models";
 import { acceptShot } from "../ai/shot";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
@@ -210,10 +210,14 @@ export function diffTable(prev: ReadonlyMap<number, string>, table: string): str
   // An open dialog is told by the section lines of the full table: that table is sent whole.
   if (lines.some((l) => l.startsWith("open dialog / new elements"))) return undefined;
   const out = [DIFF_MARK, lines[0]!];
-  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+")) out.push(l);
+  // FAST-LEARN C6 (review): the off-screen line is a note too (the page may have scrolled: same page_sig, other rows on
+  // screen); a control listed there only scrolled off, its id still works, so it is not "no longer shown".
+  const offLine = lines.find((l) => l.startsWith("off-screen"));
+  const offIds = new Set([...(offLine ?? "").matchAll(/\[(\d+)\] /g)].map((m) => Number(m[1])));
+  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+") || l === offLine) out.push(l);
   const changed = lines.filter((l) => { const r = ROW_LINE.exec(l); return r && prev.get(Number(r[1])) !== l.replace(/ new$/, ""); });
   out.push(changed.length ? "changed or new rows:" : "no row changed.", ...changed);
-  const gone = [...prev.keys()].filter((id) => !now.has(id)).sort((a, b) => a - b);
+  const gone = [...prev.keys()].filter((id) => !now.has(id) && !offIds.has(id)).sort((a, b) => a - b);
   if (gone.length) out.push(`no longer shown: ${idRanges(gone)}`);
   out.push("Every other row is the same as in the table above (same id, same text).");
   const text = out.join("\n");
@@ -366,7 +370,12 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     hostLarge: hostKey !== undefined && (mem.hosts.get(hostKey)?.escalations ?? 0) >= HOST_ESCALATIONS,
   });
   // Q1: in quality mode there is no small-first ladder: one model per role (lib/ai/models.ts), plain requests (no growing chat).
-  const model = modelFor(input.role ?? "page");
+  const role = input.role ?? "page";
+  // FAST-LEARN C7: page reading is a routine step: the fast model at LOW effort. Only when code says the step is hard (a
+  // retry-ladder rung, a STUCK answer, a schema failure: pickTier) does it go up to the big model at its own effort.
+  const stuckUp = role === "page" && (picked.why === "ladder" || picked.why === "stuck" || picked.why === "schema");
+  const model = stuckUp && quality ? MODEL_IDS.opus : modelFor(role);
+  const routine = quality && !!model && role === "page" && !stuckUp;
   const { tier, why }: { tier: Tier; why: TierWhy } = quality && model ? { tier: "large", why: "quality" } : picked;
   const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
   // A chat pays only where several acts follow on ONE long page (a form: two or more fields); its first turn costs a 1.25x write.
@@ -399,6 +408,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     out = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs, tier, escalateOnInvalid: tier === "small",
         ...(model ? { model } : {}),
+        ...(routine ? { effort: "low" as const } : {}),
         ...(shot ? { images: [{ mediaType: "image/png" as const, data: shot.png }] } : {}),
         ...(chat ? { conv: { history: reuse ? conv!.messages : [], ...(follow ? { follow } : {}) } } : {}) },
       { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { INPUT_TEXT_TYPES, mayPressEnterOn, zRunAct } from "@orchesh/shared";
 import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
-import { armSettle, noteChange } from "./settle.ts";
+import { armSettle, markAct, noteChange, pageIdle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
@@ -206,6 +206,7 @@ function press(el: Element): void {
 const HOVER_MS = 50; // a page's hover state (React onMouseEnter) is drawn before the "before" mark
 const EFFECT_MS = 400; // the look after each way
 const LATE_MS = 600; // one last look before `no_effect`: a slow page that reacted after all
+// C3 review: these stay fixed on purpose: ending them early on an "idle" page presses a debounced handler twice (Review 6 Dec).
 const STATE_SEL = '[aria-selected="true"],[aria-current]:not([aria-current="false"]),[aria-expanded],[aria-pressed],[aria-checked],input:checked,option:checked';
 const EDITABLE_SEL = '[contenteditable]:not([contenteditable="false"])';
 const TEXT_BOX_SEL = `input:not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]),textarea,${EDITABLE_SEL},[role=textbox]`;
@@ -428,7 +429,13 @@ async function clickWays_(el: Element): Promise<ExecReply> {
 /** A rich-text editor framework owns this box: never put a raw text node into it (insert_node). */
 const EDITOR = "[data-lexical-editor],[data-slate-editor],.ProseMirror,.DraftEditor-root,.ql-editor,.ck-editor__editable";
 /** Wait for the editor's own update (Lexical renders a microtask / frame later). */
-const settleText = () => new Promise<void>((r) => setTimeout(r, 120));
+const SETTLE_TEXT_MAX_MS = 120;
+/** C3: the editor's own update (a microtask / frame later): ends when the DOM was quiet for 40 ms, at most SETTLE_TEXT_MAX_MS (was a fixed 120). */
+const settleText = async (): Promise<void> => {
+  const t0 = performance.now();
+  await new Promise<void>((r) => setTimeout(r, 40));
+  while (performance.now() - t0 < SETTLE_TEXT_MAX_MS && !pageIdle(40)) await new Promise<void>((r) => setTimeout(r, 20));
+};
 
 /**
  * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, WhatsApp's Lexical message box). The caret
@@ -864,6 +871,7 @@ export function onExecuteMessage(
   let reply: ExecReply | Promise<ExecReply>;
   try {
     inFlight.reset(); // J6: a new act; an abort from before does not count
+    markAct(); // C3: the settle cap counts from here
     armSettle(); // watch the DOM from the moment of the act: the snapshot after it waits for the page to go quiet
     reply = exec(req); // an ARIA select takes the value out of `req` before its first await
   } catch {
@@ -875,7 +883,7 @@ export function onExecuteMessage(
   // The quiet window starts when the act ENDS: typing changes no observed attribute, so without this a snapshot
   // right after a TYPE sees a stale "last change" and returns before an autocomplete list or XHR result draws.
   const done = (r: ExecReply) => {
-    noteChange();
+    noteChange("act");
     sendResponse(r);
   };
   if (!(reply instanceof Promise)) {

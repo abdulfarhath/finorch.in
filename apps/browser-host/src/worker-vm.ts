@@ -7,7 +7,7 @@ import WebSocket from "ws";
 import { Browser } from "./browser.ts";
 import type { CdpLike } from "./cdp.ts";
 import { makeChrome } from "./chrome-shim.ts";
-import { ServerDownloads } from "./downloads.ts";
+import { type DownloadFiles, ServerDownloads } from "./downloads.ts";
 import { membraneContext } from "./membrane.ts";
 import { blockedUrl, dnsResolve } from "./ssrf.ts";
 
@@ -55,12 +55,12 @@ export function engineRewrite(appOrigin: string, engineUrl: string | undefined):
   };
 }
 
-export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string; allowPrivate?: boolean; engineUrl?: string; downloadDir?: string }): Promise<Worker> {
+export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string; allowPrivate?: boolean; engineUrl?: string; downloadDir?: string; downloadFiles?: DownloadFiles }): Promise<Worker> {
   const toEngine = engineRewrite(o.appOrigin, o.engineUrl);
   const browser = new Browser(cdp, { extId: dist.extId, content: dist.content, hook: dist.hook }, { ...(o.allowPrivate ? { allowPrivate: true } : {}) });
   // Files the site downloads (feature #8): Chrome saves into this user's own directory; see downloads.ts.
   const downloads = o.downloadDir
-    ? new ServerDownloads(cdp, { dir: o.downloadDir, frameUrl: (id) => browser.frameUrl(id), blocked: (u) => (o.allowPrivate ? Promise.resolve(false) : blockedUrl(u, dnsResolve)) })
+    ? new ServerDownloads(cdp, { dir: o.downloadDir, ...(o.downloadFiles ? { files: o.downloadFiles } : {}), frameUrl: (id) => browser.frameUrl(id), blocked: (u) => (o.allowPrivate ? Promise.resolve(false) : blockedUrl(u, dnsResolve)) })
     : undefined;
   const shim = makeChrome({ extId: dist.extId, version: dist.version, browser, ...(downloads ? { downloads } : {}) });
   browser.onContentMessage = (tab, msg, frameId) => shim.fromTab(tab, msg, frameId);

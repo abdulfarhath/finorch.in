@@ -48,6 +48,23 @@ test("M3: OFF shape (no model): today's values exactly", async () => {
   assert.deepEqual(requestTuning("explorer", { quality: false, effortRejected: true }), { max_tokens: 600, effort: undefined });
 });
 
+test("FAST-LEARN C7: a request's own effort (a routine explorer step: low) beats the prompt's default, with or without quality", () => {
+  assert.equal(requestTuning("explorer", { quality: true }).effort, "medium");
+  assert.equal(requestTuning("explorer", { quality: true, effort: "low" }).effort, "low");
+  assert.equal(requestTuning("explorer", { quality: true, effort: "low" }).max_tokens, 8000);
+  assert.equal(requestTuning("explorer", { quality: false, effort: "medium" }).effort, "medium");
+  assert.equal(requestTuning("explorer", { quality: true, effort: "low", effortRejected: true }).effort, undefined, "an API that refuses the option gets none");
+});
+
+test("FAST-LEARN C7: call() sends the effort the caller asked for", async () => {
+  let seen: { output_config?: { effort?: string } } = {};
+  setModelTransport(async ({ params }) => { seen = params as never; return reply(); });
+  await call({ ...req("claude-sonnet-5-5"), effort: "low" as const }, ctx(0));
+  assert.equal(seen.output_config?.effort, "low");
+  await call(req("claude-sonnet-5-5"), ctx(0));
+  assert.equal(seen.output_config?.effort, "high", "no request effort: the prompt's own (quality: check = high)");
+});
+
 test("M3: every prompt gets at least 8000 tokens and an effort in quality mode", () => {
   for (const p of ["brain", "plan", "check", "confirm", "explorer", "route-skill", "order-values"] as const) {
     const t = requestTuning(p, { quality: true });

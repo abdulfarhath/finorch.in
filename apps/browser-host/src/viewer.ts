@@ -62,7 +62,14 @@ export class Viewer {
     this.shown = s;
     this.inflight = undefined;
     this.waiting = undefined;
-    if (s) await this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: this.quality, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s).catch(() => undefined);
+    if (!s) return;
+    try {
+      await this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: this.quality, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s);
+    } catch {
+      // The tab was not ready ("Not attached to an active page") or is gone: forget it, so the next refresh (the host ticks every 500 ms) tries again.
+      // Before, `shown` stayed set and the screencast never started for that tab (the flaky smoke test: no frames at all).
+      if (this.shown === s) this.shown = undefined;
+    }
   }
 
   private onEvent(e: CdpEvent): void {

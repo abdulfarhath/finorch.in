@@ -7,7 +7,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QUIET_CAP_MS, QUIET_MS, waitReady, type ReadyClock } from "../../../../extension/src/page/ready";
+import { NAV_CAP_MS, QUIET_CAP_MS, QUIET_MS, waitReady, type ReadyClock } from "../../../../extension/src/page/ready";
 import { NAV_GRACE_MS, waitTabReady } from "../../../../extension/src/tab-ready";
 import { approveSend, lastRun, waOrder } from "../harness/flows";
 import { clampMs, zClientFrame } from "@orchesh/shared";
@@ -41,7 +41,7 @@ test("ready:slow-page-with-late-content-still-waits-until-ready", async () => {
   const c = sim();
   // The production ReadyPage shape (page/settle.ts): `loading` = document.readyState, `lastChange` = the observer; NO
   // netBusy (the extension has no webRequest permission). A slow document is waited for until it has loaded and drawn.
-  const r = await waitReady({ loading: () => c.t < 2400, lastChange: () => (c.t >= 2400 ? 2400 : 0) }, c);
+  const r = await waitReady({ loading: () => c.t < 2400, lastChange: () => (c.t >= 2400 ? 2400 : 0) }, c, { capMs: NAV_CAP_MS }); // C3: a navigation's cap is 3 s
   assert.equal(r.why, "quiet");
   assert.ok(r.ms >= 2400 + QUIET_MS, `waited for the slow document: ${r.ms} ms`);
   // A page that never settles is still bounded.

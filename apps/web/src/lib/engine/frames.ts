@@ -29,6 +29,8 @@ const zEl = z.strictObject({
    * every WhatsApp snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
    */
   row: z.literal(true).optional(),
+  /** FAST-LEARN C6: wholly outside the viewport (@orchesh/snapshot `SnapEl.off`). */
+  off: z.literal(true).optional(),
   /** CORE3-A2: a search box / search-form button by markup (@orchesh/snapshot `SnapEl.search`). Missing here = snapshots dropped (M3 C3). */
   search: z.literal(true).optional(),
   /** CORE3-B5: on a search box: Enter may be pressed here (@orchesh/snapshot `SnapEl.enter`, the shared `mayPressEnterOn`). */

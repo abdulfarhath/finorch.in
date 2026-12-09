@@ -22,6 +22,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { blindSummary, PROVIDER_RE, type ConnectorTool } from "@orchesh/shared";
 import { z } from "zod";
+import { isBlockedIp } from "../net/ssrf";
 import type { AvailableTool } from "./run-tool";
 import { registerToolSource } from "./registry";
 import { ConnectionError, type ConnStore } from "./tokens";
@@ -51,51 +52,8 @@ export class McpError extends Error {
 /** D-rev14: local http MCP servers only outside production with ORCHESH_MCP_ALLOW_LOCAL=1 (tests, a dev server). */
 export const mcpAllowLocal = (): boolean => process.env.NODE_ENV !== "production" && process.env.ORCHESH_MCP_ALLOW_LOCAL === "1";
 
-/** IPv4 ranges never reached: this host, private, CGNAT, loopback, link-local, IETF, benchmark, multicast, reserved. */
-const BLOCKED_V4: readonly [string, number][] = [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-  ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
-];
-const v4num = (a: string): number => a.split(".").reduce((n, x) => n * 256 + Number(x), 0);
-
-/** True for a dotted IPv4 address in a blocked range. */
-export function privateV4(a: string): boolean {
-  const n = v4num(a);
-  return BLOCKED_V4.some(([base, bits]) => Math.floor(n / 2 ** (32 - bits)) === Math.floor(v4num(base) / 2 ** (32 - bits)));
-}
-
-/** The 8 groups of an IPv6 address (with an embedded IPv4 tail); null when it does not parse. */
-function v6groups(a: string): number[] | null {
-  let s = a.toLowerCase().replace(/%.*$/, "");
-  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-  if (tail) {
-    const n = v4num(tail[1]!);
-    s = `${s.slice(0, -tail[1]!.length)}${(Math.floor(n / 65536)).toString(16)}:${(n % 65536).toString(16)}`;
-  }
-  const [head, rest, more] = s.split("::");
-  if (more !== undefined) return null;
-  const h = head ? head.split(":") : [];
-  const r = rest !== undefined ? (rest ? rest.split(":") : []) : [];
-  const fill = rest !== undefined ? 8 - h.length - r.length : 0;
-  if (fill < 0 || (rest === undefined && h.length !== 8)) return null;
-  const all = [...h, ...Array<string>(fill).fill("0"), ...r];
-  if (all.length !== 8 || all.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-  return all.map((g) => parseInt(g, 16));
-}
-
-/** True for a blocked IPv6 address: ::, ::1, fc00::/7, fe80::/10, ::ffff:0:0/96 (mapped), 64:ff9b::/96. */
-export function privateV6(a: string): boolean {
-  const g = v6groups(a);
-  if (!g) return true; // unknown form: refuse
-  const zero5 = g.slice(0, 5).every((x) => x === 0);
-  if (zero5 && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
-  if ((g[0]! & 0xfe00) === 0xfc00 || (g[0]! & 0xffc0) === 0xfe80) return true;
-  if (zero5 && g[5] === 0xffff) return true;
-  return g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0);
-}
-
-/** True when an address (v4 or v6) must never be reached. */
-export const privateAddress = (a: string): boolean => (isIP(a) === 4 ? privateV4(a) : isIP(a) === 6 ? privateV6(a) : true);
+/** True when an address (v4 or v6) must never be reached. One range table for the app: lib/net/ssrf.ts. */
+export const privateAddress = (a: string): boolean => isBlockedIp(a, { refuseNat64: true });
 
 /** The host as typed in the link (before the URL parser turns "0x7f.1" or "2130706433" into "127.0.0.1"). */
 const typedHost = (raw: string): string => {

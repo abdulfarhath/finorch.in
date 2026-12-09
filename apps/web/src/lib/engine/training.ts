@@ -122,7 +122,7 @@ const MAX_TRIES = 3;
 const REPLY_MS = 45_000;
 /** A click whose address changed over an unchanged page is looked at again this many times, RELOOK_MS apart, before it is judged. */
 const MAX_RELOOKS = 2;
-const RELOOK_MS = 1_500;
+const RELOOK_MS = 600; // C3: the extension's own settle (page/ready.ts, 3 s cap after a navigation) covers the rest; was 1500
 const NO_PAGE_RETRY_MS = 3_000;
 /** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
 // shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host
@@ -2078,7 +2078,7 @@ async function onApproved(l: Live, ok: boolean) {
  * again on this page until the AI asks to click it. Returns the run (the caller sends gate_closed and tells the
  * listeners after commit) and whether the words were taken.
  */
-export async function declineSubmit(tx: Tx, runId: string, words: string | undefined): Promise<{ run: Awaited<ReturnType<typeof closeGate>>; steered: boolean } | null> {
+export async function declineSubmit(tx: Tx, runId: string, words: string | undefined): Promise<{ run: Awaited<ReturnType<typeof closeGate>>; steered: boolean; gateId: string | null } | null> {
   const [r] = await tx.select({ mode: runs.mode }).from(runs).where(eq(runs.id, runId));
   if (r?.mode !== "training") return null;
   const steered = words?.trim() ? (await steerRun(tx, runId, words)).took !== "no" : false;
@@ -2093,7 +2093,8 @@ export async function declineSubmit(tx: Tx, runId: string, words: string | undef
     return true;
   });
   if (!ok) return null;
-  return { run: await closeGate(tx, runId), steered };
+  const [open] = await tx.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, runId), eq(gateEvents.kind, "SUBMIT"), isNull(gateEvents.closedAt))).limit(1);
+  return { run: await closeGate(tx, runId), steered, gateId: open?.id ?? null }; // the gate id goes to the audit row (integ LOW 4)
 }
 
 // ── M12 J6: interrupt now (D-cc7) ──────────────────────────────────────────
