@@ -5,6 +5,7 @@
  */
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { handoffWords, siteName } from "../../components/templates/handoff"; // relative: node:test has no "@/" alias
+import { GOV_SUBMIT_TERMS } from "@orchesh/shared";
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** The words on the button the user approves: its label, or "the submit button" for a control known by its key only. */
@@ -66,3 +67,17 @@ export function filledLoginCard(runId: string, site: string | null | undefined, 
 
 /** J4: the missing_data label of a site's password (the card shows a masked input and "save for next time"). */
 export const passwordLabel = (site: string | null | undefined) => clip(`Password for ${siteName(site)}`, 120);
+
+/** D-integ-review2 (closes SHORTCUTS 378): the owner's way out of an ended government run that still owes the Submit. Code-built. */
+export function ownerSubmitCard(runId: string, name: string): TemplateCardValue {
+  return {
+    t: "text", v: 1,
+    data: {
+      markdown: `${GOV_SUBMIT_TERMS.card(clip(name.replace(/[*_`[\]]/g, ""), 60))}\n\n${GOV_SUBMIT_TERMS.ask}`,
+      buttons: [
+        { label: GOV_SUBMIT_TERMS.submitted, action: { type: "owner_submit", runId, submitted: true } },
+        { label: GOV_SUBMIT_TERMS.nothing, action: { type: "owner_submit", runId, submitted: false } },
+      ],
+    },
+  };
+}

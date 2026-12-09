@@ -58,13 +58,13 @@ async function runCardChat(tx: Tx, userId: string, sessionId: string | null, car
  * through the shared chat writer (`appendCard` / `chatOf`, lib/orchestrator-chat.ts): `{t, v, data, by: "code"}`.
  * Never throws on a bad card: a card is a view, the run must go on; the bug is logged by template name only.
  */
-export async function writeReplayCard(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue): Promise<void> {
+export async function writeReplayCard(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue, runId?: string): Promise<void> {
   const r = parseTemplate(card);
   if (!r.ok) {
     console.error(`replay-cards: invalid ${card.t} card`);
     return;
   }
-  const chatId = await runCardChat(tx, userId, sessionId, card);
+  const chatId = await runCardChat(tx, userId, sessionId, card, runId); // `runId`: a card with no runId of its own goes to the run's chat
   await appendCard(tx, userId, "assistant", r.card, { by: "code", chatId });
 }
 

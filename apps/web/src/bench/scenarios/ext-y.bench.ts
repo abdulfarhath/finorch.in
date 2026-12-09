@@ -206,6 +206,21 @@ scenario("gov-loop-send-asks-each-time", {}, async (w) => {
   assert.equal((await audits(w, "run.approve_click")).filter((c) => String(c.target).includes("covered by the owner's Yes")).length, 0, "no send rode a cover");
 });
 
+// D-integ-review2 (LOW-3): the gate page's own live host counts, not only the hosts the run recorded: a [Yes, N] whose gate opened on
+// a government page grants no cover.
+scenario("gov-gate-host-refuses-cover", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  const b = await w.human.button(/^Yes, \d+/);
+  assert.ok(b, "a normal site: the loop card has [Yes, N]");
+  assert.equal((await runOf(w, id)).loopState.training!.gate!.host, "whatsapp.test", "the gate keeps its page host");
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,gate,host}', '"msg.gov.in"'::jsonb) where id = ${id}`);
+  const c = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, id, String(b.action.gateId), { cover: true })));
+  assert.equal(c.ok, true, "the Yes itself still works");
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "no cover on a gate opened on a government page");
+});
+
 scenario("changed-value-reasks", {}, async (w) => {
   const sub = await learn(w);
   const sent0 = sentCount(w);

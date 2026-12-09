@@ -149,6 +149,9 @@ const zTemplateOwnAction = [
   // ── #14 (D-wf1): a workflow's email / web-address block asks about a NEW recipient or URL (code-built buttons) ──
   // Yes / No: the server takes the one-time ask id (pending -> answered) under RLS, stores the answer per workflow and resumes the run.
   z.strictObject({ type: z.literal("wf_ask_answer"), askId: zUuid, yes: z.boolean() }),
+  // ── D-integ-review2 (closes SHORTCUTS 378): a government run ended before the owner's Submit (code-built buttons) ──
+  // submitted: the owner says it is filed (owner_submit_at); false = nothing to submit (the owed mark is cleared). Once, RLS, audited.
+  z.strictObject({ type: z.literal("owner_submit"), ...runId, submitted: z.boolean() }),
 ] as const;
 
 export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);

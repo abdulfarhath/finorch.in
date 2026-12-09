@@ -49,7 +49,7 @@ import { finalCheck } from "./final-check";
 import { later } from "../later";
 import { livePaymentOnPage, scanGates, textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
-import { ActNotAllowedError, assertActAllowed, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
+import { ActNotAllowedError, anyGovHost, assertActAllowed, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
 import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
@@ -68,7 +68,7 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { approveCard, clickedWords, controlWords, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, ownerSubmitCard, reaskWords } from "./hands-cards";
 import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
@@ -148,6 +148,10 @@ interface RunState {
   repeatAsk?: "missing" | "invalid" | "over_cap";
   /** D-integ-api: this run was marked as owing the owner's government Submit (memory only: one write per run). */
   govOwed?: boolean;
+  /** D-integ-review2 (MED-2): an unmarked owner-final gate is open: its kind and the page it opened on. */
+  ownerGateOpen?: { kind: string; sig: string };
+  /** D-integ-review2 (MED-2): the owner's Continue at that gate: the next snapshot checks the page moved on. */
+  ownerGateLook?: { kind: string; sig: string };
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, HandoverKind>;
@@ -297,18 +301,19 @@ const gateOf = (st: RunState, s: RecipeStep): HandoverKind | undefined => s.gate
 /** D-integ-review1 (L5): step `stepId`'s gate is the owner's final act (gov.ts ownerFinalAt), on the run's walked recipe. */
 const ownerFinalHere = (st: RunState, stepId: string): boolean =>
   ownerFinalAt(st.recipe.steps, st.recipe.steps.findIndex((s) => s.id === stepId), (s) => gateOf(st, s));
-/** The run is on a government portal now (the live host, else the recipe's domains; none known = yes: fail closed). */
+/** The run is on a government portal now (the live host, else the recipe's domains; none known = yes: fail closed). For a cover. */
 const onGovHost = (st: RunState): boolean => govOrUnknownHosts(st.host ? [st.host] : st.recipe.domains);
+/** D-integ-review2 (LOW-4): a KNOWN government host (the live one, else a recipe domain). Marking a Submit owed needs one. */
+const knownGovHost = (st: RunState): boolean => anyGovHost(st.host ? [st.host] : st.recipe.domains);
 
 /**
- * D-integ-review1 (H1): the run ends on a government page that still shows an owner-final gate (a Submit, a DSC / EVC sign) the
- * replay never opened (a skill saved without its Submit step: the original D-integ-api bug): the owner's Submit is owed.
+ * D-integ-review2 (closes SHORTCUTS 378): a run that ends still owing the owner's government Submit gets one code-built card with
+ * the owner's way out: [I submitted it] / [Nothing to submit] (gov.ts ownerSubmitAnswer). Labels of code only.
  */
-async function owedByLastPage(t: Tx, st: RunState): Promise<void> {
-  if (st.govOwed || !st.snap || !onGovHost(st)) return;
-  if (!scanGates(st.snap).gates.some((g) => isOwnerFinalGate(g.kind, null))) return;
-  await markGovSubmitOwed(t, st.runId);
-  st.govOwed = true;
+async function ownerSubmitCardIfOwed(t: Tx, st: RunState): Promise<void> {
+  const [r] = await t.select({ owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, st.runId));
+  if (!r?.owed || r.at) return;
+  await writeReplayCard(t, st.userId, st.sessionId, ownerSubmitCard(st.runId, st.recipe.name), st.runId);
 }
 const isFailure = (f: string): f is Failure => (FAILURES as readonly string[]).includes(f);
 
@@ -524,12 +529,17 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // D-integ-review1 (H1): an owner-final gate (SUBMIT; a last DSC / EVC) opened on a government page: the owner's Submit is
     // owed (also when the recipe's domains did not say so). A gate with no recipe step (the page showed it) counts (fail closed).
-    const known = stepId ? st.recipe.steps.findIndex((s) => s.id === stepId) : -1;
-    const final = known >= 0 ? ownerFinalHere(st, stepId!) : isOwnerFinalGate(kind, null);
-    if (!st.govOwed && final && onGovHost(st)) {
+    // D-integ-review2 (MED-2): the recipe's own gate at this step decides; a gate the recipe does not mark (no step, or a step that is
+    // no gate step) counts by its live kind. LOW-4: only on a KNOWN government host.
+    const known = stepId ? st.recipe.steps.find((s) => s.id === stepId) : undefined;
+    const final = known && gateOf(st, known) ? ownerFinalHere(st, known.id) : isOwnerFinalGate(kind, null);
+    if (!st.govOwed && final && knownGovHost(st)) {
       await markGovSubmitOwed(t, st.runId);
       st.govOwed = true;
     }
+    // D-integ-review2 (MED-2): an owner-final gate the recipe does not mark: its confirmHuman never records it, so the page it opened
+    // on is kept; after the owner's Continue a page that moved on records the owner's Submit (ownerGateMovedOn).
+    if (final && !(known && gateOf(st, known)) && knownGovHost(st)) st.ownerGateOpen = { kind, sig: st.snap?.page_sig ?? "" };
     if (prev?.kind !== kind) await writeTrail(t, st.runId, st.userId, { stepId, action: "GATE", target: kind, outcome: "gate" }); // lane rules #11: one trail row per gate opened
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
@@ -643,7 +653,7 @@ async function confirmHuman(st: RunState, list: RecipeStep[], pageSig: string | 
     }
     // D-integ-api: the owner's own Submit (or, D-integ-review1 L5, the DSC / EVC that is the recipe's last filing gate) is
     // recorded: a government run may now report done. The same rule as what is owed (gov.ts ownerFinalAt).
-    if (list.some((s) => ownerFinalHere(st, s.id))) await recordOwnerSubmit(t, st.runId);
+    if (list.some((s) => ownerFinalHere(st, s.id))) await recordOwnerSubmit(t, st.runId, { userId: st.userId, how: "the owner's own Submit step was confirmed" });
     if (st.plan?.length) await saveState(t, st);
   });
 }
@@ -721,8 +731,8 @@ async function endIfRule(st: RunState, rule: FailureRule | undefined, acted?: Re
     // endByRule returns undefined (and writes nothing) unless the run is running, so check that before rec.
     const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
     if (acted && cur?.status === S.running) await rec(t, st, acted.id, { pageSig: st.snap?.page_sig ?? "", method: zStepMethod.enum.rule, ok: true, failureClass: null, ms: 0, aiTurns: 0 });
-    if (cur?.status === S.running) await owedByLastPage(t, st); // D-integ-review1 (H1): a rule end on an unfiled government page
     const s = await endByRule(t, { runId: st.runId, userId: st.userId, sessionId: st.sessionId, name: st.recipe.name, rule });
+    if (s === S.done) await ownerSubmitCardIfOwed(t, st); // D-integ-review2: the owner's way out of an owed Submit
     // Lane rules #11: the stop is in the run's trail (the owner's rule text and outcome, never a value).
     if (s) await writeTrail(t, st.runId, st.userId, { stepId: acted?.id ?? null, action: "RULE_END", target: rule.when.text, outcome: "rule_stop", repairNote: `stopped: ${rule.outcome}`.slice(0, 200) });
     st.inFlight = undefined;
@@ -763,9 +773,9 @@ async function steps(st: RunState): Promise<void> {
         if (rp.status !== S.running) await transition(t, st.runId, S.running);
         // CORE2-4 (PC-1): every saved step passed its check, so every checklist item is done.
         if (st.plan?.length) { st.planDone = st.plan.length; await saveState(t, st); }
-        await owedByLastPage(t, st);
         const r = await transition(t, st.runId, S.done);
         await writeReplayCard(t, st.userId, st.sessionId, await resultCard(t, st.runId, `${st.recipe.name}: all saved steps done.`));
+        await ownerSubmitCardIfOwed(t, st); // D-integ-review2: the owner's way out of an owed Submit
         return r;
       });
       brainEventLater(st.userId, st.runId, "done"); // M10 I8
@@ -1768,6 +1778,19 @@ async function govCheck(st: RunState) {
   await pauseRun(st, "government portal with ORCHESH_GOV_AUTOMATION off: prepare mode (copy buttons, you type)", async (t) => setRunMode(t, st.runId, M.prepare), "RULE_STOP");
 }
 
+/**
+ * D-integ-review2 (MED-2): the first look after the owner's Continue at an owner-final gate the recipe does not mark. The page
+ * moved on and no longer shows that gate: the owner's own Submit is recorded (only on a run that owes it; audited). Still shown:
+ * nothing is recorded (the gate is asked again as before).
+ */
+async function ownerGateMovedOn(st: RunState, snap: Snapshot, host: string | undefined): Promise<void> {
+  const look = st.ownerGateLook!;
+  st.ownerGateLook = undefined;
+  const shown = scanGates(snap).gates.some((g) => g.kind === look.kind);
+  if (shown || snap.page_sig === look.sig || !anyGovHost(host ? [host] : st.recipe.domains)) return;
+  await tx(st, (t) => recordOwnerSubmit(t, st.runId, { userId: st.userId, how: `the page moved on after the owner's Continue at a ${look.kind} gate` }));
+}
+
 async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   const head = st.queue[0];
   const parsed = zSnapshotFrame.safeParse(raw);
@@ -1776,6 +1799,8 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
     return;
   }
   const { snapshot, epoch, host } = parsed.data;
+  // D-integ-review2 (MED-2): before this snapshot is used for any decision (a done end included), so the record comes first.
+  if (st.ownerGateLook) await ownerGateMovedOn(st, snapshot, host).catch((e: unknown) => logErr("owner submit", st.runId, e));
   st.snap = snapshot;
   st.shot = parsed.data.shot;
   st.epoch = epoch;
@@ -1861,10 +1886,20 @@ async function onContinue(st: RunState, auto?: boolean) {
     // M10 I5 (D-hands2): the extension went on by itself: only a LOGIN / OTP / CAPTCHA gate (never SUBMIT / PAYMENT, D-108).
     if (auto && !mayAutoContinue(open?.kind)) return null;
     if (auto) await writeReplayCard(t, st.userId, st.sessionId, textCard(autoGoOnWords(open!.kind)));
-    return { run: await closeGate(t, st.runId), stepId: open?.stepId };
+    return { run: await closeGate(t, st.runId), stepId: open?.stepId, kind: open?.kind };
   });
   if (!got) return;
   st.extGate = undefined;
+  // D-integ-review2 (MED-2): the owner went on (Continue) after an owner-final gate the recipe does not mark was opened (its
+  // confirmHuman never records it; the gate open now may be a later one on the same page, a BLOCKED step). The page decides: moved
+  // on from the page the gate opened on, with no such gate shown, = the owner pressed it (code never presses one on a government
+  // portal), so the owner's Submit is recorded (audited).
+  const opened = st.ownerGateOpen;
+  st.ownerGateOpen = undefined;
+  if (!auto && opened) {
+    st.ownerGateLook = opened;
+    if (st.snap && st.snap.page_sig !== opened.sig) await ownerGateMovedOn(st, st.snap, st.host).catch((e: unknown) => logErr("owner submit", st.runId, e));
+  }
   // D-rev11: the ack of an auto continue (the extension keeps its gate until it), before the `do` that poll sends.
   if (auto) sendToRun(st.runId, { t: "gate_closed" });
   const { run, stepId } = got;

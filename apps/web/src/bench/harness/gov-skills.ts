@@ -2,8 +2,8 @@
  * D-integ-review1 (decided by cloud integrator, 9 Dec 2026): two government skills learned once in the app (R12 = fill), for the
  * benches of "a government run owes the owner's Submit" (api, workflows, listloop):
  *
- *   status   READ-ONLY: status.gov.in, type the ARN (`session.arn`), press Check status. No Submit: a run of it owes nothing
- *            and ends done (H1).
+ *   status   READ-ONLY: status.gov.in, type the ARN (`session.arn`), press Check status. Its result page shows a search form
+ *            whose button is called "Submit" (never pressed): a run of it still owes nothing and ends done (H1, D-integ-review2 MED-1).
  *   return   FILING, saved WITHOUT its Submit step: returns2.gov.in, type the GSTIN (`session.gstin`), press Continue to review.
  *            While learning, the owner pressed the government Submit by hand (R4), so the saved skill stops at the review page
  *            that still shows Submit: its replay ends done on an unfiled government page and owes the owner's Submit.
@@ -26,10 +26,20 @@ export const GOV_VALUES = {
   "session.gstin": { value: "29ABCDE1234F1ZW", label: "GSTIN" },
 } as const;
 
-const STATUS_PAGE = `<!doctype html><html><head><title>Track</title></head><body><main><h1>Track application status</h1>
+/** The status page's result. With `searchForm` (the site after learning) it also shows a search form whose button says "Submit". */
+const statusResult = (searchForm: boolean) => `<h1>Application status</h1><p>Approved.</p>${searchForm
+  ? `<form onsubmit="return false"><label>Track another <input aria-label="Another ARN" type="text"></label> <button id="again" type="submit">Submit</button></form>`
+  : "<a href=/>Track another</a>"}`;
+const statusForm = (searchForm: boolean) => `<h1>Track application status</h1>
 <label>ARN <input aria-label="ARN" type="text"></label>
-<button id="chk" onclick="window.__fixture.log('checked', {}); document.querySelector('main').innerHTML = '<h1>Application status</h1><p>Approved.</p><a href=/>Track another</a>'">Check status</button>
-</main></body></html>`;
+<button id="chk" onclick="window.__fixture.log('checked', {}); document.querySelector('main').innerHTML = ${JSON.stringify(statusResult(searchForm)).replace(/"/g, "&quot;")}">Check status</button>`;
+/** With `consent`: the site first shows a declaration with its own "Submit" (a gate the saved steps do not know); pressing it shows the form. */
+const statusPage = (searchForm: boolean, consent: boolean) => `<!doctype html><html><head><title>Track</title></head><body><main>${consent
+  ? `<h1>Declaration</h1><p>I agree to the terms of this portal.</p><button id="agree" onclick="window.__fixture.log('agreed', {}); document.querySelector('main').innerHTML = ${JSON.stringify(statusForm(searchForm)).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">Submit</button>`
+  : statusForm(searchForm)}</main></body></html>`;
+
+/** D-integ-review2 (MED-1): after learning, the status site's result page also shows a "Submit" search form (never pressed). */
+export const statusSite = { searchForm: false, consent: false };
 
 const REVIEW = `<main><h1>Review your return</h1><p>Check the details.</p><button id="sub" onclick="window.__fixture.log('submitted', {}); document.body.innerHTML = '<main><h1>Return filed</h1><p>Receipt 42.</p><a href=/>Back to home</a></main>'">Submit</button></main>`;
 const RETURN_PAGE = `<!doctype html><html><head><title>Return</title></head><body><main><h1>File return</h1>
@@ -67,7 +77,9 @@ export async function withGov<T>(mode: "off" | "fill", fn: () => Promise<T>): Pr
 
 /** Serves both portals and allows them (the owner's site rules). Call once per world. */
 export async function serveGov(w: World): Promise<void> {
-  w.browser.serve(STATUS_HOST, () => ({ html: STATUS_PAGE }));
+  statusSite.searchForm = false;
+  statusSite.consent = false;
+  w.browser.serve(STATUS_HOST, () => ({ html: statusPage(statusSite.searchForm, statusSite.consent) }));
   w.browser.serve(RETURN_HOST, () => ({ html: RETURN_PAGE }));
   for (const domain of [STATUS_HOST, RETURN_HOST]) {
     await w.db.owner.insert(rules).values({ userId: w.user.id, domain, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
@@ -78,6 +90,7 @@ export async function serveGov(w: World): Promise<void> {
 export async function learnGov(w: World, which: "status" | "return"): Promise<string> {
   const host = which === "status" ? STATUS_HOST : RETURN_HOST;
   const task = which === "status" ? `check the application status on ${host}` : `file the return on ${host}`;
+  statusSite.searchForm = false;
   w.model.use({ explore_act: (req) => (which === "status" ? statusScript : returnScript)(viewOf(req)) });
   return withGov("fill", async () => {
     await w.human.say(task);
@@ -97,7 +110,9 @@ export async function learnGov(w: World, which: "status" | "return"): Promise<st
       await w.idle();
     }
     await w.human.save(which === "status" ? "check a status" : "prepare the return");
-    return (await savedSubagent(w)).id;
+    const id = (await savedSubagent(w)).id;
+    statusSite.searchForm = true; // the site now: its result page also shows a "Submit" search form
+    return id;
   });
 }
 

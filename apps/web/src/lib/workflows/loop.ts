@@ -16,7 +16,7 @@
  * gate (Pay, government submit, OTP, captcha, card / PIN, DSC / EVC) apply to it unchanged.
  */
 import { and, eq, inArray, listRows, listRuns, runs, sessionFile, sql, type Tx } from "@orchesh/db";
-import { WORKFLOW_BLOCK_TERMS as T, WORKFLOW_TERMS, isSessionFileName, type WorkflowBlock } from "@orchesh/shared";
+import { LIST_TERMS, WORKFLOW_BLOCK_TERMS as T, WORKFLOW_TERMS, isSessionFileName, type WorkflowBlock } from "@orchesh/shared";
 import { controlList, nextRow, offerList, rowRunChanged, startList, type MapColumns, type StartRow } from "../list/driver";
 import type { ColumnMap } from "../list/map";
 import type { ExtStart } from "../tell-extension";
@@ -127,7 +127,7 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
   },
 
   async finish(tx, ctx, block, scope, runIds) {
-    const [row] = await tx.select({ listId: listRows.listId, status: listRows.status, list: listRuns.status }).from(listRows)
+    const [row] = await tx.select({ listId: listRows.listId, status: listRows.status, note: listRows.note, list: listRuns.status }).from(listRows)
       .innerJoin(listRuns, and(eq(listRuns.id, listRows.listId), eq(listRuns.sessionId, ctx.sessionId)))
       .where(inArray(listRows.runId, runIds)).limit(1);
     if (!row) return { outcome: "failed", note: T.loopStopped };
@@ -144,8 +144,9 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
       for (const id of runIds) await rowRunChanged(tx, id, "done");
       return { hold: WORKFLOW_TERMS.submitOwed };
     }
-    if (row.status === "done" && row.list === "paused" && ended.every((r) => r.status === "done")) {
-      // The owner's Submit of the held row is recorded now: the list the driver paused for it goes on.
+    // D-integ-review2 (LOW-2): only the pause the driver made for THIS row's owed Submit (its note says so) is undone, and only now
+    // that the Submit is answered (recorded, or "nothing to submit"); an owner's own pause is never undone here.
+    if (row.status === "done" && row.list === "paused" && row.note === LIST_TERMS.rowSubmitOwed && ended.every((r) => r.status === "done")) {
       await controlList(tx, { id: ctx.userId }, row.listId, "resume");
     }
     const constants = await constantsOf(tx, ctx, block, scope);

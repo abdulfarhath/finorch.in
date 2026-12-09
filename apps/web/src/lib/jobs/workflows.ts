@@ -62,6 +62,11 @@ export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Dat
       .where(and(
         inArray(workflowRuns.status, ["running", "waiting_owner"]),
         sql`jsonb_exists_any(${workflowRuns.blocks} -> ${workflowRuns.cursor}, array['send', 'runIds'])`,
+        // D-integ-review2 (LOW-1): a block held for the owner's government Submit is not swept while that Submit is still owed (no
+        // work, no write each tick); once the owner answers (recorded or "nothing to submit") it is swept like any other.
+        sql`not (coalesce(${workflowRuns.blocks} -> ${workflowRuns.cursor} ->> 'held', '') = 'true' and exists (
+          select 1 from runs k where k.id::text in (select jsonb_array_elements_text(${workflowRuns.blocks} -> ${workflowRuns.cursor} -> 'runIds'))
+            and k.status = 'done' and k.gov_submit_owed and k.owner_submit_at is null))`,
         after ? sql`(${workflowRuns.updatedAt}, ${workflowRuns.id}) > (${after.at.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
       ))
       .orderBy(asc(workflowRuns.updatedAt), asc(workflowRuns.id)).limit(SWEEP_PAGE);

@@ -20,6 +20,7 @@ import { savedSubagent, waOrder } from "../harness/flows";
 import { GOV_VALUES, govSubmits, learnGov, serveGov, withGov } from "../harness/gov-skills";
 import { resumeFromRun } from "@/lib/workflows/engine";
 import { apiRun } from "@/lib/api/runs";
+import { workflowsJob } from "@/lib/jobs/workflows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -290,6 +291,9 @@ scenario("workflow-gov-loop-row-owed-holds", { world: GOV_WORLD, invariants: SKI
     assert.equal(checks(w) - c0, 1, "block 3 never ran");
     assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
     assert.equal((await inTx(w, (tx) => apiRun(tx, id))).status, "needs_owner");
+    // D-integ-review2 (LOW-1): the sweep leaves a block held for an owed Submit alone (no work each tick).
+    assert.match(await workflowsJob(w.db.jobs, 60_000, () => new Date()), /swept 0/);
+    assert.equal((await view(w, id)).status, "waiting_owner");
 
     // The owner's Submit for row 1 is recorded: the block finishes that row and row 2 runs, which holds again (its own Submit).
     const done = async (runId: string) => {

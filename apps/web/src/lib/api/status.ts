@@ -23,7 +23,8 @@ export const apiStatus = (s: RunStatus): ApiRunStatus => API_STATUS[s];
 export const submitOwed = (r: { govSubmitOwed: boolean; ownerSubmitAt: Date | null }): boolean => r.govSubmitOwed && !r.ownerSubmitAt;
 
 /** The API status of a run, with the owner's government Submit taken into account (SQL twin: api_run_status(text, boolean)). */
-// shortcut: a Submit the owner does after the run ended (a skill saved without its Submit step) cannot be recorded, so such a run stays needs_owner (SUBMIT) with ended_at set — upgrade: an [I submitted it] button on the government result card that writes runs.owner_submit_at with an audit row (SHORTCUTS 378)
+// D-integ-review2 (closes SHORTCUTS 378): a Submit the owner does after the run ended is recorded by the owner's own [I submitted it]
+// (or cleared by [Nothing to submit]) on the run's card (lib/owner-submit.ts); until then the run stays needs_owner (SUBMIT) with ended_at set.
 export const apiStatusOf = (s: RunStatus, owed: boolean): ApiRunStatus => (s === "done" && owed ? "needs_owner" : API_STATUS[s]);
 
 /** What the owner must do, for a needs_owner run: the open gate's kind, else the owed Submit, the field check or the repair. */
@@ -37,6 +38,9 @@ export function ownerTask(api: ApiRunStatus, s: RunStatus, openGate: { kind: str
  * The API status of a workflow run; `owed` = one of its skill runs ended still owing the owner's government Submit.
  * D-integ-review1 (M2): an owed Submit is `needs_owner` WHATEVER the workflow's own status (held, failed, stopped, done): an API
  * client must never read a terminal failure (and retry a government filing) while the owner's Submit is still to be done.
+ * D-integ-review2 (LOW-5), decided: a workflow STOPPED (canceled by the client or the owner) with a child run still owing the Submit
+ * is `needs_owner` (SUBMIT) with `ended_at` set, not `canceled`: the run is over, the owner's filing is not. Once the owner answers
+ * the card ([I submitted it] / [Nothing to submit]) it reads `canceled`.
  */
 export const WORKFLOW_API_STATUS: Record<WorkflowRunStatus, ApiRunStatus> = {
   running: "running", waiting_owner: "needs_owner", done: "done", failed: "failed", stopped: "canceled",
