@@ -54,7 +54,10 @@ export function openApiDocument() {
       title: "FINORCH API", version: "1.0.0",
       description: "Drive FINORCH from another app: list skills, start runs with named values, read status and steps, cancel, and fetch run files. "
         + "Values you send are stored encrypted and the AI sees their names only. Pay, a government Submit, OTP, captcha, card / PIN and DSC / EVC are always the owner's: "
-        + `such a run reports status needs_owner until the owner acts in the app. Webhooks: POST of a WebhookEvent, signed per Standard Webhooks: headers ${WEBHOOK_HEADERS.id}, ${WEBHOOK_HEADERS.timestamp} (unix s) `
+        + "such a run reports status needs_owner until the owner acts in the app. A run on a government portal is never done before the owner's own Submit is recorded: "
+        + "when FINORCH's part ended without it (prepare mode, or a skill saved without its Submit step) the run stays needs_owner with kind SUBMIT and ended_at set. "
+        + "A workflow_id starts a run of a saved workflow (GET, cancel and files work on its id; its skill runs send their own run events). "
+        + `Webhooks (skill runs): POST of a WebhookEvent, signed per Standard Webhooks: headers ${WEBHOOK_HEADERS.id}, ${WEBHOOK_HEADERS.timestamp} (unix s) `
         + `and ${WEBHOOK_HEADERS.signature} (space-separated v1,<base64 HMAC-SHA256>; key = base64-decoded bytes after whsec_; signed content "<id>.<timestamp>.<raw body>"); `
         + `refuse a timestamp more than ${WEBHOOK_TOLERANCE_S} s off.`,
     },
@@ -71,9 +74,9 @@ export function openApiDocument() {
           requestBody: { required: true, content: { "application/json": { schema: ref("RunStart") } } },
           responses: {
             ...common,
-            "201": { ...json("Run", "The run was made."), headers: { ...H, "idempotent-replayed": { description: "true when this is the stored answer of an earlier request with the same Idempotency-Key.", schema: { type: "string" } } } }, "400": err("Bad body, a bad value or no Idempotency-Key."), "404": err("Skill not found."),
-            "409": err("The skill must be learned again, or the request is still running."), "422": err("The Idempotency-Key was used for another request."),
-            "501": err("Workflows are not available yet."),
+            "201": { ...json("Run", "The run was made (a workflow run: kind workflow, its blocks are the steps)."), headers: { ...H, "idempotent-replayed": { description: "true when this is the stored answer of an earlier request with the same Idempotency-Key.", schema: { type: "string" } } } },
+            "400": err("Bad body, a bad value, a value name that is not a start value of the workflow, or no Idempotency-Key."), "404": err("Skill or workflow not found (or not yours)."),
+            "409": err("The skill must be learned again, the workflow's saved version did not pass its check, or the request is still running."), "422": err("The Idempotency-Key was used for another request."),
           },
         },
       },

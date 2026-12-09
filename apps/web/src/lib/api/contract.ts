@@ -63,8 +63,8 @@ export const zRunValues = z.record(z.string().regex(VALUE_NAME_RE, "A value name
 
 export const zApiRunStart = z.strictObject({
   skill_id: z.uuid().optional(),
-  workflow_id: z.uuid().optional(),
-  values: zRunValues.optional().describe("Named values for this run only. Stored encrypted; the AI sees the names only."),
+  workflow_id: z.uuid().optional().describe("A saved workflow: its live approved and signed version runs (scope workflows:run)."),
+  values: zRunValues.optional().describe("Named values for this run only. Stored encrypted; the AI sees the names only. For a workflow: its start values, by name."),
 }).refine((b) => (b.skill_id ? 1 : 0) + (b.workflow_id ? 1 : 0) === 1, "Give exactly one of skill_id or workflow_id.")
   .meta({ id: "RunStart" });
 export type ApiRunStart = z.infer<typeof zApiRunStart>;
@@ -76,10 +76,12 @@ export const zApiGate = z.object({
 
 export const zApiRun = z.object({
   id: z.uuid(),
+  kind: z.enum(["skill", "workflow"]).describe("skill = a run of one saved skill; workflow = a run of a saved workflow (its blocks are the steps)."),
   skill_id: z.uuid().nullable(),
+  workflow_id: z.uuid().nullable().describe("Set for a workflow run: the workflow it runs."),
   status: zApiRunStatus,
-  needs_owner: zApiGate.nullable().describe("Set when status is needs_owner: what the owner must do in the app."),
-  mode: z.string(),
+  needs_owner: zApiGate.nullable().describe("Set when status is needs_owner: what the owner must do in the app. SUBMIT with ended_at set = FINORCH's part on a government portal is done and the final Submit is the owner's own; the run stays needs_owner (never done) until the owner's Submit is recorded."),
+  mode: z.string().describe("replay, prepare (a government portal with automation off: the owner types and submits), training, or workflow."),
   created_at: z.string(),
   ended_at: z.string().nullable(),
   browser: z.enum(["server", "owner", "waiting"]).describe("server = the FINORCH browser runs it; owner = the owner's own Chrome runs it; waiting = no browser has taken it yet (a start answers waiting: read the run to see where it went)."),

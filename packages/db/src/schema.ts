@@ -688,6 +688,10 @@ export const runs = pgTable("runs", {
   tabOrigin: text("tab_origin"),
   /** #15 (0040): the API key that started the run; null = started in the app. */
   publicApiKeyId: uuid("public_api_key_id").references((): AnyPgColumn => publicApiKeys.id, { onDelete: "set null" }),
+  /** D-integ-api (0041): a run on a government portal: the owner's own final Submit is owed (the API never says done before it). */
+  govSubmitOwed: boolean("gov_submit_owed").notNull().default(false),
+  /** D-integ-api (0041): when the owner's own Submit (or the Pay / DSC / EVC that files it) of this run was confirmed. */
+  ownerSubmitAt: ts("owner_submit_at"),
 }, (t) => [
   index("runs_chat_id_idx").on(t.chatId),
   // CORE2-5 (R-5, RN-4; 0020 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user

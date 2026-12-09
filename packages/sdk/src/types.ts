@@ -27,9 +27,18 @@ export interface Gate {
 
 export interface Run {
   id: string;
+  /** skill = a run of one saved skill; workflow = a run of a saved workflow (its blocks are the steps). */
+  kind: "skill" | "workflow";
   skill_id: string | null;
+  /** Set for a workflow run. */
+  workflow_id: string | null;
   status: RunStatus;
+  /**
+   * Set when status is needs_owner. SUBMIT with ended_at set: FINORCH's part on a government portal is done and the final
+   * Submit is the owner's own; such a run is never `done` until the owner's Submit is recorded.
+   */
   needs_owner: Gate | null;
+  /** replay, prepare (government portal, automation off), training, or workflow. */
   mode: string;
   created_at: string;
   ended_at: string | null;

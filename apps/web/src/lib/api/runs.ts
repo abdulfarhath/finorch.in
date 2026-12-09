@@ -7,12 +7,14 @@
  * cards (needs-you, your_turn, the end card) show in the app and two API runs never fight over one chat slot. It
  * obeys every gate: the run's mode follows R12 (applyRunMode: a government portal is prepare-only), free mode is the
  * owner's own setting (lib/policy.ts), and Pay / gov Submit / OTP / captcha / card / PIN / DSC / EVC stay the owner's.
+ * D-integ-api: a `workflow_id` starts a workflow run (lib/workflows/engine.ts); its id is read, canceled and listed for
+ * files through the same routes, in the same run shape (`kind: "workflow"`, its blocks as steps).
  */
 import {
-  and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, RunError,
-  runs, runSteps, setChatAgentSkill, SkillIntegrityError, skills, subagents, type Tx,
+  and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, inArray, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, RunError,
+  runs, runSteps, setChatAgentSkill, SkillIntegrityError, skills, subagents, WorkflowIntegrityError, workflowRuns, workflowVersions, type Tx,
 } from "@orchesh/db";
-import { isSessionValueName, zRunMode, type RunStatus } from "@orchesh/shared";
+import { isSessionValueName, zRunMode, zWorkflowDefinition, type RunStatus } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { agentPalette } from "../cards/enrich";
 import { downloadNameOf } from "../evidence-download";
@@ -29,7 +31,8 @@ import { serverRuns } from "../browser/registry";
 import type { ExtStart } from "../tell-extension";
 import type { ApiRun, ApiRunStart } from "./contract";
 import { ApiError } from "./handler";
-import { apiStatus, ownerTask } from "./status";
+import { apiStatusOf, ownerTask, submitOwed, workflowApiStatus } from "./status";
+import { startWorkflowRun, stopWorkflowRun, WorkflowError } from "../workflows/engine";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -72,22 +75,73 @@ export async function listSkills(tx: Tx) {
 
 // ── runs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+type WfRow = typeof workflowRuns.$inferSelect;
+
+/** A skill run, or (D-integ-api) a workflow run: ids of both are uuidv7, so one id names one of them. RLS: not found = not this user's. */
+async function findRun(tx: Tx, runId: string): Promise<{ skill: typeof runs.$inferSelect } | { workflow: WfRow }> {
+  const [r] = await tx.select().from(runs).where(eq(runs.id, runId)).limit(1);
+  if (r) return { skill: r };
+  const [w] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+  if (w) return { workflow: w };
+  throw new ApiError("not_found", "Run not found.");
+}
+
+const openGateOf = async (tx: Tx, runId: string) =>
+  (await tx.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1))[0] ?? null;
+
+const browserOf = (r: { id: string; userId: string; startedAt: Date | null }): ApiRun["browser"] =>
+  serverRuns.get(r.id, r.userId) ? "server" : r.startedAt ? "owner" : "waiting";
+
+/** The skill runs a workflow run started, oldest first (RLS). */
+const childRunIds = (w: WfRow) => [...new Set(w.blocks.flatMap((b) => b.runIds ?? []))];
+
 /** The API view of one run (RLS: not found = not this user's). */
 export async function apiRun(tx: Tx, runId: string, browser?: ApiRun["browser"]): Promise<ApiRun> {
-  const [r] = await tx.select().from(runs).where(eq(runs.id, runId)).limit(1);
-  if (!r) throw new ApiError("not_found", "Run not found.");
-  const [gate] = await tx.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt }).from(gateEvents)
-    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  const found = await findRun(tx, runId);
+  if ("workflow" in found) return apiWorkflowRun(tx, found.workflow, browser);
+  const r = found.skill;
+  const gate = await openGateOf(tx, runId);
   const [sk] = r.skillId ? await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId)).limit(1) : [];
+  const status = apiStatusOf(r.status as RunStatus, submitOwed(r));
   return {
-    id: r.id, skill_id: sk?.subagentId ?? null, status: apiStatus(r.status as RunStatus), needs_owner: ownerTask(r.status as RunStatus, gate ?? null, r.updatedAt),
-    mode: r.mode, created_at: r.createdAt.toISOString(), ended_at: iso(r.endedAt),
-    browser: browser ?? (serverRuns.get(r.id, r.userId) ? "server" : r.startedAt ? "owner" : "waiting"),
+    id: r.id, kind: "skill", skill_id: sk?.subagentId ?? null, workflow_id: null, status,
+    needs_owner: ownerTask(status, r.status as RunStatus, gate, r.endedAt ?? r.updatedAt),
+    mode: r.mode, created_at: r.createdAt.toISOString(), ended_at: iso(r.endedAt), browser: browser ?? browserOf(r),
+  };
+}
+
+/**
+ * D-integ-api: a workflow run in the API's run shape. Status: the workflow run's own, except that a workflow whose skill
+ * run ended still owing the owner's government Submit is needs_owner (SUBMIT), never done. needs_owner names the open
+ * gate of the current block's waiting skill run (else OWNER: a question of the workflow in the app).
+ */
+// shortcut: the workflow engine counts a government skill run that ended owing the owner's Submit as a done block and goes on; only the API's word for the workflow stays needs_owner — upgrade: executors.ts finish maps an owed run to a waiting_owner block (SHORTCUTS 376)
+async function apiWorkflowRun(tx: Tx, w: WfRow, browser?: ApiRun["browser"]): Promise<ApiRun> {
+  const ids = childRunIds(w);
+  const kids = ids.length ? await tx.select().from(runs).where(inArray(runs.id, ids)) : [];
+  const owedKid = kids.find((k) => k.status === "done" && submitOwed(k));
+  const status = workflowApiStatus(w.status, !!owedKid);
+  let needs: ApiRun["needs_owner"] = null;
+  if (status === "needs_owner") {
+    const cur = new Set(w.blocks[w.cursor]?.runIds ?? []);
+    let task: ApiRun["needs_owner"] = null;
+    for (const k of kids.filter((x) => cur.has(x.id))) {
+      const t = ownerTask(apiStatusOf(k.status as RunStatus, submitOwed(k)), k.status as RunStatus, await openGateOf(tx, k.id), k.endedAt ?? k.updatedAt);
+      if (t) { task = t; break; }
+    }
+    needs = task ?? (owedKid && w.status === "done" ? { kind: "SUBMIT", opened_at: (owedKid.endedAt ?? owedKid.updatedAt).toISOString() } : { kind: "OWNER", opened_at: w.updatedAt.toISOString() });
+  }
+  const last = kids.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).at(-1);
+  return {
+    id: w.id, kind: "workflow", skill_id: null, workflow_id: w.workflowId, status, needs_owner: needs, mode: "workflow",
+    created_at: w.createdAt.toISOString(), ended_at: iso(w.endedAt), browser: browser ?? (last ? browserOf(last) : "waiting"),
   };
 }
 
 export async function runDetailView(tx: Tx, runId: string) {
   const run = await apiRun(tx, runId);
+  if (run.kind === "workflow") return { run, steps: await workflowSteps(tx, runId) };
   const [r] = await tx.select({ skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1);
   const steps = await tx.select().from(runSteps).where(eq(runSteps.runId, runId)).orderBy(asc(runSteps.position), asc(runSteps.createdAt));
   const words = new Map<string, string>();
@@ -112,6 +166,19 @@ export async function runDetailView(tx: Tx, runId: string) {
   };
 }
 
+/** A workflow run's blocks as steps: the owner's block label (never a value), its status and kind. */
+async function workflowSteps(tx: Tx, id: string) {
+  const [w] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, id)).limit(1);
+  if (!w) return [];
+  const [v] = await tx.select({ definition: workflowVersions.definition }).from(workflowVersions).where(eq(workflowVersions.id, w.versionId)).limit(1);
+  const def = zWorkflowDefinition.safeParse(v?.definition);
+  const blocks = def.success ? def.data.blocks : [];
+  return w.blocks.map((s, i) => {
+    const b = blocks.find((x) => x.id === s.id) ?? blocks[i];
+    return { position: i, label: (b?.label ?? `block ${s.id}`).slice(0, 80), status: s.status, by: b?.kind ?? "workflow", at: s.endedAt ?? s.startedAt ?? w.createdAt.toISOString() };
+  });
+}
+
 /** Where an API run is started after commit. Default: the FINORCH browser (lib/api/launch.ts); the bench swaps it. */
 export type Launcher = (userId: string, start: ExtStart) => Promise<{ ok: boolean }>;
 
@@ -120,8 +187,8 @@ export type Launcher = (userId: string, start: ExtStart) => Promise<{ ok: boolea
  * it: a title, the start page, an agent palette).
  */
 // shortcut: the same steps as chat/actions.ts startSubagentRun, not one shared function — upgrade: move startSubagentRun to a lib module (SHORTCUTS 323)
-export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; keyPrefix: string; body: ApiRunStart }): Promise<{ run: ApiRun; start: ExtStart }> {
-  if (a.body.workflow_id) throw new ApiError("workflows_not_available", "Workflows are not available yet. Start a skill with skill_id.");
+export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; keyPrefix: string; body: ApiRunStart }): Promise<{ run: ApiRun; start: ExtStart | null }> {
+  if (a.body.workflow_id) return { run: await startApiWorkflowRun(tx, { ...a, workflowId: a.body.workflow_id }), start: null };
   const subagentId = a.body.skill_id!;
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s || !(await latestApprovedSkillId(tx, subagentId))) throw new ApiError("not_found", "Skill not found.");
@@ -156,9 +223,43 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   return { run: await apiRun(tx, created.id, "waiting"), start };
 }
 
-/** Cancel = the owner's stop (controlRun): the gateway closes the run's socket after commit. */
+const WORKFLOW_ERRORS = { not_found: "not_found", bad_value: "bad_request", conflict: "conflict", integrity: "conflict" } as const;
+
+/**
+ * D-integ-api: starts a run of the user's own workflow (its live approved and signed version, verified before the run and
+ * before each block: R8) as the workflow page's [Run] does, trigger "api". The values are the workflow's start values BY
+ * NAME (stored in the run's vault, typed by code; never echoed back). Its skill blocks start their own runs (executors.ts),
+ * so nothing is launched here; those runs obey every gate as an API skill run does.
+ */
+// shortcut: no webhook event for a workflow run itself (its skill runs send their run.* events; clients poll GET for the workflow) — upgrade: a trigger on workflow_runs writing run.* outbox rows like 0040's (SHORTCUTS 374)
+async function startApiWorkflowRun(tx: Tx, a: { userId: string; keyPrefix: string; workflowId: string; body: ApiRunStart }): Promise<ApiRun> {
+  const values = Object.fromEntries(Object.entries(a.body.values ?? {}).map(([k, v]) => [valueName(k), v]));
+  let id: string;
+  try {
+    id = (await startWorkflowRun(tx, a.userId, a.workflowId, { trigger: "api", values })).workflowRunId;
+  } catch (e) {
+    if (e instanceof WorkflowError) throw new ApiError(WORKFLOW_ERRORS[e.code], e.code === "not_found" ? "Workflow not found." : e.message.slice(0, 300));
+    if (e instanceof WorkflowIntegrityError) throw new ApiError("conflict", "This workflow's saved version did not pass its check.");
+    throw e;
+  }
+  await auditAs(tx, { userId: a.userId, actor: "api" }, "run.create", id, `api key ${a.keyPrefix} · workflow ${a.workflowId} · values ${Object.keys(values).join(" ") || "none"}`.slice(0, 500));
+  return apiRun(tx, id);
+}
+
+/** Cancel = the owner's stop (controlRun; a workflow run: stopWorkflowRun, which stops its skill runs too). */
 export async function cancelApiRun(tx: Tx, a: { userId: string; keyPrefix: string; runId: string }, after: (fn: () => void) => void): Promise<ApiRun> {
-  await apiRun(tx, a.runId); // not found first (RLS)
+  const run = await apiRun(tx, a.runId); // not found first (RLS)
+  if (run.kind === "workflow") {
+    if (run.ended_at) throw new ApiError("conflict", "This run has already ended.");
+    try {
+      await stopWorkflowRun(tx, a.userId, a.runId);
+    } catch (e) {
+      if (e instanceof WorkflowError) throw new ApiError(WORKFLOW_ERRORS[e.code], e.message.slice(0, 300));
+      throw e;
+    }
+    await auditAs(tx, { userId: a.userId, actor: "api" }, "run.cancel", a.runId, `api key ${a.keyPrefix}`);
+    return apiRun(tx, a.runId);
+  }
   try {
     const r = await controlRun(tx, { userId: a.userId, actor: "api" }, a.runId, "stop");
     after(() => runStatusChanged(r.id, r.status));
@@ -174,16 +275,23 @@ export async function cancelApiRun(tx: Tx, a: { userId: string; keyPrefix: strin
 
 const fileName = (r: { id: string; kind: string; s3Key: string }) => (r.kind === "download" && downloadNameOf(r.s3Key)) || `${r.kind}-${r.id.slice(-4)}`;
 
+/** The skill run ids whose files belong to this API run: itself, or a workflow run's skill runs. */
+async function fileRunIds(tx: Tx, runId: string): Promise<string[]> {
+  const found = await findRun(tx, runId);
+  return "workflow" in found ? childRunIds(found.workflow) : [runId];
+}
+
 export async function listRunFiles(tx: Tx, runId: string) {
-  await apiRun(tx, runId);
-  const rows = await tx.select({ id: evidence.id, kind: evidence.kind, s3Key: evidence.s3Key, at: evidence.createdAt }).from(evidence)
-    .where(eq(evidence.runId, runId)).orderBy(asc(evidence.createdAt));
+  const ids = await fileRunIds(tx, runId);
+  const rows = ids.length ? await tx.select({ id: evidence.id, kind: evidence.kind, s3Key: evidence.s3Key, at: evidence.createdAt }).from(evidence)
+    .where(inArray(evidence.runId, ids)).orderBy(asc(evidence.createdAt)) : [];
   return { data: rows.map((r) => ({ id: r.id, kind: r.kind, name: fileName(r), created_at: r.at.toISOString() })) };
 }
 
 export async function runFile(tx: Tx, runId: string, fileId: string) {
-  const [r] = await tx.select({ id: evidence.id, kind: evidence.kind, s3Key: evidence.s3Key, sha256: evidence.sha256 }).from(evidence)
-    .where(and(eq(evidence.id, fileId), eq(evidence.runId, runId))).limit(1);
+  const ids = await fileRunIds(tx, runId);
+  const [r] = ids.length ? await tx.select({ id: evidence.id, kind: evidence.kind, s3Key: evidence.s3Key, sha256: evidence.sha256 }).from(evidence)
+    .where(and(eq(evidence.id, fileId), inArray(evidence.runId, ids))).limit(1) : [];
   if (!r) throw new ApiError("not_found", "File not found.");
   return { ...r, name: fileName(r) };
 }

@@ -133,7 +133,7 @@ async function sendOne(jobs: Db, e: Due, lease: Date, d: DeliverDeps): Promise<v
       }
       const ev: WebhookEvent = {
         id: e.id, type: e.type as WebhookEvent["type"], created_at: e.createdAt.toISOString(),
-        data: { run: { id: e.runId, status, needs_owner: ownerTask(e.runStatus as RunStatus, gate, e.createdAt) } },
+        data: { run: { id: e.runId, status, needs_owner: ownerTask(status, e.runStatus as RunStatus, gate, e.createdAt) } },
       };
       body = JSON.stringify(ev);
       // Review r2 LOW-3: a worker whose lease ran out sends nothing (another worker owns the event now).
