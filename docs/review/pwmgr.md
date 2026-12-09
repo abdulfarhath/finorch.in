@@ -1,4 +1,4 @@
-STATUS: BLOCKED push refused by the session's permission settings (git push to origin lane/pwmgr denied); the work is complete, gated and committed locally at 49800a5
+STATUS: READY 49800a5
 
 # Feature #12: password managers as login sources (lane/pwmgr)
 
@@ -81,7 +81,7 @@ D-pwmgr-1 Bitwarden via `bw serve`; D-pwmgr-2 1Password via Connect; D-pwmgr-3 o
 
 ## Open items
 
-1. **Push blocked**: `git push origin lane/pwmgr` was refused by this session's permission settings every time (also W3 in CLAUDE.md). Push the local branch `lane/pwmgr` (head = this file's commit) by hand or allow pushes for the scheduled task.
+1. Push: refused by the session's settings until the owner narrowed the deny rule on 9 Dec (D-rules-1); `lane/pwmgr` was then pushed (no force) and checked with `git ls-remote`.
 2. **Official docs not re-read**: bitwarden.com and developer.1password.com were not reachable from the session (network allow-list). Endpoint and field shapes come from the published docs as known; parsers are zod-strict. Re-check against the live docs (sources in `docs/review/pwmgr-research/`).
 3. Shortcuts: DNS rebinding (no IP pinning); login choice and masking hashes in process memory (a restart forgets them: the gate then asks); per-process rate limit; at most 10 matching logins read per site; replay never fills a password (as with the vault).
 4. LOW, not fixed: a parent-domain item under a 3+-letter TLD shared host (`herokuapp.com`) matches tenant subdomains (allowed-site check mitigates); accounts split across Bitwarden and 1Password are not judged together; a manager lookup can run for a run that is paused at that moment; Bitwarden service-account (Secrets Manager) and 1Password service-account tokens are not supported (no SDK without new dependencies).
