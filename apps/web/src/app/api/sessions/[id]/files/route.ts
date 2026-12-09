@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { auditAs } from "@/lib/audit";
 import { extractPdfText } from "@/lib/pdf-text";
 import { SessionActionError, saveExtractedValues } from "@/lib/sessions";
-import { FILE_MAX_BYTES, UploadError, cleanFileName, formOpt, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
+import { FILE_MAX_BYTES, UploadError, XLSX_MIME, cleanFileName, formOpt, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
 import { findValues } from "@/lib/value-extract";
 import { withRequestUser } from "@/lib/session";
 
@@ -68,7 +68,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // After the commit, so the old blob is never gone while its row still exists.
     if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
     revalidate("/");
-    const extract = mime === "text/csv" ? "none" : mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
+    const extract = mime === "text/csv" || mime === XLSX_MIME ? "none" : mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
     return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
   } catch (e) {
     if (e instanceof SessionError) return fail(e.code === "not_found" ? "Session not found." : e.message, e.code === "not_found" ? 404 : 400);

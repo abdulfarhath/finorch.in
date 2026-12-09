@@ -1167,3 +1167,48 @@ export const BROWSER_TERMS = {
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
 } as const;
+
+/** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */
+export const LIST_TERMS = {
+  /** The column-to-value map could not be made or did not pass the code's check. */
+  noMatch: "I could not match the sheet's columns to the skill's values.",
+  /** The model call failed. */
+  aiFailed: "I could not read the sheet's columns now. Try again.",
+  /** A header the model never saw (empty or looks like a value): shown as the position. */
+  column: (n: number) => `Column ${n}`,
+  // #6 loop over a list: the driver's and the card's words (counts, labels and statuses only, never a cell).
+  noFile: "I cannot find that sheet. Attach the .xlsx or .csv file in this chat, then give the order again.",
+  notSheet: "That file is not a sheet. Use an .xlsx or .csv file.",
+  fileGone: "The sheet is no longer there. Attach it again.",
+  fileChanged: "The sheet changed after the list was made. Give the order again.",
+  noSkill: "I cannot use that skill: its saved steps do not check out.",
+  skillChanged: "The skill changed after the list was made. Give the order again.",
+  noValues: "That skill types no values, so there is nothing to take from the sheet.",
+  badMap: "I could not match the sheet's columns to the skill's values.",
+  overCap: (rows: number, cap: number) => `The sheet has ${rows} rows. I do at most ${cap} at once: split the sheet and give the order for each part.`,
+  noList: "That list was not found.",
+  started: "That list has started already.",
+  busy: "A row is still going.",
+  done: "All rows are done.",
+  nothingLeft: "No rows are left to do.",
+  notStarted: "The row could not start.",
+  emptyCell: (col: number) => `Column ${col} is empty in this row.`,
+  badCell: (col: number) => `Column ${col} does not look right in this row.`,
+  rowGoal: (name: string, no: number, total: number) => `${name} (row ${no} of ${total})`,
+  rowFailed: "The run failed.",
+  rowStopped: "Stopped.",
+  rowStarted: (no: number, total: number) => `Row ${no} of ${total} started.`,
+  statusLine: (status: string) => ({ ready: "The list has not started.", running: "The list is running.", paused: "The list is paused.", stopped: "The list is stopped.", done: "The list is done." } as Record<string, string>)[status] ?? "The list is not running.",
+  offer: (name: string, rows: number, file: string) => `I can run ${name} once for each of the ${rows} rows in ${file}. These columns fill these values:`,
+  noUpload: "Attach the sheet (.xlsx or .csv) in this chat, then give the order again.",
+  start: "Start",
+  startStrict: "Start, stop if a row fails",
+  cancel: "Cancel",
+  pause: "Pause",
+  resume: "Resume",
+  stop: "Stop",
+  download: "Download result (CSV)",
+  progress: (ended: number, total: number) => `${ended} of ${total} rows finished`,
+  rowStatus: { queued: "queued", running: "running", done: "done", failed: "failed", needs_you: "needs you" } as Record<string, string>,
+  csv: { row: "Row", status: "Status", note: "Note" },
+} as const;

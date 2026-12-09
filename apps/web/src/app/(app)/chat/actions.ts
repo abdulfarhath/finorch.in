@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, FIND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -54,6 +54,7 @@ import { REPEAT_COUNT_NAME, REPEAT_MAX } from "@/lib/engine/extend-types";
 import { repeatCountOf } from "@/lib/engine/repeat";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
+import { cancelList, controlList, nextRow, offerList, startList } from "@/lib/list/driver";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
@@ -846,6 +847,11 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
     if (r) return { chatId, checking: [] as string[], site: r };
   }
+  if (pick.skill && pick.eachRow) {
+    // #6: "do X for every client in clients.xlsx": the list card (the sheet mapped by code + headers-only model call); no run before [Start].
+    await offerListCard(tx, user, chatId, { id: pick.skill.id, name: pick.skill.name }, pick.eachRow, { orderText: text, sessionId: session.id });
+    return { chatId, checking: [] as string[] };
+  }
   if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: the order asks for more than the skill does: the extend card (never a run by itself).
     const started = await offerExtend(tx, user, chatId, pick, { taskText: text, agentId: agentId ?? chatAgent ?? undefined });
@@ -965,6 +971,11 @@ async function nextRunRouted(
     const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined, site: n.site, context });
     if (r) return { chatId, checking: [] as string[], site: r };
+  }
+  if (pick.skill && pick.eachRow) {
+    // #6: a list order (also while this chat owns the skill): the list card first, never a run before [Start].
+    await offerListCard(tx, user, chatId, { id: pick.skill.id, name: pick.skill.name }, pick.eachRow, { orderText: n.text });
+    return { chatId, checking: [] as string[] };
   }
   if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: more than the skill does ("ten times"): the extend card first, even for the chat's own skill; no run before the press.
@@ -1190,7 +1201,7 @@ async function relearnStart(
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string): Promise<ExtStart | null> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string, row?: { values: Record<string, string> }): Promise<ExtStart | null> {
   // A skill merged into another is retired: no run starts on it (round 2, MED-2).
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, subagentId), isNull(subagents.mergedInto))).for("share").limit(1); // FOR SHARE: a merge (FOR UPDATE) and a start cannot race
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
@@ -1209,11 +1220,11 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   await setOrderAction(tx, created.id, action ?? (await skillOrderAction(tx, subagentId, keepRunId)));
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
   // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
-  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId }); // CORE2-1b: + the chat's waiting values
+  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId, ...(row ? { values: row.values, noChat: true } : {}) }); // CORE2-1b: + the chat's waiting values; #6: a list row's cells (typed by code)
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
-  if (goal && created.skillId) {
+  if (goal && created.skillId && !row) { // #6: a list row takes its values from its cells only, never from the list order's words
     const items = await skillValueItems(tx, created.skillId);
     const filled = await fillFromOrder(tx, { userId: user.id, sessionId: session.id, runId: created.id }, goal, items, { replace: true });
     for (const x of filled) {
@@ -1287,6 +1298,27 @@ type TrainInput = {
   /** Audit cause of the run start: "code" = a re-learn that was due or a held start resumed; default "user". */
   startedBy?: "user" | "code";
 };
+
+/**
+ * #6 loop over a list: the list card for a picked skill and a named sheet ("upload": the sheet is not attached yet: one line).
+ * offerList parses the sheet, checks the cap and maps the columns (the model sees headers and value names only); a refusal is
+ * one plain line. The card carries the list id only; its rows, counts and map are facts read from the DB.
+ */
+async function offerListCard(
+  tx: Tx, user: { id: string }, chatId: string, skill: { id: string; name: string }, each: { fileId: string } | "upload",
+  o: { orderText: string; sessionId?: string },
+): Promise<void> {
+  if (each === "upload") {
+    await appendCard(tx, user.id, "assistant", textCard(LIST_TERMS.noUpload), { chatId });
+    return;
+  }
+  const r = await offerList(tx, user, { chatId, subagentId: skill.id, fileId: each.fileId, orderText: o.orderText, ...(o.sessionId ? { sessionId: o.sessionId } : {}) });
+  if (!r.ok) {
+    await appendCard(tx, user.id, "assistant", textCard(r.why), { chatId });
+    return;
+  }
+  await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: LIST_TERMS.offer(skill.name.slice(0, 80), r.rows, r.fileName.slice(0, 80)), list: { listId: r.listId } } }, { chatId });
+}
 
 /**
  * EXT: posts the extend card for a picked skill whose order asks for more (route_skill `fit: extends`). The kinds of "more" and
@@ -2185,6 +2217,47 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // EXT: the end card: finishExtend writes (update / new) or nothing (none) once; a second press, or a run with no draft, is a plain message.
         const r = await inChat((tx, user) => finishExtendFlow(tx, a.runId, a.choice, a.name, user.id));
         return r.ok ? paths({ status: r.status }) : { error: r.error };
+      }
+
+      case "list_start":
+      case "list_next": {
+        // #6 loop over a list: [Start] (ready -> running) then the next row; list_next = the card asking for the next row while
+        // the list runs and no row is live. The row's run starts like [run it], with that row's cells as its own values (R2).
+        const r = await inChat(async (tx, user, c) => {
+          if (a.type === "list_start") {
+            const s0 = await startList(tx, user, a.listId, { stopOnFail: a.stopOnFail === true });
+            if (!s0.ok) return { error: s0.why };
+          }
+          const n = await nextRow(tx, user, a.listId, (t, u, rowChat, o) => startSubagentRun(t, u, rowChat ?? c, o.subagentId, o.order, undefined, undefined, { values: o.values }));
+          if (n.ended) await appendCard(tx, user.id, "assistant", textCard(n.status), { chatId: c });
+          return n.start ? { start: n.start, status: n.status } : { status: n.status };
+        });
+        return "error" in r ? { error: r.error } : paths(r);
+      }
+
+      case "list_control": {
+        // #6: [Pause] / [Resume] / [Stop] / [Cancel] of a list. The live row's run gets the same control through controlRun
+        // (its own gate, cover and audit rules). A list resumed between rows asks for its next row (the card's list_next).
+        const r = await inChat(async (tx, user) => {
+          if (a.control === "cancel") {
+            const x = await cancelList(tx, user, a.listId);
+            return x.ok ? { status: LIST_TERMS.statusLine("stopped") } : { error: x.why };
+          }
+          const x = await controlList(tx, user, a.listId, a.control);
+          if (!x.ok) return { error: x.why };
+          const run = x.run;
+          if (run && !isTerminal(run.status)) {
+            const want = a.control === "pause" ? (run.status === "paused" ? null : "pause") : a.control === "stop" ? "stop" : run.status === "paused" ? "resume" : null;
+            if (want) {
+              const moved = await tx.transaction((sp) => controlRun(sp, who(user), run.id, want)).catch((e: unknown) => { if (e instanceof RunError) return null; throw e; });
+              if (moved) return { status: LIST_TERMS.statusLine(x.status), moved: { id: moved.id, status: moved.status } };
+            }
+          }
+          return { status: LIST_TERMS.statusLine(x.status) };
+        });
+        if ("error" in r) return { error: r.error };
+        if ("moved" in r && r.moved) runStatusChanged(r.moved.id, r.moved.status);
+        return paths({ status: r.status });
       }
 
       case "teach_start": {

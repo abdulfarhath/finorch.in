@@ -58,6 +58,11 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("extend_start"), subagentId: Id }),
   // EXT (lane X): the end card of an extend run: update the skill, save a new one (`name`), or save nothing.
   z.strictObject({ type: z.literal("extend_finish"), ...runId, choice: z.enum(["update", "new", "none"]), name: z.string().trim().min(2).max(40).optional() }),
+  // #6 loop over a list: the list card's buttons (the list id only; the server reads the stored list under RLS). list_next is
+  // sent by the card itself while the list runs and no row is live (the next row's run starts like [run it]).
+  z.strictObject({ type: z.literal("list_start"), listId: Id, stopOnFail: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("list_next"), listId: Id }),
+  z.strictObject({ type: z.literal("list_control"), listId: Id, control: z.enum(["pause", "resume", "stop", "cancel"]) }),
   z.strictObject({ type: z.literal("teach_upload_guide"), taskText: z.string().max(200), agentId: Id.optional() }),
   // run_progress / your_turn
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),

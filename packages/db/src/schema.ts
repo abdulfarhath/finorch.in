@@ -881,6 +881,45 @@ export const storedFiles = pgTable("stored_files", {
   index("stored_files_evidence_idx").on(t.evidenceId),
 ]);
 
+// ── #6 Loop over a list (migration 0031) ───────────────────────────────────
+
+export const LIST_STATUSES = ["ready", "running", "paused", "stopped", "done"] as const;
+export type ListStatus = (typeof LIST_STATUSES)[number];
+export const LIST_ROW_STATUSES = ["queued", "running", "done", "failed", "needs_you"] as const;
+export type ListRowStatus = (typeof LIST_ROW_STATUSES)[number];
+/** One column of the sheet mapped to one value name of the skill (0-based column index, `session.x`). Never a value. */
+export type ListColumnMap = { column: number; name: string }[];
+
+/**
+ * #6: one list order ("for each client in clients.xlsx, download GSTR-2B"): the skill, the owner's sheet (a session file,
+ * pinned by sha256), the checked column map, the row count and the state. `headers` = the R2-safe header words.
+ */
+export const listRuns = pgTable("list_runs", {
+  ...owned(),
+  chatId: uuid("chat_id").references(() => chats.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
+  subagentId: uuid("subagent_id").notNull().references(() => subagents.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull().references(() => sessionFiles.id, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  fileSha256: text("file_sha256").notNull(),
+  headers: jsonb("headers").$type<string[]>().notNull(),
+  colMap: jsonb("col_map").$type<ListColumnMap>().notNull(),
+  rowCount: integer("row_count").notNull(),
+  status: text("status").$type<ListStatus>().notNull().default("ready"),
+  stopOnFail: boolean("stop_on_fail").notNull().default(false),
+  orderText: text("order_text"),
+}, (t) => [index("list_runs_user_idx").on(t.userId, t.chatId)]);
+
+/** #6: one row of a list: index, status and the replay run that did it. No cell value (they go to run_values at the start). */
+export const listRows = pgTable("list_rows", {
+  ...owned(),
+  listId: uuid("list_id").notNull().references(() => listRuns.id, { onDelete: "cascade" }),
+  idx: integer("idx").notNull(),
+  status: text("status").$type<ListRowStatus>().notNull().default("queued"),
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  note: text("note"),
+}, (t) => [unique("list_rows_list_idx_unique").on(t.listId, t.idx), index("list_rows_user_idx").on(t.userId), index("list_rows_run_idx").on(t.runId)]);
+
 // ── Resolver cache (per user, structure only) ──────────────────────────────
 
 export const resolverCache = pgTable("resolver_cache", {

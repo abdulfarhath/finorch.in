@@ -25,6 +25,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   "route-skill": 240, // + one confidence word (FIND)
   // FIND: one line + 5 short orders (the description written at save).
   "skill-describe": 600,
+  // LIST: one map_columns call (up to 30 column/value pairs).
+  "list-map": 800,
   // M10 I1: one short chat reply (<= 600 chars) + at most 2 small tool calls. M12: a plan (8 x 80 chars) or choices fit too.
   brain: 900,
   // M12 J9: one summary of <= 600 characters.

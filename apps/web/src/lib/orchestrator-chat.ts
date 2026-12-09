@@ -108,7 +108,7 @@ export async function loadThread(tx: Tx, chatId?: string | null): Promise<Thread
     const raw = (m.card ?? {}) as Record<string, unknown>;
     const parsed = parseTemplate({ t: raw.t, v: raw.v, data: raw.data });
     let card = parsed.ok ? parsed.card : textFallback();
-    if (parsed.ok && LIVE_TEMPLATES.has(card.t)) card = await enrichCard(tx, card);
+    if (parsed.ok && (LIVE_TEMPLATES.has(card.t) || (card.t === "text" && (card.data as { list?: unknown }).list))) card = await enrichCard(tx, card); // #6: the list card is live
     const meta = zMeta.parse(raw);
     out.push({ id: m.id, role: m.role === "user" ? "user" : "assistant", card, by: meta.by, tok: meta.tok, at: m.at.toISOString() });
   }

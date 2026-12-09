@@ -8,6 +8,7 @@ import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, type RendererProps } from "../ui";
 import { EXTEND_TERMS, FIND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
+import { ListCard } from "./list";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -147,6 +148,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
         </div>
       )}
+      {data.list && <ListCard listId={data.list.listId} f={data.facts?.list} onAction={onAction} />}
       {data.extendResult && <ExtendResult r={data.extendResult} name={newName} setName={setNewName} onAction={onAction} />}
       {/* M10 I2: the brain's reply buttons (code-made template actions); one small row, the first primary.
           M12 J8: ask_choice options (`say`) are equal answers: none is drawn as the main one. */}

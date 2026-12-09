@@ -5,9 +5,10 @@
  * agent, sites, param NAMES: never a value) and the allowed hosts. Output: a skill id or none, the order's site, and the
  * action of the order and of the skill. Code checks it all (route-skill-check.ts) and decides.
  */
-import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
+import { AiError, call, scanPii, type CodeTool } from "@orchesh/ai-proxy";
 import { modelOpt } from "./ai/models";
-import { agents, and, desc, eq, isNotNull, isNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
+import { SHEET_MIMES } from "./list/sheet-mimes";
+import { agents, and, desc, eq, inArray, isNotNull, isNull, loadVerifiedSkill, rules, sessionFiles, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { checkConfidence, checkRoutePick, orderHost, sameHost, ROUTE_ACTIONS, ROUTE_CONFIDENCE, ROUTE_EXTRAS, ROUTE_FITS, type RouteAction, type RouteExtra, type RouteFit, type RouteSkillEntry } from "./route-skill-check";
@@ -22,7 +23,7 @@ import { likelyFor, skillDoc, textsOf } from "./skills/similar";
 /** Saved skills listed at most (the newest first). */
 const MAX_SKILLS = 30;
 
-const tool = (ids: string[]): CodeTool => ({
+const tool = (ids: string[], sheets: string[] = []): CodeTool => ({
   name: "route_skill",
   description: "The one saved skill that does this order (or none), the order's site and the two actions.",
   input_schema: {
@@ -38,13 +39,15 @@ const tool = (ids: string[]): CodeTool => ({
       extra: { type: "array", maxItems: 3, items: { type: "string", enum: [...ROUTE_EXTRAS] }, description: "extends: the kinds of more the order asks for." },
       repeat_count: { type: "integer", minimum: 1, maximum: REPEAT_MAX, description: "extra repeat: how many times, as the order says it." },
       confidence: { type: "string", enum: [...ROUTE_CONFIDENCE], description: "high: the order plainly asks for this skill's task. medium: probably, or another fits as well. low: a guess." },
+      // #6 loop over a list: a structured field, chosen by the model (no word list): the order asks to do the task once per row of a sheet.
+      each_row: { type: "string", enum: [...sheets, "upload", "none"], description: "The order asks to do the task once for each row of a sheet: the key of that sheet in <sheets>; \"upload\" when the sheet it names is not in <sheets>; \"none\" otherwise." },
     },
   },
 });
 const zOut = z.object({
   skill_id: z.string().max(80), site: z.string().max(253), order_action: z.enum(ROUTE_ACTIONS), skill_action: z.enum(ROUTE_ACTIONS),
   // EXT: loose on purpose: code checks the shape (checkFit); a bad answer counts as "same", it never fails the call.
-  fit: z.unknown().optional(), extra: z.unknown().optional(), repeat_count: z.unknown().optional(),
+  fit: z.unknown().optional(), extra: z.unknown().optional(), repeat_count: z.unknown().optional(), each_row: z.unknown().optional(),
   confidence: z.unknown().optional(), // FIND: loose too; a missing or bad word counts as "high" (checkConfidence)
 });
 
@@ -84,6 +87,8 @@ export type RouteSkillResult = {
    * picked (`skill` is null). `list` = the user's saved skills for [Other skill]; `second` = the runner-up when the margin was too small.
    */
   ask?: { candidate: RouteSkillEntry; second?: RouteSkillEntry; list: RouteSkillEntry[] };
+  /** #6: the order asks to run the picked skill once per row of this stored sheet (a session file id of this user), or of a sheet not attached yet. */
+  eachRow?: { fileId: string } | "upload";
 };
 
 /** An order action that a saved skill does (the newest run's, kept with the run), or null when the skill has none yet. */
@@ -105,6 +110,21 @@ function localAskOnFailure(f: Found, text: string, list: RouteSkillEntry[], chat
   return { skill: null, site: null, layer: f.layer, ask: { candidate: f.skill, ...(f.kind === "ask" && fits(f.second) ? { second: f.second } : {}), list } };
 }
 
+/** #6: the user's stored sheets (CSV / XLSX session files, RLS: own only), newest first, as model keys s1..sN. Names only, PII-scanned. */
+export async function sheetKeys(tx: Tx): Promise<{ key: string; fileId: string; name: string }[]> {
+  const rows = await tx.select({ id: sessionFiles.id, fileName: sessionFiles.fileName }).from(sessionFiles)
+    .where(inArray(sessionFiles.mime, [...SHEET_MIMES])).orderBy(desc(sessionFiles.createdAt)).limit(MAX_SHEETS);
+  return rows.map((r, i) => ({ key: `s${i + 1}`, fileId: r.id, name: scanPii([r.fileName]).length ? `sheet ${i + 1}` : r.fileName.slice(0, 80) }));
+}
+
+/** #6: the model's `each_row` checked by code: a listed key (its file id), "upload", or nothing. */
+export function eachRowOf(raw: unknown, sheets: readonly { key: string; fileId: string }[]): RouteSkillResult["eachRow"] {
+  if (raw === "upload") return "upload";
+  const s = typeof raw === "string" ? sheets.find((x) => x.key === raw) : undefined;
+  return s ? { fileId: s.fileId } : undefined;
+}
+const MAX_SHEETS = 10;
+
 /** One call. No skill and `needSite` false: no call (nothing to pick). An AI failure: no pick, no site. */
 export async function routeSkill(
   tx: Tx, ctx: { userId: string; sessionId?: string }, order: string, o: { needSite?: boolean; chatSite?: string | null; prev?: RouteAction | null } = {},
@@ -123,14 +143,18 @@ export async function routeSkill(
   const nearList = await tx.transaction((sp) => likelyFor(sp, ctx.userId, text, textsOf(list)))
     .catch((e) => { console.warn(`[learn] likelyFor skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`); return []; });
   const near = new Map(nearList.map((n) => [n.id, n.score]));
+  const sheets = list.length ? await sheetKeys(tx) : [];
   const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.map((p) => p.replace(/[<>]/g, "")).join(", ") || "-"}${s.description ? `; does: ${q(s.description.slice(0, 140))}` : ""}${near.has(s.id) ? "; likely-same-meaning: yes" : ""}`).join("\n") || "(none)";
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, ...modelOpt("route"), tool: tool(list.map((s) => s.id)), vars: {
+      { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, ...modelOpt("route"), tool: tool(list.map((s) => s.id), sheets.map((x) => x.key)), vars: {
         order: text, skills: skillsVar, sites: allowed.map((r) => r.domain).slice(0, 40).join(", ") || "(none)",
+        sheets: sheets.map((x) => `- ${x.key} = ${quoted(x.name, 80)}`).join("\n") || "(none)",
       } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
     );
+    // #6: `each_row` rides only a picked skill (never an ask card; shortcut: the ask card does not carry it).
+    const withRows = (x: RouteSkillResult): RouteSkillResult => { const e = x.skill ? eachRowOf(output.each_row, sheets) : undefined; return e ? { ...x, eachRow: e } : x; };
     let r = checkRoutePick(output, list, o.chatSite, o.prev); // D-rev27: the chat's stored action, never sent to the model
     // The user's OWN earlier pick for these words (layer 1) may replace the model's pick only where the model is weak: its pick was
     // refused by checkRoutePick, or it is not sure. A "none" is never overridden (code, not only the prompt). Always through the same
@@ -148,7 +172,7 @@ export async function routeSkill(
         r = mine; ownPick = true;
       }
     }
-    if (!r.skill) return r;
+    if (!r.skill) return withRows(r);
     const more = { fit: r.fit, extra: r.extra, ...(r.repeatCount !== undefined ? { repeatCount: r.repeatCount } : {}) };
     const picked = r.skill;
     // FIND (layer 4): the user's own phrasings tie two skills, and the model picked one of the two: ask, the model's pick first.
@@ -162,7 +186,7 @@ export async function routeSkill(
     if (!confirmed && checkConfidence(output.confidence) !== "high") {
       return { ...r, skill: null, layer: "ai", ask: { candidate: picked, list }, ...more };
     }
-    return { ...r, layer: confirmed && local.kind !== "none" ? local.layer : "ai" };
+    return withRows({ ...r, layer: confirmed && local.kind !== "none" ? local.layer : "ai" });
   } catch (e) {
     if (e instanceof AiError) return localAskOnFailure(local, text, list, o.chatSite) ?? { skill: null, site: null, failed: true }; // the ai_usage row stays in the caller's tx
     throw e;

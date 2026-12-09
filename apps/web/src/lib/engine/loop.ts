@@ -56,6 +56,7 @@ import { textCard } from "../orchestrator-chat";
 import { hasFileSlot } from "../file-slots";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
+import "../list/hook"; // #6: a list row follows its run
 import { notePage, staticSetIfGrown } from "./pages";
 import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,

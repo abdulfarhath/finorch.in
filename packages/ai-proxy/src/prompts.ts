@@ -14,7 +14,7 @@ import { readLive } from "./live-file.ts";
 export type PromptName =
   | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
   | "explorer" | "recipe-tidy" | "orchestrator-v21" | "order-values" | "order-propose" | "order-site" | "brain" | "chat-summary"
-  | "route-skill" | "skill-describe" | "plan" | "check" | "confirm";
+  | "route-skill" | "skill-describe" | "plan" | "check" | "confirm" | "list-map";
 
 export interface Prompt {
   id: PromptName;

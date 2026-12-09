@@ -16,7 +16,14 @@ test("pdf, png, jpg by magic bytes; csv only with a .csv name and text bytes", (
 test("readUpload takes a CSV file and refuses other text", async () => {
   const r = await readUpload(new File(["name\r\nCash\r\n"], "tally-ledgers-2026-12-06.csv", { type: "text/csv" }));
   assert.equal(r.mime, "text/csv");
-  await assert.rejects(readUpload(new File(["<html>"], "page.html")), (e: unknown) => e instanceof UploadError && /PDF, PNG, JPG or CSV/.test(e.message));
+  await assert.rejects(readUpload(new File(["<html>"], "page.html")), (e: unknown) => e instanceof UploadError && /PDF, PNG, JPG, CSV or XLSX/.test(e.message));
+});
+
+test("readUpload takes an XLSX (zip with xl/ part) and still refuses docx", async () => {
+  const zip = (part: string) => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`..[Content_Types].xml..${part}..`, "latin1")]);
+  const r = await readUpload(new File([new Uint8Array(zip("xl/workbook.xml"))], "clients.xlsx"));
+  assert.equal(r.mime, XLSX_MIME);
+  await assert.rejects(readUpload(new File([new Uint8Array(zip("word/document.xml"))], "a.docx")), (e: unknown) => e instanceof UploadError);
 });
 
 test("D-160: connector files: gif, webp, txt, xlsx, docx by bytes; the user upload list stays pdf, png, jpg, csv", () => {
