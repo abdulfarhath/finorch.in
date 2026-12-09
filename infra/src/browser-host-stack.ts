@@ -4,7 +4,7 @@
  *
  * - ECS Fargate, 1 vCPU / 2 GB task (X86_64), in PRIVATE subnets with no public IP.
  * - An EFS file system for the Chrome profiles (logins persist), encrypted with its own KMS key, one access point per user
- *   is made at run time by the host's directory name (`/profiles/<user>`); here: one access point `/profiles`, POSIX uid 1000.
+ *   is made at run time by the host's directory name (`/profiles/<user>`); here: one access point `/profiles` (root-owned, 711; each profile dir is given to that user's own uid by the launcher).
  * - Egress: ONLY tcp 443 and 80 to the internet (a page may load sites, nothing else). Not deployed: this is the written rule.
  *   Metadata: the task metadata endpoint (169.254.170.2) and the VPC DNS are link-local and not governed by a security group, and
  *   0.0.0.0/0 on 80/443 also covers private addresses INSIDE the VPC. So the real block of private ranges is in Chrome
@@ -64,14 +64,16 @@ export class BrowserHostStack extends cdk.Stack {
     fs.connections.allowDefaultPortFrom(this.hostSecurityGroup, "the host task mounts the profiles");
     const ap = fs.addAccessPoint("Profiles", {
       path: "/profiles",
-      createAcl: { ownerUid: "1000", ownerGid: "1000", permissions: "700" },
-      posixUser: { uid: "1000", gid: "1000" },
+      // No forced POSIX user on the access point: one that forces one uid would make every user's profile dir the same uid (and the launcher's chown fail).
+      // The root launcher gives each profile dir to that user's own uid; /profiles itself is root's, mode 711 (traverse only).
+      createAcl: { ownerUid: "0", ownerGid: "0", permissions: "711" },
     });
 
     const cluster = new ecs.Cluster(this, "Cluster", { vpc: props.vpc });
     const task = new ecs.FargateTaskDefinition(this, "Task", { cpu: 1024, memoryLimitMiB: 2048, runtimePlatform: { cpuArchitecture: ecs.CpuArchitecture.X86_64, operatingSystemFamily: ecs.OperatingSystemFamily.LINUX } });
     task.addVolume({ name: "profiles", efsVolumeConfiguration: { fileSystemId: fs.fileSystemId, transitEncryption: "ENABLED", authorizationConfig: { accessPointId: ap.accessPointId, iam: "ENABLED" } } });
     fs.grantReadWrite(task.taskRole);
+    fs.grantRootAccess(task.taskRole); // the launcher runs as root and chowns profile dirs to each user's uid (an access point without a forced POSIX user needs ClientRootAccess)
     key.grantEncryptDecrypt(task.taskRole);
 
     const image = new ecrAssets.DockerImageAsset(this, "Image", {
@@ -80,11 +82,12 @@ export class BrowserHostStack extends cdk.Stack {
       platform: ecrAssets.Platform.LINUX_AMD64,
       buildArgs: { APP_URL: props.appUrl },
     });
-    const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
-    // The host process is root only to start Chrome as the `chrome` user (uid 1001) and to own its profile dirs. It keeps just
-    // the capabilities for that and drops the rest of Docker's default set: SETUID, SETGID (switch user), CHOWN,
-    // DAC_OVERRIDE (open files in the chrome-owned profile dir; FOWNER is not needed: chmod runs before chown), KILL (stop Chrome). Chrome itself has none. A root launcher would let the host run
-    // unprivileged (SHORTCUTS 324).
+    const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512, initProcessEnabled: true }); // a reaper as pid 1 (orphaned Chrome helpers)
+    // The root LAUNCHER (src/launcher.ts) starts each user's Chrome under that user's own uid and owns their profile dirs; the host
+    // process itself drops to the `node` user (HOST_UID) after start-up and keeps no capability. The task keeps just what the launcher
+    // needs and drops the rest of Docker's default set: SETUID, SETGID (start Chrome as the user's uid), CHOWN, DAC_OVERRIDE (open and
+    // remove files in a profile / download dir that belongs to that uid), KILL (stop Chrome). FOWNER is not needed (chown to root, chmod,
+    // chown to the user). Chrome has none. Upgrade for the launcher's own root: SHORTCUTS 324.
     for (const c of [ecs.Capability.FOWNER, ecs.Capability.FSETID, ecs.Capability.MKNOD, ecs.Capability.NET_RAW, ecs.Capability.NET_BIND_SERVICE, ecs.Capability.SETFCAP, ecs.Capability.SETPCAP, ecs.Capability.SYS_CHROOT, ecs.Capability.AUDIT_WRITE]) linux.dropCapabilities(c);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
@@ -95,11 +98,15 @@ export class BrowserHostStack extends cdk.Stack {
         HOST_BIND: "0.0.0.0",
         HOST_PORT: String(HOST_PORT),
         PROFILE_ROOT: "/data/profiles",
-        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: Chrome runs under another uid (CHROME_UID) without capabilities (the host process is root with a reduced set: SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL), private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
+        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: Chrome runs under a uid of its own per user (CHROME_UID_BASE..) without capabilities (only the small root launcher holds SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL; the host runs as `node`), private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
         CHROME_NO_SANDBOX: "1",
+        HOST_UID: "1000",
+        HOST_GID: "1000",
       },
       portMappings: [{ containerPort: HOST_PORT }],
       linuxParameters: linux,
+      // RLIMIT_NPROC counts per uid: a fork bomb in one user's Chrome cannot starve the other users' Chromes or the host.
+      ulimits: [{ name: ecs.UlimitName.NPROC, softLimit: 2048, hardLimit: 2048 }],
     });
     container.addMountPoints({ containerPath: "/data/profiles", sourceVolume: "profiles", readOnly: false });
 
