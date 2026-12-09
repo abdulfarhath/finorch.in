@@ -137,7 +137,7 @@ function rig(o: { onSpawn?: (dir: string, port: number) => void; tcp?: (table: {
   const readTcp = () => o.tcp?.(table) ?? `  sl  local_address ...\n${table.map(line).join("\n")}\n`;
   const emptied: [string, number][] = [];
   const killed: number[] = [];
-  const launcher = new Launcher(cfgFor(root), { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]), readTcp, polls: 3, killGraceMs: 10, fileUid, emptyDir: (d, u) => (emptied.push([d, u]), true), killUid: (u) => void killed.push(u) });
+  const launcher = new Launcher(cfgFor(root), { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]), readTcp, polls: 3, killGraceMs: 10, fileUid, emptyDir: async (d, u) => (emptied.push([d, u]), true), killUid: (u) => void killed.push(u) });
   return { root, spawned, chowned, launcher, table, procs, emptied, killed };
 }
 
@@ -374,7 +374,7 @@ test("launcher: a profile dir that already belongs to the user is NOT walked as 
   mkdirSync(join(dir, "Default"), { recursive: true });
   writeFileSync(join(dir, "Default", "Cookies"), "x");
   const owner = lstatSync(dir).uid;
-  const same = new Launcher(cfgFor(r.root, { uidBase: owner >= 1000 ? owner : 20000, uidCount: 5, hostUid: 1, hostGid: 1 }), { spawn: (() => assert.fail("not started")) as never, chown: (p, u, g) => void r.chowned.push([p, u, g]), fileUid, killUid: (u) => void r.killed.push(u), emptyDir: () => true });
+  const same = new Launcher(cfgFor(r.root, { uidBase: owner >= 1000 ? owner : 20000, uidCount: 5, hostUid: 1, hostGid: 1 }), { spawn: (() => assert.fail("not started")) as never, chown: (p, u, g) => void r.chowned.push([p, u, g]), fileUid, killUid: (u) => void r.killed.push(u), emptyDir: async () => true });
   r.chowned.length = 0;
   if (owner >= 1000) {
     chmodSync(dir, 0o755); // the attacker's trick: break the fast path
@@ -452,5 +452,44 @@ test("launcher client: the host refuses a DevTools endpoint whose socket is not 
     assert.deepEqual(checkEndpoint({ uid: 20001, port: 9000, path: "/devtools/browser/x" }, me, tcp), { port: 9000, path: "/devtools/browser/x", uid: 20001 });
   } finally {
     s.close();
+  }
+});
+
+
+// launcher-legacy-order
+test("launcher (root): a legacy dir of an old uid: BOTH the old owner's and the new uid's processes are killed BEFORE the first chown; a dir of another range uid or of the host uid is refused", { skip: process.getuid?.() !== 0 }, async () => {
+  const log: string[] = [];
+  const mk = (cfgo: Partial<LauncherConfig> = {}) => {
+    const root = mkdtempSync(join(tmpdir(), "finorch-legacy-"));
+    chmodSync(root, 0o755);
+    return { root, l: (r: string) => new Launcher(cfgFor(r, { uidBase: 20000, uidCount: 10, hostUid: 1000, hostGid: 1000, ...cfgo }), { spawn: (() => assert.fail("must not start")) as never, chown: (p, u, g) => void log.push(`chown:${u}:${p.split("/").at(-1)}`), killUid: (u) => void log.push(`kill:${u}`), fileUid, emptyDir: async () => true }) };
+  };
+  // legacy: owned by the old shared chrome uid 1001, with a nested file
+  const a = mk();
+  const dir = join(a.root, profileName("old"));
+  mkdirSync(join(dir, "Default"), { recursive: true });
+  writeFileSync(join(dir, "Default", "Cookies"), "x");
+  chownSync(dir, 1001, 1001);
+  const res = await a.l(a.root).handle({ id: 1, t: "launch", userId: "old" });
+  assert.equal(res.ok, false, "(the fake spawn is refused after the handover: only the handover is under test)");
+  const firstChown = log.findIndex((e) => e.startsWith("chown:"));
+  const kills = log.map((e, i) => [e, i] as const).filter(([e]) => e.startsWith("kill:"));
+  assert.ok(kills.some(([e]) => e === "kill:1001") && kills.some(([e]) => e === "kill:20000"), `both uids killed: ${log}`);
+  assert.ok(kills.every(([, i]) => i < firstChown), "every kill comes before the first chown");
+  assert.equal(log.at(-1), `chown:20000:${profileName("old")}`, "the top dir is handed over LAST (an interrupted walk is redone)");
+  // another user's uid: refused, no chown, no kill of that uid
+  for (const [name, owner] of [["thief", 20001], ["hostdir", 1000]] as const) {
+    log.length = 0;
+    const b = mk();
+    const victim = join(b.root, profileName("victim"));
+    mkdirSync(victim, { mode: 0o700 });
+    chownSync(victim, 20001, 20001);
+    const lau = b.l(b.root); // scanned NOW: the victim holds its uid
+    const d = join(b.root, profileName(name));
+    mkdirSync(d, { mode: 0o700 });
+    chownSync(d, owner, owner); // a dir that appears afterwards (a restore, a copy) with somebody else's owner
+    const out = await lau.handle({ id: 2, t: "launch", userId: name });
+    assert.equal(out.ok, false, name);
+    assert.ok(!log.some((e) => e.startsWith("chown:")) && !log.includes(`kill:${owner}`), `${name}: nothing chowned and the owner uid (the victim's, or the host's own) is never killed: ${log}`);
   }
 });

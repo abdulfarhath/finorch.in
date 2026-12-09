@@ -82,7 +82,7 @@ export class BrowserHostStack extends cdk.Stack {
       platform: ecrAssets.Platform.LINUX_AMD64,
       buildArgs: { APP_URL: props.appUrl },
     });
-    const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
+    const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512, initProcessEnabled: true }); // a reaper as pid 1 (orphaned Chrome helpers)
     // The root LAUNCHER (src/launcher.ts) starts each user's Chrome under that user's own uid and owns their profile dirs; the host
     // process itself drops to the `node` user (HOST_UID) after start-up and keeps no capability. The task keeps just what the launcher
     // needs and drops the rest of Docker's default set: SETUID, SETGID (start Chrome as the user's uid), CHOWN, DAC_OVERRIDE (open and

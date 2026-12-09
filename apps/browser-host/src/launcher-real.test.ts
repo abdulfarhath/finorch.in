@@ -1,7 +1,7 @@
 // D-srv-harden: the REAL root launcher, forked for real, starting a REAL Chrome per user under that user's own uid. Needs root
 // (to switch uids) and Chrome (CHROME_BIN or /usr/bin/google-chrome): skipped otherwise, or with SMOKE=0.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -175,5 +175,46 @@ test("launcher (real): a daemon the user's Chrome leaves behind dies with the se
     }
   } finally {
     h.stop();
+  }
+});
+
+
+// real-frozen-child
+test("launcher (real): a user who freezes the emptying child (SIGSTOP) cannot freeze the launcher: prepare fails after the timeout and another user's launch and kill still answer; and the child runs as the USER (root-only content is not deleted)", { skip, timeout: 120_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "finorch-freeze-"));
+  chmodSync(root, 0o755);
+  const bin = join(root, "fake-chrome");
+  writeFileSync(bin, "#!/bin/sh\nexec sleep 986\n", { mode: 0o755 });
+  const client = await LauncherClient.start({ profileRoot: join(root, "profiles"), chromeBin: bin, proxy: "http://127.0.0.1:9", noSandbox: true, devtools: "pipe", sockDir: join(root, "sock"), uidBase: 44000, uidCount: 20, hostUid: 44990, hostGid: 44990, emptyMs: 1500 });
+  try {
+    const a = await client.launch("user-a");
+    const files = client.downloads("user-a");
+    await files.prepare();
+    const dl = join(root, "profiles", "_downloads", profileName("user-a"));
+    // M7: root puts something the user cannot touch inside; the child runs as the user, so it cannot delete it and prepare FAILS
+    mkdirSync(join(dl, "rootdir"), { mode: 0o700 });
+    writeFileSync(join(dl, "rootdir", "keep"), "x");
+    await assert.rejects(files.prepare());
+    assert.ok(existsSync(join(dl, "rootdir", "keep")), "a root-only file is still there: the emptying ran as the user, not as root");
+    spawnSync("rm", ["-rf", join(dl, "rootdir")]);
+    // the attack: a user process SIGSTOPs the emptying child as soon as it appears
+    for (let i = 0; i < 40_000; i++) writeFileSync(join(dl, `f${i}`), ""); // enough to keep the emptying child busy for a while
+    chmodSync(join(root), 0o755);
+    const hog = spawn(process.execPath, ["-e", `const fs=require("fs");setInterval(()=>{for(const n of fs.readdirSync("/proc")){if(!/^\\d+$/.test(n)||+n===process.pid)continue;try{if(fs.readFileSync("/proc/"+n+"/cmdline","utf8").includes("readdirSync"))process.kill(+n,"SIGSTOP")}catch{}}},5)`], { uid: a.uid, gid: a.uid, stdio: "ignore" });
+    try {
+      const t0 = Date.now();
+      const stuck = files.prepare().catch((e) => e);
+      // another user's launch and kill answer while the first is stuck
+      const b = await client.launch("user-b");
+      await client.kill("user-b");
+      assert.ok(b.uid !== a.uid && Date.now() - t0 < 1400, "the launcher stayed responsive for another user while the child was frozen");
+      assert.ok((await stuck) instanceof Error, "the frozen emptying is killed (SIGKILL) and reported as failed");
+      assert.ok(Date.now() - t0 < 6000);
+    } finally {
+      hog.kill("SIGKILL");
+    }
+    await client.kill("user-a");
+  } finally {
+    client.close();
   }
 });

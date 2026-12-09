@@ -5,6 +5,7 @@ import { Launcher, type LauncherConfig } from "./launcher.ts";
 const cfg = JSON.parse(process.env.LAUNCHER_CONFIG ?? "null") as LauncherConfig | null;
 delete process.env.LAUNCHER_CONFIG;
 if (!cfg || !process.send) throw new Error("the launcher needs its config and an IPC channel to the host");
+process.umask(0o077); // nothing the launcher creates (sockets, dirs) is open to others even for an instant; modes are set on purpose
 const launcher = new Launcher(cfg);
 process.on("message", (m) => {
   void launcher.handle(m).then((r) => process.send?.(r));

@@ -56,6 +56,7 @@ services:
       - DAC_OVERRIDE
       - KILL
       - SYS_ADMIN
+    init: true # a reaper as pid 1: killing every process of a user's uid orphans Chrome helpers
     mem_limit: 1536m
     shm_size: 512m
     environment:
