@@ -44,7 +44,7 @@ import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { cleanLabel, fillFromOrder } from "../order-values";
+import { cleanLabel, fillFromOrder, reapplyOrderValues } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
@@ -2462,10 +2462,13 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
  * them (`state`: the run works now, waits for the user, or is paused). `no`: not taken: `not_live` (ended, finishing,
  * a replay run) or `refused` (empty, a secret, a session value, or too short on a page with a password field).
  */
+/** What code changed in the run's order values because of the user's words (labels and quotes; the quote is the user's own text). */
+export type ChangedValues = { name: string; label: string; quote: string }[];
+
 type SteerResult =
-  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
-  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>> }
-  | { took: "kept"; state: SteerState }
+  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>>; changed: ChangedValues }
+  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>>; changed: ChangedValues }
+  | { took: "kept"; state: SteerState; changed: ChangedValues }
   | { took: "no"; why: "not_live" | "refused" };
 
 /**
@@ -2510,14 +2513,31 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
     return "no";
   });
   if (done !== "no") { const l = lives.get(runId); if (l) dropDirectRetry(l); } // D-core3-lows: a hint ends the code's search retry
-  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
-  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
-  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId) };
+  // Owner 9 Dec: the words may correct a value the order gave ("search for chinnu, not hi"). Code changes the run's order
+  // values first (a card says what), so the next step types the new value and the reply can state what changed.
+  const changed = done === "no" ? [] : await correctOrderValues(tx, runId, r, hint);
+  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId), changed };
+  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running), changed };
+  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId), changed };
   if (done === "keep") {
     await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
-    return { took: "kept", state: steerState(r.status) };
+    return { took: "kept", state: steerState(r.status), changed };
   }
   return { took: "no", why: "not_live" };
+}
+
+/** The run's order values re-read with the user's correction; one "Used “x” …" card per value that changed. A failure never stops the steer. */
+async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; sessionId: string; goal: string | null }, hint: string): Promise<ChangedValues> {
+  if (!r.goal?.trim()) return [];
+  try {
+    return await tx.transaction(async (sp) => {
+      const f = await reapplyOrderValues(sp, { userId: r.userId, sessionId: r.sessionId, runId, runTokenCap: await runTokenCap(sp, r.userId) }, r.goal!, hint);
+      for (const x of f) await appendRunCard(sp, r.userId, r.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), runId);
+      return f;
+    });
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -2528,8 +2548,8 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
  */
 export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
   const s = await steerRun(tx, runId, words, o);
-  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took };
-  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state };
+  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took, changed: s.changed };
+  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state, changed: s.changed };
   return null;
 }
 

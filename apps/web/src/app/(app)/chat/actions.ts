@@ -29,7 +29,7 @@ import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
-import { hintHasSecret, steerWords } from "@/lib/engine/hints";
+import { changedValueWords, hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
@@ -561,10 +561,14 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       if (!t) return fail();
       if (t.resumed) moved({ id: t.resumed.id, status: t.resumed.status });
       // Owner 2026-12-06: the run waits for the user (or is paused): the hands do nothing now. Code says so.
-      const pre = refused ? `${refused} ` : "";
-      if (t.noted && t.state === "waiting") return ok(`${pre}${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}`);
-      if (t.noted && t.state === "paused") return ok(`${pre}${steerWords("paused")}`);
-      return ok(refused);
+      // Owner 9 Dec: what code changed in the run's order values is said by code (it overrides the brain's words), so the
+      // reply never promises a value change code did not make.
+      const changedSay = changedValueWords(t.changed);
+      const pre = [refused, changedSay].filter(Boolean).join(" ");
+      const preSp = pre ? `${pre} ` : "";
+      if (t.noted && t.state === "waiting") return ok(`${preSp}${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}`);
+      if (t.noted && t.state === "paused") return ok(`${preSp}${steerWords("paused")}`);
+      return ok(changedSay ? `${preSp}${steerWords("running")}` : refused);
     },
     abortCurrentStep: (runId) => abortCurrentStep(tx, runId),
     approveClick: async (runId, gateId, cover) => {

@@ -10,9 +10,10 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, auditLog, eq, messages, putRunValue, rules, runValues, type Tx } from "@orchesh/db";
-import { proposeFromOrder } from "@/lib/order-values";
+import { and, auditLog, eq, messages, putRunValue, readRunValueForTyping, rules, runValues, type Tx } from "@orchesh/db";
+import { proposeFromOrder, reapplyOrderValues } from "@/lib/order-values";
 import { loadRunView } from "@/lib/run-view";
+import { asOwner } from "../harness/gov-skills";
 import { lastRun, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { find, whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
@@ -189,6 +190,28 @@ scenario("propose-refuses-built-in-secret-and-unquoted-values", {
   assert.deepEqual(kept, [], "nothing proposed was kept");
   const got = await proposeFromOrder(w.db.owner as unknown as Tx, ctx, "message chinnu saying hi on whatsapp");
   assert.deepEqual(got, [], "a built-in, a secret and a quote that is not in the order are all refused");
+});
+
+// Owner 9 Dec: "search for chinnu, not hi" must change the run's value (the contact was "hi"), and say what changed.
+// invariants off: the run was driven with the wrong value on purpose (I3), and the order text a correction is read from holds the new value (I9).
+scenario("a-correction-changes-the-order-values-of-the-run", {
+  invariants: false,
+  world: { model: { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }] }) } },
+}, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  await asOwner(w, async (tx) => {
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: "session.note", value: "hi", source: "you", label: "Note" });
+    const read = async (name: string) => (await readRunValueForTyping(tx, ctx.runId, name))?.value;
+    assert.equal(await read("session.contact"), "hi", "the wrong value the order gave");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }) });
+    const changed = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
+    assert.deepEqual(changed.map((c) => [c.name, c.quote]), [["session.contact", "chinnu"]]);
+    assert.equal(await read("session.contact"), "chinnu", "the run's value changed");
+    assert.equal(await read("session.note"), "hi", "a value the user typed is never touched");
+    const again = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
+    assert.deepEqual(again, [], "nothing changed the second time: nothing to say");
+  });
 });
 
 scenario("propose-keeps-a-value-the-user-typed", {}, async (w) => {

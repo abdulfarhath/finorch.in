@@ -295,3 +295,12 @@ export function ruleAskDue(tr: TrainingLoopState, actNo?: number): string | unde
   tr.ruleAsked = [...(tr.ruleAsked ?? []), h].slice(-MAX_ASKED);
   return h;
 }
+
+/**
+ * Owner 9 Dec: the chat words for values code changed because of the user's correction ("Contact is now “chinnu”.").
+ * Code's own fact, so the reply never promises a change code did not make. Empty list: "" (the brain's words stand).
+ */
+export function changedValueWords(changed: readonly { label: string; quote: string }[]): string {
+  if (!changed.length) return "";
+  return `${changed.map((c) => `${c.label} is now “${c.quote}”.`).join(" ")}`;
+}
