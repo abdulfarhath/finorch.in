@@ -84,7 +84,7 @@ scenario("api-key-hash-only", {}, async (w) => {
   const [row] = await w.db.owner.select().from(publicApiKeys).where(eq(publicApiKeys.userId, w.user.id));
   assert.ok(row, "the key row exists");
   assert.equal(row.keyHash, createHash("sha256").update(k).digest("hex"), "only the sha256 of the key is stored");
-  const secret = k.split("_")[2]!;
+  const secret = k.split("_").slice(2).join("_"); // base64url may itself hold "_": the whole 43-char secret
   const r = await w.db.owner.execute(sql`select count(*)::int as n from public_api_keys where public_api_keys::text like ${`%${secret}%`}`);
   assert.equal(Number(((r as unknown as { rows: { n: number }[] }).rows ?? (r as unknown as { n: number }[]))[0]?.n ?? (r as unknown as { n: number }[])[0]?.n), 0, "the key's secret part is in no column");
   const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.userId, w.user.id));
