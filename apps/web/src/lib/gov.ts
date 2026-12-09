@@ -149,8 +149,11 @@ export async function learnedWithOwnerSubmit(tx: Tx, skill: { subagentId: string
   const declines = await tx.select({ at: auditLog.at, target: auditLog.target }).from(auditLog)
     .where(and(eq(auditLog.action, "run.reject_click"), sql`${auditLog.target} like ${`${learn.id}%`}`));
   // the audit target is "<run id> · <gate id>" (actions.ts declineSubmit); an older row has no gate id
-  return ownerFinalLearned(gates, declines.map((d) => ({ at: d.at, gateId: d.target?.split(" · ")[1] ?? null })));
+  return ownerFinalLearned(gates, declines.map((d) => declineOf(d.at, d.target)));
 }
+
+/** An audited run.reject_click: the audit target is "<run id> · <gate id>" (an older row has no gate id). Pure. */
+export const declineOf = (at: Date, target: string | null): { at: Date; gateId: string | null } => ({ at, gateId: target?.split(" · ")[1]?.trim() || null });
 
 /** D-integ-review3 (LOW-2): the gates the owner did not decline, in order; true when one of them is the owner's final act. Pure. */
 export function ownerFinalLearned(

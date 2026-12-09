@@ -1,7 +1,7 @@
 // D-free (8 Dec): free mode never changes R12; anyGovHost names the hosts where a Send / Submit / File is never auto-approved.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { anyGovHost, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, ownerFinalLearned, recipeOwesSubmit } from "./gov";
+import { anyGovHost, declineOf, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, ownerFinalLearned, recipeOwesSubmit } from "./gov";
 
 test("anyGovHost: gov.in / nic.in and their subdomains, with or without a port; never a look-alike", () => {
   assert.equal(anyGovHost(["reg.gov.in"]), true);
@@ -88,4 +88,11 @@ test("followups-lows (integ LOW 4): a decline that names its gate drops only tha
   assert.equal(ownerFinalLearned([a, b], [{ at: t(3), gateId: "B" }, lateDeclineOfA]), false, "both declined");
   // an old audit row with no gate id keeps the time-window rule
   assert.equal(ownerFinalLearned([a], [t(3)]), false);
+});
+
+test("followups-lows: declineOf reads the gate id from the audit target the chat action writes", () => {
+  const at = new Date(0);
+  assert.equal(declineOf(at, "run-1 · gate-9").gateId, "gate-9");
+  assert.equal(declineOf(at, "run-1").gateId, null, "an older row: time window");
+  assert.equal(declineOf(at, null).gateId, null);
 });

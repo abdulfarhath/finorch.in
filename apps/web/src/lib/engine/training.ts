@@ -2057,7 +2057,7 @@ export async function declineSubmit(tx: Tx, runId: string, words: string | undef
     return true;
   });
   if (!ok) return null;
-  const [open] = await tx.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  const [open] = await tx.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, runId), eq(gateEvents.kind, "SUBMIT"), isNull(gateEvents.closedAt))).limit(1);
   return { run: await closeGate(tx, runId), steered, gateId: open?.id ?? null }; // the gate id goes to the audit row (integ LOW 4)
 }
 
