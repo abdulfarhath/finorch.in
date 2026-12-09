@@ -1576,7 +1576,7 @@ export const WORKFLOW_UI_TERMS = {
   blockStatus: {
     pending: "Waiting its turn", running: "Working", waiting_owner: "Waits for you", done: "Done", failed: "Failed", skipped: "Skipped",
   },
-  triggers: { manual: "Run by you", schedule: "Ran on schedule", chat: "Started from chat" },
+  triggers: { manual: "Run by you", schedule: "Ran on schedule", chat: "Started from chat", api: "Started by your API key" },
   continuesOnFail: "Carries on if it fails",
   stopsOnFail: "Stops the workflow if it fails",
   openSkillRun: "Open the skill run",

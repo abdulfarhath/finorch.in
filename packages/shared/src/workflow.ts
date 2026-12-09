@@ -201,7 +201,7 @@ export const WORKFLOW_BLOCK_STATUSES = ["pending", "running", "waiting_owner", "
 export type WorkflowBlockStatus = (typeof WORKFLOW_BLOCK_STATUSES)[number];
 export const WORKFLOW_RUN_STATUSES = ["running", "waiting_owner", "done", "failed", "stopped"] as const;
 export type WorkflowRunStatus = (typeof WORKFLOW_RUN_STATUSES)[number];
-export const WORKFLOW_TRIGGERS = ["manual", "schedule", "chat"] as const;
+export const WORKFLOW_TRIGGERS = ["manual", "schedule", "chat", "api"] as const;
 export type WorkflowTrigger = (typeof WORKFLOW_TRIGGERS)[number];
 
 export interface WorkflowBlockState {

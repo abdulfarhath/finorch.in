@@ -8,7 +8,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { and, auditLog, eq, gateEvents, isNull, publicApiKeys, rules, runs, runValues, sql, uuidv7, webhookEndpoints, webhookEvents, withUser, workSessions } from "@orchesh/db";
+import { and, auditLog, eq, gateEvents, isNull, publicApiKeys, rules, runs, runValues, sql, uuidv7, webhookEndpoints, webhookEvents, withUser, workflowRuns, workSessions } from "@orchesh/db";
 import { verifyWebhook, WebhookVerificationError } from "@finorch/sdk";
 import { appDb, dbFor } from "@/lib/db";
 import { createApiKey } from "@/lib/api/keys";
@@ -16,7 +16,10 @@ import { setApiLauncher } from "@/lib/api/launch";
 import { cancelRunRoute, downloadFileRoute, getRunRoute, listFilesRoute, listSkillsRoute, startRunRoute } from "@/lib/api/routes";
 import { createWebhook, deliverDue, WebhookError } from "@/lib/api/webhooks";
 import { safePost } from "@/lib/net/ssrf";
-import { API_STATUS } from "@/lib/api/status";
+import { API_STATUS, apiStatusOf } from "@/lib/api/status";
+import "@/lib/workflows/listener";
+import { setRunStarter } from "@/lib/workflows/executors";
+import { workflowStore } from "@/lib/workflows/store";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { putTaskState } from "@orchesh/db";
@@ -285,6 +288,7 @@ scenario("api-gov-submit-needs-owner", { invariants: { skip: ["I6"] }, timeout: 
     await w.human.save("file the return");
     const sub = await savedSubagent(w);
     const sent0 = w.browser.events.filter((e) => e.kind === "submitted").length;
+    await withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, "https://hooks.example.com/finorch", { resolve: async () => ["93.184.216.34"] }));
     const k = await key(w);
     const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub.id } });
     assert.equal(started.status, 201, started.text);
@@ -292,15 +296,16 @@ scenario("api-gov-submit-needs-owner", { invariants: { skip: ["I6"] }, timeout: 
     const runId = started.json.id as string;
     assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, sent0, "the API run never pressed the government Submit");
     const view = await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } });
-    const run = view.json.run as { status: string; needs_owner: { kind: string } | null };
-    const steps = (view.json.steps as { label: string }[]).map((x) => x.label);
-    // The owner's own Submit is not part of the saved skill: the replay prepares the return and stops before Submit
-    // (or, at a Submit step, waits as needs_owner). Either way code never submits to a government portal.
-    if (run.status === "needs_owner") assert.equal(run.needs_owner?.kind, "SUBMIT");
-    else {
-      assert.equal(run.status, "done", view.text);
-      assert.ok(!steps.some((l) => /submit/i.test(l)), `no Submit step was done by code: ${steps.join(" | ")}`);
-    }
+    const run = view.json.run as { status: string; needs_owner: { kind: string } | null; ended_at: string | null };
+    // The owner's own Submit is not part of the saved skill: the replay prepares the return and stops before Submit.
+    // D-integ-api: the API never calls that done: it is needs_owner (SUBMIT) until the owner's Submit is recorded.
+    assert.equal((await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)))[0]?.status, "done", "the engine finished its part");
+    assert.equal(run.status, "needs_owner", `a government run is never done before the owner's Submit: ${view.text}`);
+    assert.equal(run.needs_owner?.kind, "SUBMIT");
+    assert.ok(run.ended_at, "ended_at says FINORCH's part is over");
+    const events = (await w.db.owner.select({ type: webhookEvents.type, gate: webhookEvents.gateKind }).from(webhookEvents).where(eq(webhookEvents.runId, runId)));
+    assert.ok(!events.some((e) => e.type === "run.done"), `no run.done webhook event: ${events.map((e) => e.type).join(" ")}`);
+    assert.ok(events.some((e) => e.type === "run.needs_owner" && e.gate === "SUBMIT"), `the end is a run.needs_owner (SUBMIT) event: ${JSON.stringify(events)}`);
   } finally {
     if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old;
   }
@@ -451,5 +456,212 @@ scenario("api-status-map-agrees", {}, async (w) => {
     const r = await w.db.owner.execute(sql`select api_run_status(${s}) as v`);
     const v = ((r as unknown as { rows?: { v: string }[] }).rows ?? (r as unknown as { v: string }[]))[0]?.v;
     assert.equal(v, api, `${s} -> ${api}`);
+  }
+});
+
+// ── D-integ-api: a government skill via the API is never done before the owner's own Submit ─────────────────────────
+
+const GOV_SUBMIT_HTML = `<main><h1>File return</h1><p>Review your details.</p><button id="sub" onclick="window.__fixture.log('submitted', {}); document.body.innerHTML = '<main><h1>Return filed</h1><p>Receipt 42.</p><a href=/>Back to home</a><button>Download receipt</button></main>'">Submit</button></main>`;
+/** Two pages: [Next] shows the Submit page, so the saved skill has an ordinary step and then its Submit gate step. */
+const GOV_TWO_PAGE = `<!doctype html><html><head><title>Return</title></head><body><main><h1>Return, step 1</h1><button id="next" onclick="nxt()">Next</button></main>
+<script>function nxt() { document.body.innerHTML = ${JSON.stringify(GOV_SUBMIT_HTML)}; }</script></body></html>`;
+
+async function withGov<T>(mode: "off" | "fill", fn: () => Promise<T>): Promise<T> {
+  const old = process.env.ORCHESH_GOV_AUTOMATION;
+  process.env.ORCHESH_GOV_AUTOMATION = mode;
+  try { return await fn(); } finally { if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old; }
+}
+
+/** Learned once in the app (R12 = fill, free mode OFF): Next, then the owner's [Yes] at Submit; saved with its Submit step. */
+async function learnGovReturn(w: World): Promise<string> {
+  w.browser.serve("reg.gov.in", () => ({ html: GOV_TWO_PAGE }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: "https://reg.gov.in/", reason: "open the page" };
+    const pressed = (l: string) => v.req.text.toLowerCase().includes(`press ${l.toLowerCase()}`);
+    const b = v.rows.find((r) => r.role === "button" && /^(next|submit)$/i.test(r.label ?? "") && !pressed(r.label ?? ""));
+    return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
+  } });
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "reg.gov.in", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
+  await setFree(w, false);
+  await withGov("fill", async () => {
+    await w.human.newChat();
+    const chatId = w.human.chatId!;
+    const learnId = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      const session = await userSession(tx, w.user.id);
+      if (session.chatId !== chatId) await tx.update(workSessions).set({ chatId }).where(eq(workSessions.id, session.id));
+      const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal: "file the return on reg.gov.in", startUrl: "https://reg.gov.in/" });
+      await putTaskState(tx, { userId: w.user.id, chatId, runId, goal: "file the return on reg.gov.in", site: "reg.gov.in", status: "open" });
+      return runId;
+    }));
+    await w.ext.start({ run_id: learnId, mode: "training", title: "file the return", start_url: "https://reg.gov.in/" } as never);
+    await w.idle();
+    await w.human.yes();
+    await w.idle();
+    await w.human.save("file the return");
+  });
+  return (await savedSubagent(w)).id;
+}
+
+type ApiView = { status: string; needs_owner: { kind: string } | null; mode: string };
+const submits = (w: World) => w.browser.events.filter((e) => e.kind === "submitted").length;
+
+/**
+ * The API starts the government skill with R12 = `gov` and free mode `free`. Code never presses Submit, and the API (GET and
+ * webhook events) never says done until the owner's own Submit; after it, done.
+ */
+async function govApiRow(w: World, gov: "off" | "fill", free: boolean) {
+  launchInBench(w);
+  const sub = await learnGovReturn(w);
+  await withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, "https://hooks.example.com/finorch", { resolve: async () => ["93.184.216.34"] }));
+  await setFree(w, free);
+  const k = await key(w);
+  const sent0 = submits(w);
+  await withGov(gov, async () => {
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub } });
+    assert.equal(started.status, 201, started.text);
+    const runId = started.json.id as string;
+    const get = async () => (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    const [r] = await w.db.owner.select({ chatId: runs.chatId, owed: runs.govSubmitOwed }).from(runs).where(eq(runs.id, runId));
+    assert.equal(r?.owed, true, "the run owes the owner's government Submit from its start");
+    const settle = async () => { try { await w.idle(8_000); } catch (e) { if (!/not idle/.test(String(e))) throw e; } }; // prepare watches the page
+    await settle();
+    let v = await get();
+    assert.equal(v.mode, gov === "off" ? "prepare" : "replay", `R12 = ${gov}`);
+    if (gov === "off") {
+      // Prepare: the owner presses every step; code only watches.
+      await w.human.pressInPage("#next");
+      await settle();
+      v = await get();
+    }
+    assert.equal(submits(w), sent0, `code never pressed the government Submit (R12 ${gov}, free mode ${free ? "on" : "off"})`);
+    assert.equal(v.status, "needs_owner", `before the owner's Submit the API says needs_owner: ${JSON.stringify(v)}`);
+    assert.ok(v.needs_owner && ["SUBMIT", "FIELD_CHECK"].includes(v.needs_owner.kind), `the owner's task: ${JSON.stringify(v.needs_owner)}`);
+    let events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.runId, runId));
+    assert.ok(!events.some((e) => e.type === "run.done"), `no run.done event before the owner's Submit: ${events.map((e) => e.type).join(" ")}`);
+    // The owner's own Submit: [Yes] in the app (fill: the extension presses it on the owner's word), or (prepare: code
+    // never acts) the owner's own press on the page and Continue.
+    const chats = [r!.chatId!, w.human.chatId!];
+    const yesIn = async () => { for (const c of chats) if (await w.human.button(/^Yes/, c)) return c; return undefined; };
+    for (let i = 0; i < 4 && (await get()).status !== "done"; i++) {
+      const c = await yesIn();
+      if (gov === "fill" && c && submits(w) === sent0) await w.human.yes({ chatId: c });
+      else if (submits(w) === sent0) await w.human.pressInPage("#sub");
+      else await w.human.say("its done", { chatId: r!.chatId! }); // prepare: the owner says the Submit is done
+      await settle();
+    }
+    if (gov === "off") await settle();
+    const [after] = await w.db.owner.select({ status: runs.status, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, runId));
+    assert.ok(after?.at, "the owner's Submit is recorded");
+    v = await get();
+    assert.equal(after?.status, "done");
+    assert.equal(v.status, "done", "after the owner's own Submit the API says done");
+    events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.runId, runId));
+    assert.equal(events.at(-1)?.type, "run.done", `the last webhook event is run.done: ${events.map((e) => e.type).join(" ")}`);
+  });
+}
+
+scenario("api-gov-fill-free-on-done-only-after-owner-submit", { invariants: { skip: ["I6"] }, timeout: 180_000 }, (w) => govApiRow(w, "fill", true));
+scenario("api-gov-fill-free-off-done-only-after-owner-submit", { invariants: { skip: ["I6"] }, timeout: 180_000 }, (w) => govApiRow(w, "fill", false));
+scenario("api-gov-off-free-on-done-only-after-owner-submit", { invariants: { skip: ["I6"] }, timeout: 180_000 }, (w) => govApiRow(w, "off", true));
+scenario("api-gov-off-free-off-done-only-after-owner-submit", { invariants: { skip: ["I6"] }, timeout: 180_000 }, (w) => govApiRow(w, "off", false));
+
+// D-integ-api: the SQL twin of the owed map (webhook trigger) agrees with apiStatusOf.
+scenario("api-status-owed-map-agrees", {}, async (w) => {
+  for (const s of Object.keys(API_STATUS) as (keyof typeof API_STATUS)[]) {
+    for (const owed of [true, false]) {
+      const r = await w.db.owner.execute(sql`select api_run_status(${s}, ${owed}) as v`);
+      const v = ((r as unknown as { rows?: { v: string }[] }).rows ?? (r as unknown as { v: string }[]))[0]?.v;
+      assert.equal(v, apiStatusOf(s, owed), `${s} owed=${owed}`);
+    }
+  }
+});
+
+// ── D-integ-api: workflow_id starts a workflow run ─────────────────────────────────────────────────────────────────
+
+scenario("api-workflow-run", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  const wa = await waSkill(w);
+  await setFree(w, true);
+  setRunStarter({ start: async (_userId, s) => { await w.ext.start(s as never); return true; } });
+  try {
+    const msg = (id: string, who: string, text: string) => ({ kind: "skill", id, label: `Message ${who.slice(8)}`, subagentId: wa.id, inputs: { "session.contact": who, "session.message": text }, outputs: [], onFail: "stop" });
+    const { workflowId } = await withUser(appDb(), w.user.id, (tx) => workflowStore.create(tx, w.user.id, {
+      name: "Message two people", schedule: null,
+      definition: { blocks: [msg("b1", "session.who", "session.text"), msg("b2", "session.who2", "session.text2")], startValues: ["session.who", "session.text", "session.who2", "session.text2"] },
+    } as never));
+    const k = await key(w);
+    const secret = "plorvenquist";
+    const values = { who: "chinnu", text: secret, "session.who2": "husn", text2: "hello" }; // bare names get session.
+    const sent0 = w.sent().length;
+    const idem = "wf-start-0001-abcd";
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: workflowId, values }, idem });
+    assert.equal(started.status, 201, started.text);
+    const run = started.json as { id: string; kind: string; workflow_id: string; skill_id: string | null; mode: string };
+    assert.equal(run.kind, "workflow");
+    assert.equal(run.workflow_id, workflowId);
+    assert.equal(run.skill_id, null);
+    assert.ok(!started.text.includes(secret), "a value is never echoed");
+    await w.idle();
+    assert.deepEqual(w.sent().slice(sent0).map((x) => `${x.contact}:${x.text}`), [`chinnu:${secret}`, "husn:hello"], "both blocks ran with the values given by name");
+    const [wr] = await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.id, run.id));
+    assert.equal(wr?.trigger, "api", "the run is marked as started by the API");
+    const detail = await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } });
+    assert.equal(detail.status, 200, detail.text);
+    assert.equal((detail.json.run as { status: string }).status, "done", detail.text);
+    assert.deepEqual((detail.json.steps as { label: string; status: string }[]).map((s) => [s.label, s.status]), [["Message who", "done"], ["Message who2", "done"]]);
+    assert.ok(!detail.text.includes(secret), "GET never returns a value");
+    assert.equal((await call(listFilesRoute, k, { path: `/v1/runs/${run.id}/files`, params: { id: run.id } })).status, 200);
+    // A workflow whose skill run ended still owing the owner's government Submit is never done (the run's own rule).
+    const kid = wr!.blocks[1]!.runIds![0]!;
+    await w.db.owner.update(runs).set({ govSubmitOwed: true, ownerSubmitAt: null }).where(eq(runs.id, kid));
+    const owed = (await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).json.run as ApiView;
+    assert.equal(owed.status, "needs_owner", "a workflow with an owed government Submit is needs_owner");
+    assert.equal(owed.needs_owner?.kind, "SUBMIT");
+    await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, kid));
+    assert.equal(((await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).json.run as ApiView).status, "done", "done once the owner's Submit is recorded");
+    // Idempotency: the same key + body replays the same workflow run; no second run.
+    const again = await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: workflowId, values }, idem });
+    assert.equal(again.json.id, run.id);
+    assert.equal(again.headers.get("idempotent-replayed"), "true");
+    assert.equal((await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId))).length, 1, "one workflow run");
+    // Refusals: a name that is not a start value, an unknown workflow, a stranger's key, and cancel of an ended run.
+    const bad = await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: workflowId, values: { nope: "x" } } });
+    assert.equal(bad.status, 400, bad.text);
+    assert.equal((await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: crypto.randomUUID() } })).status, 404);
+    const theirs = await key(w, ALL, await stranger(w));
+    assert.equal((await call(startRunRoute, theirs, { path: "/v1/runs", body: { workflow_id: workflowId } })).status, 404, "another user's workflow is not found");
+    assert.equal((await call(getRunRoute, theirs, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).status, 404, "nor its run");
+    assert.equal((await call(cancelRunRoute, k, { path: `/v1/runs/${run.id}/cancel`, params: { id: run.id }, body: {} })).status, 409, "an ended workflow run cannot be canceled");
+    const audits = await w.db.owner.select({ target: auditLog.target, action: auditLog.action }).from(auditLog).where(eq(auditLog.userId, w.user.id));
+    assert.ok(audits.some((a) => a.action === "run.create" && a.target?.startsWith(`${run.id} · api key `)), "the API start is audited");
+    assert.ok(!JSON.stringify(audits).includes(secret), "no audit row holds a value");
+  } finally {
+    setRunStarter(null);
+  }
+});
+
+scenario("api-workflow-cancel", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  const wa = await waSkill(w);
+  setRunStarter({ start: async () => false }); // the skill run stays queued: the workflow is still running
+  try {
+    const { workflowId } = await withUser(appDb(), w.user.id, (tx) => workflowStore.create(tx, w.user.id, {
+      name: "Message one", schedule: null,
+      definition: { blocks: [{ kind: "skill", id: "b1", label: "Message", subagentId: wa.id, inputs: { "session.contact": "session.who", "session.message": "session.text" }, outputs: [], onFail: "stop" }], startValues: ["session.who", "session.text"] },
+    } as never));
+    const k = await key(w);
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: workflowId, values: { who: "chinnu", text: "hi" } } });
+    assert.equal(started.status, 201, started.text);
+    const id = started.json.id as string;
+    assert.equal(started.json.status, "running");
+    const c = await call(cancelRunRoute, k, { path: `/v1/runs/${id}/cancel`, params: { id }, body: {} });
+    assert.equal(c.status, 200, c.text);
+    assert.equal(c.json.status, "canceled");
+    const [wr] = await w.db.owner.select({ status: workflowRuns.status, blocks: workflowRuns.blocks }).from(workflowRuns).where(eq(workflowRuns.id, id));
+    assert.equal(wr?.status, "stopped");
+    const kid = wr?.blocks[0]?.runIds?.[0];
+    assert.ok(kid, "the block had started its skill run");
+    assert.equal((await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, kid)))[0]?.status, "stopped", "its skill run was stopped too");
+  } finally {
+    setRunStarter(null);
   }
 });

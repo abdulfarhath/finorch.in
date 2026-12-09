@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { ENUMS } from "@orchesh/shared";
 import { requestHash } from "./idempotency";
-import { API_STATUS, ownerTask } from "./status";
+import { API_STATUS, apiStatusOf, ownerTask, submitOwed, workflowApiStatus } from "./status";
 
 test("every run status has an API word; the owner's waits are needs_owner", () => {
   for (const s of ENUMS.runStatus) assert.ok(API_STATUS[s], s);
@@ -14,10 +14,26 @@ test("every run status has an API word; the owner's waits are needs_owner", () =
 
 test("needs_owner names the open gate, else the field check or the repair", () => {
   const at = new Date("2026-12-08T10:00:00Z");
-  assert.deepEqual(ownerTask("waiting_human", { kind: "PAYMENT", openedAt: at }, at), { kind: "PAYMENT", opened_at: at.toISOString() });
-  assert.equal(ownerTask("ready_to_submit", null, at)?.kind, "FIELD_CHECK");
-  assert.equal(ownerTask("needs_repair", null, at)?.kind, "REPAIR");
-  assert.equal(ownerTask("running", { kind: "OTP", openedAt: at }, at), null);
+  assert.deepEqual(ownerTask("needs_owner", "waiting_human", { kind: "PAYMENT", openedAt: at }, at), { kind: "PAYMENT", opened_at: at.toISOString() });
+  assert.equal(ownerTask("needs_owner", "ready_to_submit", null, at)?.kind, "FIELD_CHECK");
+  assert.equal(ownerTask("needs_owner", "needs_repair", null, at)?.kind, "REPAIR");
+  assert.equal(ownerTask("running", "running", { kind: "OTP", openedAt: at }, at), null);
+});
+
+test("D-integ-api: a government run is never done before the owner's own Submit is recorded", () => {
+  const at = new Date("2026-12-09T10:00:00Z");
+  const owed = submitOwed({ govSubmitOwed: true, ownerSubmitAt: null });
+  assert.equal(owed, true);
+  assert.equal(apiStatusOf("done", owed), "needs_owner", "done without the owner's Submit is needs_owner");
+  assert.equal(ownerTask(apiStatusOf("done", owed), "done", null, at)?.kind, "SUBMIT", "the owner's task is the Submit");
+  for (const s of ENUMS.runStatus) if (s !== "done") assert.equal(apiStatusOf(s, owed), API_STATUS[s], `${s} keeps its word`);
+  assert.equal(submitOwed({ govSubmitOwed: true, ownerSubmitAt: at }), false, "the owner's Submit is recorded");
+  assert.equal(apiStatusOf("done", submitOwed({ govSubmitOwed: true, ownerSubmitAt: at })), "done");
+  assert.equal(apiStatusOf("done", submitOwed({ govSubmitOwed: false, ownerSubmitAt: null })), "done", "a non-government run is done as before");
+  assert.equal(workflowApiStatus("done", true), "needs_owner", "a workflow with a skill run that owes the Submit is not done");
+  assert.equal(workflowApiStatus("done", false), "done");
+  assert.equal(workflowApiStatus("waiting_owner", false), "needs_owner");
+  assert.equal(workflowApiStatus("stopped", false), "canceled");
 });
 
 test("the idempotency hash ignores key order, not content; it is keyed (HMAC), not a plain sha256", () => {

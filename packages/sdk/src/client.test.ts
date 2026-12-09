@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FinorchClient, FinorchApiError, FinorchNetworkError } from "./index.ts";
 
-const RUN = { id: "11111111-1111-4111-8111-111111111111", skill_id: null, status: "queued", needs_owner: null, mode: "free", created_at: "t", ended_at: null, browser: "server" };
+const RUN = { id: "11111111-1111-4111-8111-111111111111", kind: "skill", skill_id: null, workflow_id: null, status: "queued", needs_owner: null, mode: "free", created_at: "t", ended_at: null, browser: "server" };
 const json = (status: number, body: unknown, h: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...h } });
 const err = (status: number, code: string, h: Record<string, string> = {}) => json(status, { error: { code, message: `m-${code}` } }, h);
@@ -168,4 +168,24 @@ test("download timeout also covers reading the body", async () => {
     fetch: ((_u: string, init: RequestInit) => stalled(init)) as unknown as typeof fetch,
   });
   await assert.rejects(client.downloadRunFile("r", "f"), (e: unknown) => e instanceof FinorchNetworkError && e.timedOut);
+});
+
+test("D-integ-api: waitForRun on a government run that ended before the owner's Submit stops at needs_owner SUBMIT, never done", async () => {
+  const gov = { run: { ...RUN, status: "needs_owner", mode: "prepare", ended_at: "t", needs_owner: { kind: "SUBMIT", opened_at: "t" } }, steps: [] };
+  const a = mk([json(200, gov)]);
+  const r = await a.client.waitForRun("r1");
+  assert.equal(r.run.status, "needs_owner");
+  assert.equal(r.run.needs_owner?.kind, "SUBMIT");
+  // Waiting for done only: the server keeps answering needs_owner, so the wait times out instead of reporting done.
+  const b = mk([json(200, gov)]);
+  await assert.rejects(b.client.waitForRun("r1", { until: ["done"], intervalMs: 10, timeoutMs: 25 }), /still needs_owner/);
+});
+
+test("D-integ-api: a workflow run comes back in the run shape", async () => {
+  const wf = { ...RUN, id: "22222222-2222-4222-8222-222222222222", kind: "workflow", workflow_id: "33333333-3333-4333-8333-333333333333", mode: "workflow", status: "running" };
+  const { client, calls } = mk([json(201, wf)]);
+  const r = await client.startRun({ workflowId: wf.workflow_id, values: { pan: "v" } });
+  assert.equal(r.kind, "workflow");
+  assert.equal(r.workflow_id, wf.workflow_id);
+  assert.deepEqual(JSON.parse(calls[0]!.init.body as string), { workflow_id: wf.workflow_id, values: { pan: "v" } });
 });
