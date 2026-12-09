@@ -63,6 +63,39 @@ the old "reset when the body returns" pattern makes its second row fail.
 Timers, `startSigs` (start-reload.ts, keyed by user id: a new user per world) and env (`harness/env.ts`, per process) were
 checked and do not leak between rows.
 
-## Gate
+## 4. Found on the way: `pnpm test`'s unit stage was red too
 
-PROOFS_PLACEHOLDER
+"All unit tests twice" was not green on main either. Fixed so both runs are fully green:
+
+- **24 apps/web unit files** (templates, brain m12, engine, workflows, jobs, save-subagent, ws/gateway): `Cannot find package
+  '@/...'`. The root `test` script ran the unit stage without `TSX_TSCONFIG_PATH`, which the bench stage sets, so apps/web's
+  `@/` alias never resolved there. Fix: `package.json` sets it for the unit stage too. Pre-existing (not from the three lanes).
+- **simulator `lite-files.test.ts` HTTP row** (`kill ESRCH`): a random port 4300-4799 could be held by another file of the
+  same run, and with the unit stage's tsconfig path (relative, for apps/web) the spawned `tsx` in `apps/simulator` exits 1 at
+  once. Fix: a free port from the OS, the child's env without `TSX_TSCONFIG_PATH`, a clear "the simulator answered" check (it
+  named the exit code, which is how the second cause showed), ESRCH on cleanup is not an error.
+- **browser-host `main-real.test.ts`** ("no launcher outlives the host", 0 !== 1): it counted every `launcher-main` process
+  on the machine before and after, shared with `launcher.test.ts` running at the same time. Fix: it checks that THIS host's
+  launcher pid (the one it already found) is gone (polled up to 5 s).
+- **browser-host `launcher.test.ts`** ("event loop was not blocked by the sweep"): a `< 50 ms` bound on one `setImmediate`
+  under load. Fix: judged by order: the 100 ms timer and the immediate both ran while the ~1 s sweep was still pending (a
+  blocking sweep could not allow that).
+
+## Gate (on lane/main-green 3173576d before the main merge, then on the merge 04be87c6)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | green (exit 0) |
+| eslint on every changed .ts | clean |
+| `node apps/extension/build.mjs` | built |
+| `pnpm test` run 1 (unit + whole bench) | unit 2253/2253, bench 648/648 |
+| `pnpm test` run 2, right after | unit 2253/2253, bench 648/648 |
+| after merging origin/main (lane/live-tests #7) | MERGE_GATE |
+
+Mutation proofs: `replay-walks-loop` red with the `stale_target` re-resolve removed (the state before this lane); the rollback
+row red with the old sleep and a 20 ms database hold, green with `w.idle()`; `test-switches.bench.ts` red with the old
+"reset when the body returns" wrapper. Rows run alone on each merge parent are listed in section 1.
+
+No assertion was removed or loosened; no row skipped. Lane intents kept: fix-allow-loop's cached allow-list in the fake
+extension (and its allow-loop rows) unchanged; send-word and live-tests untouched; opus-all's model tier still reset per row
+(now by the harness).
