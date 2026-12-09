@@ -5,7 +5,7 @@
  * status of the KEPT skill is touched, and the retired versions keep theirs (R8). Owner check in code (user_id of both rows) on top
  * of RLS; one audit row.
  */
-import { and, desc, eq, inArray, isNotNull, isNull, isTerminal, orderPhrasings, runs, skills, sql, subagents, chats, type Tx } from "@orchesh/db";
+import { and, desc, eq, inArray, isNotNull, isNull, isTerminal, orderPhrasings, runs, skills, sql, subagents, chats, workflows, workflowVersions, type Tx } from "@orchesh/db";
 import { auditAs } from "../../audit";
 import { EXAMPLES_KEPT } from "./describe-check";
 
@@ -31,6 +31,16 @@ export async function mergeSkills(
     sql`(${skills.subagentId} = ${dropId} or ${runs.loopState}->'training'->>'relearnOf' = ${dropId} or ${runs.loopState}->'training'->'extend'->>'subagentId' = ${dropId})`,
   ));
   if (open.some((r) => !isTerminal(r.status))) throw new MergeRefused("a run of the skill to drop is still active");
+
+  // A workflow block that names the dropped skill would fail at run time (integ LOW 5): the owner repoints it first. Only the
+  // newest version of a workflow that is not archived can run, so only that one counts.
+  const [used] = await tx.select({ id: workflows.id }).from(workflows).innerJoin(workflowVersions, eq(workflowVersions.workflowId, workflows.id))
+    .where(and(
+      eq(workflows.userId, userId), eq(workflows.archived, false),
+      sql`${workflowVersions.version} = (select max(v.version) from workflow_versions v where v.workflow_id = ${workflows.id})`,
+      sql`exists (select 1 from jsonb_array_elements(${workflowVersions.definition}->'blocks') b where b->>'subagentId' = ${dropId})`,
+    )).limit(1);
+  if (used) throw new MergeRefused("a workflow uses the skill to drop");
 
   // 1. The dropped skill's phrasings now answer for the kept skill (a template stays one row per user: it is re-pointed).
   const moved = await tx.update(orderPhrasings).set({ subagentId: keepId, updatedAt: new Date() })
