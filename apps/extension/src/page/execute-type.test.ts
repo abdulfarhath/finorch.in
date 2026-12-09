@@ -62,3 +62,49 @@ test("a rich box whose editor adds the text to the old text: the next way replac
   assert.deepEqual(await type(el, req("chinnu")), { ok: true });
   assert.equal((el.textContent ?? "").trim(), "chinnu");
 });
+
+test("review 4: a box that always appends the old text fails not_typed (old text is still there)", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<input id="s" type="text" value="hi">';
+  const el = document.getElementById("s") as HTMLInputElement;
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!;
+  Object.defineProperty(el, "value", { get: () => "hichinnu", set: (x: string) => set.call(el, x), configurable: true });
+  assert.deepEqual(await type(el, req("chinnu")), { ok: false, failure: "not_typed" });
+});
+
+test("review 4: autocomplete that adds a suffix to the typed value is typed", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<input id="s" type="text" value="hi">';
+  const el = document.getElementById("s") as HTMLInputElement;
+  el.addEventListener("input", () => { if (el.value === "chin") el.value = "chinnu kumar"; });
+  assert.deepEqual(await type(el, req("chin")), { ok: true });
+  assert.equal(el.value, "chinnu kumar");
+});
+
+test("review 5: a PAN the page upper-cases is typed", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<input id="s" type="text" value="">';
+  const el = document.getElementById("s") as HTMLInputElement;
+  el.addEventListener("input", () => { el.value = el.value.toUpperCase(); });
+  assert.deepEqual(await type(el, req("abcde1234f")), { ok: true });
+});
+
+test("review 7: TYPE of an empty value clears the box and is ok", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<input id="s" type="text" value="old">';
+  const el = document.getElementById("s") as HTMLInputElement;
+  assert.deepEqual(await type(el, req("")), { ok: true });
+  assert.equal(el.value, "");
+});
+
+test("review 6: an emoji drawn as <img alt> in a rich box counts as its text", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<div id="m" class="ProseMirror" contenteditable="true"></div>';
+  const el = document.getElementById("m") as HTMLElement;
+  Object.defineProperty(el, "isContentEditable", { value: true });
+  el.addEventListener("paste", (e) => {
+    const t = (e as unknown as FakeClipboardEvent).clipboardData?.getData("text/plain") ?? "";
+    el.innerHTML = `hi <img alt="${t.slice(3)}" src="x">`;
+  });
+  assert.deepEqual(await type(el, req("hi \u{1F600}")), { ok: true });
+});
