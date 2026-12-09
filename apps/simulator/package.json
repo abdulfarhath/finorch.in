@@ -11,6 +11,7 @@
     "bench:reach": "tsx src/bench/snapshot-reach.ts",
     "e2e": "tsx src/e2e/run.ts",
     "e2e:files": "tsx src/e2e/lite-files.ts",
+    "live": "tsx src/live/run.ts",
     "autofill": "tsx src/autofill.ts"
   },
   "dependencies": {
