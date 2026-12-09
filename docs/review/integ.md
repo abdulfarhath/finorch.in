@@ -1,4 +1,4 @@
-STATUS: PENDING (filled in at the end of the run)
+STATUS: READY e6bfd44c (code head; later commits are docs only)
 
 # lane/integ: integration of the finished lanes (cloud integrator, 9 Dec 2026)
 
@@ -33,6 +33,52 @@ does that). Base: origin/lane/integ 052c91d (free 9e4c786 + srvbrowser ac355aa +
 1798200000000, step 1e8); idx = position; file names = journal tags. Fresh migrate on a clean database: 37 applied.
 No migration's SQL was edited.
 
-## Review rounds
+## Final gate (on e6bfd44c, each file alone, in a separate worktree)
 
-See the end of this file.
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | pass (all packages) |
+| eslint on every changed file vs main (470 files) | clean |
+| `node apps/extension/build.mjs` | builds |
+| Fresh migrate on a clean Postgres database | 37 migrations applied; journal idx = position, `when` strictly rising, file names = tags |
+| Every bench file alone (`apps/web/src/bench/scenarios/*.bench.ts`) | **50 files, 577 pass, 0 fail** |
+| Every unit test file alone, per package | **304 files, 2096 pass, 1 fail**: apps/web 206 files 1405 pass; apps/extension 30 files 228 pass; apps/simulator 4 files 19 pass; packages/* 54 files 378 pass; apps/browser-host 10 files 66 pass, 1 fail |
+
+Known base failures:
+- `packages/shared/src/terms.test.ts` banned word "version": **fixed** (rules' "copy" wording kept at every merge).
+- `apps/web/src/app/(app)/unreachable.test.ts` (`skills/[subagentId]/actions.ts` must stay gone): **fixed** (FIND's merge action moved to `merge-actions.ts`, 11d31f23).
+- `apps/browser-host/src/smoke.test.ts`: **still fails here** ("frames arrived: 0"): headless Chrome in this container sends no `Page.screencastFrame`. Not a code change of this integration (srvbrowser's own test, same result on its lane). Tried: the viewer following the front tab every 500 ms as host.ts does (no change; reverted). Needs a run on a machine with a working Chrome compositor.
+
+Other test fixes made during the integration (each keeps the row's intent):
+- `api-key-hash-only` took `split("_")[2]` of a base64url secret that may itself hold `_` (flaky: a 1-2 char fragment matched the hex hash); it now takes the whole secret.
+- quality `send-asks-the-same` and `replay-look-moved-page-is-rechecked`, skill-find.test "0024 is the last entry", learn rows: see the lane table.
+
+## Review rounds (skeptical Opus review of the full integ diff vs main)
+
+| Round | Commit reviewed | HIGH / MED / LOW | Fixed in |
+|---|---|---|---|
+| 1 | 3fe73911 (full diff) | 1 / 2 / 8 | 074b00d7 (D-integ-review1). H1: every run on a gov host was "owed" the owner's Submit, so read-only gov skills never finished (API needs_owner forever, workflow block failed, loop stopped). M1: an owed Submit could be skipped by `onFail: "continue"`. M2: the API said `failed` (a client could retry a filing). L1 chat list went on past an owed row; L4 one "Yes, N" covered N gov Submits; L5 PAYMENT counted as the Submit; L6 shortcut refs. |
+| 2 | 074b00d7 | 0 / 2 / 5 | abe68748 (D-integ-review2). MED: a read-only gov page with a "Submit" query button made the run owed; an unmarked Submit gate the owner pressed could never be cleared. Added the owner's [I submitted it] / [Nothing to submit] card (closes shortcut 378), sweep skips held blocks, loop resumes only its own pause, training cover checks the live host, no-host is never "owed". |
+| 3 | 6ee3f8a8 | 0 / 1 / 5 | e6bfd44c (D-integ-review3). MED: recording a Submit on Continue when the page changed could record one the owner never made (session timeout, back to dashboard): the inference is removed; the run stays owed and the owner answers the card. The card acts only on an ended run; `learnedWithOwnerSubmit` narrowed. |
+| 4 | e6bfd44c (+ last pass over the whole diff) | **0 / 0 / 4** | none needed |
+
+Owner rules checked in every round: free mode clicks Send / Submit / File on normal sites only; Pay, gov-portal submits, OTP,
+captcha, card/PIN, DSC/EVC stay the owner's (free mode, quality confirm/check, workflows, API, listloop, server browser,
+rules); R12 off = prepare only; R2: no value reaches a model, log, audit row, API response or webhook; RLS on every new table.
+
+## Open LOWs (not fixed; none blocks)
+
+1. Whether a gov skill owes the owner's Submit is read from learning-run rows (`learnedWithOwnerSubmit`); retention (about 90 days) deletes them, after which only a gate met during replay marks the run. Upgrade: an `owes_submit` flag on the signed skill version (SHORTCUTS 379).
+2. A "Submit" search button flagged by the extension on a plain CLICK step of a gov skill makes the run owed (fails closed; the owner clears it with one press, but a workflow loop asks once per row).
+3. `lib/owner-submit.ts` resumes a held workflow inside the server action's transaction (savepoint, errors caught); a resume after commit would be simpler.
+4. `ownerFinalLearned` matches a declined gate by time window, not by gate id.
+5. A workflow's loop list is a normal `list_runs` row: the owner could pause/resume it through the chat list actions if they had its id (no card is posted for it). Merging two skills (find) does not check workflows that name the dropped skill (fails closed at run time). Three SSRF guards (`lib/net/ssrf.ts`, `lib/workflows/ssrf.ts`, connectors' `checkResolved`) could drift: one module is the upgrade. Sheet file names reach the route-skill model after a PII scan only.
+6. The extract block's saved CSV has no formula guard (cells kept exactly so a later loop types them as they are).
+7. Learning does not save a government Submit the owner pressed by hand as a gate step (the root fix behind items 1-2; changes what every learned skill holds, left to the learn lane).
+
+## Decisions logged
+
+D-integ-merge, D-integ-final (this file's author), D-integ-learn, D-integ-wf, D-integ-api, D-integ-review1, D-integ-review2,
+D-integ-review3 (fix agents), all "decided by cloud integrator, 9 Dec 2026", in docs/log/DECISIONS_LOG.md.
+
+Not merged into main: the owner does that.
