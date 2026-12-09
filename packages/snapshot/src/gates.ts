@@ -201,7 +201,6 @@ export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(s
   if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return undefined; // another gate owns this page (OTP, captcha, payment, login, signing)
   const first = (scan.gates.find((g) => g.kind === K.SUBMIT)?.elementIds ?? []).map((id) => snapshot.els[id]).find((e): e is SnapEl => !!e && all.includes(e));
   if (first) return first;
-  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return undefined; // another gate owns this page
   const after = all.filter((e) => {
     const i = snapshot.els.indexOf(e);
     const prev = snapshot.els.slice(0, i).reverse().find((x) => !CONTEXT.has(x.role));
@@ -254,6 +253,11 @@ export function scanGates(snapshot: Snapshot): GateScan {
       declaration ||= el.role === "checkbox" && !g.opens && g.kind === K.SUBMIT;
     }
   }
+  // Login: a password field (above), or a user name field together with a login button. A link is never enough.
+  const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
+  const logins = live.filter((e) => e.role === "button" && !e.row && isOwnLabel(e.label ?? "", "button", !!e.icon) && kindOf(e.label ?? "") === K.LOGIN);
+  if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
+
   // Part A (send-word): an icon-only send arrow has no word the rules above can read (WhatsApp's arrow is a bare svg). Structure
   // names it: the control right after a filled, ordinary text box (only static text between) that has no name of its own (no
   // label, or only an inner icon's name) is the box's Send. It guards only (code never acts on it), like a labelled "Send".
@@ -269,11 +273,6 @@ export function scanGates(snapshot: Snapshot): GateScan {
       return;
     }
   });
-  // Login: a password field (above), or a user name field together with a login button. A link is never enough.
-  const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
-  const logins = live.filter((e) => e.role === "button" && !e.row && isOwnLabel(e.label ?? "", "button", !!e.icon) && kindOf(e.label ?? "") === K.LOGIN);
-  if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
-
   // On a page with a gate signal the rest of the gate is the human's too: every button ("Proceed", "Verify",
   // "Save & Continue" submit the gate form), every link or tab with a gate word, and the DSC certificate list.
   // On a page without one, "Proceed" and "Save & Continue" are ordinary buttons.

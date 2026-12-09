@@ -19,7 +19,7 @@ interface Proof { row: string; break: string; patches: Patch[]; /** a unit test 
 const P = (file: string, find: string, replace: string): Patch => ({ file, find, replace });
 
 const BENCH = "apps/web/src/bench/scenarios/send-word.bench.ts";
-const TRAINING = "apps/web/src/lib/engine/training.ts", HANDLE = "apps/web/src/lib/controller/handle.ts", GATES = "packages/snapshot/src/gates.ts", HANDS = "apps/extension/src/hands.ts", PICK = "apps/web/src/lib/engine/send-pick.ts";
+const TRAINING = "apps/web/src/lib/engine/training.ts", HANDLE = "apps/web/src/lib/controller/handle.ts", GATES = "packages/snapshot/src/gates.ts", HANDS = "apps/extension/src/hands.ts", PICK = "apps/web/src/lib/engine/send-pick.ts"; void PICK;
 
 const NO_ATTACH = P(TRAINING, 'if (kind === "SUBMIT" && !o.target && snap && scan) {', 'if (false && kind === "SUBMIT" && !o.target && snap && scan) {');
 const NO_FINDER = P(GATES, "if (after.length === 1) return after[0];", "return undefined;");

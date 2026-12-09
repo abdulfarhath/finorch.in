@@ -339,3 +339,9 @@ test("send-word: a control the scan marks PAYMENT is refused by its kind even wi
   assert.equal(scanGates(s).controls.get(2), "PAYMENT");
   assert.equal(sendControlOk(s, s.els[2]), false);
 });
+
+test("send-word: a login page with a filled user name, an icon arrow and a Login button keeps the arrow a LOGIN control", () => {
+  const s = chat([{ role: "textbox", label: "User ID", state: "filled" }, { role: "button", key: "go" }, { role: "button", label: "Login" }]);
+  assert.equal(scanGates(s).controls.get(1), "LOGIN");
+  assert.equal(findSendControl(s), undefined);
+});
