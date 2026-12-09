@@ -125,6 +125,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
     approve: z.literal(true).optional(),
   }),
   z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
+  /** Fix allow-loop: a site rule was confirmed during the run (free-mode auto-allow, a card): the extension reads its allow-list again. */
+  z.object({ t: z.literal("allowlist_changed"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: the gate was closed in the app (chat or run page "continue"): drop the panel's gate, the run goes on. */
   z.object({ t: z.literal("gate_closed"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: the AI is stuck (3 failed tries or STUCK): the user does ONE step, the extension records it. */

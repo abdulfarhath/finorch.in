@@ -88,3 +88,15 @@ test("D-free (8 Dec): Pay stays the owner's: an approved click never goes to a P
   assert.deepEqual(approveTargetIn(otp, scanGates(otp), { role: "button", label: "Verify OTP" }, otp.page_sig), { failure: "refused" });
   for (const k of ["PAYMENT", "OTP", "CAPTCHA", "LOGIN", "DSC", "EVC", "AADHAAR", "GSK"]) assert.equal(mayApprovedClick(k), false, k);
 });
+
+test("send-word: an arrow the owner's words named is clicked only next to a filled box; payment and far controls stay refused", () => {
+  const s = page([{ role: "heading", label: "chinnu" }, { role: "button", key: "compose-btn" }, { role: "textbox", label: "Type a message", state: "filled" }]);
+  // `scanGates` marks nothing here (the arrow sits BEFORE the box): the check is the shared `sendControlOk`.
+  assert.deepEqual(approveTargetIn(s, scanGates(s), { role: "button", key: "compose-btn" }, s.page_sig), { id: 1 });
+  const pay = page([{ role: "textbox", label: "Type a message", state: "filled" }, { role: "button", label: "Pay now" }]);
+  assert.deepEqual(approveTargetIn(pay, scanGates(pay), { role: "button", label: "Pay now" }, pay.page_sig), { failure: "refused" });
+  const far = page([{ role: "button", key: "k" }, { role: "text", label: "t" }, { role: "button", label: "a" }, { role: "button", label: "b" }, { role: "button", label: "c" }, { role: "button", label: "d" }, { role: "textbox", label: "Type a message", state: "filled" }]);
+  assert.deepEqual(approveTargetIn(far, scanGates(far), { role: "button", key: "k" }, far.page_sig), { failure: "refused" });
+  const empty = page([{ role: "button", key: "k" }, { role: "textbox", label: "Type a message", state: "empty" }]);
+  assert.deepEqual(approveTargetIn(empty, scanGates(empty), { role: "button", key: "k" }, empty.page_sig), { failure: "refused" });
+});

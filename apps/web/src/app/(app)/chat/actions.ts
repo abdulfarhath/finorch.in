@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -30,7 +30,7 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
 import { correctedWords, hintHasSecret, steerWords, stillWorkingWords } from "@/lib/engine/hints";
-import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
+import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
@@ -166,6 +166,8 @@ const PII_WORDS = "This looks like personal data. Do not type PAN, Aadhaar, OTP,
 
 type OrderOut = {
   chatId: string; checking: string[]; site?: ChatResult; dispatch?: DispatchInput; start?: ExtStart; resumed?: { id: string; status: RunStatus };
+  /** Live test L1: the order ended on an error card (personal data, or the router's model call failed): nothing started. */
+  failed?: true;
 };
 
 // ── CORE2-2: the one controller (lib/controller/handle.ts, SPEC-5 §6, D-core2-2b) ─────────────────────────────
@@ -290,6 +292,7 @@ function liveDeps(out: ControlOut): HandleDeps {
     brainOn: brainOn(),
     engineLive: (runId) => !!trainingHeld(runId) || !!replayHeld(runId), // D-rev30
     waitPost: checkWaitPostcondition, // CORE2-2f: before the locked transaction
+    sendWord: (runId, words) => withRequestUser(async (tx) => { await attachSendFromWords(tx, runId, words); }), // Part A (send-word): before the locked transaction
     classify: (chatId, text, view) => withRequestUser(async (tx, user) => {
       let loaded: LoadedFacts | null = null;
       const facts = async () => (loaded ??= await loadBrainFacts(tx, chatId));
@@ -452,7 +455,8 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       throw e;
     }
   };
-  const startIn = async (c: string, order: string) => {
+  /** true = the order ended on an error card and nothing started (live test L1). */
+  const startIn = async (c: string, order: string): Promise<boolean> => {
     const task = await chatTaskStateOf(tx, c);
     const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, out.ended) : null;
     const turn = chatTurn({ text: order, hosts: extractHosts(order), task, chatRun });
@@ -462,6 +466,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       : await firstOrder(tx, user, c, { text: order, agentId: out.agentId, sessionId: out.sessionId, echo: false });
     merge(o);
     await planOn(("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id);
+    return "failed" in o && o.failed === true;
   };
   const statusOf = async (runId: string) => (await tx.select({ status: runs.status, mode: runs.mode, goal: runs.goal, ls: runs.loopState, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1))[0];
   const openGateOf = async (runId: string) => (await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
@@ -485,7 +490,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
   };
   return {
     start: async (c, order) => {
-      await startIn(c, order);
+      // Live test L1 (I8): the error card above is the reply; the brain's fallback words ("so I start your task as
+      // you wrote it") would be a false promise, so an empty say replaces them. The order and the card stay (ok).
+      if (await startIn(c, order)) return { ok: true, say: "" };
       return ok();
     },
     newChat: async (order) => {
@@ -574,7 +581,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       // D-cc2: only the open SUBMIT gate this card names; the extension clicks the saved control only if it still matches.
       // EXT: `cover` = [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own, never the click's).
       const c = await approveCheck(tx, runId, gateId, { cover: cover === true });
-      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : "I don't know which button to press here. Press it yourself in the tab.");
+      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : SEND_TERMS.noButton);
       await auditAs(tx, who(user), "run.approve_click", runId, gateId);
       if (!hasSocket(runId)) return fail("The FINORCH extension is not connected. Open the run's tab, or press the button yourself.");
       out.after.push(() => sendToRun(runId, c.frame));
@@ -835,7 +842,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   if (o.echo) await appendCard(tx, user.id, "user", textCard(pii ? NOT_KEPT_ORDER : text), { chatId, order: true });
   if (pii) {
     await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", PII_WORDS), { chatId });
-    return { chatId, checking: [] as string[] };
+    return { chatId, checking: [] as string[], failed: true as const };
   }
   const session = sessionId ? { id: sessionId } : await userSession(tx, user.id);
   // CORE2-5 RN-1 / D-rev21 (SPEC-5 A7): known skill first. The model picks the saved skill (route_skill), code checks
@@ -889,7 +896,8 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
     const r = await startTraining(tx, user, chatId, learn);
     return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
   }
-  if (!("run" in reply)) return { chatId, checking, dispatch };
+  // Live test L1: the router could not place the order (its model call failed): its error card is the answer.
+  if (!("run" in reply)) return { chatId, checking, dispatch, ...("card" in reply && reply.card.t === "error" ? { failed: true as const } : {}) };
   // D-rev21 (D-rev20 rule): the router's keyword pick in a new chat is offered too ("I know this one"), never run
   // unasked: only the chat that owns a skill replays it without asking (nextRun).
   // D-rev26: the keyword router's pick (route_skill picked none, or failed) is checked for RC-9 too.

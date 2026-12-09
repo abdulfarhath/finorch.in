@@ -459,6 +459,9 @@ scenario("new-site-auto-allowed", { invariants: { skip: ["I6"] }, world: NO_ROTA
   assert.ok(!(await cards(w)).some((c) => c.t === "rule_confirm"), "no site rule card");
   assert.equal((await autoRows(w, "rule.confirm")).length, 1, "audited: code, auto (free mode)");
   assert.equal((await lastRun(w))?.goal, "check the fee on fresh.test", "the run started");
+  // Fix allow-loop: the extension caches its allow-list; the rule written mid-run reached it (the run opened the site once, no OPEN loop).
+  assert.ok(w.ext.doOpens < 5, `no OPEN loop on the new site (${w.ext.doOpens} OPEN frames)`);
+  assert.ok(w.ext.allowFetches >= 2, `the extension read its allow-list again after the rule (${w.ext.allowFetches} reads)`);
 });
 
 scenario("memory-ask-rule-ignored", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
