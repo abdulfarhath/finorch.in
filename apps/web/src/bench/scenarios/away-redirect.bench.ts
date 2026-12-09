@@ -119,9 +119,18 @@ scenario("owner-ok-while-away-adopts-host", ROW, async (w) => {
   assert.equal((await runById(w, id))?.loopState.training?.phase, "away");
   await w.human.say("it's done").catch(() => undefined);
   await w.idle(6000).catch(() => undefined);
-  const run = await runById(w, id);
+  let run = await runById(w, id);
   assert.ok(run?.loopState.training?.domains.includes("docs.other.test"), `the owner's ok adopted the host (phase ${run?.loopState.training?.phase})`);
-  assert.ok((await hostsOf(w)).some((r) => r.d === "docs.other.test" && r.v === "allow"), "free mode: the rule by code");
+  // Review (landing, M1): "done" is not consent to work there for good: even in free mode no allow rule by code, the R5 card asks.
+  assert.equal(run?.loopState.training?.phase, "rule", "the run waits for the owner's site rule");
+  assert.ok(!(await hostsOf(w)).some((r) => r.d === "docs.other.test" && r.v === "allow"), "no allow rule written by code from a [done]");
+  const [rule] = await w.db.owner.select({ id: rules.id }).from(rules).where(eq(rules.domain, "docs.other.test"));
+  assert.ok(rule, "a rule proposal for the host the owner pointed at");
+  await w.human.action({ type: "confirm_rule", ruleId: rule.id, verdict: "allow" });
+  await w.idle(6000).catch(() => undefined);
+  assert.ok((await hostsOf(w)).some((r) => r.d === "docs.other.test" && r.v === "allow"), "the owner's Allow writes the rule");
+  run = await runById(w, id);
+  assert.notEqual(run?.loopState.training?.phase, "rule", "the run goes on after the owner's Allow");
   await leave(w, run as never);
 });
 

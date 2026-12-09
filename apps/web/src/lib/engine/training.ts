@@ -2620,12 +2620,13 @@ export async function pageLoadAgain(tx: Tx, runId: string) {
  * moves the run on: allow -> the held OPEN runs by itself; stop -> the run stops. Not a failed try. Nothing opens
  * before the rule is confirmed: the OPEN is sent only when allowedHosts() has the host (onRunning).
  */
-async function ruleFlow(l: Live, host: string, url: string, intent: string) {
+async function ruleFlow(l: Live, host: string, url: string, intent: string, o: { askOwner?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
   // D-free (R5): free mode ON confirms the allow rule by code and goes on at once (the held OPEN runs as after an Allow).
   // The owner's own stop / "you do it" rule is never overridden (autoAllowSite false: the normal flow below).
   const auto = await db(l, async (t) => {
-    if (!(await freeMode(t, l.userId)) || isGovHost(host) || !(await autoAllowSite(t, { id: l.userId }, host))) return undefined;
+    // askOwner: a host only the owner's own "done" pointed at (not the site's redirect, not the AI's OPEN): always the card.
+    if (o.askOwner || !(await freeMode(t, l.userId)) || isGovHost(host) || !(await autoAllowSite(t, { id: l.userId }, host))) return undefined;
     await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
     await moveTo(l, t, S.waiting_human);
     return siteRuleDecided(t, { id: l.userId }, host, "allow");
@@ -2692,7 +2693,9 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false)
     // The owner said go on while the tab is on a page that is not a sign-in: it is the task's site now.
     // Only the host the owner was shown (tr.away.host): another host than the one the card named gets no consent.
     const consented = !!cur.tr.away?.consent && !cur.tr.away.kind;
-    if (consented && host && host === cur.tr.away?.host && !awayKind(host, undefined) && (await adoptRedirectHost(l, host))) return;
+    // Review (landing, M1): the owner's "done" says "I'm back", not "work there for good": a host with no rule yet gets the
+    // R5 confirm card even in free mode (askOwner), never an allow rule written by code.
+    if (consented && host && host === cur.tr.away?.host && !awayKind(host, undefined) && (await adoptRedirectHost(l, host, true))) return;
     if (consented) await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.away) tr.away.consent = undefined; }));
     if (cur.status === S.running) {
       await db(l, (t) => moveTo(l, t, S.waiting_human));
@@ -2743,7 +2746,7 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false)
  * the run opens the host itself. The owner's stop / "you do it" rule for the host stands (false: the away wait as before).
  * True = handled (the run goes on or waits for the rule card).
  */
-async function adoptRedirectHost(l: Live, host: string): Promise<boolean> {
+async function adoptRedirectHost(l: Live, host: string, askOwner = false): Promise<boolean> {
   if (!trainingMay(host)) return false;
   const state = await db(l, (t) => hostState(t, host));
   if (state === "stop" || state === "human") return false;
@@ -2763,7 +2766,7 @@ async function adoptRedirectHost(l: Live, host: string): Promise<boolean> {
     askSnapshot(l);
     return true;
   }
-  await ruleFlow(l, host, `https://${host}/`, "continue on the page the site moved to");
+  await ruleFlow(l, host, `https://${host}/`, "continue on the page the site moved to", { askOwner });
   return true;
 }
 
@@ -3198,7 +3201,9 @@ if (!hooked.orcheshTrainingHooked) {
       sendToRun(runId, { t: "abort_step" }); // M12 J6: "stop" also cuts the act that runs now (no-op when the socket is gone)
       clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return;
     }
-    if (status === S.running) later("training resume", () => enqueue(l, "resume", () => onRunning(l)));
+    // Review (landing): a resume is acted on only while the run is still running when its turn comes. A stale one (the run
+    // went on to wait for a site rule meanwhile) would read the open rule phase as "decided" and drop it.
+    if (status === S.running) later("training resume", () => enqueue(l, "resume", async () => { if ((await current(l))?.status === S.running) await onRunning(l); }));
   });
 }
 
