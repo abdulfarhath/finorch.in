@@ -2,7 +2,7 @@
 // run asked for "message to send". A code pattern pass now finds the message in the order before the AI call.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isMessageValue, messageFromOrder } from "./order-values";
+import { acceptAnswers, messageFromOrder } from "./order-values";
 
 test("H3: the message is found in the order by pattern", () => {
   assert.equal(messageFromOrder("send finorch msg on whatsapp to chinnu"), "finorch");
@@ -31,13 +31,38 @@ test("H3: no message when the order does not clearly hold one", () => {
   assert.equal(messageFromOrder("search for chinnu"), null);
 });
 
-test("H3: only message-like value names or labels take the pattern answer", () => {
-  assert.ok(isMessageValue("session.message", "Message"));
-  assert.ok(isMessageValue("session.msg", "x"));
-  assert.ok(isMessageValue("session.body", "Text to send"));
-  assert.ok(!isMessageValue("session.search_query", "Search"));
-  assert.ok(!isMessageValue("session.search_text", "Search text"));
-  assert.ok(!isMessageValue("session.contact_name", "Contact"));
+const ITEMS = [
+  { name: "session.contact", label: "Contact name to message" },
+  { name: "session.message", label: "Message to send" },
+];
+const ORDER = "text hi to chinnu on whatsapp";
+
+test("9 Dec: the value label's word message never decides the slot; the AI's answers do", () => {
+  const got = acceptAnswers(ORDER, ITEMS, [
+    { name: "session.contact", quote: "chinnu", role: "person" },
+    { name: "session.message", quote: "hi", role: "message" },
+  ], messageFromOrder(ORDER));
+  assert.deepEqual(got.map((g) => [g.name, g.quote]), [["session.contact", "chinnu"], ["session.message", "hi"]]);
+});
+
+test("9 Dec: a person value never takes the message, and one quote never fills two values", () => {
+  // The AI put "hi" on both (the owner's bug): the message keeps it, the person loses it.
+  const both = acceptAnswers(ORDER, ITEMS, [
+    { name: "session.contact", quote: "hi", role: "person" },
+    { name: "session.message", quote: "hi", role: "message" },
+  ], "hi");
+  assert.deepEqual(both.map((g) => [g.name, g.quote]), [["session.message", "hi"]]);
+  // No role given, same quote twice: the first listed keeps it, never both.
+  const dup = acceptAnswers(ORDER, ITEMS, [
+    { name: "session.contact", quote: "chinnu" }, { name: "session.message", quote: "chinnu" },
+  ], null);
+  assert.equal(dup.length, 1);
+  // A person answer equal to the pattern hint is dropped even when the message answer is missing.
+  assert.deepEqual(acceptAnswers(ORDER, ITEMS, [{ name: "session.contact", quote: "hi", role: "person" }], "hi"), []);
+});
+
+test("9 Dec: a quote that is not in the order is dropped", () => {
+  assert.deepEqual(acceptAnswers(ORDER, ITEMS, [{ name: "session.contact", quote: "ravi", role: "person" }], null), []);
 });
 
 test("review 6 Dec: never a person or the wrong quote as the message", () => {
