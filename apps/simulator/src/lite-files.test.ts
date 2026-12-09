@@ -138,7 +138,10 @@ test("HTTP: real Content-Disposition attachment, content types, 10 MB upload rea
   const port = await new Promise<number>((ok, no) => {
     const srv = createServer().once("error", no).listen(0, "127.0.0.1", () => { const a = srv.address(); srv.close(() => ok(typeof a === "object" && a ? a.port : 0)); });
   });
-  const child = spawn("npx", ["tsx", "src/server.ts"], { cwd: import.meta.dirname + "/..", env: { ...process.env, SIM_PORT: String(port) }, stdio: "ignore", detached: true });
+  // The simulator uses its own tsconfig: `pnpm test` sets TSX_TSCONFIG_PATH (relative, for apps/web) for its unit stage, and in
+  // this cwd that path does not exist (tsx exits 1 at once).
+  const { TSX_TSCONFIG_PATH: _web, ...env } = process.env;
+  const child = spawn("npx", ["tsx", "src/server.ts"], { cwd: import.meta.dirname + "/..", env: { ...env, SIM_PORT: String(port) }, stdio: "ignore", detached: true });
   let exited: number | null | undefined;
   child.once("exit", (code) => { exited = code; });
   try {
