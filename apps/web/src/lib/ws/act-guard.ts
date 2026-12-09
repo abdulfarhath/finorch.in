@@ -43,7 +43,7 @@ export const GUARD = {
   PAGES_MAX: 200,
 } as const;
 
-export type TripKind = "repeat" | "no_progress" | "refusals" | "hard_cap" | "silent" | "stalled";
+export type TripKind = "repeat" | "no_progress" | "refusals" | "hard_cap" | "silent" | "stalled" | "watched";
 export interface Trip {
   kind: TripKind;
   /** Plain words for the card (NEVER_STUCK_TERMS), first line = what was tried and what blocked it. */
@@ -64,6 +64,10 @@ interface Watch {
   waitsSinceProgress: number;
   waitingLooks: number;
   pacedLooks: number;
+  /** The loop declared the next look an owner watch (prepare mode). */
+  ownerWatch?: boolean;
+  /** Last status event or real (non-look) act: the clock for re-reading a "waiting" run's status. */
+  lastRealAt: number;
   life: number;
   refusals: number;
   repeats: Map<string, number>;
@@ -112,7 +116,7 @@ function watch(runId: string, training?: boolean): Watch {
   let w = state.runs.get(runId);
   if (!w) {
     const now = state.now();
-    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, pacedLooks: 0, life: 0, statusAt: 0, refusals: 0, repeats: new Map(), seen: new Set(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
+    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, pacedLooks: 0, life: 0, statusAt: 0, lastRealAt: now, refusals: 0, repeats: new Map(), seen: new Set(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
     state.runs.set(runId, w);
     ensureSweep();
   } else if (training !== undefined) w.training = training;
@@ -146,6 +150,7 @@ function trip(runId: string, w: Watch, kind: TripKind, n: number): Trip {
     : kind === "no_progress" ? NEVER_STUCK_TERMS.noProgress(n, doing, blocker)
     : kind === "refusals" ? NEVER_STUCK_TERMS.refusals(n, blocker)
     : kind === "hard_cap" ? NEVER_STUCK_TERMS.hardCap(n)
+    : kind === "watched" ? NEVER_STUCK_TERMS.watched(Math.max(1, Math.round((n * 3000) / 60_000)))
     : kind === "silent" ? NEVER_STUCK_TERMS.silent(Math.round(n / 60_000))
     : NEVER_STUCK_TERMS.stalled(Math.round(n / 60_000), doing, blocker);
   const t: Trip = {
@@ -178,15 +183,22 @@ export function beforeAct(runId: string, frame: ActFrame, training?: boolean): T
   // the owner's time, bounded in rate by its own pace. Activity, never a counted act, never a stall.
   const waitMs = (frame as { wait_ms?: unknown }).wait_ms;
   // Review round 2: still bounded: WATCH_LOOKS paced looks on pages already seen (15 min at 3 s) end in a card.
+  // The loop said the owner does the steps now (prepare mode: FINORCH only watches): the owner's time, never counted.
+  if (wait && w.ownerWatch) {
+    w.ownerWatch = false;
+    w.lastProgressAt = w.lastActivityAt;
+    return undefined;
+  }
   if (wait && typeof waitMs === "number" && waitMs >= GUARD.PACED_MS) {
-    if (w.waiting) return undefined;
+    // While the guard thinks the run waits: the same backstop as any look (review round 3: never unbounded).
+    if (w.waiting) { w.waitingLooks += 1; return w.waitingLooks > GUARD.WAITING_LOOKS ? trip(runId, w, "no_progress", GUARD.WAITING_LOOKS) : undefined; }
     w.lastProgressAt = w.lastActivityAt;
     w.pacedLooks += 1;
-    return w.pacedLooks > GUARD.WATCH_LOOKS ? trip(runId, w, "no_progress", GUARD.WATCH_LOOKS) : undefined;
+    return w.pacedLooks > GUARD.WATCH_LOOKS ? trip(runId, w, "watched", GUARD.WATCH_LOOKS) : undefined;
   }
   // The loops send a real act only while the run runs: a status event the guard missed (a move to running with no
   // event) must not leave it counting the run as waiting (the watchdog would skip it).
-  if (!wait) w.waiting = false;
+  if (!wait) { w.waiting = false; w.lastRealAt = w.lastActivityAt; }
   // A look while the run waits for the owner (is the away tab back?) is not counted. Any other act is, waiting or not:
   // a status the guard missed must never open a hole for clicks.
   if (wait && w.waiting) {
@@ -276,6 +288,7 @@ export function noteStatus(runId: string, status: string, terminal: boolean, o: 
   if (!w) return;
   const waiting = status !== "running" && status !== "queued";
   w.statusAt += 1;
+  w.lastRealAt = state.now();
   if (waiting && w.tripped) w.tripHeld = true;
   // The run waited after a trip (its card was up) and runs again: the owner answered (Continue on the card).
   if (!waiting && w.waiting && w.tripped && w.tripHeld) { w.tripped = undefined; w.tripHeld = false; progress(w); w.seen.clear(); w.total = 0; w.life = 0; }
@@ -293,7 +306,8 @@ export function sweep(now = state.now()): Trip[] {
   for (const [runId, w] of state.runs) {
     // A run the guard thinks waits, quiet for SILENT_MS: its status is read again (a move to running may have come with
     // no event); a running one is watched from now on, so the next sweep can stop it.
-    if (w.waiting && !w.tripped && now - w.lastActivityAt > GUARD.SILENT_MS) void recheck(runId, w);
+    // Timed from the last status event or real act, not any activity: looks alone must not hide a stale flag (review round 3).
+    if (w.waiting && !w.tripped && now - w.lastRealAt > GUARD.SILENT_MS) { w.lastRealAt = now; void recheck(runId, w); }
     if (w.waiting || w.tripped || w.ai > 0) continue;
     if (now - w.lastActivityAt > GUARD.SILENT_MS) out.push(trip(runId, w, "silent", now - w.lastActivityAt));
     else if (now - w.lastProgressAt > GUARD.STALL_MS) out.push(trip(runId, w, "stalled", now - w.lastProgressAt));
@@ -324,6 +338,12 @@ export function holdTrip(runId: string): void {
   if (!w?.tripped) return;
   w.tripHeld = true;
   w.waiting = true;
+}
+
+/** The loop's next look is an owner watch (prepare mode: the owner does every step, FINORCH only ticks them). */
+export function noteOwnerWatch(runId: string): void {
+  const w = state.runs.get(runId);
+  if (w) w.ownerWatch = true;
 }
 
 /** The guard's view of a run (status replies, tests). */

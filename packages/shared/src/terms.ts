@@ -880,6 +880,7 @@ export const NEVER_STUCK_TERMS = {
   repeat: (doing: string, n: number, blocker: string) => `I tried "${doing}" ${n} times and ${blocker}.`,
   noProgress: (n: number, doing: string, blocker: string) => `${n} actions in a row changed nothing. Last: "${doing}": ${blocker}.`,
   refusals: (n: number, blocker: string) => `The extension refused ${n} actions in a row: ${blocker}.`,
+  watched: (min: number) => `I watched the page for ${min} minutes and it did not change.`,
   hardCap: (n: number) => `I stopped after ${n} actions without finishing the task.`,
   silent: (min: number) => `Nothing happened for ${min} minutes: the ${TERMS.orchestrator} extension did not answer.`,
   stalled: (min: number, doing: string, blocker: string) => `No step was done in ${min} minutes. Last: "${doing}": ${blocker}.`,

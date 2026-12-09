@@ -55,7 +55,7 @@ import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
-import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
+import { holdTrip, noteOwnerWatch, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { isHumanDoneStep } from "./human-done";
 import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
@@ -891,6 +891,7 @@ async function steps(st: RunState): Promise<void> {
         if (st.changedSeen !== snap.page_sig) { st.changedSeen = snap.page_sig; return poll(st, WATCH_POLL_MS); }
         return pauseRun(st, `${PAUSE_REPAIR}: the portal changed this page and the skill no longer matches it.`, undefined, "PAGE_CHANGED");
       }
+      noteOwnerWatch(st.runId); // never-stuck: the owner does the steps here; this look is their time, not a loop
       return poll(st, WATCH_POLL_MS);
     }
 

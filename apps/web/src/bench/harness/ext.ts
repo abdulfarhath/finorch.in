@@ -46,6 +46,11 @@ type Phase = "running" | "stuck" | "paused";
 export interface ActLog { runId: string; tabId: number | undefined; url: string; op: string; label?: string; role?: string; reply: string; at: number }
 export interface ProgressLog { runId: string; frame: Extract<ServerFrame, { t: "progress" }>; page: Record<string, unknown> | null; at: number }
 
+/** A jsdom window that was closed (its document is gone: its methods throw). */
+function windowGone(tab: Tab): boolean {
+  try { tab.window.getSelection(); return false; } catch { return true; }
+}
+
 /** Never-stuck: the value-free identity of an act (op, target id, host + path; never a query or a value). */
 export function actKey(act: unknown): string {
   const a = (act ?? {}) as { op?: unknown; target_id?: unknown; url?: unknown };
@@ -545,8 +550,11 @@ export class FakeExtension {
         const started = tick();
         const file = act.op === "UPLOAD" && act.file ? await this.fetchFile?.(runId, act.file) : undefined;
         // A tab closed under the act (the world closing while a late job runs): the real worker answers no_page, never throws.
+        // The page navigated under the act (jsdom closed the old window: its methods throw): nothing was typed there.
+        const dom0 = tab.dom;
         const r = await execAct(tab, at, act, value, file).catch((e: unknown) => {
-          if (tab!.closed) return { reply: { ok: false as const, failure: "no_page" }, el: undefined };
+          if (tab!.closed || windowGone(tab!)) return { reply: { ok: false as const, failure: "no_page" }, el: undefined };
+          if (tab!.dom !== dom0) return { reply: { ok: false as const, failure: "stale_target" }, el: undefined };
           throw e;
         });
         if (file && r.reply.ok) this.uploads.push({ runId, key: act.file!, name: file.name, size: file.bytes.length, mime: file.mime, sha256: createHash("sha256").update(file.bytes).digest("hex") });

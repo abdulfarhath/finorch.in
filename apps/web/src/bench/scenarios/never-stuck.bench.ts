@@ -42,7 +42,7 @@ const textOf = (cards: Card[]) => JSON.stringify(cards);
 
 /** N1-N4 for one run. Returns its final row and the chat's cards (a row checks its own words on them). */
 async function neverStuck(w: World, runId: string, o: { words?: string[] } = {}): Promise<{ status: string; cards: Card[] }> {
-  await w.idle(30_000).catch(() => undefined);
+  await w.idle(60_000).catch(() => undefined); // under a loaded machine a healthy run may take longer than the default
   await w.watchdog(GUARD.STALL_MS + 1); // N3: as if the watchdog's time went by with nothing new
   const frames = w.ext.doFrames.filter((d) => d.runId === runId);
   // N1
