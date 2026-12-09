@@ -46,7 +46,8 @@ test("main (real, as root): reads the root-only secret file, binds, forks the la
     // the one root child: the launcher
     const kids = readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => { try { return status(n).ppid === p.pid; } catch { return false; } });
     const cmd = (k: string) => readFileSync(`/proc/${k}/cmdline`, "utf8").replace(/\0/g, " ");
-    const rootKids = kids.filter((k) => status(k).uid === 0);
+    // tsx (the test runner's loader, absent in production) starts its own esbuild service as a root child of the host: not the host's doing
+    const rootKids = kids.filter((k) => status(k).uid === 0 && !/@esbuild\/[^ ]*\/bin\/esbuild|node_modules\/@esbuild\//.test(cmd(k)));
     assert.equal(rootKids.length, 1, `exactly one root child, the launcher (got ${rootKids.map((k) => cmd(k).slice(0, 100))})`);
     assert.match(cmd(rootKids[0]!), /launcher-main/, "and it is the launcher");
     assert.match(readFileSync(`/proc/${rootKids[0]}/status`, "utf8"), /^Umask:\s+0?077$/m, "the launcher creates nothing open to others, even for an instant");
