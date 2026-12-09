@@ -472,3 +472,22 @@ scenario("gov-row-owed-pauses-list", { invariants: { skip: ["I1", "I2", "I3", "I
     assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
   });
 });
+
+// ── followups-lows (L8) ────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("result-csv-after-the-sheet-is-replaced", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: NO_ROTATE, timeout: 180_000 }, async (w) => {
+  // listloop L8: a replaced (or gone) sheet no longer blocks the result: row numbers, statuses and notes, and no sheet cell.
+  const rows = [["Amma", "note one-A"], ["Ravi", "note two-B"]];
+  const { listId } = await offer(w, { body: csvOf(HEAD, rows) });
+  await w.human.action({ type: "list_start", listId });
+  const f = await driveList(w, listId);
+  assert.equal(f.status, "done");
+  await w.db.owner.execute(sql`update session_files set sha256 = ${"0".repeat(64)} where user_id = ${w.user.id}`);
+  const r = await w.as(() => withUser(appDb(), w.user.id, (tx) => resultCsv(tx, w.user.id, listId)));
+  assert.ok(r.ok, "the owner still gets the result");
+  if (!r.ok) return;
+  const lines = r.body.replace(/^﻿/, "").trim().split(/\r?\n/);
+  assert.equal(lines[0], "Row,Status,Note");
+  assert.deepEqual(lines.slice(1), ["1,done,", "2,done,"]);
+  assert.ok(!/Amma|Ravi|note one/.test(r.body), "no sheet cell in the fallback");
+});
