@@ -524,10 +524,11 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // CORE2-5 phase 2 (RN-5, A1): a saved replay step the run could not do is `needs_repair` ("needs repair: step n"),
     // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
     const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
-    // 9 Dec (fix-relearn2): a loading hand-over (loadWait's cant_read) counts as a needs-repair run, marked "loading".
-    // Only a hand-over that says so marks here: a real failure is marked by its caller (runStep, replayExtract), and a
-    // hand-over that is no sign the saved steps broke (a lost extract socket, EXTRACT_LOST_MAX) must not set the flag.
-    if (repair && opts.loading) {
+    // 9 Dec (fix-relearn2): a hand-over that says the saved step failed (`repair`: runStep, replayExtract, confirmBefore) or
+    // that the page never loaded (`loading`: loadWait's cant_read) counts toward a re-learn; markRepair keeps an earlier real
+    // failure from being hidden by a later loading one. A hand-over that is no sign the saved steps broke (a lost extract
+    // socket, EXTRACT_LOST_MAX; a page that keeps changing) says neither and never sets the flag.
+    if (repair && (opts.repair || opts.loading)) {
       markRepair(st, !!opts.loading, stepId);
       await saveState(t, st);
     }

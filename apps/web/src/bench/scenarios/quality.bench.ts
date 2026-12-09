@@ -266,6 +266,10 @@ q("replay-wrong-page-is-not-acted-on", {}, async (w) => {
   const end = (await w.allRuns()).find((r) => r.id === run!.id)!;
   assert.notEqual(end.status, "done", "the user is asked");
   assert.equal(w.typed("whatsapp.test").length, typedBefore, "nothing was typed on a page that is not the step's");
+  // Landing re-review (MED): a wrong page is a real replay failure: the run counts toward a re-learn (not marked "loading").
+  const ls = end.loopState as { needsRepair?: string; repairWhy?: string };
+  assert.ok(ls.needsRepair, "the confirm hand-over marks the run needs-repair");
+  assert.equal(ls.repairWhy, undefined, "a real failure, not a loading one");
 });
 
 q("repair-gets-3-tries-then-asks", { invariants: false }, async (w) => {
