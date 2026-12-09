@@ -8,7 +8,7 @@
  * Non-government sites are never affected by the flag. Hosts come from the verified skill's recipe.json `domains`
  * (or the training start URL). Every doubt resolves to prepare (fail closed).
  */
-import { and, eq, isNull, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
+import { and, audit, eq, gateEvents, inArray, isNull, loadVerifiedSkill, runs, skills, type Tx } from "@orchesh/db";
 import { zActOp, zRunMode, type Act, type Gates, type Recipe, type RunMode } from "@orchesh/shared";
 
 const M = zRunMode.enum;
@@ -71,12 +71,14 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
   const skillId = run.skillId;
   try {
     return await tx.transaction(async (sp) => {
-      const { recipe, gates } = await loadVerifiedSkill(sp, skillId);
+      const { recipe, gates, skill } = await loadVerifiedSkill(sp, skillId);
       const mode = runModeFor(recipe.domains);
       await setRunMode(sp, run.id, mode);
       // D-integ-review1 (H1): only a government skill that holds the owner's final Submit owes it. A read-only one
       // (download GSTR-2B, check an ARN) ends done; the loop still marks a run whose live page opens such a gate (loop.ts handToHuman).
-      if (anyGov(recipe.domains) && recipeOwesSubmit(recipe, gates)) await markGovSubmitOwed(sp, run.id);
+      // D-integ-review2 (MED-1): or a skill whose LEARNING met the owner's final Submit there (the owner pressed it by hand and the
+      // saved steps stop before it): the replay ends on the unfiled page, so the Submit is still the owner's.
+      if (anyGov(recipe.domains) && (recipeOwesSubmit(recipe, gates) || (await learnedWithOwnerSubmit(sp, skill.subagentId)))) await markGovSubmitOwed(sp, run.id);
       return mode;
     });
   } catch {
@@ -130,12 +132,41 @@ export function recipeOwesSubmit(recipe: Pick<Recipe, "steps">, gates: Gates): b
 }
 
 /**
- * D-integ-api: the owner's own final step (see OWNER_FINAL_GATES) of a government run was confirmed (engine/loop.ts
- * confirmHuman). Only a run that owes it is marked: there free mode never approves in code (freeHostsOk refuses a
- * government host), so the confirmed step is the owner's own press or the owner's [Yes].
+ * D-integ-review2 (MED-1): a learning run (mode training; its `skill_id` is the draft it saved) of any version of this skill met an
+ * owner-final gate (SUBMIT, DSC, EVC). Facts from the owner's own learning, under RLS; no page words.
  */
-export async function recordOwnerSubmit(tx: Tx, runId: string) {
-  await tx.update(runs).set({ ownerSubmitAt: new Date() }).where(and(eq(runs.id, runId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt)));
+export async function learnedWithOwnerSubmit(tx: Tx, subagentId: string): Promise<boolean> {
+  const versions = tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, subagentId));
+  const learned = tx.select({ id: runs.id }).from(runs).where(and(eq(runs.mode, M.training), inArray(runs.skillId, versions)));
+  const rows = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(inArray(gateEvents.runId, learned));
+  return rows.some((g) => isOwnerFinalGate(g.kind, null));
+}
+
+/**
+ * D-integ-api: the owner's own final step (see OWNER_FINAL_GATES) of a government run was confirmed (engine/loop.ts
+ * confirmHuman), or (D-integ-review2) the page moved on after the owner's Continue at a Submit gate the recipe does not mark.
+ * Only a run that owes it is marked: there free mode never approves in code (freeHostsOk refuses a government host), so the
+ * confirmed step is the owner's own press or the owner's [Yes]. One audit row when it is recorded (ids and words of code only).
+ */
+export async function recordOwnerSubmit(tx: Tx, runId: string, by?: { userId: string; how: string }) {
+  const done = await tx.update(runs).set({ ownerSubmitAt: new Date() })
+    .where(and(eq(runs.id, runId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt))).returning({ id: runs.id });
+  if (done.length && by) await audit(tx, { userId: by.userId, actor: "user", action: "run.owner_submit", target: runId, detail: by.how.slice(0, 200) });
+}
+
+/**
+ * D-integ-review2 (closes SHORTCUTS 378): the owner's own word on an ended government run that still owes the Submit, from the
+ * code-built card ([I submitted it] / [Nothing to submit]). Owner only (RLS: another user's run is not found), once: a second
+ * press finds nothing (null). `submitted` writes owner_submit_at; "nothing" clears the owed mark. Audited either way.
+ */
+export async function ownerSubmitAnswer(tx: Tx, userId: string, runId: string, submitted: boolean): Promise<{ status: string } | null> {
+  const owed = and(eq(runs.id, runId), eq(runs.userId, userId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt));
+  const [r] = submitted
+    ? await tx.update(runs).set({ ownerSubmitAt: new Date() }).where(owed).returning({ status: runs.status })
+    : await tx.update(runs).set({ govSubmitOwed: false }).where(owed).returning({ status: runs.status });
+  if (!r) return null;
+  await audit(tx, { userId, actor: "user", action: submitted ? "run.owner_submit" : "run.owner_nothing_to_submit", target: runId, detail: "the owner's word on the run card" });
+  return { status: r.status };
 }
 
 /** True when any host is a government host or not a clean hostname (fail closed), or there is none: a cover or a code approval is refused there. */

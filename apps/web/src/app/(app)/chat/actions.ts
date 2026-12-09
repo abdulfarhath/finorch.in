@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -46,6 +46,7 @@ import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, nextRunSite, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
+import { ownerSubmitPressed } from "@/lib/owner-submit";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
@@ -2220,6 +2221,13 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           return a.yes ? EMAIL_HTTP_TERMS.answeredYes : EMAIL_HTTP_TERMS.answeredNo;
         });
         return out ? paths({ status: out }) : { error: EMAIL_HTTP_TERMS.closed };
+      }
+
+      // ── D-integ-review2 (closes SHORTCUTS 378): the owner's word on an ended government run that still owes the Submit ──
+      case "owner_submit": {
+        // Owner only (RLS), once (a second press finds nothing), audited; a workflow held for this run goes on in the same transaction.
+        const out = await withRequestUser((tx, user) => ownerSubmitPressed(tx, user.id, a.runId, a.submitted));
+        return out ? paths({ status: a.submitted ? GOV_SUBMIT_TERMS.answeredSubmitted : GOV_SUBMIT_TERMS.answeredNothing }) : { error: GOV_SUBMIT_TERMS.closed };
       }
 
       case "extend_start": {

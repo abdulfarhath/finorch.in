@@ -19,14 +19,15 @@ import { safePost } from "@/lib/net/ssrf";
 import { API_STATUS, apiStatusOf } from "@/lib/api/status";
 import "@/lib/workflows/listener";
 import { setRunStarter, skillExecutor } from "@/lib/workflows/executors";
-import { WORKFLOW_TERMS } from "@orchesh/shared";
+import { GOV_SUBMIT_TERMS, WORKFLOW_TERMS } from "@orchesh/shared";
 import { workflowStore } from "@/lib/workflows/store";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { putTaskState } from "@orchesh/db";
 import { savedSubagent, waOrder } from "../harness/flows";
-import { GOV_VALUES, govSubmits, learnGov, serveGov, withGov as govMode } from "../harness/gov-skills";
+import { GOV_VALUES, govSubmits, learnGov, serveGov, statusSite, withGov as govMode } from "../harness/gov-skills";
 import { resumeFromRun } from "@/lib/workflows/engine";
+import { ownerSubmitPressed } from "@/lib/owner-submit";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -693,13 +694,50 @@ scenario("api-gov-read-only-skill-done", { invariants: { skip: ["I6"] }, world: 
     await w.idle();
     const [r] = await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed }).from(runs).where(eq(runs.id, runId));
     assert.equal(r?.status, "done", "the replay checked the status");
-    assert.equal(r?.owed, false, "a read-only government skill owes no Submit");
+    // D-integ-review2 (MED-1): the end page shows a "Submit" (a search form), which review 1's end-page rule took for an unfiled return.
+    const end = (w.ext as unknown as { lastLook?: { scan: { gates: { kind: string }[] } } }).lastLook;
+    assert.ok(end?.scan.gates.some((g) => g.kind === "SUBMIT"), "the end page shows a Submit control");
+    assert.equal(r?.owed, false, "a read-only government skill owes no Submit, also when its end page shows a Submit");
     assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0 + 1, "it pressed Check status once");
     const v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
     assert.equal(v.status, "done", `the API says done: ${JSON.stringify(v)}`);
     assert.equal(v.needs_owner, null);
     const events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.runId, runId));
     assert.equal(events.at(-1)?.type, "run.done", `the last webhook event is run.done: ${events.map((e) => e.type).join(" ")}`);
+  });
+});
+
+// D-integ-review2 (MED-2): a government Submit gate the saved steps do not mark (the site now shows a declaration with its own
+// Submit first) makes the run owe the owner's Submit. The owner presses it on the page and Continues; the next look shows the page
+// moved on, so the owner's Submit is recorded (audited) and the run, which then finishes its steps, is done on the API.
+scenario("api-gov-unmarked-submit-gate-recorded-on-continue", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 180_000 }, async (w) => {
+  launchInBench(w);
+  await serveGov(w);
+  const sub = await learnGov(w, "status");
+  await setFree(w, true);
+  statusSite.consent = true;
+  const k = await key(w);
+  await govMode("fill", async () => {
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub, values: { arn: "AA0799000123" } } });
+    assert.equal(started.status, 201, started.text);
+    const runId = started.json.id as string;
+    await w.idle();
+    const one = async () => (await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, runId)))[0]!;
+    let r = await one();
+    assert.equal(r.status, "waiting_human", `the declaration's Submit is the owner's: ${JSON.stringify(r)}`);
+    assert.equal(r.owed, true, "an owner-final gate opened on a government page: the Submit is owed");
+    assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 0, "code never pressed it");
+    await w.human.pressInPage("#agree");
+    await w.human.pressContinue();
+    await w.idle();
+    r = await one();
+    assert.equal(w.browser.events.filter((e) => e.kind === "agreed").length, 1, "the owner pressed it once");
+    assert.ok(r.at, `the page moved on after the owner's Continue: the owner's Submit is recorded (${JSON.stringify(r)})`);
+    assert.equal(r.status, "done", "the run then finished its saved steps");
+    const v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    assert.equal(v.status, "done");
+    const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.owner_submit"));
+    assert.ok(audits.some((a) => a.target?.startsWith(runId) && /moved on/.test(a.target)), `audited: ${JSON.stringify(audits)}`);
   });
 });
 
@@ -740,6 +778,13 @@ scenario("api-workflow-owed-submit-holds-and-needs-owner", { invariants: { skip:
     };
     const get = async (id: string) => (await call(getRunRoute, k, { path: `/v1/runs/${id}`, params: { id } })).json.run as ApiView;
     const wfRun = async (id: string) => (await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.id, id)))[0]!;
+    /** The chat holding the owner-submit card of run `runId` (a workflow's skill run writes to its work session's chat). */
+    const cardChat = async (runId: string) => {
+      const r = await w.db.owner.execute(sql`select chat_id from messages where card::text like ${`%"owner_submit"%${runId}%`} limit 1`);
+      const row = ((r as unknown as { rows?: { chat_id: string }[] }).rows ?? (r as unknown as { chat_id: string }[]))[0];
+      assert.ok(row, `an owner-submit card for run ${runId}`);
+      return row.chat_id;
+    };
 
     // 1. Held: block 1's run is done but owes the Submit; block 2 (onFail continue on block 1) never starts.
     const id = await startOne();
@@ -770,21 +815,49 @@ scenario("api-workflow-owed-submit-holds-and-needs-owner", { invariants: { skip:
     await w.db.owner.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, id));
     assert.equal((await get(id)).status, "needs_owner", "a failed workflow with an owed Submit is needs_owner too");
 
-    // 3. A second run: held, then the owner's Submit is recorded (the owner's own act; shortcut 378 is the button for it): the block
-    // finishes and the workflow goes on to block 2 and ends done.
+    // 3. A second run: held, then the OWNER says so on the run's card ([I submitted it], D-integ-review2, closes shortcut 378): the
+    // block finishes and the workflow goes on to block 2 and ends done. The skill run itself goes needs_owner -> done on the API.
     const id2 = await startOne();
     wr = await wfRun(id2);
     assert.deepEqual(wr.blocks.map((b) => b.status), ["waiting_owner", "pending"]);
-    await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, wr.blocks[0]!.runIds![0]!));
+    const kid2 = wr.blocks[0]!.runIds![0]!;
+    assert.equal((await get(kid2)).status, "needs_owner", "the held skill run is needs_owner on the API");
+    const k2 = { chatId: await cardChat(kid2) };
+    const btn = await w.human.button(GOV_SUBMIT_TERMS.submitted, k2.chatId);
+    assert.ok(btn, "the run's chat has the owner's [I submitted it]");
+    assert.ok(await w.human.button(GOV_SUBMIT_TERMS.nothing, k2.chatId), "and [Nothing to submit]");
+    // Another user cannot answer it (RLS): nothing changes.
+    const other = await stranger(w);
+    assert.equal(await withUser(appDb(), other, (tx) => ownerSubmitPressed(tx, other, kid2, true)), null, "a stranger's press finds nothing");
     await govMode("fill", async () => {
-      await withUser(appDb(), w.user.id, (tx) => resumeFromRun(tx, id2));
+      await w.human.action(btn.action as Record<string, unknown>, k2.chatId);
       await w.idle();
     });
+    const [k2r] = await w.db.owner.select({ at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, kid2));
+    assert.ok(k2r?.at, "the owner's word is recorded");
+    assert.equal((await get(kid2)).status, "done", "the skill run is done on the API after the owner's press");
+    const audits = await w.db.owner.select({ action: auditLog.action, target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.owner_submit"));
+    assert.ok(audits.some((a) => a.target?.startsWith(kid2)), "the press is audited");
+    assert.equal(await withUser(appDb(), w.user.id, (tx) => ownerSubmitPressed(tx, w.user.id, kid2, true)), null, "a second press does nothing");
     wr = await wfRun(id2);
     assert.deepEqual(wr.blocks.map((b) => b.status), ["done", "done"], JSON.stringify(wr.blocks));
     assert.equal(wr.status, "done");
-    assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0 + 1, "block 2 ran once the Submit was recorded");
+    assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0 + 1, "block 2 ran once the owner answered");
     assert.equal((await get(id2)).status, "done");
+
+    // 4. [Nothing to submit] on a third run: the owed mark is cleared (audited) and the workflow goes on too.
+    const id3 = await startOne();
+    const kid3 = (await wfRun(id3)).blocks[0]!.runIds![0]!;
+    const k3 = { chatId: await cardChat(kid3) };
+    const nothing = await w.human.button(GOV_SUBMIT_TERMS.nothing, k3.chatId);
+    await govMode("fill", async () => {
+      await w.human.action(nothing!.action as Record<string, unknown>, k3.chatId);
+      await w.idle();
+    });
+    const [k3r] = await w.db.owner.select({ owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, kid3));
+    assert.deepEqual(k3r, { owed: false, at: null }, "nothing to submit: not owed, no Submit recorded");
+    assert.equal((await wfRun(id3)).status, "done");
+    assert.ok((await w.db.owner.select().from(auditLog).where(eq(auditLog.action, "run.owner_nothing_to_submit"))).length >= 1, "audited");
     assert.equal(govSubmits(w), sent0, "code never pressed the government Submit");
   } finally {
     setRunStarter(null);

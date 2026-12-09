@@ -276,6 +276,8 @@ export interface TrainingLoopState {
   /** Gate open: kind, page it opened on, the saved step id it becomes. */
   gate?: {
     kind: string; sig: string; stepId: string;
+    /** D-integ-review2 (LOW-3): the live page host the gate opened on (a host name, never a value). */
+    host?: string;
     /** M12 J3 (D-cc2): SUBMIT: the control to click on Yes (role + label or key; interface text, never a value). */
     target?: { role: string; label?: string; key?: string };
     /** M12 J3: the extension clicked it after the user's Yes: the gate step is saved as an approve step. */

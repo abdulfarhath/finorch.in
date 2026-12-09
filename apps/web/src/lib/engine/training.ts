@@ -1772,6 +1772,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
+        // D-integ-review2 (LOW-3): the live page host the gate opened on (approveCheck refuses a cover on a government host).
+        ...(l.host ? { host: l.host } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
         // D-rev35: the page as the SUBMIT gate first opened (kept when the same gate is asked again).
         ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen ?? (tr.gate?.kind === "SUBMIT" ? tr.gate.seen : undefined), handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),

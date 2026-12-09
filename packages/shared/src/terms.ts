@@ -1038,6 +1038,20 @@ export const PWMGR_TERMS = {
  * The ask card tells the OWNER who gets it (second line); the brain reads only the first line (brain/context.ts cardLine).
  */
 /** #5 WORKFLOWS (D-wf1): words of the chat trigger and the run page. "skill" is the word for a saved task. */
+/**
+ * D-integ-review2 (closes SHORTCUTS 378): the owner's way out of a government run that ended before the owner's own Submit. One
+ * code-built card in the run's chat; the API says "needs the owner" until one of the two buttons is pressed.
+ */
+export const GOV_SUBMIT_TERMS = {
+  card: (name: string) => `**${name}** ended on a government portal before its final Submit. The Submit is yours: FINORCH did not press it.`,
+  ask: "Did you submit it on the portal?",
+  submitted: "I submitted it",
+  nothing: "Nothing to submit",
+  answeredSubmitted: "Noted: you submitted it.",
+  answeredNothing: "Noted: there was nothing to submit.",
+  closed: "This was already answered.",
+} as const;
+
 export const WORKFLOW_TERMS = {
   heading: "Workflows",
   started: (name: string) => `Started your workflow “${name}”. Open Workflows to see each step as it runs.`,
@@ -1047,7 +1061,7 @@ export const WORKFLOW_TERMS = {
   stop: "stop",
   queued: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser.",
   /** D-integ-final-2 / D-integ-review1: a government skill run ended before the owner's own Submit: the workflow waits here. */
-  submitOwed: "The government Submit is yours and was not done in the run, so the workflow waits here. Submit it on the portal, then stop this workflow and run the rest yourself.",
+  submitOwed: "The government Submit is yours and was not done in the run, so the workflow waits here. Submit it on the portal, then press “I submitted it” in the chat (or “Nothing to submit”). The workflow then goes on.",
 } as const;
 
 /** D-integ-wf: notes of the loop and extract blocks on the run page (names, counts and column numbers only, never a value). */
@@ -1431,7 +1445,7 @@ export const LIST_TERMS = {
   rowFailed: "The run failed.",
   rowStopped: "Stopped.",
   /** D-integ-review1 (L1): the row's government run ended without the owner's own Submit: the list pauses before the next row. */
-  rowSubmitOwed: "Done, but the government Submit is yours. Submit it on the portal, then press Resume for the next row.",
+  rowSubmitOwed: "Done, but the government Submit is yours. Submit it on the portal and press “I submitted it” in the chat, then Resume for the next row.",
   rowStarted: (no: number, total: number) => `Row ${no} of ${total} started.`,
   statusLine: (status: string) => ({ ready: "The list has not started.", running: "The list is running.", paused: "The list is paused.", stopped: "The list is stopped.", done: "The list is done." } as Record<string, string>)[status] ?? "The list is not running.",
   offer: (name: string, rows: number, file: string) => `I can run ${name} once for each of the ${rows} rows in ${file}. These columns fill these values:`,

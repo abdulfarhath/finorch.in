@@ -38,7 +38,8 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
     // EXT / D-cc2 (7 Dec): [Yes, N] on the first Send of a declared loop: one Yes covers the N sends (engine/cover.ts).
     const ext = r.ls.training?.extend;
     // D-integ-review1 (L4): never on a government portal (or with no host known): each government Submit is asked on its own.
-    if (all && !govOrUnknownHosts(r.ls.training?.domains ?? []) && ext?.repeat && ext.repeat.count > 1 && loopSendOk(ext, tg.target, 1) && ext.iter === 1) {
+    // D-integ-review2 (LOW-3): the gate page's live host counts too, not only the hosts the run recorded.
+    if (all && !govOrUnknownHosts([tg.host, ...(r.ls.training?.domains ?? [])]) && ext?.repeat && ext.repeat.count > 1 && loopSendOk(ext, tg.target, 1) && ext.iter === 1) {
       const body = ext.keep?.filter((s) => ext.repeat!.stepIds.includes(s.id)) ?? [];
       await grantCover(tx, runId, { stepId: ext.repeat.stepIds.at(-1)!, count: ext.repeat.count, names: coverNames(body) });
     }
