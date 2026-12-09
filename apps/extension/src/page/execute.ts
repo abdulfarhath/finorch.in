@@ -8,10 +8,10 @@ import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle, noteChange } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
+import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
 import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
-import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type PressEvent } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textIs, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -48,7 +48,7 @@ export const zExecFailure = z.enum([
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
-type ExecReply = { ok: true; way?: ClickWay | "late"; cdp?: string } | { ok: false; failure: ExecFailure };
+type ExecReply = { ok: true; way?: ClickWay | "late" | "focused"; cdp?: string } | { ok: false; failure: ExecFailure };
 
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
 const zExecRequest = z.strictObject({
@@ -400,7 +400,11 @@ async function clickWays_(el: Element): Promise<ExecReply> {
     }
     await waitOr(leave, LATE_MS);
     if (inFlight.aborted) return abortedClick(pressed);
-    if (leave.left() || (first && pageReacted(first, markPage(self, root)))) return { ok: true, way: "late" };
+    const last = markPage(self, root);
+    if (leave.left() || (first && pageReacted(first, last))) return { ok: true, way: "late" };
+    // Owner 9 Dec: a click on a text box that already had focus changes nothing, and that is the right result.
+    const act = deepActive();
+    if (focusedTextBox(last, !!act && act.matches(TEXT_BOX_SEL))) return { ok: true, way: "focused" };
     return fail("no_effect");
   } finally {
     leave.stop();
@@ -451,7 +455,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
       if (!r.ok && r.reason === "held") return fail("gate");
       await settleText();
       sentText = !r.ok && !noCommandSent(r);
-      took = (r.ok || sentText) && el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+      took = (r.ok || sentText) && el.isConnected && textIs(el.innerText ?? el.textContent ?? "", v.value);
     }
     for (let way = took || sentText ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
       const range = caret();
@@ -470,7 +474,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
         el.dispatchEvent(new InputEvent("input", init));
       }
       await settleText();
-      took = el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+      took = el.isConnected && textIs(el.innerText ?? el.textContent ?? "", v.value);
     }
   } finally {
     v.value = "";
@@ -530,7 +534,7 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
 const SET_ONLY_TYPES = new Set(["number", "date", "month", "time", "datetime-local"]);
 
 const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean =>
-  textHas(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+  textIs(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
 
 function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: string }): boolean {
   for (const s of typeSteps(v.value)) {
@@ -549,7 +553,18 @@ async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: Exec
     return fail("gate");
   }
   const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
-  const took = sent && textHas(el.value, v.value); // a real read-back: only text-like boxes reach here
+  let took = sent && textIs(el.value, v.value); // a real read-back: only text-like boxes reach here, and it must be exactly the value
+  if (!took && r.ok && el.value !== "") {
+    // The box kept old text and the new text was added (or the selection was lost): select all and replace once more.
+    el.focus();
+    el.select();
+    const again = await cdpAsk({ op: "text", text: v.value });
+    if (!again.ok && again.reason === "held") {
+      v.value = "";
+      return fail("gate");
+    }
+    took = textIs(el.value, v.value);
+  }
   return finishType(el, req, v, took || (!sent && typeSynthetic(el, v)));
 }
 

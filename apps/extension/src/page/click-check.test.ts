@@ -1,7 +1,7 @@
 // Tests for where a click lands (F1) and the effect check with its fallback ways (F2), on fake nodes: no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AimNode, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayRetry, pageReacted } from "./click-check.ts";
+import { type AimNode, type PageMark, SELF_FOCUS, aimTarget, clickWays, focusedTextBox, mayRetry, pageReacted } from "./click-check.ts";
 
 /** A fake element: attributes, text, children; `fire` bubbles an event type up through the parents, as the DOM does. */
 type Fake = AimNode & {
@@ -165,4 +165,12 @@ test("review 6 Dec: no Enter / second press inside a form or dialog, or on a nat
   assert.equal(mayRetry(ctl({ tag: "A", role: "link", name: "Next" })), false);
   assert.equal(mayRetry(ctl({ tag: "button", role: "button", name: "Add item" })), false);
   assert.equal(mayRetry(ctl({ tag: "LI", role: "option", name: "chinnu" })), true, "a div-like row still gets the other ways");
+});
+
+test("9 Dec: a click on a text box that already has focus counts as focused, never as no effect", () => {
+  const mark: PageMark = { href: "u", focus: SELF_FOCUS, controls: 3, states: "", editables: 1, nodes: 9, text: 5, busy: 0 };
+  assert.equal(focusedTextBox(mark, true), true);
+  assert.equal(focusedTextBox(mark, false), false, "focus on a button is not a text box");
+  assert.equal(focusedTextBox({ ...mark, focus: 7 }, true), false, "focus on another element");
+  assert.equal(focusedTextBox({ ...mark, focus: 0 }, true), false, "no focus");
 });

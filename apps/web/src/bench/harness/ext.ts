@@ -303,7 +303,10 @@ export class FakeExtension {
           this.runTab = f.tab_id;
           this.pinned = true;
           this.pinOrigin = f.tab_origin;
-          if (!(await this.findRunTab())) this.send({ t: "result", ok: false, failure: "tab_gone" });
+          if (!(await this.findRunTab())) {
+            const away = await this.awayHostNow();
+            this.send(away ? { t: "result", ok: false, failure: "away", host: away } as never : { t: "result", ok: false, failure: "tab_gone" });
+          }
           return;
         }
         if (f.start_url && this.tabOf() === undefined && !this.startOpened.has(runId)) {
@@ -402,6 +405,15 @@ export class FakeExtension {
     return id === undefined ? undefined : this.browser.tab(id);
   }
 
+  /** background.ts awayHost: the run tab's host when the tab left the allowed sites (the site redirected it, a sign-in page). */
+  private async awayHostNow(): Promise<string | undefined> {
+    const id = this.runTab ?? (this.runId ? this.runTabs.get(this.runId) : undefined); // findRunTab clears runTab when no allowed tab is left
+    const t = id === undefined ? undefined : this.browser.tab(id);
+    if (!t || !URL.canParse(t.url)) return undefined;
+    const host = new URL(t.url).hostname;
+    return (await this.allowed()).includes(host) ? undefined : host;
+  }
+
   private held(): string | undefined {
     if (this.gate) return "gate";
     if (this.phase === "stuck") return "human_step";
@@ -425,8 +437,11 @@ export class FakeExtension {
     let acted: Element | undefined;
     // D-rev20 (background.ts noTabFailure): a pinned run with no tab never opens or picks another one. D-rev23: a run
     // that had a tab (the view remembers it) and finds no allowed tab at all answers `tab_gone` too.
-    if (!tab && noTabFailure({ pinned: this.pinned, away: undefined, open: act.op === "OPEN", hadTab: this.runTabs.has(runId) }) === "tab_gone") {
-      return this.send({ t: "result", ok: false, failure: "tab_gone" });
+    if (!tab) {
+      const away = await this.awayHostNow();
+      const why = noTabFailure({ pinned: this.pinned, away, open: act.op === "OPEN", hadTab: this.runTabs.has(runId) });
+      if (why === "away") return this.send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) } as never);
+      if (why === "tab_gone") return this.send({ t: "result", ok: false, failure: "tab_gone" });
     }
     if (act.op === "OPEN") {
       if (this.refuseOpen?.match.test(act.url ?? "")) return this.send({ t: "result", ok: false, failure: this.refuseOpen.failure }); // a bench hook: the browser refuses an OPEN (not granted, ...)
@@ -442,6 +457,9 @@ export class FakeExtension {
       }
       await tab.settle();
       this.acts.push({ runId, tabId: tab.id, url: tab.url, op: "OPEN", reply: "ok", at: started });
+      // background.ts: an OPEN whose page the site sent on to a host outside the allow-list is `away` (no snapshot there).
+      const leftTo = await this.awayHostNow();
+      if (leftTo) return this.send({ t: "result", ok: false, failure: "away", host: leftTo } as never);
     } else if (!tab) {
       return this.send({ t: "result", ok: false, failure: "no_page" });
     } else if (act.op === "WAIT") {
@@ -538,6 +556,9 @@ export class FakeExtension {
   }
 
   private async afterSnapshot(tab: Tab, at: Look): Promise<void> {
+    // background.ts: a page on a host outside the allow-list is never snapshotted; the answer is `away` with its host.
+    const leftTo = await this.awayHostNow();
+    if (leftTo) return this.send({ t: "result", ok: false, failure: "away", host: leftTo } as never);
     this.lastLook = at;
     const asked = this.shotReq;
     this.shotReq = undefined;
@@ -558,7 +579,11 @@ export class FakeExtension {
     if (this.held()) return;
     const tab = await this.findRunTab();
     // D-rev23 (background.ts sendFresh): no tab at all for a run that had one is `tab_gone`.
-    if (!tab) return this.send({ t: "result", ok: false, failure: this.runId && this.runTabs.has(this.runId) ? "tab_gone" : "no_page" });
+    if (!tab) {
+      const away = await this.awayHostNow();
+      if (away) return this.send({ t: "result", ok: false, failure: "away", host: away } as never);
+      return this.send({ t: "result", ok: false, failure: this.runId && this.runTabs.has(this.runId) ? "tab_gone" : "no_page" });
+    }
     await tab.settle();
     await this.afterSnapshot(tab, look(tab));
   }

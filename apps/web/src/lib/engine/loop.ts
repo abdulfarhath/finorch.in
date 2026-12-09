@@ -87,7 +87,7 @@ import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { actionableCount, CANT_READ, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
+import { actionableCount, CANT_READ, loadDecision, pageStillLoading, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
@@ -229,6 +229,8 @@ interface RunState {
   reset?: boolean;
   /** Durable (CORE2-3, RC-9): the step this replay could not do after self-heal. */
   needsRepair?: string;
+  /** 9 Dec: the page was still loading when the step failed (relearn.ts does not count it). */
+  repairWhy?: "page_loading";
   /** Durable (feature #7): the extract step's lost page calls (capped, then the owner does the step) and its first page's key (W6). */
   extractTry?: { stepId: string; lost: number; firstKey?: string };
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
@@ -263,7 +265,7 @@ const saveState = (t: Tx, st: RunState) => {
     site: st.host ?? st.recipe.domains[0],
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
-    reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
+    reset: st.reset, needsRepair: st.needsRepair, repairWhy: st.repairWhy, approveSig: st.approveSig,
     ...(st.extractTry ? { extractTry: st.extractTry } : {}),
     ...(st.approveLabel ? { approveLabel: st.approveLabel } : {}),
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
@@ -1160,6 +1162,7 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   }
   // No table like the saved one (or the page would not answer): the run needs repair; the owner does this step.
   st.needsRepair = step.id;
+  st.repairWhy = pageStillLoading(snap) ? "page_loading" : undefined;
   await tx(st, (t) => saveState(t, st));
   await handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" }, repair: true });
 }
@@ -1265,7 +1268,7 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
   const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
   // CORE2-3 (RC-8, RC-9): the step could not be done after the self-heal: the run needs repair (counted for a re-learn).
-  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; await tx(st, (t) => saveState(t, st)); }
+  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; st.repairWhy = pageStillLoading(snap) ? "page_loading" : undefined; await tx(st, (t) => saveState(t, st)); }
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: exec === undefined && REPAIR.has(r.failure),
@@ -1656,7 +1659,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), extractTry: ls.extractTry ?? old?.extractTry, reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
+    v4: v4Of(skill.recipe), extractTry: ls.extractTry ?? old?.extractTry, reset: ls.reset, needsRepair: ls.needsRepair, repairWhy: ls.repairWhy, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };

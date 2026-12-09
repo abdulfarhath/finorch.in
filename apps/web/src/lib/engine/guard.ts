@@ -78,3 +78,9 @@ export const stuckGrace = (tr: { repeatWorkedAt?: number; acts: number }) => tr.
 
 export const STUCK_GRACE_NOTE = "You answered STUCK, but your last action worked and the page changed. Look at the elements marked \"new\" "
   + "and do the next step of the goal. Answer STUCK again only if nothing on the page fits.";
+
+/**
+ * 9 Dec: the page is still loading (fewer than LOAD_MIN_CONTROLS actionable controls and no gate on it: WhatsApp's splash).
+ * A replay step that failed on such a page is not evidence that the saved steps stopped working (relearn.ts ignores it).
+ */
+export const pageStillLoading = (s: Snapshot): boolean => actionableCount(s) < LOAD_MIN_CONTROLS && !showsGate(s);

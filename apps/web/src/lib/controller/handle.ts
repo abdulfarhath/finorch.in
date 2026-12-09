@@ -99,7 +99,7 @@ export interface Effects {
   /** engine/training.ts pageLoadAgain:1514 + the start again (chat/actions.ts load_retry:1192). */
   pageLoadAgain(runId: string): Promise<EffectOut>;
   /** engine/training.ts steerRun:1459 (keep / take as a hint on a stuck step / reopen; aborts the act in flight). */
-  steerRun(runId: string, words: string, repeatCount?: number): Promise<EffectOut>;
+  steerRun(runId: string, words: string, repeatCount?: number, userWords?: string): Promise<EffectOut>;
   /** engine/training.ts abortCurrentStep:1147. */
   abortCurrentStep(runId: string): Promise<boolean>;
   /** D-cc2: engine/approve.ts approveCheck:19 (this open SUBMIT gate) + the approve_click frame (chat/actions.ts:1338). */
@@ -417,10 +417,10 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     case "reask": return fx.repost(chatId, id);
     case "start_again": return id ? fx.sendStart(id) : fx.repost(chatId, null);
     case "steer":
-    case "keep_hint": return id ? (intent.intent === "steer" && intent.repeat_count !== undefined ? fx.steerRun(id, hint, intent.repeat_count) : fx.steerRun(id, hint)) : no;
+    case "keep_hint": return id ? (intent.intent === "steer" && intent.repeat_count !== undefined ? fx.steerRun(id, hint, intent.repeat_count, text) : fx.steerRun(id, hint, undefined, text)) : no;
     case "hint_retry":
       if (!id) return no;
-      return s.name === "needs_repair" ? fx.heal(id, hint) : fx.steerRun(id, hint);
+      return s.name === "needs_repair" ? fx.heal(id, hint) : fx.steerRun(id, hint, undefined, text);
     case "stop":
       if (!id) return s.name === "starting" ? fx.dropStart(chatId) : no;
       return fx.controlRun(id, "stop");

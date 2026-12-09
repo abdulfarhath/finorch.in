@@ -73,6 +73,8 @@ export interface RunLoopState {
   reset?: boolean;
   /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
   needsRepair?: string;
+  /** 9 Dec: why `needsRepair` was set when the page was only still loading (0 controls): such a replay does not count for a re-learn. */
+  repairWhy?: "page_loading";
   /**
    * Feature #7 (W6): the extract step's retry state after a lost connection: how many times the page did not answer
    * (capped, then the owner does the step) and the first page's key of the first attempt (a retry that starts on another
@@ -312,7 +314,7 @@ export interface TrainingLoopState {
    * hides it), the gate kind it is saved as when the tab comes back (none for a generic outside page), the page it
    * left from.
    */
-  away?: { host: string; kind?: "LOGIN" | "PAYMENT"; sig: string; stepId: string };
+  away?: { host: string; kind?: "LOGIN" | "PAYMENT"; sig: string; stepId: string; /** 9 Dec: the owner said go on (done / consent): a non-sign-in host is adopted as the task's site. */ consent?: boolean };
   /** phase "finishing": a note for the save_subagent card (step limit, tidy failed). */
   note?: string;
   /** Officer hint from the chat (placement). */

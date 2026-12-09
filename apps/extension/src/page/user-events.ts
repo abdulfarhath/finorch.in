@@ -106,6 +106,16 @@ export function nextEditableWay(tried: EditableWay | undefined, took: boolean, e
   return undefined;
 }
 
+/**
+ * 9 Dec: the box holds EXACTLY the value (whitespace folded, trimmed). A box that kept its old text and got the new
+ * text added ("hi" + "chinnu") is not typed: the read-back must fail so the next way selects all and replaces again.
+ */
+export const textIs = (shown: string, value: string): boolean => {
+  const fold = (x: string) => x.replace(/\s+/g, " ").trim();
+  const v = fold(value);
+  return v.length > 0 && fold(shown) === v;
+};
+
 /** The typed text is in the box (whitespace folded; the box may hold more, e.g. a signature). Content script only. */
 export const textHas = (shown: string, value: string): boolean => {
   const fold = (x: string) => x.replace(/\s+/g, " ").trim();

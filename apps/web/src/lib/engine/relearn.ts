@@ -14,11 +14,13 @@ import { normaliseSteps, tagsOfRun } from "./learn-v4";
 /** Replays in a row that end in repair before the next order learns again. */
 export const RELEARN_AFTER = 2;
 
-type ReplayRow = { status: string; loopState: { needsRepair?: string } | null; createdAt?: Date };
+type ReplayRow = { status: string; loopState: { needsRepair?: string; repairWhy?: "page_loading" } | null; createdAt?: Date };
 
 /** True when a replay run ended in repair (failed, needs_repair, or a step it could not do after self-heal). */
 export const endedInRepair = (r: ReplayRow) =>
-  r.status === "failed" || r.status === "needs_repair" || (r.status !== "done" && !!r.loopState?.needsRepair);
+  // 9 Dec: a replay whose step failed only because the page was still loading (0 controls) is no sign the steps broke.
+  r.loopState?.repairWhy === "page_loading" ? false
+    : r.status === "failed" || r.status === "needs_repair" || (r.status !== "done" && !!r.loopState?.needsRepair);
 
 /** RC-9 on the newest replays of a skill (newest first): the last RELEARN_AFTER all ended in repair. */
 export const relearnFrom = (newestFirst: readonly ReplayRow[]) =>

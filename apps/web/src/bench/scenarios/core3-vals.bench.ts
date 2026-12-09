@@ -10,9 +10,12 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, auditLog, eq, messages, putRunValue, rules, runValues, type Tx } from "@orchesh/db";
-import { proposeFromOrder } from "@/lib/order-values";
+import { and, auditLog, eq, messages, putRunValue, readRunValueForTyping, rules, runValues, type Tx } from "@orchesh/db";
+import { fillFromOrder, proposeFromOrder, reapplyOrderValues } from "@/lib/order-values";
 import { loadRunView } from "@/lib/run-view";
+import { asOwner } from "../harness/gov-skills";
+import { intentReply } from "../harness/brain-policy";
+import { sectionOf } from "../harness/model";
 import { lastRun, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { find, whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
@@ -191,6 +194,44 @@ scenario("propose-refuses-built-in-secret-and-unquoted-values", {
   assert.deepEqual(got, [], "a built-in, a secret and a quote that is not in the order are all refused");
 });
 
+// Owner 9 Dec: "search for chinnu, not hi" must change the run's value (the contact was "hi"), and say what changed.
+// invariants off: the run was driven with the wrong value on purpose (I3), and the order text a correction is read from holds the new value (I9).
+scenario("a-correction-changes-the-order-values-of-the-run", {
+  invariants: false,
+  world: { model: { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }] }) } },
+}, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  await asOwner(w, async (tx) => {
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: "session.note", value: "hi", source: "you", label: "Note" });
+    const read = async (name: string) => (await readRunValueForTyping(tx, ctx.runId, name))?.value;
+    assert.equal(await read("session.contact"), "hi", "the wrong value the order gave");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }) });
+    const changed = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
+    assert.deepEqual(changed.changed.map((c) => [c.name, c.quote]), [["session.contact", "chinnu"]]);
+    assert.equal(await read("session.contact"), "chinnu", "the run's value changed");
+    assert.equal(await read("session.note"), "hi", "a value the user typed is never touched");
+    const again = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
+    assert.deepEqual(again.changed, [], "nothing changed the second time");
+    assert.equal(again.same.length, 1, "the correction names a value that already holds it");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }) });
+    assert.deepEqual((await reapplyOrderValues(tx, ctx, WA, "click the search icon first")).changed, [], "a quote that is not in the correction flips nothing");
+  });
+});
+
+// Opus review 9 Dec: "hi" sits inside "which": a substring check let the AI's "hi" flip the contact on a step hint.
+scenario("a-quote-inside-another-word-of-the-correction-flips-nothing", { invariants: false }, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  await asOwner(w, async (tx) => {
+    assert.equal((await readRunValueForTyping(tx, ctx.runId, "session.contact"))?.value, "chinnu", "the order gave chinnu");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }) });
+    const r = await reapplyOrderValues(tx, ctx, WA, "click the chat which is first");
+    assert.deepEqual(r.changed, [], "nothing changed");
+    assert.equal((await readRunValueForTyping(tx, ctx.runId, "session.contact"))?.value, "chinnu", "the value stays");
+  });
+});
+
 scenario("propose-keeps-a-value-the-user-typed", {}, async (w) => {
   await w.human.say(WA);
   const ctx = await ofRun(w);
@@ -257,3 +298,72 @@ scenario("a-relearn-start-does-not-propose-values", { invariants: false }, async
   assert.equal((await lastRun(w))!.mode, "training", "the re-learn started");
   assert.equal(w.model.byTool("order_propose").length, before, "a re-learn fills its values through the skill, not through a proposal");
 });
+
+// ── Owner 9 Dec: a correction said in the chat during a live run ────────────────────────────────────────────────
+
+/** The run types the contact, then is unsure (STUCK) until the user's hint, then does the careful flow. */
+const stuckAfterSearch = (): ExplorerScript => {
+  const base = whatsappScript();
+  return (v) => {
+    const hinted = /search for chinnu|search icon/i.test(sectionOf(v.req.user, "Guide from the user (taught rules and guidance, may be empty)"));
+    return !hinted && v.done.some((d) => /search/i.test(d)) && !v.noPage ? { op: "STUCK", reason: "the search shows no chat" } : base(v);
+  };
+};
+const WRONG_CONTACT = { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }, { name: "session.message", label: "Message", quote: "hi" }] }) };
+const steerWords = (msg: string, _state: string, req: Parameters<typeof intentReply>[0]) =>
+  /^(search for chinnu|click the search icon)/i.test(msg) ? intentReply(req, { intent: "steer", hint: msg }) : null;
+
+scenario("a-spoken-correction-changes-the-value-says-so-and-redoes-the-type", {
+  invariants: false,
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }), } , brainWords: steerWords },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "waiting_human", "the run is unsure and waits");
+  await w.human.say("search for chinnu in the search box first");
+  await w.idle();
+  const value = await asOwner(w, (tx) => readRunValueForTyping(tx, run.id, "session.contact"));
+  assert.equal(value?.value, "chinnu", "the run's value changed");
+  const cards = (await w.human.cards()).map((c) => String((c.data as { markdown?: string }).markdown ?? ""));
+  assert.ok(cards.some((m) => m.includes("Used “chinnu” from your order as Contact")), "the Used card says what changed");
+  const reply = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
+  assert.ok(reply.includes("Contact is now “chinnu”"), "code says what changed, not the brain's promise");
+  const lastExplore = w.model.byTool("explore_act").map((r) => r.text).join("\n");
+  assert.ok(lastExplore.includes("Do that step again with the new value"), "the explorer was told to do the typing step again");
+});
+
+scenario("a-spoken-step-hint-changes-no-value-and-says-no-value-changed", {
+  invariants: false,
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }), } , brainWords: steerWords },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  await w.human.say("click the search icon first");
+  await w.idle();
+  const value = await asOwner(w, (tx) => readRunValueForTyping(tx, run.id, "session.contact"));
+  assert.equal(value?.value, "hi", "no value changed");
+  const all = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
+  assert.ok(!/ is now “/.test(all), "no 'is now' for a step hint");
+});
+
+// Owner 9 Dec: "text hi to chinnu on whatsapp": the slot "Contact name to message" took "hi" because its label had the word
+// message. The AI names each quote's value and role; code only verifies. Through fillFromOrder with a stubbed AI transport.
+const TEXT_HI = "text hi to chinnu on whatsapp";
+const SLOTS = [{ name: "session.recipient", label: "Contact name to message" }, { name: "session.body", label: "Message to send" }];
+const slotRow = (title: string, answers: unknown[], expect: { contact?: string; message?: string }) =>
+  scenario(title, { invariants: false, world: { model: { order_propose: () => ({ values: [] }) } } }, async (w) => {
+    await w.human.say(WA);
+    const ctx = await ofRun(w);
+    await asOwner(w, async (tx) => {
+      w.model.use({ order_values: () => ({ answers }) });
+      await fillFromOrder(tx, ctx, TEXT_HI, SLOTS);
+      const contact = (await readRunValueForTyping(tx, ctx.runId, "session.recipient"))?.value;
+      const message = (await readRunValueForTyping(tx, ctx.runId, "session.body"))?.value;
+      assert.notEqual(contact, "hi", "hi is never the contact");
+      assert.equal(contact, expect.contact, "the contact slot");
+      assert.equal(message, expect.message, "the message slot");
+    });
+  });
+slotRow("order-slots-text-hi-to-chinnu-the-ai-roles-decide", [{ name: "session.recipient", quote: "chinnu", role: "person" }, { name: "session.body", quote: "hi", role: "message" }], { contact: "chinnu", message: "hi" });
+slotRow("order-slots-answer-without-a-role-is-thrown-away", [{ name: "session.recipient", quote: "hi" }, { name: "session.body", quote: "hi" }], {});
+slotRow("order-slots-role-other-never-takes-the-contact-before-a-person", [{ name: "session.recipient", quote: "hi", role: "other" }, { name: "session.body", quote: "hi", role: "message" }, { name: "session.other", quote: "chinnu", role: "person" }], { message: "hi" });
