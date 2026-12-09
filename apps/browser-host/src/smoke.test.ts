@@ -3,12 +3,13 @@
 // (/usr/bin/google-chrome or CHROME_BIN) and about 700 MB: skipped when SMOKE=0 or Chrome is missing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BrowserHost } from "./host.ts";
+import { LauncherClient } from "./launcher-client.ts";
 import { fakeEngine } from "./test-support/fake-engine.ts";
 import { readDist } from "./worker-vm.ts";
 import type { ViewerOut } from "./viewer.ts";
@@ -21,7 +22,13 @@ const RUN = "11111111-1111-4111-8111-111111111111";
 const ENGINE_PORT = 4510;
 const PAGE_PORT = 4511;
 
-test("smoke: server hands run a 2-step task on a local page and the viewer gets frames", { skip, timeout: 120_000 }, async () => {
+test("smoke: server hands run a 2-step task on a local page and the viewer gets frames", { skip, timeout: 120_000 }, () => smoke(false));
+
+// smoke-launcher
+// The same task, but Chrome is started by the REAL root launcher under its own uid (needs root); the host process only talks to it.
+test("smoke (root launcher): the same 2-step task with Chrome started by the launcher under the user's own uid", { skip: skip || process.getuid?.() !== 0, timeout: 120_000 }, () => smoke(true));
+
+async function smoke(useLauncher: boolean): Promise<void> {
   const work = mkdtempSync(join(tmpdir(), "finorch-smoke-"));
   const dist = join(work, "dist");
   execFileSync("node", [join(import.meta.dirname, "../../extension/build.mjs")], { env: { ...process.env, APP_URL: `http://localhost:${ENGINE_PORT}`, EXT_OUT_DIR: dist }, stdio: "ignore" });
@@ -32,16 +39,24 @@ test("smoke: server hands run a 2-step task on a local page and the viewer gets 
   });
   await new Promise<void>((r) => page.listen(PAGE_PORT, "127.0.0.1", r));
   const engine = await fakeEngine(ENGINE_PORT, { extOrigin: EXT_ORIGIN, hosts: ["localhost"], runId: RUN });
+  chmodSync(work, 0o711); // a per-user uid must be able to walk down to its own profile dir
   const host = new BrowserHost({ profileRoot: join(work, "profiles"), dist: readDist(dist, EXT_ORIGIN), appOrigin: engine.origin, extOrigin: EXT_ORIGIN, secret: "s".repeat(20), allowPrivate: true, egressExtraPorts: [PAGE_PORT] });
+  let launcher: LauncherClient | undefined;
   try {
+    if (useLauncher) {
+      const proxy = await host.egressProxy();
+      launcher = await LauncherClient.start({ profileRoot: join(work, "profiles"), chromeBin: CHROME, proxy: proxy.url, noSandbox: true, devtools: "pipe", sockDir: join(work, "sock"), uidBase: 42000, uidCount: 10, hostUid: 42990, hostGid: 42990 });
+      host.cfg.launcher = launcher;
+    }
     await run(host, engine);
   } finally {
     await host.closeAll();
+    launcher?.close();
     await engine.close();
     page.closeAllConnections();
     page.close();
   }
-});
+}
 
 async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngine>>): Promise<void> {
   const started = (await host.startRun("user-1", { t: "start", run_id: RUN, mode: "training", start_url: `http://localhost:${PAGE_PORT}/` }, "ABCD2345")) as { ok?: boolean; error?: string };
@@ -59,7 +74,10 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
     }
   };
   const viewer: Viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => false });
+  // The host re-checks the front tab every 500 ms (host.ts attachViewer): the first tab can be replaced while the run starts, and one
+  // refresh() then hits "Not attached to an active page" and shows nothing (this was the flaky `frames arrived: 0`). Do the same here.
   await viewer.refresh();
+  const tick = setInterval(() => void viewer.refresh(), 500);
 
   await engine.waitFor((f) => f.t === "hello"); // the worker opened its run socket
   // step 1: look. The worker snapshots the page and sends it.
@@ -80,5 +98,6 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
   await new Promise((r) => setTimeout(r, 800));
   assert.ok(frames.length >= 2, `frames arrived: ${frames.length}`);
   console.log(`SMOKE frames=${frames.length} first_frame_ms=${frames[0]?.at} last_frame_ms=${frames.at(-1)?.at}`);
+  clearInterval(tick);
   await viewer.end("test");
 }

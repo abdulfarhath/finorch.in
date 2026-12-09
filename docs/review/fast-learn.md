@@ -1,7 +1,7 @@
 # lane/fast-learn: a learning run at about 1 s per step (9 Dec 2026)
 
 Plan: `docs/plans/speed-and-send.md` (branch `plan/speed-send`), Part C2, C6-C10. Fake model only, no paid call.
-Bench file: `apps/web/src/bench/scenarios/fastlearn.bench.ts`. Decision row: D-fastlearn. Shortcuts: 381 (C10), 382 (C9 save overlap).
+Bench file: `apps/web/src/bench/scenarios/fastlearn.bench.ts`. Decision row: D-fastlearn. Shortcuts: 385 (C10), 386 (C9 save overlap).
 
 ## What was already there (found, not rebuilt)
 
@@ -18,8 +18,8 @@ reason for ONE act per call was the prompt: `explorer.md` said "the next action"
 | C6 | `SnapEl.off` (extension geometry: box wholly above or below the viewport; wire schemas in `packages/shared` and `engine/frames.ts`; NOT in the page signature). `toBudgetTable`: the normal table sends rows for what is on screen, counts off-screen texts / links / headings and lists off-screen controls in ONE line with their ids (cap 15, label cap 30). The re-ask (24k budget) and quality mode (`full`) send everything. Errors, new rows and dialog rows are never cut. |
 | C7 | `call()` takes `effort`; in quality mode page reading is Sonnet at LOW effort and goes to Opus (own effort) only when `pickTier` says ladder / stuck / schema. Output: `reason` is 2 to 5 words, "no thinking aloud". |
 | C8 | Layout was right; new bench row `prompt-puts-the-page-last` pins it (fixed order of sections, page last, nothing after `</page>`). |
-| C9 | The extension reads the allow-list while the page loads (`snapshotTab`: `Promise.all`). Frames were already snapshotted at once. Overlapping the step save with the next model call is NOT built (shortcut 382). |
-| C10 | NOT built: the ai-proxy sends non-streaming requests (shortcut 381). |
+| C9 | The extension reads the allow-list while the page loads (`snapshotTab`: `Promise.all`). Frames were already snapshotted at once. Overlapping the step save with the next model call is NOT built (shortcut 386). |
+| C10 | NOT built: the ai-proxy sends non-streaming requests (shortcut 385). |
 
 ## Numbers (fake model, the /lite portal: login + 3 step pages; same flow, same values)
 

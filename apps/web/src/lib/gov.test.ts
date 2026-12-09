@@ -1,7 +1,7 @@
 // D-free (8 Dec): free mode never changes R12; anyGovHost names the hosts where a Send / Submit / File is never auto-approved.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { anyGovHost, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, ownerFinalLearned, recipeOwesSubmit } from "./gov";
+import { anyGovHost, declineOf, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, isPayHost, modeForHosts, ownerFinalLearned, recipeOwesSubmit } from "./gov";
 
 test("anyGovHost: gov.in / nic.in and their subdomains, with or without a port; never a look-alike", () => {
   assert.equal(anyGovHost(["reg.gov.in"]), true);
@@ -74,4 +74,25 @@ test("D-integ-review3 (LOW-2): a learning run's gates: a declined Submit does no
   assert.equal(ownerFinalLearned([g("EVC", 2, 3)], []), true, "EVC as the last filing gate is the filing");
   assert.equal(ownerFinalLearned([g("DSC", 2, 3), g("PAYMENT", 4, 5)], []), false, "a sign before a payment is not the filing; a payment alone never is");
   assert.equal(ownerFinalLearned([g("DSC", 2, 3), g("SUBMIT", 4, 5)], [t(5)]), true, "the declined Submit drops out: the DSC is then the last filing gate");
+});
+
+test("followups-lows (integ LOW 4): a decline that names its gate drops only that gate, whatever the clocks say", () => {
+  const t = (m: number) => new Date(Date.UTC(2026, 11, 9, 9, m));
+  const g = (id: string, kind: string, open: number, close: number | null) => ({ id, kind, openedAt: t(open), closedAt: close === null ? null : t(close) });
+  // gate B opens a second after gate A closed; the decline of A is stamped 1 s late, inside B's window
+  const a = g("A", "SUBMIT", 2, 3);
+  const b = g("B", "SUBMIT", 3, 4);
+  const lateDeclineOfA = { at: new Date(t(3).getTime() + 500), gateId: "A" };
+  assert.equal(ownerFinalLearned([a], [lateDeclineOfA]), false, "A was declined");
+  assert.equal(ownerFinalLearned([a, b], [lateDeclineOfA]), true, "B was not declined: the owner pressed it");
+  assert.equal(ownerFinalLearned([a, b], [{ at: t(3), gateId: "B" }, lateDeclineOfA]), false, "both declined");
+  // an old audit row with no gate id keeps the time-window rule
+  assert.equal(ownerFinalLearned([a], [t(3)]), false);
+});
+
+test("followups-lows: declineOf reads the gate id from the audit target the chat action writes", () => {
+  const at = new Date(0);
+  assert.equal(declineOf(at, "run-1 · gate-9").gateId, "gate-9");
+  assert.equal(declineOf(at, "run-1").gateId, null, "an older row: time window");
+  assert.equal(declineOf(at, null).gateId, null);
 });

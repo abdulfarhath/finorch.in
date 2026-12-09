@@ -37,11 +37,11 @@ export function chromeEnv(profileDir: string, base: NodeJS.ProcessEnv = process.
   };
 }
 
-export function chromeArgs(dir: string, o: { noSandbox: boolean; proxy?: string }): string[] {
+export function chromeArgs(dir: string, o: { noSandbox: boolean; proxy?: string; pipe?: boolean }): string[] {
   return [
     "--headless=new",
-    "--remote-debugging-port=0",
-    "--remote-debugging-address=127.0.0.1",
+    // pipe: DevTools over fds 3 and 4 (the root launcher relays them); no TCP port exists for another user's Chrome to find.
+    ...(o.pipe ? ["--remote-debugging-pipe"] : ["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"]),
     `--user-data-dir=${dir}`,
     `--window-size=${VIEW.width},${VIEW.height}`,
     "--no-first-run",
