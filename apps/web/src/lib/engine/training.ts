@@ -51,9 +51,9 @@ import { isGatePage } from "../ai/shot";
 import { checkEffect, qualityPlan } from "./quality";
 import { shotIds } from "../ai/shot";
 import { leanShots, qualityFirst } from "../policy";
-import { shotNeededForExplore } from "./shot-policy";
+import { doneLookAllowed, shotNeededForExplore } from "./shot-policy";
 import { knownStartSig, noteStartSig, startPath, tabIsOnStartPage } from "./start-reload";
-import { startCheck, takeVerdict, type PendingCheck } from "./step-check";
+import { startCheck, takeVerdict, wakeIfHeld, type PendingCheck } from "./step-check";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
@@ -131,8 +131,6 @@ const NO_PAGE_RETRY_MS = 3_000;
 const AWAY_POLL_MS = 3_000;
 /** B3: explorer calls in a row on the same page with no saved step; then the human step, no more AI calls. */
 const MAX_IDLE_CALLS = 4;
-/** Lean tab: looks with a screenshot for the end-of-task check, per run (a page that keeps changing under it must not loop). */
-const DONE_LOOKS_MAX = 2;
 
 interface Live {
   /** D-free: gates auto-approved this run (stepId|page_sig): the same gate asked again is NOT clicked a second time (no double send). */
@@ -151,7 +149,7 @@ interface Live {
   startNoted?: boolean;
   /** Lean tab: the last act was held back by a failed step check (sendWake wakes the run; advance clears it). */
   heldNo?: boolean;
-  /** Lean tab: end-of-task looks asked in this run (at most DONE_LOOKS_MAX). */
+  /** Lean tab: end-of-task looks asked in this run (at most DONE_LOOKS_MAX, shot-policy.ts). */
   doneLooks?: number;
   /** Q2: the plan call was made for this connection (once). */
   planTried?: boolean;
@@ -350,11 +348,7 @@ const plain = (intent: string) => `"${intent.slice(0, 80)}"`;
  */
 async function sendWake(...a: Parameters<typeof send>): Promise<"again" | "done"> {
   const r = await send(...a);
-  if (r === "again" && a[0].heldNo) {
-    a[0].heldNo = undefined;
-    a[0].snap = undefined;
-    askSnapshot(a[0]);
-  }
+  wakeIfHeld(a[0], r, () => askSnapshot(a[0]));
   return r;
 }
 
@@ -876,7 +870,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (qualityFirst()) {
         // Lean tab: the final check looks at a masked screenshot of the page too, taken now (once per page). The DONE is held
         // while the look is made, then decided on the same act (advance()), with no new explorer call.
-        if (!l.shot && l.doneShotFor !== snap.page_sig && (l.doneLooks ?? 0) < DONE_LOOKS_MAX && !isGatePage(snap)) {
+        if (!l.shot && l.doneShotFor !== snap.page_sig && doneLookAllowed(l.doneLooks ?? 0) && !isGatePage(snap)) {
           l.doneShotFor = snap.page_sig;
           l.doneLooks = (l.doneLooks ?? 0) + 1;
           l.doneAct = act;
@@ -1201,7 +1195,7 @@ async function noSite(l: Live, intent: string) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
     return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press done: the run goes on from that page.`, "OPEN_FAILED");
   }
-  await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
+  wakeIfHeld(l, await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent), () => askSnapshot(l));
 }
 
 /**

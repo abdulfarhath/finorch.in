@@ -44,6 +44,12 @@ The bench has no model latency, so its wall time cannot show the live gain (fake
 
 Expected live gain from the owner's own timings (not measured here, no paid or real-site calls): 4 shots x 0.56-0.82 s = 2.2-3.3 s; 3 step checks x 1.5-3.2 s overlapped with the explorer call (up to 4.5-9.6 s); the start reload from the second run on (about 34 s on WhatsApp Web, the slowest of the three); and no PNG of the whole tab held per step, no style/class watcher storm, which are the crash suspects. Check `brave://crashes` on the next live test to confirm the crash itself is gone.
 
+## Review (Opus, two rounds, mutation proofs)
+
+Round 1: 2 HIGH (JPEG pixel check weaker; JPEG path untested), 4 MED (held act stalls other send callers; DONE look loop; DONE hold and dropBatch untested), 4 LOW. Fixed: the mask boxes are painted black onto the picture before the single JPEG encode, the check on the decoded sent bytes is strict (inset 8 px, <= 16), bench frames can be JPEG (`lean:jpeg-frame-*` rows), `sendWake`/`wakeIfHeld` wakes the run after a held act (also in `noSite`), `DONE_LOOKS_MAX = 2`, rows for the hold before DONE and a planned act list.
+Round 2: HIGH-1/2, MED-3 and the settle concurrency fix verified by mutation. Remaining at that point: MED-A/B/C (wake and look-cap untested, `noSite` stall) — fixed with unit tests (`wakeIfHeld`, `doneLookAllowed`) and the `noSite` wake.
+Residual (LOW, not fixed): the extension's pixel check can no longer show that the page's cover layer rendered (it checks the boxes it painted itself); a pinch-zoom (visual viewport scale != 1) could misplace boxes; `searchBefore` marks the search done before a held TYPE; removing `dropBatch` in `holdForCheck` is redundant with two other guards (kept as a backstop); the bench cannot show the step check overlapping the explorer call (its single DB session runs them one after the other), so overlap is proven in `step-check.test.ts` only.
+
 ## Gate
 
-See the end of this file (filled in at the end of the run).
+typecheck (only the old `@finorch/sdk` / browser-host errors), eslint on changed files, `node apps/extension/build.mjs`, every bench file alone: all pass except `api.bench.ts` (missing `@finorch/sdk`, fails on origin/main too); unit tests of the changed packages and files alone: all pass.

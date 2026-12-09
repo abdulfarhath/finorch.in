@@ -18,3 +18,7 @@ export interface ShotState {
 export function shotNeededForExplore(s: ShotState): boolean {
   return s.tries > 0 || !!s.lastError || !!s.ladder;
 }
+
+/** End-of-task looks (a look with a masked screenshot before DONE is decided) per run: a page that keeps changing under it must not loop. */
+export const DONE_LOOKS_MAX = 2;
+export const doneLookAllowed = (looksSoFar: number): boolean => looksSoFar < DONE_LOOKS_MAX;

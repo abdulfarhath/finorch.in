@@ -19,3 +19,15 @@ export async function takeVerdict(slot: { pendingCheck?: PendingCheck }): Promis
   slot.pendingCheck = undefined;
   return p;
 }
+
+/**
+ * After a send that was refused ("again"): when it was held back by a failed step check (`heldNo`) nothing is in flight, so the
+ * run needs a fresh look to wake. Returns true when it asked for one.
+ */
+export function wakeIfHeld(l: { heldNo?: boolean | undefined; snap?: unknown }, result: "again" | "done", askLook: () => void): boolean {
+  if (result !== "again" || !l.heldNo) return false;
+  l.heldNo = undefined;
+  l.snap = undefined;
+  askLook();
+  return true;
+}

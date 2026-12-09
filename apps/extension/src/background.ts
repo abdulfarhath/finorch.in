@@ -1430,6 +1430,7 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       }
       b64 = toB64(await blob.arrayBuffer());
       if (b64.length > SHOT_JPEG_MAX_CHARS) { full.close(); b64 = ""; return null; } // over the cap: no shot
+      bmp?.close(); // a retry after "moved": the first picture is dropped
       bmp = full;
       return bmp;
     },
