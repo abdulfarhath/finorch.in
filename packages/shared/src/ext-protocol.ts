@@ -254,17 +254,24 @@ export const WS_MAX_PAYLOAD = 8 * 1024 * 1024;
 export const WS_SAFE_FRAME_BYTES = 6 * 1024 * 1024;
 /** The longest base64 PNG the server's zShot accepts; the extension drops a longer one (it would be uploaded and then dropped silently). */
 export const SHOT_PNG_MAX_CHARS = 3_000_000;
+/** Lean tab: the longest base64 JPEG (the viewport at quality ~60, edge <= SHOT_JPEG_MAX_EDGE). Bigger = the extension sends no shot. */
+export const SHOT_JPEG_MAX_CHARS = 400_000;
+/** Lean tab: the longest edge of a JPEG shot, in px. */
+export const SHOT_JPEG_MAX_EDGE = 1280;
 /** The frame as sent, minus its `shot` when the serialized frame would be over WS_SAFE_FRAME_BYTES (pure, tested). */
 export function withinFrameLimit<T extends { shot?: unknown }>(frame: T, limit: number = WS_SAFE_FRAME_BYTES): T {
   if (frame.shot === undefined) return frame;
-  const png = (frame.shot as { png?: unknown } | null)?.png;
-  const tooBig = typeof png === "string" && png.length > SHOT_PNG_MAX_CHARS;
+  const sh = frame.shot as { png?: unknown; fmt?: unknown } | null;
+  const png = sh?.png;
+  const tooBig = typeof png === "string" && png.length > (sh?.fmt === "jpeg" ? SHOT_JPEG_MAX_CHARS : SHOT_PNG_MAX_CHARS);
   if (!tooBig && new TextEncoder().encode(JSON.stringify(frame)).length <= limit) return frame;
   const { shot: _dropped, ...rest } = frame;
   return rest as T;
 }
 export const zShot = z.object({
+  /** The image, base64. The name is old: it is a JPEG when `fmt` is "jpeg" (lean tab), a PNG otherwise. */
   png: z.string().max(SHOT_PNG_MAX_CHARS).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  fmt: z.enum(["png", "jpeg"]).optional(),
   w: z.int().min(1).max(8000), h: z.int().min(1).max(8000),
   dpr: z.number().min(0.1).max(8), // a shot downscaled to 1568 px on a wide / zoomed-out screen has a ratio well under 0.5
   rects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000),
@@ -273,6 +280,8 @@ export const zShot = z.object({
   page_sig: z.string().regex(/^[0-9a-f]{16}$/),
 });
 export type Shot = z.infer<typeof zShot>;
+/** A shot as zShot accepts it, plus the size cap of its format (a JPEG is held to a lower one). */
+export const shotWithinCap = (s: { png: string; fmt?: "png" | "jpeg" | undefined }): boolean => s.png.length <= (s.fmt === "jpeg" ? SHOT_JPEG_MAX_CHARS : SHOT_PNG_MAX_CHARS);
 
 export const zClientFrame = z.discriminatedUnion("t", [
   /**

@@ -7,7 +7,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setQualityFirst } from "@/lib/policy";
+import { setLeanShots, setQualityFirst } from "@/lib/policy";
 import { SIM } from "../../../../simulator/src/pages";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -17,7 +17,8 @@ const WA = "message chinnu saying hi on whatsapp";
 function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>): void {
   scenario(name, o, async (w, t) => {
     setQualityFirst(process.env.QUALITY_PROOF === "off" ? false : true);
-    try { await fn(w, t); } finally { setQualityFirst(null); }
+    setLeanShots(false); // the mask pipeline rows: a screenshot before every explorer call (lean mode: lean-tab.bench.ts)
+    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); }
   });
 }
 const imageCalls = (w: World) => w.model.log.filter((r) => r.images > 0);

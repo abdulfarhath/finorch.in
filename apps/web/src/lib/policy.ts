@@ -70,3 +70,12 @@ let qualityOverride: boolean | null = null;
 export const qualityFirst = (): boolean => qualityOverride ?? !/^(0|off|false|no)$/i.test((process.env.QUALITY_FIRST ?? "").trim());
 /** Tests: force the switch (null = follow the env again). */
 export const setQualityFirst = (v: boolean | null): void => { qualityOverride = v; };
+
+/**
+ * Lean tab: screenshots for the explorer only after a failure or a doubt, and for the end-of-task check (engine/shot-policy.ts).
+ * `QUALITY_SHOTS=every` brings back one masked screenshot before every explorer call (tests of the mask pipeline use it).
+ */
+let leanShotsOverride: boolean | null = null;
+export const leanShots = (): boolean => leanShotsOverride ?? (process.env.QUALITY_SHOTS ?? "").trim().toLowerCase() !== "every";
+/** Tests: force the switch (null = follow the env again). */
+export const setLeanShots = (v: boolean | null): void => { leanShotsOverride = v; };

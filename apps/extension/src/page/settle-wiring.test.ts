@@ -65,3 +65,62 @@ test("a request in flight (told by the net hook) holds whenQuiet, and an ended o
   assert.ok(waited >= 280, `held by the request: ${Math.round(waited)} ms`);
   assert.ok(waited < 700, `released after it ended: ${Math.round(waited)} ms`);
 });
+
+// Lean tab: the real watcher on jsdom.
+const { watchStats, armSettle } = await import("./settle.ts");
+
+test("lean tab: the watcher is disconnected as soon as the quiet wait is over", async () => {
+  await whenQuiet();
+  assert.equal(watchStats.armed, false, "no observer left after the wait");
+  const before = watchStats.records;
+  for (let i = 0; i < 50; i++) document.getElementById("list")!.appendChild(document.createElement("li"));
+  await sleep(20);
+  assert.equal(watchStats.records, before, "a disconnected watcher counts nothing");
+});
+
+test("lean tab: a page that mutates without end is counted up to the cap, then the watcher drops itself", async () => {
+  armSettle();
+  const list = document.getElementById("list")!;
+  for (let round = 0; round < 40; round++) {
+    for (let i = 0; i < 100; i++) list.appendChild(document.createElement("li"));
+    await sleep(0);
+  }
+  await sleep(20);
+  assert.equal(watchStats.armed, false, "the cap disconnected the watcher");
+  assert.ok(watchStats.records <= 2000 + 100 * 3, `records counted stay bounded (${watchStats.records})`);
+  assert.ok(watchStats.capped >= 1);
+});
+
+// Lean tab, "big page" row: a large page that mutates all the time (a chat list that re-renders), many acts one after the other.
+test("lean tab: big fast-mutating page, 40 acts: records counted per window and in all stay bounded, nothing stays armed", { timeout: 60_000 }, async () => {
+  const list = document.getElementById("list")!;
+  for (let i = 0; i < 3000; i++) list.appendChild(document.createElement("li")); // a big page
+  const churn = setInterval(() => { // fast: a burst of 200 node changes every 2 ms
+    for (let i = 0; i < 100; i++) list.appendChild(document.createElement("li"));
+    for (let i = 0; i < 100 && list.firstChild; i++) list.removeChild(list.firstChild);
+  }, 2);
+  const acts = 40;
+  const w0 = watchStats.windows;
+  const perWindow: number[] = [];
+  try {
+    for (let n = 0; n < acts; n++) {
+      armSettle(); // the act
+      await whenQuiet(); // the snapshot after it
+      perWindow.push(watchStats.records);
+      assert.equal(watchStats.armed, false, `act ${n}: no watcher left after the wait`);
+    }
+  } finally { clearInterval(churn); }
+  assert.ok(watchStats.windows - w0 <= acts + 1, `at most one watch window per act (${watchStats.windows - w0})`);
+  const cap = 2000 + 200 * 3; // the cap plus the callback that crossed it (a few bursts at most)
+  assert.ok(perWindow.every((n) => n <= cap), `no window counted more than the cap (max ${Math.max(...perWindow)})`);
+  assert.ok(watchStats.capped >= 1, "the cap was reached on this page");
+});
+
+test("lean tab: two quiet waits at once: the first to end does not drop the watcher under the second", async () => {
+  const a = whenQuiet();
+  const b = whenQuiet();
+  await a;
+  assert.equal(watchStats.armed, true, "the second wait is still being watched");
+  await b;
+  assert.equal(watchStats.armed, false);
+});

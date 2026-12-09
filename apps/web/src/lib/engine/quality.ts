@@ -70,7 +70,7 @@ export async function checkEffect(tx: Tx, c: QCtx, o: { intent: string; snap: Sn
     const page = await pageFor(tx, c, o.snap, o.shot, o.epoch);
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "check", vars: { intent: o.intent.slice(0, 300), done: list(o.done.slice(-15)), snapshot: page.text }, schema: zCheck,
-        model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },
+        model, ...(page.shot ? { images: [{ mediaType: page.shot.mime, data: page.shot.png }] } : {}) },
       await callCtx(c, tx),
     );
     return output;
@@ -88,7 +88,7 @@ export async function confirmStep(tx: Tx, c: QCtx, o: { step: unknown; snap: Sna
     const page = await pageFor(tx, c, o.snap, o.shot, o.epoch);
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "confirm", vars: { step: JSON.stringify(o.step).slice(0, 1500), snapshot: page.text }, schema: zConfirm,
-        model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },
+        model, ...(page.shot ? { images: [{ mediaType: page.shot.mime, data: page.shot.png }] } : {}) },
       await callCtx(c, tx),
     );
     return output;

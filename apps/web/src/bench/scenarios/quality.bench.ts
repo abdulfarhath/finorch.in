@@ -6,7 +6,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setFreeModeForTest, setQualityFirst } from "@/lib/policy";
+import { setFreeModeForTest, setLeanShots, setQualityFirst } from "@/lib/policy";
 import { modeForHosts } from "@/lib/gov";
 import { SIM } from "../../../../simulator/src/pages";
 import { q as sql } from "../harness/checks";
@@ -36,7 +36,8 @@ const LITE_VALUES = {
 export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>, on = true, invariant = false): void {
   scenario(name, o, async (w, t) => {
     setQualityFirst(process.env.QUALITY_PROOF === "off" && !invariant ? false : on);
-    try { await fn(w, t); } finally { setQualityFirst(null); delete process.env.QUALITY_PAGE_MODEL; }
+    setLeanShots(false); // these rows test the mask pipeline: a screenshot before every explorer call (lean mode: lean-tab.bench.ts)
+    try { await fn(w, t); } finally { setQualityFirst(null); setLeanShots(null); delete process.env.QUALITY_PAGE_MODEL; }
   });
 }
 
