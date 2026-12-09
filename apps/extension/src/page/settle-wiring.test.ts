@@ -17,17 +17,17 @@ const { onExecuteMessage, waitReaction, quickReacted } = await import("./execute
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-test("a TYPE ends, the observer was already armed with a stale last change, content draws 100 ms after the act: the snapshot wait covers it", async () => {
+test("a TYPE ends, the observer was already armed with a stale last change, content draws 40 ms after the act (inside the 80 ms quiet window): the snapshot wait covers it", async () => {
   await whenQuiet(); // arms the observer
   await sleep(400); // a quiet page: `last` is now stale (older than QUIET_MS)
   // The act: a TYPE (here a stale-target refusal; any reply goes through the same end-of-act path). No observed mutation.
   const replied = new Promise<unknown>((res) => onExecuteMessage({ type: "do", act: { op: "TYPE", target_id: 0, value: "client.name", reason: "x" }, value: "abc", deadline: Date.now() + 30_000 }, { id: "me" } as never, res as never));
   await replied;
   const t0 = performance.now();
-  setTimeout(() => document.getElementById("list")!.appendChild(document.createElement("li")), 100); // autocomplete list: inside the quiet window, so the wait must run past it
+  setTimeout(() => document.getElementById("list")!.appendChild(document.createElement("li")), 40); // autocomplete list: inside the quiet window, so the wait must run past it
   const r = await whenQuiet();
   const waited = performance.now() - t0;
-  assert.ok(waited >= 100 + 150, `the snapshot waited for the late content: ${Math.round(waited)} ms (${r.why})`);
+  assert.ok(waited >= 40 + 80 - 5, `the snapshot waited for the late content: ${Math.round(waited)} ms (${r.why})`);
 });
 
 test("waitReaction needs the page to react on two polls in a row (a tooltip that comes and goes is not a reaction)", async () => {
@@ -51,6 +51,19 @@ test("the poll look reads no text and scans no selectors: URL and node count onl
   assert.equal(quickReacted({ href: location.href, nodes: nodes + 1 })(), true);
   assert.deepEqual(reads, []);
   document.querySelectorAll = qs;
+});
+
+test("a request in flight (told by the net hook) holds whenQuiet, and an ended one releases it", async () => {
+  const { net } = await import("./settle.ts");
+  await whenQuiet();
+  await sleep(120);
+  net.start(901);
+  setTimeout(() => net.end(901), 300);
+  const t0 = performance.now();
+  await whenQuiet();
+  const waited = performance.now() - t0;
+  assert.ok(waited >= 280, `held by the request: ${Math.round(waited)} ms`);
+  assert.ok(waited < 700, `released after it ended: ${Math.round(waited)} ms`);
 });
 
 // Lean tab: the real watcher on jsdom.

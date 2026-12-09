@@ -124,7 +124,7 @@ const MAX_TRIES = 3;
 const REPLY_MS = 45_000;
 /** A click whose address changed over an unchanged page is looked at again this many times, RELOOK_MS apart, before it is judged. */
 const MAX_RELOOKS = 2;
-const RELOOK_MS = 1_500;
+const RELOOK_MS = 600; // C3: the extension's own settle (page/ready.ts, 3 s cap after a navigation) covers the rest; was 1500
 const NO_PAGE_RETRY_MS = 3_000;
 /** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
 // shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host

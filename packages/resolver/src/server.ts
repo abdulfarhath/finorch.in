@@ -21,6 +21,8 @@ function asFingerprint(v: unknown): Fingerprint | undefined {
   // D-145: optional, so rows written before these fields read back unchanged.
   if (key) fp.key = key;
   if (row) fp.row = row;
+  const sig = str(o.sig);
+  if (sig && sig.length <= 80) fp.sig = sig;
   if (typeof o.nth === "number" && Number.isInteger(o.nth) && o.nth > 0) fp.nth = o.nth;
   return fp;
 }

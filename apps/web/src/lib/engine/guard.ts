@@ -32,9 +32,11 @@ export const LOAD_MIN_CONTROLS = 2;
 /**
  * B1: the waits between those snapshots (ms, ~40 s in all; each is one `do WAIT`, max 10 s per frame). B3: the
  * extension now waits for the page to be ready itself, so the first looks come sooner (a page that loads in under a
- * second is not left waiting 2 s) while the total stays.
+ * second is not left waiting 2 s) while the total stays. C3 (fast replay): the extension's wait now ends at 0.8 s after an act
+ * and 3 s after a navigation (page/ready.ts), so the server's looks start at 250 ms and double; the total (~40 s) is kept
+ * (an empty or still-loading page is waited on as long as before: D-fixg loadWait).
  */
-export const LOAD_BACKOFF_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
+export const LOAD_BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
 const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
 /** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
 export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
