@@ -20,6 +20,14 @@ export interface NetWindow {
   XMLHttpRequest?: { prototype: { send: Fn; addEventListener: Fn } };
 }
 
+/** The wrapper reports the original's name and source text, so `fetch.toString()` still reads like the browser's function. */
+function nativeLook(wrap: Fn, orig: Fn): void {
+  try {
+    Object.defineProperty(wrap, "name", { value: orig.name, configurable: true });
+    Object.defineProperty(wrap, "toString", { value: () => Function.prototype.toString.call(orig), configurable: true });
+  } catch { /* a frozen function: leave it */ }
+}
+
 /** Wraps fetch and XMLHttpRequest.send once: the original runs, `post(start, id)` tells the start and the end. A failing `post` is swallowed. */
 export function hookNetwork(win: NetWindow, post: (start: boolean, id: number) => void): void {
   const marked = win as NetWindow & { [HOOKED]?: true };
@@ -35,18 +43,21 @@ export function hookNetwork(win: NetWindow, post: (start: boolean, id: number) =
       let p: Promise<unknown>;
       try { p = f.apply(this, args); } catch (e) { tell(false, id); throw e; }
       const end = () => tell(false, id);
-      p.then(end, end);
+      // A separate chain: the page's own promise gets no extra handler (an unhandled rejection still reaches the page).
+      void Promise.resolve(p).then(end, end);
       return p;
     } as Fn;
+    nativeLook(win.fetch as Fn, f as Fn);
   }
   const X = win.XMLHttpRequest?.prototype;
   const send = X?.send as ((this: unknown, ...a: unknown[]) => unknown) | undefined;
   if (X && typeof send === "function") {
-    X.send = function (this: { addEventListener(t: string, cb: () => void): void }, ...args: unknown[]) {
+    X.send = function (this: { addEventListener(t: string, cb: () => void, o?: { once: boolean }): void }, ...args: unknown[]) {
       const id = next++;
       tell(true, id);
-      try { this.addEventListener("loadend", () => tell(false, id)); } catch { tell(false, id); }
+      try { this.addEventListener("loadend", () => tell(false, id), { once: true }); } catch { tell(false, id); }
       try { return send.apply(this, args); } catch (e) { tell(false, id); throw e; }
     } as Fn;
+    nativeLook(X.send, send as Fn);
   }
 }

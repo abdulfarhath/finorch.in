@@ -377,6 +377,13 @@ function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<stri
  * The outer loop (B4.3) owns gates detected on the page, the field_review stop and step logging.
  */
 export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
+  const r = await resolveTiers(step, snap, deps);
+  // C1: a failed `{param}` step must not keep its role + page row (it would keep skipping the Q4 confirm): mark it stale like a cache row.
+  if (!r.ok && deps.sigOnly) await deps.cache.fail(deps.sigOnly.page, deps.sigOnly.key);
+  return r;
+}
+
+async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
   let aiTurns = 0;
   const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
     ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
@@ -481,6 +488,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       const vet = vetAct(act, step, snap, deps.binds);
       const el = vet.ok ? vet.el ?? (deps.strict ? deps.strict(step, snap) : ruleMatch(step, snap)).el : undefined;
       const fp = el && fingerprint(snap, el);
+      fpSig = snap.page_sig;
       const check = vet.ok ? after(fp) : vet;
       if (check.ok) { acted = false; return win(zStepMethod.enum.ai, "ai", act, fp); }
       if (STOP.has(check.failure)) return human(check.failure, check.detail, check.gate);

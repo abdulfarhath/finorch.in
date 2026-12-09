@@ -79,16 +79,13 @@ const REACT_POLL_MS = 60; // B3: how often a click's effect look checks the page
  * a row (a tooltip or typing dot that comes and goes is not a reaction). The caller makes `reacted` cheap: it runs
  * every REACT_POLL_MS.
  */
-export async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean, idle?: () => boolean): Promise<void> {
+export async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean): Promise<void> {
   let hits = 0;
-  const t0 = Date.now();
-  for (const end = t0 + ms; Date.now() < end; ) {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
     await waitOr(leave, Math.min(REACT_POLL_MS, end - Date.now()));
     if (leave.left() || inFlight.aborted) return;
     hits = reacted() ? hits + 1 : 0;
     if (hits >= 2) return;
-    // C3: no reaction, but the page is demonstrably idle (loaded, no young request, DOM quiet) after IDLE_MIN_MS: nothing more is coming.
-    if (idle && Date.now() - t0 >= IDLE_MIN_MS && idle()) return;
   }
 }
 
@@ -207,9 +204,9 @@ function press(el: Element): void {
 
 // ── F2: the click's effect check ────────────────────────────────────────────────────────────────────────────
 const HOVER_MS = 50; // a page's hover state (React onMouseEnter) is drawn before the "before" mark
-const EFFECT_MS = 400; // the look after each way: the most it waits; C3: it ends earlier once the page is idle for IDLE_MIN_MS
-const LATE_MS = 600; // one last look before `no_effect`: a slow page that reacted after all (same early end)
-const IDLE_MIN_MS = 250; // C3: a click handler may start its work this late (debounce); an idle page after this is judged
+const EFFECT_MS = 400; // the look after each way
+const LATE_MS = 600; // one last look before `no_effect`: a slow page that reacted after all
+// C3 review: these stay fixed on purpose: ending them early on an "idle" page presses a debounced handler twice (Review 6 Dec).
 const STATE_SEL = '[aria-selected="true"],[aria-current]:not([aria-current="false"]),[aria-expanded],[aria-pressed],[aria-checked],input:checked,option:checked';
 const EDITABLE_SEL = '[contenteditable]:not([contenteditable="false"])';
 const TEXT_BOX_SEL = `input:not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]),textarea,${EDITABLE_SEL},[role=textbox]`;
@@ -412,12 +409,12 @@ async function clickWays_(el: Element): Promise<ExecReply> {
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
       // B3: the look ends the moment the page reacts (the bound is the old fixed wait, kept for a slow page).
-      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, quickReacted(before), pageIdle);
+      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, quickReacted(before));
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
       if (inFlight.aborted) return abortedClick(pressed); // J6: no next way after the user's stop; it was pressed
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
     }
-    await waitReaction(leave, LATE_MS, () => false, pageIdle); // C3: ends at LATE_MS, or earlier when the page is idle
+    await waitOr(leave, LATE_MS);
     if (inFlight.aborted) return abortedClick(pressed);
     const last = markPage(self, root);
     if (leave.left() || (first && pageReacted(first, last))) return { ok: true, way: "late" };

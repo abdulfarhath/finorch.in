@@ -103,3 +103,17 @@ test("a param step (sigOnly) leaves role + page and no label", async () => {
   assert.deepEqual(cache.rows.get("p|k"), { role: "button", sig: "Q" });
   assert.ok([...cache.rows.values()].every((f) => f.label === undefined && f.near === undefined && f.row === undefined), "no label, so no value (R2)");
 });
+
+test("a failed param step marks its role + page row stale, so the next replay is confirmed again", async () => {
+  const cache = memoryCache();
+  const page = snap("Q", [btn("chinnu")]);
+  const st: RecipeStep = { ...step(0), target: { role: "button", label: ["{contact}"], name: "{contact}" } };
+  const d: ResolveDeps = {
+    cache, binds: new Set(), sessionTags: async () => ({ names: new Map() }), execute: async () => page,
+    aiResolve: async () => ({ op: zActOp.enum.BLOCKED, reason: "x" }),
+    strict: () => ({ failure: "no_match" }), sigOnly: { page: "p", key: "k" },
+  };
+  cache.rows.set("p|k", { role: "button", sig: "Q" });
+  assert.equal((await resolve(st, page, d)).ok, false);
+  assert.equal(await cache.lookup("p", "k"), undefined);
+});

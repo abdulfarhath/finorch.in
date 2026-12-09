@@ -52,3 +52,16 @@ test("the poll look reads no text and scans no selectors: URL and node count onl
   assert.deepEqual(reads, []);
   document.querySelectorAll = qs;
 });
+
+test("a request in flight (told by the net hook) holds whenQuiet, and an ended one releases it", async () => {
+  const { net } = await import("./settle.ts");
+  await whenQuiet();
+  await sleep(120);
+  net.start(901);
+  setTimeout(() => net.end(901), 300);
+  const t0 = performance.now();
+  await whenQuiet();
+  const waited = performance.now() - t0;
+  assert.ok(waited >= 280, `held by the request: ${Math.round(waited)} ms`);
+  assert.ok(waited < 700, `released after it ended: ${Math.round(waited)} ms`);
+});
