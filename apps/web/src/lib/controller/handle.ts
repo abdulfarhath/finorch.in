@@ -67,7 +67,8 @@ export type ButtonExtra = {
 export type ReplyButton = { label: string; intent: Intent; words?: { as: "steer" | "answer" | "new"; text: string } };
 
 /** What one effect did. `say`: a code line that replaces the brain's words (a fact the user must read). */
-export type EffectOut = { ok: boolean; say?: string };
+/** `noStart` (live test L1): a start that ended on an error card and started nothing; the card's words. */
+export type EffectOut = { ok: boolean; say?: string; noStart?: string };
 
 /**
  * The effects, named after the existing functions that phase 2 binds (file:line on 05ff5a4). A member marked "new"
@@ -195,6 +196,12 @@ export interface HandleDeps {
   /** D-rev30: this process holds the run's live engine (training / replay): only then does the engine answer a done. */
   engineLive?: (runId: string) => boolean;
   waitPost?: (runId: string) => Promise<{ state: "pass" | "fail" | "unknown"; reason?: string }>;
+  /**
+   * Part A (send-word): the owner's own words at an approve wait. When the gate holds no control, the AI names it from the words
+   * and code attaches it (engine/training.ts attachSendFromWords) in a transaction of its own: BEFORE the locked one, so a
+   * refusal that rolls the action back never takes the ai_usage row (R11) with it. Never throws into the chat.
+   */
+  sendWord?: (runId: string, words: string) => Promise<void>;
   /**
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
@@ -386,6 +393,8 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!parked.ok) return parked;
       const started = await fx.start(chatId, order);
       if (!started.ok) throw new Rollback(started); // one transaction: no park without the new task
+      // Live test L1: nothing started (the router could not place the order): the park is undone too; its words are the reply.
+      if (started.noStart !== undefined) throw new Rollback({ ok: false, say: started.noStart || CONTROL_TERMS.failed });
       return started;
     }
     case "check_step": return id ? fx.checkPost(id, "step") : no;
@@ -534,6 +543,10 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
     try { waitFailed = (await deps.waitPost(view.runId)).state === "fail" ? "fail" : false; } catch { waitFailed = false; }
   }
   if (view.runId && view.wait === "approve" && decide(view, intent).kind === "check_wait" && deps.engineLive && !deps.engineLive(view.runId)) waitFailed = "away";
+
+  if (event.via === "words" && view.runId && view.wait === "approve" && deps.sendWord && decide(view, intent).kind === "approve_click") {
+    try { await deps.sendWord(view.runId, event.text); } catch { /* the Yes check says "unknown": the owner presses it in the tab */ }
+  }
 
   type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string };
   let locked: Locked;

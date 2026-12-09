@@ -8,6 +8,7 @@ import { AiError, call, scanPii, type CodeTool } from "@orchesh/ai-proxy";
 import type { Tx } from "@orchesh/db";
 import { LIST_TERMS, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
+import { modelOpt } from "../ai/models";
 
 export type ValueItem = { name: string; label: string };
 export type ColumnMap = { column: number; name: string }[];
@@ -95,7 +96,7 @@ export async function mapColumns(tx: Tx, ctx: { userId: string; sessionId?: stri
   if (!headers.length || !items.length) return { ok: false, why: LIST_TERMS.noMatch };
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "list-map", schema: zPairs, tool: tool(headers.length, items), vars: mapVars(headers, items) },
+      { purpose: zAiPurpose.enum.route, prompt: "list-map", schema: zPairs, tool: tool(headers.length, items), ...modelOpt("route"), vars: mapVars(headers, items) },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
     );
     return checkMap(output, headers.length, items);

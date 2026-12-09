@@ -2,13 +2,14 @@
 // no chrome.*, no DOM. The look is never sent (a gate is open). Both match by meaning, not by an old id: the page
 // must be the one the server saw (`page_sig`) and exactly ONE element must fit, else nothing is done.
 import type { ApproveTarget } from "@orchesh/shared";
-import type { GateScan, Snapshot } from "@orchesh/snapshot";
+import { sendControlOk, type GateScan, type Snapshot } from "@orchesh/snapshot";
 
 export type Match = { id: number } | { failure: "page_changed" | "not_found" | "refused" };
 
 /**
  * J3: the element the user approved. Same page fingerprint; one element with the same role and label (or key, when
- * it has no label); it must be a SUBMIT control of this page (never a PAYMENT / OTP / LOGIN / signing control).
+ * it has no label); it must be a SUBMIT control of this page (never a PAYMENT / OTP / LOGIN / signing control), or, for a
+ * Send the owner's words named (Part A, send-word), a control `sendControlOk` accepts: no other gate kind, next to a filled box.
  */
 export function approveTargetIn(snap: Snapshot, scan: GateScan, target: ApproveTarget, pageSig: string): Match {
   if (snap.page_sig !== pageSig) return { failure: "page_changed" };
@@ -16,7 +17,7 @@ export function approveTargetIn(snap: Snapshot, scan: GateScan, target: ApproveT
   if (hits.length !== 1) return { failure: "not_found" };
   const el = hits[0]!;
   // D-rev12: a button or a link only (a declaration checkbox is never an approved click).
-  if (el.secret || el.state === "disabled" || (el.role !== "button" && el.role !== "link") || scan.controls.get(el.id) !== "SUBMIT") return { failure: "refused" };
+  if (el.secret || el.state === "disabled" || (el.role !== "button" && el.role !== "link") || (scan.controls.get(el.id) !== "SUBMIT" && !sendControlOk(snap, el, scan))) return { failure: "refused" };
   return { id: el.id };
 }
 
