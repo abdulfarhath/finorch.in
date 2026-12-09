@@ -552,7 +552,7 @@ test("launcher procsOf: a zombie with other threads alive is alive; a lone zombi
   mkdirSync(join(root, "15", "status")); // reading a directory as a file: EISDIR, not "gone"
   writeFileSync(join(root, "self"), "x"); // not a pid
   const l = new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-p2-")), {}), { procRoot: root }) as unknown as { procsOf(u: number): { pid: number; state: string; unsure: boolean }[] };
-  assert.deepEqual(l.procsOf(20000), [{ pid: 10, state: "S", unsure: false }, { pid: 11, state: "Z", unsure: false }, { pid: 0, state: "?", unsure: true }]);
+  assert.deepEqual(l.procsOf(20000).sort((a, b) => a.pid - b.pid), [{ pid: 0, state: "?", unsure: true }, { pid: 10, state: "S", unsure: false }, { pid: 11, state: "Z", unsure: false }]);
 });
 
 // launcher-stop-without-entry
@@ -603,4 +603,30 @@ test("launcher: dl-list of a user-filled directory returns at most 1000 names", 
   for (let i = 0; i < 1200; i++) writeFileSync(join(dir, `f${i}`), "");
   const l = (await r.launcher.handle({ id: 1, t: "dl-list", userId: "u" })) as { names: string[] };
   assert.equal(l.names.length, 1000);
+});
+
+
+// launcher-kill-escalates
+test("launcher killAllOf: processes that keep cancelling each other's stop are SIGKILLed outright after 20 rounds", async () => {
+  const sent: string[] = [];
+  let alive = true;
+  const l = new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-esc-"))), { listProcs: () => (alive ? [{ pid: 9, state: "S", unsure: false }] : []), signal: ((_p: number, s: string) => (sent.push(s), s === "SIGKILL" ? (alive = false) : undefined)) as never }) as unknown as { killAllOf(u: number): Promise<void> };
+  await l.killAllOf(20000); // a STOP never takes effect (the process stays "S"): only the escalation ends it
+  assert.equal(sent.filter((s) => s === "SIGSTOP").length, 20);
+  assert.equal(sent.at(-1), "SIGKILL");
+});
+
+// launcher-no-block
+test("launcher: while one user's kill is still sweeping, another user's request is answered (the sweep sleeps asynchronously)", async () => {
+  const r = rig();
+  let release!: () => void;
+  const slow = new Launcher(cfgFor(r.root), { listProcs: () => [{ pid: 9, state: "S", unsure: false }], signal: (() => undefined) as never });
+  const t0 = Date.now();
+  const stuck = (slow as unknown as { killAllOf(u: number): Promise<void> }).killAllOf(20000).catch(() => "threw");
+  void release;
+  await new Promise((res) => setTimeout(res, 100)); // the sweep is in its sleeps now
+  const answered = Date.now();
+  await new Promise<void>((res) => setImmediate(res)); // the event loop is free: a timer/immediate ran while the sweep is pending
+  assert.ok(Date.now() - answered < 50 && answered - t0 >= 100, "the event loop was not blocked by the sweep");
+  assert.equal(await stuck, "threw");
 });

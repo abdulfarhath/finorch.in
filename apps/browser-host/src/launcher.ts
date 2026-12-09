@@ -226,7 +226,7 @@ export class Launcher {
   }
 
   /** One scan-and-signal round. A process already stopped, or asleep in D (a parent in vfork: SIGSTOP never reaches it), gets SIGKILL: a pending kill blocks any further fork. Everything else is STOPPED first. Returns how many were found. */
-  private sweepOnce(uid: number): number {
+  private sweepOnce(uid: number, killAll = false): number {
     const list = this.deps.listProcs ?? ((u: number) => this.procsOf(u));
     const sig = this.deps.signal ?? ((pid: number, s: NodeJS.Signals, u: number) => this.signalIfUid(pid, s, u));
     const procs = list(uid);
@@ -234,7 +234,7 @@ export class Launcher {
       if (p.pid <= 0) continue;
       try {
         // a zombie leader with live threads never shows as stopped: kill the whole thread group right away
-        sig(p.pid, p.state === "T" || p.state === "t" || p.state === "D" || p.state === "Z" ? "SIGKILL" : "SIGSTOP", uid);
+        sig(p.pid, killAll || p.state === "T" || p.state === "t" || p.state === "D" || p.state === "Z" ? "SIGKILL" : "SIGSTOP", uid);
       } catch {
         /* gone, or not allowed: the next scan decides */
       }
@@ -251,7 +251,7 @@ export class Launcher {
   private async killAllOf(uid: number): Promise<void> {
     for (let round = 0; round < 40; round++) {
       if (round > 0) await sleep(25);
-      if (this.sweepOnce(uid) === 0) return;
+      if (this.sweepOnce(uid, round >= 20) === 0) return; // from round 20 on: SIGKILL everything (a pair tracing each other can cancel stops forever; the nproc limit bounds a bomb)
     }
     throw new Error("processes of that uid would not die"); // a handover walk must not start with a racer alive
   }
