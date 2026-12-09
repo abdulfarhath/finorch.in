@@ -70,6 +70,10 @@ scenario("start-url-redirect-to-new-host-continues", ROW, async (w) => {
   assert.ok(tr?.domains.includes("teams.cloud.microsoft"), "the new host is the run's site");
   assert.ok((await hostsOf(w)).some((r) => r.d === "teams.cloud.microsoft" && r.v === "allow"), "the allow rule was written (free mode: by code)");
   assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 1, "the run did its work on the new host");
+  // Fix allow-loop (run 01a25c98): the extension caches its allow-list (the fake does too). The rule free mode wrote mid-run
+  // must reach it; before the fix the OPEN was refused from the stale cache and re-sent for ever (6698 acts, no step).
+  assert.ok(w.ext.doOpens < 5, `the run did not loop on OPEN (${w.ext.doOpens} OPEN frames)`);
+  assert.ok(w.model.log.some((r) => r.tool === "explore_act"), "the run reached the explorer");
 });
 
 scenario("real-sign-in-redirect-still-waits", ROW, async (w) => {

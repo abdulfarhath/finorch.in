@@ -134,19 +134,44 @@ export class FakeExtension {
   phase: Phase = "running";
   private queue: Promise<void> = Promise.resolve();
   pending = 0;
+  /**
+   * Fix allow-loop: the allow-list is cached exactly like background.ts loadAllowlist(): read at a start, kept in memory,
+   * dropped on a start / pair / permission / `allowlist_changed` frame and on a miss in checkUrl (refetch once). Never
+   * read fresh per call: that hid the live loop (run 01a25c98). `allowFetches` counts the reads (a test reads it).
+   */
+  private cache: Promise<string[]> | null = null;
+  allowFetches = 0;
+  /** `do` frames with op OPEN the extension received (a loop shows here even when every one is refused: no act is logged). */
+  doOpens = 0;
+  /**
+   * Bench only: an extension that never learns a rule written mid-run (the pre-fix build, or a worker that missed every
+   * refresh): once the list is loaded it is never dropped. BENCH_EXT_STALE=1 sets it for a whole run (mutation proof).
+   */
+  stale = process.env.BENCH_EXT_STALE === "1";
 
   constructor(
     private readonly browser: Browser,
     private readonly who: { userId: string; deviceId: string },
-    private readonly allowed: () => Promise<string[]>,
+    private readonly fetchAllowed: () => Promise<string[]>,
     private readonly probe: (tab: Tab | undefined) => Record<string, unknown> | null,
   ) {}
+
+  private allowed(): Promise<string[]> {
+    return (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
+  }
+
+  /** background.ts: pair / permissions.onAdded / a start drop the cache (the next read fetches). */
+  refreshAllowlist(): void {
+    if (this.stale && this.cache) return;
+    this.cache = null;
+  }
 
   // ── app page -> extension (CONTRACT §3) ───────────────────────────────────────────────────────────────────
 
   /** The app's `start` message. Returns the extension's reply. */
   async start(m: ExtStartMsg): Promise<{ ok: true } | { ok: false; error: string; detail?: string }> {
     return this.queued(async () => {
+      this.refreshAllowlist(); // background.ts startV3: allowlist = null at every start
       const hosts = await this.allowed();
       // CORE2-5 phase 2 [use this tab] (background.ts startV3): re-pin to the allowed tab in front, then a fresh snapshot.
       if (m.use_tab) {
@@ -311,8 +336,7 @@ export class FakeExtension {
         }
         if (f.start_url && this.tabOf() === undefined && !this.startOpened.has(runId)) {
           this.startOpened.add(runId);
-          const hosts = await this.allowed();
-          const u = this.checkUrl(f.start_url, hosts);
+          const u = await this.checkUrlFresh(f.start_url);
           if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure });
           const tab = await this.browser.open(f.start_url);
           this.runTab = tab.id;
@@ -344,6 +368,9 @@ export class FakeExtension {
       case "stuck":
         this.phase = "stuck";
         return;
+      case "allowlist_changed":
+        this.refreshAllowlist();
+        return;
       case "focus_tab": {
         const t = this.tabOf();
         if (t) this.browser.focus(t);
@@ -369,6 +396,15 @@ export class FakeExtension {
       case "progress":
         return;
     }
+  }
+
+  /** background.ts checkUrl: a host miss drops the cache and reads the list once more; refused only when the fresh list lacks it too. */
+  private async checkUrlFresh(url: string): Promise<ReturnType<FakeExtension["checkUrl"]> & { hosts: string[] }> {
+    const first = this.checkUrl(url, await this.allowed());
+    if (first.ok || first.failure !== "open_not_allowed") return { ...first, hosts: await this.allowed() };
+    this.refreshAllowlist();
+    const hosts = await this.allowed();
+    return { ...this.checkUrl(url, hosts), hosts };
   }
 
   private checkUrl(url: string, hosts: string[]): { ok: true } | { ok: false; failure: "open_bad_url" | "open_not_allowed"; host?: string } {
@@ -444,9 +480,10 @@ export class FakeExtension {
       if (why === "tab_gone") return this.send({ t: "result", ok: false, failure: "tab_gone" });
     }
     if (act.op === "OPEN") {
+      this.doOpens++;
       if (this.refuseOpen?.match.test(act.url ?? "")) return this.send({ t: "result", ok: false, failure: this.refuseOpen.failure }); // a bench hook: the browser refuses an OPEN (not granted, ...)
-      const hosts = await this.allowed();
-      const u = this.checkUrl(act.url ?? "", hosts);
+      const u = await this.checkUrlFresh(act.url ?? "");
+      const hosts = u.hosts;
       if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure });
       const started = tick();
       if (tab && hosts.includes(tab.window.location.hostname)) await this.browser.load(tab, act.url!, "GET", new URLSearchParams());
