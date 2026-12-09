@@ -169,6 +169,6 @@ test("HTTP: real Content-Disposition attachment, content types, 10 MB upload rea
     assert.match(await p.text(), /larger than 10 MB/);
   } finally {
     // the whole group: npx and tsx start a node child. Already gone (it exited) is not an error of this test.
-    if (child.pid) try { process.kill(-child.pid); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; }
+    if (child.pid) try { process.kill(-child.pid); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") console.error("simulator cleanup:", (e as Error).message); }
   }
 });
