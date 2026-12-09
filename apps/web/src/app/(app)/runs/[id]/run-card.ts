@@ -148,6 +148,10 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
 
   if (v.screen === "result") {
     const r = v.result;
+    if (v.run.status === "done" && r?.ruleEnd) {
+      // Lane rules #9: the owner's failure rule ended the run: the outcome is the title, never a plain "Done".
+      return { ...none, title: W.ruleStop.title(r.ruleEnd), lines: [W.ruleStop.lead], primary: act(B.runAgain, "retry"), texts: proof };
+    }
     if (v.run.status === "done") {
       const lines: string[] = [v.draftSkillId ? W.done.learnt : W.done.noLearn];
       if (r?.receiptRef) lines.unshift(W.done.receipt(r.receiptRef));
@@ -157,6 +161,8 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
     }
     if (v.run.status === "failed") {
       const lines = r?.failedStep ? [W.failed.at(plain(r.failedStep)), W.failed.lead] : [W.failed.lead];
+      // Lane rules #10: a failed end check says what was missing (the owner's own rule words).
+      if (r?.checkMissing) lines.unshift(W.failed.missing(r.checkMissing));
       return { ...none, title: W.failed.title, lines, primary: act(B.tryAgain, "retry"), texts: proof };
     }
     return { ...none, title: W.stopped.title, lines: [W.stopped.lead], primary: act(B.runAgain, "retry"), texts: proof };
@@ -195,7 +201,7 @@ export function runCard(v: RunView, live: LiveExt): RunCard {
   const ext = extWords(live);
   const elapsed = secsBetween(v.run.startedAt ?? v.run.createdAt, v.run.endedAt ?? v.now);
   return {
-    head: { name: cut(fullName), fullName, status: W.status[v.run.status], tone: STATUS_TONE[v.run.status] },
+    head: { name: cut(fullName), fullName, status: v.run.status === "done" && v.result?.ruleEnd ? W.ruleStop.status : W.status[v.run.status], tone: v.run.status === "done" && v.result?.ruleEnd ? "muted" : STATUS_TONE[v.run.status] },
     ...body(v),
     files: (v.result?.files ?? []).map((f) => ({
       name: f.name, href: `/api/extract/${encodeURIComponent(f.id)}`,

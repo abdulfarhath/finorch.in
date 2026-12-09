@@ -1,0 +1,13 @@
+/* Rules editor on the skill page: labelled fields that look like fields (the app's .input / .select), a 44px remove button. */
+.rule-row { align-items: flex-start; }
+.rule-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs) var(--space-sm); }
+.rule-field { display: flex; flex-direction: column; gap: var(--space-2xs); min-width: 0; }
+.rule-field--wide { grid-column: 1 / -1; }
+.rule-field > span { color: var(--color-ink-2); font-size: var(--text-xs); }
+.rule-field .input, .rule-field .select { width: 100%; }
+.rule-del { flex: none; min-width: 44px; min-height: 44px; padding-inline: 0; font-size: var(--text-lg); }
+.rules-save { align-self: flex-start; }
+@media (max-width: 40rem) {
+  .rule-fields { grid-template-columns: minmax(0, 1fr); }
+  .rule-field .input, .rule-field .select { font-size: 1rem; }
+}

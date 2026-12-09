@@ -86,6 +86,11 @@ const STATES: [string, RunView][] = [
     screen: "result", run: { status: "stopped", live: false, endedAt: NOW }, controls: { pause: false, stop: false, runAgain: true },
     result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, files: [] },
   })],
+  ["done, ended by the owner's rule", view({
+    screen: "result", run: { status: "done", live: false, endedAt: NOW },
+    controls: { pause: false, stop: false, runAgain: true },
+    result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, files: [], ruleEnd: "nothing to download" },
+  })],
 ];
 
 test("every state has exactly one main button and plain text buttons that differ from it", () => {
@@ -213,4 +218,25 @@ test("an extract run lists its files with a download link and counts, never a va
   const c = runCard(v, "ok");
   assert.deepEqual(c.files, [{ name: "invoices-20261208.xlsx", href: `/api/extract/${ID}`, note: "25 rows, 2 to check" }]);
   assert.deepEqual(runCard(view(), "ok").files, []);
+});
+
+test("a run ended by the owner's failure rule says its outcome, not a plain Done", () => {
+  const [, v] = STATES.find(([n]) => n === "done, ended by the owner's rule")!;
+  const card = runCard(v, "ok");
+  assert.equal(card.title, "Stopped: nothing to download");
+  assert.ok(!card.lines.some((l) => /Every step/.test(l)), "it does not claim every step worked");
+  assert.equal(card.head.status, "stopped by your rule", "the head chip is not 'done'");
+  assert.equal(card.head.tone, "muted", "a rule stop is a calm chip, not the live 'done' tone");
+  assert.equal(runCard(view({ run: { status: "done", live: false, endedAt: NOW }, screen: "result", result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, files: [] } }), "ok").head.status, "done");
+  assert.notEqual(runCard(view({ run: { status: "done", live: false, endedAt: NOW }, screen: "result", result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, files: [] } }), "ok").head.tone, "muted");
+});
+
+test("a failed end check shows what was missing", () => {
+  const v = view({
+    screen: "result", run: { status: "failed", live: false, endedAt: NOW }, controls: { pause: false, stop: false, runAgain: true },
+    result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, files: [], checkMissing: "Acknowledgement number" },
+  });
+  const card = runCard(v, "ok");
+  assert.match(card.lines[0]!, /Acknowledgement number/);
+  assert.equal(card.head.status, "failed");
 });

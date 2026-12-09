@@ -108,6 +108,7 @@ import { zRecipe, type ExtractionMap } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
+import { trailOfStep, writeTrail } from "./trail-hook"; // lane rules #11
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -1644,6 +1645,8 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
     pageSig: step.page, method: by === "ai" ? "ai" : "human", ok: true, failureClass: null, ms: 0, aiTurns: 0,
     position: tr.steps.length - 1, savedStepId: step.id,
   });
+  // Lane rules #11: the run's audit trail (names and labels only).
+  await writeTrail(t, l.runId, l.userId, trailOfStep(step, step.id, { ok: true, method: by === "ai" ? "ai" : "human", failureClass: null, ms: 0 }, await runValueHashes(t, l.runId)));
   if (by !== "ai" && ls.plan) ls.planDone = planDoneAfter(ls.plan, ls.planDone ?? 0, step.intent); // M12 J2: a gate / user step ticks the checklist too
   extendSaved(tr.extend, step); // EXT: an extend run's plan moves on (the prefix, then each send of the loop)
 }

@@ -5,11 +5,13 @@ import { RunError } from "@orchesh/db";
 import { TERMS } from "@orchesh/shared";
 import { extensionId } from "@/lib/extension-id";
 import { loadRunView } from "@/lib/run-view";
+import { loadTrail } from "@/lib/run-trail";
 import { withRequestUser } from "@/lib/session";
 import { listStoredFiles } from "@orchesh/db";
 import { toFileItem } from "@/lib/stored-file-view";
 import { RunFiles } from "./RunFiles";
 import { RunLive } from "./RunLive";
+import { RunTrail } from "./RunTrail";
 
 import "./run.css";
 
@@ -25,6 +27,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   if (!id.success) notFound();
   const data = await withRequestUser(async (tx) => ({
     view: await loadRunView(tx, id.data),
+    trail: await loadTrail(tx, id.data),
     files: (await listStoredFiles(tx, { runId: id.data })).map(toFileItem), // feature #8: the files this run kept
   })).catch((e: unknown) => {
     if (e instanceof RunError) return null;
@@ -35,6 +38,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     <>
       <RunLive initial={data.view} extensionId={extensionId()} />
       <div className="run-page"><RunFiles runId={id.data} initial={data.files} live={data.view.run.live} /></div>
+      <RunTrail runId={id.data} rows={data.trail.rows} />
     </>
   );
 }

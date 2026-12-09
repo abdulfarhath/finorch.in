@@ -21,3 +21,4 @@ export * from "./ext-build.ts";
 export * from "./same-site.ts";
 export * from "./page-rules.ts";
 export * from "./extract.ts";
+export * from "./skill-rules.ts";

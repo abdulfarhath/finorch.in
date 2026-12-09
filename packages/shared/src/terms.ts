@@ -457,6 +457,51 @@ export const SUBAGENT_TERMS = {
   runFailed: "The run did not start.",
 } as const;
 
+/** Rules section of the skill page (lane rules #9, #10): the owner's failure and check rules for one skill. */
+export const SKILL_RULES_TERMS = {
+  title: "rules",
+  note: "Write the words as the page shows them. Code looks at the page after each step and at the end, never at what you typed.",
+  failureTitle: "stop rules",
+  failureNote: "If the page shows this, the run stops with the outcome you name.",
+  checkTitle: "end checks",
+  checkNote: "At the end, the page must show each of these before the run says done.",
+  none: "No rules yet.",
+  addFailure: "add a stop rule",
+  addCheck: "add an end check",
+  remove: (n: number, kind: string) => `remove ${kind} ${n}`,
+  kindFailure: "stop rule",
+  kindCheck: "end check",
+  text: (kind: string, n: number) => `${kind} ${n}: text on the page`,
+  textFailure: "If the page shows",
+  textCheck: "At the end, confirm it shows",
+  role: (kind: string, n: number) => `${kind} ${n}: kind of item`,
+  state: (kind: string, n: number) => `${kind} ${n}: state`,
+  outcome: (n: number) => `stop rule ${n}: outcome`,
+  outcomeLabel: "stop with",
+  /** Screen words for the fixed role and state values (a label map of the enum, not a synonym table). */
+  // shortcut: role / state words are a Record<string, string> falling back to the raw word — upgrade: type by RULE_ROLES (SHORTCUTS 326)
+  roleWords: {
+    textbox: "text box", combobox: "drop-down", checkbox: "tick box", radio: "choice", file: "file picker", button: "button",
+    tab: "tab", link: "link", heading: "heading", error: "error message", text: "plain text",
+  } as Record<string, string>,
+  stateWords: { filled: "filled in", empty: "empty", error: "has an error", disabled: "greyed out" } as Record<string, string>,
+  textLabel: "Page words",
+  kindLabel: "Kind",
+  stateLabel: "State",
+  outcomeName: "Outcome",
+  anyRole: "any kind",
+  anyState: "any state",
+  save: "save rules",
+  saving: "saving",
+  saved: (v: number) => `Saved as copy ${v}. Runs use it from now on.`,
+  noLive: "Rules can be set once the skill is saved.",
+  tooMany: (max: number) => `At most ${max} rules of each kind.`,
+  failed: "The rules were not saved.",
+  valueLike: (kind: string, n: number) => `${kind} ${n} looks like a personal value (a number, a PAN or an email). Rules take page words only.`,
+  nothingLive: "This skill has no saved copy in use.",
+  checkFailed: "The saved copy failed its check, so rules cannot be changed now.",
+} as const;
+
 /** History page of one subagent (loop 9.9, brief 2.8): runs, files, usage, steps. */
 export const HISTORY_TERMS = {
   pageTitle: "history",
@@ -500,7 +545,7 @@ export const SAVE_SUBAGENT_TERMS = {
   update: (name: string) => `Update ${name}`,
   saveNew: "Save as new",
   notSimilar: "That skill does not work on this site. Save it as a new skill.",
-  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old one is kept.`,
+  updated: (name: string, version: number) => `Updated: ${name} (copy ${version}). The old copy is kept.`,
 } as const;
 
 /** Files page (FX8.5, Files.html). Files only; work values are never listed here (R2, R3). */
@@ -753,8 +798,16 @@ export const RUN_CARD_TERMS = {
     learnt: "Every step is saved. Save the helper so next time it runs by itself.",
     noLearn: "Every step worked.",
   },
-  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved." },
+  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved.", missing: (what: string) => `Your check found: ${what}` },
   stopped: { title: "Stopped", lead: "Steps already saved stay saved." },
+  /** Lane rules #9: a run that ended by the owner's failure rule: a clean end that says the outcome, not "done". */
+  ruleStop: {
+    title: (outcome: string) => `Stopped: ${outcome}`,
+    /** The head chip of the run page for a rule stop (not "done"). */
+    status: "stopped by your rule",
+    lead: "Your rule for this skill ended the run. The steps after it were not done.",
+    summary: (name: string, outcome: string) => `${name}: stopped, ${outcome}. The steps after it were not done.`,
+  },
   buttons: {
     goToTab: "go to tab", stop: "stop", pause: "pause", resume: "resume", takeOver: "take over", runAgain: "run again",
     tryAgain: "try again", save: "save the helper", proof: "see proof",
@@ -875,6 +928,67 @@ export const PAGES_TERMS = {
   ],
   helpExtension: "The FINORCH extension must be on in this browser. It connects by itself while this app is open.",
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",
+} as const;
+
+/**
+ * Lane rules #11: the run's audit trail (timeline on the run page, the HTML / PDF file, the retention setting).
+ * Names and labels only: a value shows as its name (session.x), never as the value.
+ */
+const TRAIL_OUTCOMES: Record<string, string> = {
+  ok: "Done",
+  failed: "Failed",
+  repaired: "Fixed by AI",
+  human: "You did it",
+  gate: "Waiting for you",
+  check_failed: "Check failed",
+  rule_stop: "Stopped by your rule",
+};
+
+/** Plain words for the fixed action codes the trail writer uses (a label per code, not a matcher). */
+const TRAIL_ACTIONS: Record<string, string> = {
+  OPEN: "Open page",
+  CLICK: "Click",
+  TYPE: "Type",
+  SELECT: "Choose",
+  UPLOAD: "Upload file",
+  SCROLL: "Scroll",
+  WAIT: "Wait",
+  GATE: "Your turn",
+  CHECK: "End check",
+  RULE_END: "Stop rule",
+  STEP: "Step",
+};
+
+export const TRAIL_TERMS = {
+  title: "Run trail",
+  heading: "Trail",
+  empty: "No steps logged yet.",
+  noValues: "Values show only as their names. Nothing you typed is kept here.",
+  runLine: (id: string, status: string) => `Run ${id}, ${status}`,
+  madeLine: (at: string) => `Made ${at}`,
+  colNo: "No",
+  colTime: "Time",
+  colAction: "Action",
+  colTarget: "Target",
+  colValue: "Value name",
+  colOutcome: "Outcome",
+  colMs: "Took",
+  colNote: "Note",
+  /** Display words of the fixed outcome codes the trail writer uses (a label per code, not a matcher). */
+  outcome: (code: string) => (TRAIL_OUTCOMES[code] ?? code.replace(/_/g, " ")),
+  /** Display words of the fixed action codes; an unknown code shows lowercased with spaces. */
+  action: (code: string) => (TRAIL_ACTIONS[code] ?? code.toLowerCase().replace(/_/g, " ")),
+  downloadHtml: "Download as page",
+  downloadPdf: "Download as PDF",
+  retention: {
+    heading: "Run trail",
+    label: "Keep the trail of each run for",
+    help: "The trail lists each step with its target and outcome. It never holds what you typed. It is deleted with its run.",
+    days: (n: number) => `${n} days`,
+    withRun: "only while the run exists",
+    saved: "Saved.",
+    failed: "Could not save. Try again.",
+  },
 } as const;
 
 /** D-free (8 Dec 2026): the one switch on Settings › Profile. Words only; the rule is lib/policy.ts. */

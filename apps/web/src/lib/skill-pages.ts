@@ -7,7 +7,7 @@ import { type LucideIcon } from "lucide-react";
 import {
   type SkillContent, type SkillRow, type Tx, and, contentHash, desc, eq, inArray, loadVerifiedSkill, runs, skillFiles, skills,
 } from "@orchesh/db";
-import { zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { zFieldmap, zGates, zRecipe, zSkillRules } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 
 type Tone = "green" | "amber" | "red" | "dim";
@@ -25,7 +25,7 @@ export async function liveFiles(tx: Tx, subagentId: string): Promise<{ skill: Sk
   const row = await liveSkillRow(tx, subagentId);
   if (!row) return null;
   const v = await loadVerifiedSkill(tx, row.id).catch(() => null);
-  return v ? { skill: v.skill, files: { recipe: v.recipe, fieldmap: v.fieldmap, gates: v.gates } } : null;
+  return v ? { skill: v.skill, files: { recipe: v.recipe, fieldmap: v.fieldmap, gates: v.gates, ...(v.rules ? { rules: v.rules } : {}) } } : null;
 }
 
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -49,8 +49,11 @@ export async function versionFiles(tx: Tx, skill: SkillRow): Promise<SkillConten
   const recipe = zRecipe.safeParse(parsed["recipe.json"]);
   const fieldmap = zFieldmap.safeParse(parsed["fieldmap.json"]);
   const gates = zGates.safeParse(parsed["gates.json"]);
+  // Lane rules: rules.json is optional; present but invalid = the version does not display.
+  const rules = "rules.json" in parsed ? zSkillRules.safeParse(parsed["rules.json"]) : undefined;
+  if (rules && !rules.success) return null;
   return recipe.success && fieldmap.success && gates.success
-    ? { recipe: recipe.data, fieldmap: fieldmap.data, gates: gates.data } : null;
+    ? { recipe: recipe.data, fieldmap: fieldmap.data, gates: gates.data, ...(rules ? { rules: rules.data } : {}) } : null;
 }
 
 /** Latest run per sub-agent (any of its versions): status + time, for the agent page. */

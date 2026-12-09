@@ -12,7 +12,7 @@
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { SessionError, and, asc, audit, blobDeletes, deleteSessionCascade, eq, evidence, expireChatValues, gt, inArray, keysInStoredFiles, purgeDue, sql, storedFiles, workSessions, type Db } from "@orchesh/db";
+import { SessionError, and, asc, audit, blobDeletes, deleteSessionCascade, eq, evidence, expireChatValues, gt, inArray, keysInStoredFiles, purgeDue, sql, storedFiles, trailCutoff, TRAIL_RETENTION_DAYS, workSessions, type Db } from "@orchesh/db";
 import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
@@ -190,6 +190,33 @@ async function deleteExpiredSessions(db: Db): Promise<number> {
   return n;
 }
 
+/**
+ * Lane rules #11: run trail rows older than the user's `trailRetentionDays` (default 90; 0 = only while the run exists,
+ * nothing deleted here). One pass per distinct setting; batches of BATCH. Returns how many rows were deleted.
+ */
+export async function deleteExpiredTrails(db: Db, now = new Date()): Promise<number> {
+  const { rows: settings } = await db.execute<{ d: number | null }>(sql`
+    select distinct (case when (settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$' then (settings->>'trailRetentionDays')::int end) as d from users`);
+  let n = 0;
+  for (const { d } of settings) {
+    const cutoff = trailCutoff(d ?? undefined, now, TRAIL_RETENTION_DAYS);
+    if (!cutoff) continue;
+    const who = d === null
+      ? sql`not coalesce((u.settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$', false)`
+      : sql`(u.settings->>'trailRetentionDays') ~ '^[0-9]{1,5}$' and (u.settings->>'trailRetentionDays')::int = ${d}`;
+    for (let b = 0; b < MAX_BATCHES; b++) {
+      const { rows } = await db.execute<{ id: string }>(sql`
+        delete from run_trail where id in (
+          select t.id from run_trail t join users u on u.id = t.user_id
+          where t.at < ${cutoff.toISOString()}::timestamptz and ${who} limit ${BATCH})
+        returning id`);
+      n += rows.length;
+      if (rows.length < BATCH) break;
+    }
+  }
+  return n;
+}
+
 export async function retentionJob(db: Db): Promise<string> {
   const { tables, fks } = await catalog(db);
   const blobs = blobStoreFromEnv();
@@ -210,6 +237,11 @@ export async function retentionJob(db: Db): Promise<string> {
     return 0;
   });
   if (filesPurged) totals.push(`stored_files ${filesPurged}`);
+  const trailsDeleted = await deleteExpiredTrails(db).catch((e: unknown) => {
+    console.error(`jobs: retention trails stopped: ${e instanceof Error ? e.name : "error"}`);
+    return 0;
+  });
+  if (trailsDeleted) totals.push(`run_trail ${trailsDeleted}`);
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);
