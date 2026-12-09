@@ -256,6 +256,8 @@ export function fromDom(
   isPointer?: (el: DomLike) => boolean,
   /** D-rev35: the side of an element that holds its own text in a list / log / scrolling region (geometry, see dirOfRects). */
   dirOf?: (el: DomLike) => { dir?: "in" | "out"; reg: string } | undefined,
+  /** FAST-LEARN C6: the element's box lies wholly outside the viewport (geometry only, no word): the explorer table lists it short. */
+  isOff?: (el: DomLike) => boolean,
 ): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
@@ -272,7 +274,7 @@ export function fromDom(
   if (!valueBearing) {
     for (const c of kids(el)) {
       if (c.nodeType === TEXT) text += ` ${c.nodeValue ?? ""}`;
-      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer, dirOf));
+      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer, dirOf, isOff));
     }
   }
   let label = labelOf(el, tag);
@@ -299,6 +301,7 @@ export function fromDom(
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (row) node.row = true;
+  if (isOff?.(el) === true) node.off = true;
   // CORE3-A2: a search control by markup: input[type=search], role=searchbox, or inside a role=search landmark.
   if ((tag === "input" && (attrs.type ?? "").toLowerCase() === "search") || role === "searchbox" || el.closest?.('[role="search"]')) node.search = true;
   // CORE3-B5: the shared Enter rule, asked of this box now (the server's direct search reads the answer from the snapshot).

@@ -56,9 +56,9 @@ const QUALITY_EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = {
 const QUALITY_MAX_TOKENS = 8_000;
 const QUALITY_MAX_TOKENS_LONG = 16_000;
 /** max_tokens and effort for one request. `quality` = code chose the model (req.model); false = today's values exactly. */
-export function requestTuning(prompt: PromptName, o: { quality: boolean; effortRejected?: boolean; effortOff?: boolean }): { max_tokens: number; effort: "low" | "medium" | "high" | undefined } {
-  if (!o.quality) return { max_tokens: MAX_TOKENS[prompt], effort: o.effortRejected ? undefined : EFFORT[prompt] };
-  const effort = o.effortRejected ? undefined : QUALITY_EFFORT[prompt] ?? "medium";
+export function requestTuning(prompt: PromptName, o: { quality: boolean; effortRejected?: boolean; effortOff?: boolean; /** FAST-LEARN C7: code asks for this effort (a routine step: "low"). */ effort?: "low" | "medium" | "high" }): { max_tokens: number; effort: "low" | "medium" | "high" | undefined } {
+  if (!o.quality) return { max_tokens: MAX_TOKENS[prompt], effort: o.effortRejected ? undefined : o.effort ?? EFFORT[prompt] };
+  const effort = o.effortRejected ? undefined : o.effort ?? QUALITY_EFFORT[prompt] ?? "medium";
   return { max_tokens: Math.max(MAX_TOKENS[prompt], prompt === "recipe-writer" ? QUALITY_MAX_TOKENS_LONG : QUALITY_MAX_TOKENS), effort };
 }
 /** Quality-mode caps (weighted tokens): calls carry the full page table + a screenshot, so the 30k / 400k defaults cannot hold. Finite on purpose. */
@@ -124,6 +124,8 @@ interface CallReq<S extends z.ZodType> {
   images?: { mediaType: "image/png"; data: string }[];
   /** CORE3 B2: with `tier: "small"`, a schema failure sends the one fix retry to the large model. */
   escalateOnInvalid?: boolean;
+  /** FAST-LEARN C7: effort for this request (code's choice, e.g. "low" for a routine explorer step); default = the prompt's own. */
+  effort?: "low" | "medium" | "high";
   /**
    * CORE3 B2: one growing conversation. `history` = the messages so far (ending with the model's last answer); `follow` =
    * the next user content (a tool_result for that answer, then the page change). Empty history = a fresh start from the
@@ -370,7 +372,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
       model = await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
-    const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model) });
+    const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model), ...(req.effort ? { effort: req.effort } : {}) });
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
       model, max_tokens, system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,

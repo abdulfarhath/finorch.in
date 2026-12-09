@@ -15,7 +15,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { aiUsage, and, approveAndSign, auditLog, eq, loadVerifiedSkill, orderPhrasings, rules, runs, skills, sql, subagents, uuidv7, withUser, writeSkillVersion } from "@orchesh/db";
+import { aiUsage, and, approveAndSign, auditLog, eq, loadVerifiedSkill, orderPhrasings, rules, runs, skills, sql, subagents, uuidv7, withUser, workflows, workflowVersions, writeSkillVersion } from "@orchesh/db";
 import { textHoldsValue } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { savedSkillList, routeSkill } from "@/lib/route-skill";
@@ -833,4 +833,24 @@ scenario("accuracy-table", { timeout: 120_000 }, async (w) => {
   assert.ok(n((r) => r.r2 === "phrasing") > n((r) => r.r1 === "phrasing"), "the user's own phrasings answer more after the picks");
   assert.ok(n((r) => !!r.ok2) >= n((r) => !!r.ok1), "and it is not less right");
   assert.equal(n((r) => r.r2 === "ask" && r.want !== null && !r.ok2), 0);
+});
+
+scenario("merge-refused-while-a-workflow-names-the-dropped-skill", {}, async (w) => {
+  // integ LOW 5: a workflow block that names the skill to drop would fail at run time: the merge says so first.
+  w.model.use({ skill_describe: describes });
+  const keep = await learn(w);
+  await w.human.newChat();
+  await ytOrder(w, "play husn song on youtube", { save: "play a song" });
+  const drop = await savedSubagent(w);
+  const [wf] = await w.db.owner.insert(workflows).values({ userId: w.user.id, name: "Morning" }).returning();
+  await w.db.owner.insert(workflowVersions).values({
+    userId: w.user.id, workflowId: wf!.id, version: 1, contentHash: "x".repeat(64),
+    definition: { blocks: [{ id: "b1", kind: "skill", subagentId: drop.id }] } as never,
+  });
+  const merge = () => w.as(() => withUser(appDb(), w.user.id, (tx) => mergeSkills(tx, w.user.id, { keepId: keep.id, dropId: drop.id })));
+  await assert.rejects(merge(), MergeRefused, "refused while a workflow names it");
+  const [row] = await w.db.owner.select({ m: subagents.mergedInto }).from(subagents).where(eq(subagents.id, drop.id));
+  assert.equal(row?.m, null, "nothing was merged");
+  await w.db.owner.update(workflows).set({ archived: true }).where(eq(workflows.id, wf!.id));
+  assert.equal((await merge()).kept.length > 0, true, "an archived workflow does not block it");
 });

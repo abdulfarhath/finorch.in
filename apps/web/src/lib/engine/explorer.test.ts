@@ -191,6 +191,28 @@ test("B2: the page change lists only rows that are new or differ, the ids that w
   assert.equal(diffTable(prev, ["page_sig: s  url_path: /", '[0] link "x"'].join("\n")), undefined, "a diff that is not smaller is not used");
 });
 
+test("FAST-LEARN C6 (review): a page change keeps the off-screen line; a control that scrolled off is not 'no longer shown'", () => {
+  // A TYPE scrolls the page: the Save button and the far texts are now below the fold. The page_sig does not change
+  // (scrolling is not another page), so the chat sends a diff: it must carry the new off-screen line, and the button
+  // that only scrolled off (its id still works) must not be reported as gone.
+  const els: Snapshot["els"] = [
+    { id: 0, role: "textbox", label: "Search", state: "empty" },
+    ...Array.from({ length: 30 }, (_, i) => ({ id: 1 + i, role: "link" as const, label: `Clip number ${i} with a long title` })),
+    { id: 31, role: "button", label: "Save" },
+    { id: 32, role: "button", label: "Remove" },
+  ];
+  const before: Snapshot = { page_sig: "s", url_path: "/", text_hashes: [], els };
+  const after: Snapshot = { ...before, els: els.filter((e) => e.id !== 32).map((e) => (e.id === 0 ? { ...e, state: "filled" as const } : e.id >= 25 ? { ...e, off: true as const } : e)) };
+  const prev = new Map<number, string>();
+  for (const l of toBudgetTable(before).text.split("\n")) { const m = /^\[(\d+)\] /.exec(l); if (m) prev.set(Number(m[1]), l); }
+  const d = diffTable(prev, toBudgetTable(after).text)!;
+  assert.ok(d, "a diff is sent");
+  assert.match(d, /^off-screen .*\[31\] button "Save"/m, "the off-screen line (with the control's id) is part of the diff");
+  const gone = /no longer shown: (.*)/.exec(d)?.[1]?.split(", ").map(Number) ?? [];
+  assert.ok(!gone.includes(31), "a control that only scrolled off is not reported as gone");
+  assert.ok(gone.includes(32), "a control that really went away is");
+});
+
 test("B2 L-d: a host that escalated twice starts large (why host); a ladder, STUCK or schema reason keeps its own name", () => {
   assert.deepEqual(pickTier({ ...none, hostLarge: true }), { tier: "large", why: "host" });
   assert.deepEqual(pickTier({ ...none, hostLarge: false }), { tier: "small", why: "default" });

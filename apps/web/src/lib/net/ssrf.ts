@@ -68,8 +68,13 @@ export function parseV4(s: string): V4 | null {
 
 const v4Of = (hi: number, lo: number): V4 => [hi >> 8, hi & 255, lo >> 8, lo & 255];
 
-/** True for an IPv4 or IPv6 address in a range we must never call (and for anything that is not an address). */
-export function isBlockedIp(ip: string): boolean {
+/**
+ * True for an IPv4 or IPv6 address in a range we must never call (and for anything that is not an address). The ONE range
+ * table of the app: the HTTP block (workflows/ssrf.ts) and the MCP / password-manager guard (connections/mcp.ts) call it.
+ * `readMapped`: an IPv4-mapped / -compatible / -translated address is judged by the IPv4 inside (the HTTP block's rule)
+ * instead of refused whole. `refuseNat64`: a NAT64 address (64:ff9b::/32) is refused whole, not read by the IPv4 inside.
+ */
+export function isBlockedIp(ip: string, o: { readMapped?: boolean; refuseNat64?: boolean } = {}): boolean {
   const v = isIP(ip);
   if (v === 4) {
     const q = parseV4(ip);
@@ -79,15 +84,17 @@ export function isBlockedIp(ip: string): boolean {
   const g = groupsV6(ip);
   if (!g) return true;
   const [g0, g1, g2, g3, g4, g5, g6, g7] = g as [number, number, number, number, number, number, number, number];
+  if (o.readMapped && g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && ((g4 === 0 && (g5 === 0xffff || g5 === 0)) || (g4 === 0xffff && g5 === 0))) return blockedV4(v4Of(g6, g7));
   if (g.slice(0, 5).every((x) => x === 0)) {
     if (g5 === 0xffff) return true; // ::ffff:0:0/96 IPv4-mapped: never a real destination for us
     if (g5 === 0) return true; // ::, ::1 and IPv4-compatible ::a.b.c.d
   }
   if (g0 === 0x64 && g1 === 0xff9b) {
-    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return blockedV4(v4Of(g6, g7)); // 64:ff9b::/96 NAT64
-    if (g2 === 1) return true; // 64:ff9b:1::/48 local-use NAT64
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && !o.refuseNat64) return blockedV4(v4Of(g6, g7)); // 64:ff9b::/96 NAT64 reads the IPv4 inside
+    return true; // the rest of 64:ff9b::/32 (local-use 64:ff9b:1::/48 and others), or every NAT64 when refused whole
   }
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true; // ::ffff:0:a.b.c.d SIIT
+  if (g0 === 0x100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // 100::/64 discard-only
   if (g0 === 0x2001 && g1 === 0) return true; // 2001::/32 Teredo
   if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
   if (g0 === 0x2002) return blockedV4(v4Of(g1, g2)); // 6to4 embeds a v4
@@ -135,7 +142,7 @@ export async function checkOutboundUrl(
     return no("host does not resolve");
   }
   if (addrs.length === 0) return no("host does not resolve");
-  if (addrs.some(isBlockedIp)) return no("host resolves to an address not allowed");
+  if (addrs.some((a) => isBlockedIp(a))) return no("host resolves to an address not allowed");
   return { ok: true, url: u };
 }
 
@@ -152,7 +159,7 @@ export function pinnedLookup(resolveImpl: Resolve = dnsResolve) {
     p.then(
       (addrs) => {
         if (addrs.length === 0) return fail("host does not resolve");
-        if (addrs.some(isBlockedIp)) return fail("address not allowed");
+        if (addrs.some((a) => isBlockedIp(a))) return fail("address not allowed");
         const list = addrs.map((address) => ({ address, family: isIP(address) }));
         if (all) done(null, list);
         else done(null, list[0]!.address, list[0]!.family);

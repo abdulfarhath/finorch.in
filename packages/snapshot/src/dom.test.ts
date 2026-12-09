@@ -371,3 +371,11 @@ test("CORE3-B5: a search box's form action becomes a bare same-origin path (no q
   assert.equal(actionOf("https://evil.test/s"), undefined, "another origin is unknown");
   assert.equal(actionOf("https://x.test/s?q=1#frag"), "/s", "the same origin is kept as a path");
 });
+
+test("FAST-LEARN C6: fromDom marks an element the caller's isOff says is outside the viewport; the mark is geometry only", () => {
+  const mk = (tag: string, text: string): DomLike => ({ nodeType: 1, nodeValue: null, textContent: text, tagName: tag, childNodes: [{ nodeType: 3, nodeValue: text, textContent: text, childNodes: [] }], getAttribute: () => null });
+  const root: DomLike = { nodeType: 1, nodeValue: null, textContent: "", tagName: "BODY", childNodes: [mk("BUTTON", "Near"), mk("BUTTON", "Far")], getAttribute: () => null };
+  const tree = fromDom(root, undefined, undefined, undefined, (e) => e.textContent === "Far");
+  assert.deepEqual(tree.children.map((c) => c.off === true), [false, true]);
+  assert.equal(fromDom(root).children.some((c) => c.off), false, "no isOff: no mark");
+});

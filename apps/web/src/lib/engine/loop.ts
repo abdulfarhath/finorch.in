@@ -1044,7 +1044,7 @@ export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
  * C1: does the stored fingerprint of this step match the page now? Reads the resolver cache (fingerprints only) and runs the same
  * match the resolver will run (v4: strict by the run's value hashes; v3: the label rules). A read error is "no match": Q4 runs.
  */
-// shortcut: trusts page_sig equality + one unique match, it does not re-read the page text for the confirm — upgrade: add a short hash of the target's neighbour labels to the row and compare it (SHORTCUTS 381)
+// shortcut: trusts page_sig equality + one unique match, it does not re-read the page text for the confirm — upgrade: add a short hash of the target's neighbour labels to the row and compare it (SHORTCUTS 387)
 async function fastReplay(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
   try {
     if (!step.op || !step.target) return false;
