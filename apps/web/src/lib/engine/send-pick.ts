@@ -30,7 +30,7 @@ export async function pickSendControl(tx: Tx, c: PickCtx, snap: Snapshot, words:
   const table = explorerTable(snap, tags, undefined, undefined, true);
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.explore, prompt: "pick-control", vars: { words: maskPii(words.slice(0, 300), () => "[removed]"), snapshot: table.text }, schema: zPickControl, ...modelOpt("label") },
+      { purpose: zAiPurpose.enum.explore, prompt: "pick-control", vars: { words: maskPii(words.slice(0, 300), () => "[removed]"), snapshot: table.text }, schema: zPickControl, ...modelOpt("page") },
       { tx, userId: c.userId, runId: c.runId, sessionId: c.sessionId, runTokenCap: await runTokenCap(tx, c.userId) },
     );
     if (output.target_id === undefined) return undefined;

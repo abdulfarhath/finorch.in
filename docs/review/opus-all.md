@@ -16,7 +16,7 @@ Owner: "no limit on AI cost; best accuracy, slower is OK."
 - `fastlearn.bench.ts`: `quality-page-reading-is-opus-and-not-low-by-default` (+ the old row under the fast tier).
 - `proofs/quality-proofs.ts`: new break row for the accurate map.
 
-- Also routed (reviewer MED-1): order-values, order-propose, order-site, orchestrator/show-card, extraction-map, list-map use `route`; legality uses `check`. Left small on purpose (`label`): recipe-tidy, change-summary, chat-summary, skill-describe.
+- Also routed (reviewer MED-1): order-values, order-propose, order-site, orchestrator/show-card, extraction-map, list-map use `route`; legality uses `check`. send-pick (pick-control, from the merged send-word lane) uses `page` (Opus accurate, Sonnet fast). Left small on purpose (`label`): recipe-tidy, change-summary, chat-summary, skill-describe.
 
 ## Review (skeptical subagent, Opus)
 No HIGH. Mutations: accurate page=Sonnet, accurate confirm=Sonnet, low effort always allowed, explorer drops the low-effort guard: each fails a unit test and a bench row. Tier env ignored: caught by the unit test only (benches force the tier). MED-1 (call sites bypassing `modelFor`) fixed above; MED-2 (stale proof target) fixed; duplicate proof rows removed, two proof rows added. `docs/review/quality-proofs.md` was not regenerated (the proofs script already had stale targets on main).
