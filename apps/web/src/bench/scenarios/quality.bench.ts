@@ -206,9 +206,10 @@ q("quality-keeps-free-mode-pay-and-gov-rules", { world: { yt: { pay: true }, exp
   } finally { setFreeModeForTest(null); if (govEnv === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = govEnv; }
 });
 
-q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", {}, async (w) => {
-  // Send in a saved run: the ask is the same with quality ON and OFF, free mode off or forced on (the stub does not read it
-  // for Send; lane/free's real switch decides it, quality never does).
+q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: { skip: ["I6"] } }, // I6: free mode sends with no Yes by design (D-free)
+  async (w) => {
+  // Send in a saved run: the ask is the same with quality ON and OFF, free mode off or forced on (lane/free's real switch
+  // decides it, quality never does).
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   const outcomes: unknown[] = [];
@@ -231,7 +232,9 @@ q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", {}, async (w) 
     assert.deepEqual(a, b, `quality ON and OFF decide Send the same (free ${free})`);
   }
   assert.deepEqual(outcomes.slice(0, 2).map((o) => (o as { asked: boolean }).asked), [true, true], "non-free: Send asks");
-  assert.ok(outcomes.every((o) => (o as { sentEarly: number }).sentEarly === 0), "never sent before the owner's Yes");
+  assert.ok(outcomes.slice(0, 2).every((o) => (o as { sentEarly: number }).sentEarly === 0), "non-free: never sent before the owner's Yes");
+  // Integ (lane/free's real switch, owner rule D-free / D-rules-1): free mode clicks Send itself, no ask, with quality ON and OFF alike.
+  assert.deepEqual(outcomes.slice(2).map((o) => ({ asked: (o as { asked: boolean }).asked, sentEarly: (o as { sentEarly: number }).sentEarly })), [{ asked: false, sentEarly: 1 }, { asked: false, sentEarly: 1 }], "free: Send is clicked by code, once, without a [Yes]");
 });
 
 // ── Q4 / Q5: replay confirm and repair ────────────────────────────────────────────────────────────────────────────────
