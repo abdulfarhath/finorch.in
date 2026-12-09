@@ -59,7 +59,10 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
     }
   };
   const viewer: Viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => false });
+  // The host re-checks the front tab every 500 ms (host.ts attachViewer): the first tab can be replaced while the run starts, and one
+  // refresh() then hits "Not attached to an active page" and shows nothing (this was the flaky `frames arrived: 0`). Do the same here.
   await viewer.refresh();
+  const tick = setInterval(() => void viewer.refresh(), 500);
 
   await engine.waitFor((f) => f.t === "hello"); // the worker opened its run socket
   // step 1: look. The worker snapshots the page and sends it.
@@ -80,5 +83,6 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
   await new Promise((r) => setTimeout(r, 800));
   assert.ok(frames.length >= 2, `frames arrived: ${frames.length}`);
   console.log(`SMOKE frames=${frames.length} first_frame_ms=${frames[0]?.at} last_frame_ms=${frames.at(-1)?.at}`);
+  clearInterval(tick);
   await viewer.end("test");
 }

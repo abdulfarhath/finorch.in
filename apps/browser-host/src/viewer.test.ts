@@ -112,3 +112,25 @@ test("host: idle sessions close after 15 minutes, busy ones stay; the CDP port i
   assert.equal(secretOk(undefined, "x".repeat(20)), false);
   assert.equal(secretOk("short", "short"), false, "a short secret never authenticates");
 });
+
+// viewer-retry-start
+test("viewer: a screencast that failed to start (tab not attached yet) is tried again on the next refresh", async () => {
+  const calls: string[] = [];
+  let fail = true;
+  const cdp: CdpLike = {
+    send: async (method) => {
+      calls.push(method);
+      if (method === "Page.startScreencast" && fail) throw new Error("Not attached to an active page");
+      return {};
+    },
+    on: () => () => undefined,
+    close: () => undefined,
+  };
+  const v = new Viewer({ cdp, session: () => "S1", out: () => undefined, takeover: () => false });
+  await v.refresh(); // fails
+  fail = false;
+  await v.refresh(); // must try again
+  assert.equal(calls.filter((m) => m === "Page.startScreencast").length, 2);
+  await v.refresh(); // started: no third call
+  assert.equal(calls.filter((m) => m === "Page.startScreencast").length, 2);
+});
