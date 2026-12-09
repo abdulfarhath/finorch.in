@@ -1247,6 +1247,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     ? await loginCtxOf(l, loginHost, snap).then((c) => (c ? loginUsername(pmRun(l), l.userId, c) : undefined))
     : undefined;
   let loginTyped: string | undefined;
+  let capped = false;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -1266,6 +1267,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     let actStep: string | undefined;
     const sentAt = await dbNowMs(t); // round 5 L1: the DB clock, as stored_files.created_at
     const sentOk = await updateTraining(t, l.runId, (tr, ls) => {
+      // Fix allow-loop: the hard cap on EVERY path (advance() is skipped by a refused OPEN's retry, a rule's held OPEN, a ladder rung).
+      if (tr.acts >= MAX_ACTS) { capped = true; return false; }
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
       actStep = stepIdOf(tr.nextNo);
@@ -1294,6 +1297,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const typedHost = pageHost(l.host);
   if (sent && sent !== "missing" && loginTyped !== undefined && typedHost) noteLoginTyped(l.runId, typedHost, loginTyped);
   loginTyped = undefined;
+  if (capped) { await finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`); return "done"; }
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
   if (a.target_id !== undefined && l.epoch !== undefined && !direct.url) extra.epoch = l.epoch;
@@ -1525,8 +1529,20 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     return askSnapshot(l);
   }
   if (failure === "open_not_allowed") {
-    await clearInFlight(l, undefined, false);
     const host = openHost(inf.url ?? "");
+    // Fix allow-loop (run 01a25c98): the app already allows this host, so the rule flow cannot help: the extension has an old
+    // allow-list. A failed try (bounded by MAX_TRIES), a look again later; then the owner, with the one thing that fixes it.
+    if (host && (await db(l, (t) => allowedHosts(t))).includes(host)) {
+      await clearInFlight(l, `The extension refused to open ${host} although the app allows it.`, true);
+      sendToRun(l.runId, { t: "allowlist_changed" });
+      if (((await current(l))?.tr.tries ?? 0) >= MAX_TRIES) {
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
+        return pauseWith(l, SKILL_MSG_TERMS.extensionCouldNotOpen(host), "OPEN_FAILED");
+      }
+      setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+      return;
+    }
+    await clearInFlight(l, undefined, false);
     return host ? ruleFlow(l, host, inf.url!, inf.reason) : undefined;
   }
   if (failure === "open_not_granted") {
@@ -3148,7 +3164,10 @@ async function onRunning(l: Live) {
   let open: string | undefined;
   if (tr.phase === "rule") {
     const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : false;
-    if (ok) open = tr.ruleUrl;
+    if (ok) {
+      open = tr.ruleUrl;
+      sendToRun(l.runId, { t: "allowlist_changed" }); // fix allow-loop: the rule was just confirmed (free mode or a card): the extension reads its list now
+    }
     await db(l, (t) => updateTraining(t, l.runId, (x) => {
       x.phase = "explore";
       x.rule = undefined;

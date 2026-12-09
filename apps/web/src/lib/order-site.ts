@@ -14,6 +14,7 @@ import { zAiPurpose } from "@orchesh/shared";
 import type { Tx } from "@orchesh/db";
 import { z } from "zod";
 import { cleanHost } from "./site-check";
+import { modelOpt } from "./ai/models";
 
 const URL_MAX = 200;
 
@@ -76,7 +77,7 @@ export async function siteCandidates(
   const ok = new Set(allowed.map((h) => h.toLowerCase()));
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "order-site", schema: zOut, tool, vars: { order: text, allowed: [...ok].slice(0, 40).join(", ") || "(none)" } },
+      { purpose: zAiPurpose.enum.route, prompt: "order-site", schema: zOut, tool, ...modelOpt("route"), vars: { order: text, allowed: [...ok].slice(0, 40).join(", ") || "(none)" } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}), ...(ctx.runId ? { runId: ctx.runId } : {}), ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     );
     const out: SiteCandidate[] = [];

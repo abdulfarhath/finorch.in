@@ -25,13 +25,16 @@ const EXPLORER = "src/lib/engine/explorer.ts", SHOT = "src/lib/ai/shot.ts", POLI
 const CALL = "../../packages/ai-proxy/src/call.ts", VISION = "../extension/src/page/vision.ts";
 
 export const PROOFS: Proof[] = [
-  { row: "models-map-opus-for-check-sonnet-for-pages", break: "check role mapped to Sonnet", patches: [P(MODELS, 'check: "opus", confirm', 'check: "sonnet", confirm')] },
-  { row: "models-map-opus-for-check-sonnet-for-pages", break: "page-reading switch (QUALITY_PAGE_MODEL) ignored", patches: [P(MODELS, "return e === \"opus\" || e === \"sonnet\" ? e : PAGE_READING;", "return PAGE_READING;")] },
-  { row: "models-map-opus-for-check-sonnet-for-pages", break: "brain role mapped to Sonnet", patches: [P(MODELS, 'plan: "opus", brain: "opus"', 'plan: "opus", brain: "sonnet"')] },
+  { row: "models-map-all-opus-by-default", break: "accurate tier answers Sonnet for page reading", patches: [P(MODELS, 'if (modelTier() === "accurate") return "opus";', 'if (modelTier() === "accurate") return "sonnet";')] },
+  { row: "models-map-all-opus-by-default", break: "low effort allowed in the accurate tier", patches: [P(MODELS, 'modelTier() === "fast";', "true;")] },
+  { row: "replay-confirms-are-opus-by-default", break: "confirm role on Sonnet in the accurate tier", patches: [P(MODELS, 'check: "opus", confirm: "opus"', 'check: "opus", confirm: "sonnet"')] },
+  { row: "models-map-fast-tier-sonnet-for-pages", break: "check role mapped to Sonnet", patches: [P(MODELS, 'check: "opus", confirm', 'check: "sonnet", confirm')] },
+  { row: "models-map-fast-tier-sonnet-for-pages", break: "page-reading switch (QUALITY_PAGE_MODEL) ignored", patches: [P(MODELS, "return e === \"opus\" || e === \"sonnet\" ? e : PAGE_READING;", "return PAGE_READING;")] },
+  { row: "models-map-fast-tier-sonnet-for-pages", break: "brain role mapped to Sonnet", patches: [P(MODELS, 'plan: "opus", brain: "opus"', 'plan: "opus", brain: "sonnet"')] },
   { row: "quality-off-restores-old-behaviour", break: "qualityFirst() always true", patches: [P(POLICY, "(): boolean => qualityOverride ??", "(): boolean => (qualityOverride, true) ??")] },
   { row: "quality-off-restores-old-behaviour", break: "model map ignores the switch", patches: [P(MODELS, "  if (!qualityFirst()) return undefined;\n", "")] },
   { row: "plan-shown-and-updated", break: "qualityPlan makes no call", patches: [P(QUALITY, "if (!model) return null; // quality is off", "return null;")] },
-  { row: "plan-shown-and-updated", break: "plan on Sonnet", patches: [P(MODELS, 'check: "opus", confirm: "sonnet", look: "opus", heal: "opus", plan: "opus"', 'check: "opus", confirm: "sonnet", look: "opus", heal: "opus", plan: "sonnet"')] },
+  { row: "plan-shown-and-updated", break: "plan on Sonnet", patches: [P(MODELS, 'heal: "opus", plan: "opus", brain: "opus"', 'heal: "opus", plan: "sonnet", brain: "opus"')] },
   { row: "check-blocks-done-when-message-missing", break: "final check never refuses Done", patches: [P(TRAINING, 'if (fin.happened !== "yes") {', "if (false) {")] },
   { row: "full-snapshot-no-cut-in-quality", break: "quality table budget cut to 6000 chars", patches: [P(EXPLORER, "QUALITY_TABLE_CHARS = 480_000;", "QUALITY_TABLE_CHARS = 6_000;")] },
   { row: "replay-confirms-before-act", break: "no confirm before a replay act", patches: [P(LOOP, "if (qualityFirst() && isAction(step) && !gateOf(st, step)", "if (false && isAction(step) && !gateOf(st, step)")] },

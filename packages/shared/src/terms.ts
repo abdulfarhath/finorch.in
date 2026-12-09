@@ -869,6 +869,8 @@ export const RELEARN_TERMS = {
 } as const;
 
 export const SKILL_MSG_TERMS = {
+  /** Fix allow-loop: the app allows the site but the extension keeps refusing to open it (it never learned the new rule). */
+  extensionCouldNotOpen: (host: string) => `The extension could not open ${host}. Reload the FINORCH extension, then press Continue.`,
   notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
   noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,
   imported: `Imported ${TERMS.subagent}`,

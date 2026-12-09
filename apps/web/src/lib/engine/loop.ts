@@ -1072,7 +1072,7 @@ async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snaps
 }
 
 /**
- * Q4: before a replay step acts, a quick confirm (Sonnet): is this the right page and the right target for the saved step?
+ * Q4: before a replay step acts, a quick confirm (Opus; Sonnet in the fast tier): is this the right page and the right target for the saved step?
  * A doubt gets an Opus look. Still a wrong page or target = the step is not done: the user is asked (repair). A model that
  * cannot answer (no key, outage, bad output) never blocks the run: the resolver's own checks go on. Code still types the
  * values (R2); this call only reads.

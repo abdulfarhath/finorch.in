@@ -32,6 +32,7 @@ import {
 } from "@orchesh/shared";
 import { z } from "zod";
 import { buildCdpCall, createCdpInput, mayAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
+import { allowedWithRefetch } from "./allow-check.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
@@ -602,8 +603,9 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
   const local = u.hostname === "localhost";
   if ((u.protocol !== "https:" && !(local && u.protocol === "http:")) || u.username || u.password)
     return { ok: false, failure: "open_bad_url" };
-  const hosts = await loadAllowlist();
-  if (!isAllowedUrl(u.href, hosts)) return { ok: false, failure: "open_not_allowed", host: u.hostname };
+  // Fix allow-loop: a miss drops the cache and fetches once more (a rule written mid-run is on the server, not in the cache).
+  const seen = await allowedWithRefetch(u.href, loadAllowlist, () => { allowlist = null; }, isAllowedUrl);
+  if (!seen.ok) return { ok: false, failure: "open_not_allowed", host: u.hostname };
   if (!SITE_ACCESS_ALL && !(await chrome.permissions.contains({ origins: [originPattern(u.hostname)] })))
     return { ok: false, failure: "open_not_granted", host: u.hostname };
   return { ok: true, url: u.href };
@@ -1680,6 +1682,12 @@ setFrameHandler((msg, raw) => {
     return;
   }
   if (msg.t === "start") return void queued(() => onStartFrame(msg));
+  // Fix allow-loop: the server confirmed a site rule during the run (free-mode auto-allow, a card): read the list again now.
+  if (msg.t === "allowlist_changed") {
+    allowlist = null;
+    void loadAllowlist().then(injectOpenTabs);
+    return;
+  }
   // M12 J6: not queued: it must reach the act that is running now (the queue waits for it).
   if (msg.t === "abort_step") return void abortStep(msg.run_id);
   if (msg.t === "approve_click") return void queued(() => onApproveClick(msg));
