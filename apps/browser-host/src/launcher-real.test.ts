@@ -2,8 +2,7 @@
 // (to switch uids) and Chrome (CHROME_BIN or /usr/bin/google-chrome): skipped otherwise, or with SMOKE=0.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync as rf, readdirSync } from "node:fs";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,9 +19,9 @@ function chromeUids(profile: string): number[] {
   const out: number[] = [];
   for (const pid of readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
     try {
-      const cmd = rf(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
       if (!cmd.some((a) => a.startsWith("--user-data-dir=") && a.endsWith(profile)) || !cmd[0]?.includes("chrome")) continue;
-      out.push(Number(/^Uid:\s+(\d+)/m.exec(rf(`/proc/${pid}/status`, "utf8"))![1]));
+      out.push(Number(/^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))![1]));
     } catch {
       /* a process that just exited */
     }
@@ -90,4 +89,91 @@ test("launcher (real): two users get two uids; A cannot read B's profile, cookie
     client.close();
   }
   assert.ok(readFileSync("/proc/self/status", "utf8").includes("Uid:\t0"), "the test itself stayed root");
+});
+
+
+// ── a HOSTILE user uid (real root, real uids, a stand-in "Chrome" that is just a shell script) ─────────────────
+
+async function hostile(): Promise<{ root: string; client: LauncherClient; stop(): void; mk(): Promise<LauncherClient> }> {
+  const root = mkdtempSync(join(tmpdir(), "finorch-hostile-"));
+  chmodSync(root, 0o755);
+  const bin = join(root, "fake-chrome");
+  // keeps running, and leaves a DETACHED daemon behind (setsid), like a compromised Chrome
+  writeFileSync(bin, "#!/bin/sh\nsetsid sleep 987 </dev/null >/dev/null 2>&1 &\nexec sleep 986\n", { mode: 0o755 });
+  const mk = () => LauncherClient.start({ profileRoot: join(root, "profiles"), chromeBin: bin, proxy: "http://127.0.0.1:9", noSandbox: true, devtools: "pipe", sockDir: join(root, "sock"), uidBase: 43000, uidCount: 20, hostUid: 43990, hostGid: 43990 });
+  const client = await mk();
+  return { root, client, mk, stop: () => client.close() };
+}
+const alive = (uid: number, cmd: string): boolean =>
+  readdirSync("/proc").some((n) => {
+    try {
+      return /^\d+$/.test(n) && new RegExp(`^Uid:\\s+${uid}\\b`, "m").test(readFileSync(`/proc/${n}/status`, "utf8")) && readFileSync(`/proc/${n}/cmdline`, "utf8").includes(cmd);
+    } catch {
+      return false;
+    }
+  });
+const until = async (f: () => boolean, ms = 5000) => {
+  for (let i = 0; i < ms / 50 && !f(); i++) await new Promise((r) => setTimeout(r, 50));
+  return f();
+};
+
+// real-hostile-uid
+test("launcher (real): a daemon the user's Chrome leaves behind dies with the session; root never walks or deletes in a dir the user controls; a FIFO cannot hang it; a '_' name keeps its uid", { skip, timeout: 120_000 }, async () => {
+  const h = await hostile();
+  try {
+    // 1) a detached daemon of the user's uid does not survive `kill` (it could keep swapping directories for symlinks while root works)
+    const a = await h.client.launch("user-a");
+    assert.ok(await until(() => alive(a.uid, "987")), "the daemon is running as the user's uid");
+    await h.client.kill("user-a");
+    assert.ok(await until(() => !alive(a.uid, "987") && !alive(a.uid, "986")), "after kill no process of that uid is left");
+
+    // 2) the user's own dir (made 755 by the user to break the fast path) is fixed at the top only: a file below it is NOT chowned by root
+    const dirA = join(h.root, "profiles", profileName("user-a"));
+    chmodSync(dirA, 0o755);
+    writeFileSync(join(dirA, "root-owned-below"), "x"); // written by root (the test)
+    await h.client.launch("user-a");
+    assert.equal(lstatSync(dirA).mode & 0o777, 0o700, "the top dir is fixed");
+    assert.equal(lstatSync(join(dirA, "root-owned-below")).uid, 0, "nothing below the user's own dir is given away by root");
+    await h.client.kill("user-a");
+
+    // 3) downloads: a symlink the user planted is removed as a link; the target outside is untouched; a FIFO does not hang the launcher
+    const files = h.client.downloads("user-a");
+    await files.prepare();
+    const dl = join(h.root, "profiles", "_downloads", profileName("user-a"));
+    const outside = join(h.root, "outside");
+    mkdirSync(outside, { mode: 0o700 });
+    writeFileSync(join(outside, "victim"), "keep");
+    symlinkSync(outside, join(dl, "s"));
+    assert.equal(as(a.uid, "mkfifo", join(dl, "aaaaaaaa-fifo-0001")).status, 0);
+    const t0 = Date.now();
+    assert.equal(await files.read("aaaaaaaa-fifo-0001", 100), undefined, "a FIFO is not read");
+    assert.ok(Date.now() - t0 < 3000, "and the launcher did not block on it");
+    await files.prepare();
+    assert.deepEqual(await files.list(), [], "emptied by the user's own uid");
+    assert.equal(readFileSync(join(outside, "victim"), "utf8"), "keep", "the symlink target outside is untouched");
+    h.client.close();
+
+    // 4) restart: a profile name that starts with '_' keeps its uid, and a new user never gets it
+    const c2 = await h.mk();
+    try {
+      const w = await c2.launch("_weird id");
+      assert.ok(profileName("_weird id").startsWith("_"));
+      await c2.kill("_weird id");
+      c2.close();
+      const c3 = await h.mk();
+      try {
+        const o = await c3.launch("someone-else");
+        assert.notEqual(o.uid, w.uid);
+        assert.equal((await c3.launch("_weird id")).uid, w.uid);
+        await c3.kill("someone-else");
+        await c3.kill("_weird id");
+      } finally {
+        c3.close();
+      }
+    } finally {
+      c2.close();
+    }
+  } finally {
+    h.stop();
+  }
 });

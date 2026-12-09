@@ -8,6 +8,19 @@ import type { LauncherConfig, LauncherReply } from "./launcher.ts";
 
 export type ChromeEndpoint = { uid: number } & ({ sock: string; port?: undefined; path?: undefined } | { port: number; path: string; sock?: undefined });
 
+/** What the host checks of the launcher's answer before it connects: a socket that is a socket owned by the host's uid, or (port mode) a port whose LISTEN socket belongs to the uid the launcher used. */
+export function checkEndpoint(r: { uid?: number; sock?: string; port?: number; path?: string }, hostUid: number, tcp?: () => string): ChromeEndpoint {
+  if (typeof r.uid !== "number" || r.uid < 1) throw new Error("bad launcher answer");
+  if (typeof r.sock === "string") {
+    const st = lstatSync(r.sock);
+    if (!st.isSocket() || st.uid !== hostUid) throw new Error("devtools socket is not ours");
+    return { sock: r.sock, uid: r.uid };
+  }
+  if (typeof r.port !== "number" || typeof r.path !== "string") throw new Error("bad launcher answer");
+  checkDevtoolsOwner(r.port, r.uid, tcp);
+  return { port: r.port, path: r.path, uid: r.uid };
+}
+
 type Pending = { resolve: (r: LauncherReply) => void; timer: NodeJS.Timeout };
 
 export class LauncherClient {
@@ -67,17 +80,7 @@ export class LauncherClient {
 
   /** Start the user's Chrome. The host does not trust the answer blindly: the DevTools socket must be owned by the uid the launcher says it used. */
   async launch(userId: string): Promise<ChromeEndpoint> {
-    const r = await this.ok({ t: "launch", userId });
-    if (typeof r.uid !== "number" || r.uid < 1) throw new Error("bad launcher answer");
-    if (typeof r.sock === "string") {
-      // the socket must be a real socket file that belongs to the host's uid (the one this process becomes after the drop) (and nobody else could have put it there)
-      const st = lstatSync(r.sock);
-      if (!st.isSocket() || st.uid !== this.hostUid) throw new Error("devtools socket is not ours");
-      return { sock: r.sock, uid: r.uid };
-    }
-    if (typeof r.port !== "number" || typeof r.path !== "string") throw new Error("bad launcher answer");
-    checkDevtoolsOwner(r.port, r.uid);
-    return { port: r.port, path: r.path, uid: r.uid };
+    return checkEndpoint(await this.ok({ t: "launch", userId }), this.hostUid);
   }
 
   async kill(userId: string): Promise<void> {

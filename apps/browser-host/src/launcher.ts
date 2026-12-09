@@ -4,7 +4,7 @@
 // It takes nothing from the host but a user id (and a download file name): no path, flag, environment or command line.
 // Every user gets a uid of their own (uid-alloc.ts), so one compromised Chrome cannot read another user's profile, cookies or
 // DevToolsActivePort, and the host (an unprivileged uid) can read none of them either.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { type Server, type Socket, createServer } from "node:net";
 import { constants, lchownSync, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +39,10 @@ export interface LauncherDeps {
   killGraceMs?: number;
   /** Tests only: the uid a file written by the (fake) Chrome of `uid` really has, when the test is not root and cannot chown. */
   fileUid?: (uid: number) => number;
+  /** Tests only: empty a download dir as `uid` (the real one needs root to switch uid). */
+  emptyDir?: (dir: string, uid: number) => boolean;
+  /** Tests only: kill every process of a uid (the real one scans /proc and needs root). */
+  killUid?: (uid: number) => void;
 }
 
 const userId = z.string().min(1).max(100);
@@ -53,6 +57,10 @@ export const zLauncherMsg = z.discriminatedUnion("t", [
 export type LauncherMsg = z.infer<typeof zLauncherMsg>;
 export type LauncherReply = { id: number; ok: true; port?: number; path?: string; sock?: string; uid?: number; bytes?: Buffer; names?: string[] } | { id: number; ok: false; error: string };
 
+const DL_ROOT = "_downloads";
+/** Run as the user: empty the directory named by argv[1] (children only; the dir itself stays). */
+const EMPTY_DIR = `const fs=require("fs");const d=process.argv[1];for(const n of fs.readdirSync(d))fs.rmSync(d+"/"+n,{recursive:true,force:true})`;
+const MAX_WALK = 200_000;
 const PATH_RE = /^\/devtools\/browser\/[A-Za-z0-9-]{8,64}$/;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -65,6 +73,8 @@ export class Launcher {
   private readonly polls: number;
   private readonly graceMs: number;
   private readonly fileUid: (uid: number) => number;
+  private readonly emptyDir: (dir: string, uid: number) => boolean;
+  private readonly killUid: (uid: number) => void;
   private readonly busy = new Map<string, Promise<unknown>>();
 
   constructor(readonly cfg: LauncherConfig, deps: LauncherDeps = {}) {
@@ -77,6 +87,8 @@ export class Launcher {
     this.polls = deps.polls ?? 100;
     this.graceMs = deps.killGraceMs ?? 3000;
     this.fileUid = deps.fileUid ?? ((u) => u);
+    this.emptyDir = deps.emptyDir ?? ((dir, uid) => spawnSync(process.execPath, ["-e", EMPTY_DIR, dir], { uid, gid: uid, cwd: "/", env: {}, stdio: "ignore", timeout: 30_000 }).status === 0);
+    this.killUid = deps.killUid ?? ((u) => this.killAllOf(u));
     this.scan();
   }
 
@@ -84,7 +96,7 @@ export class Launcher {
   private scan(): void {
     mkdirSync(this.cfg.profileRoot, { recursive: true, mode: 0o711 });
     for (const name of readdirSync(this.cfg.profileRoot)) {
-      if (name.startsWith("_")) continue;
+      if (name === DL_ROOT) continue; // exactly this name: a profile name that merely starts with "_" (a cleaned user id) is a real profile and keeps its uid
       const st = lstatSync(join(this.cfg.profileRoot, name));
       if (st.isDirectory()) this.alloc.claim(name, st.uid);
     }
@@ -101,7 +113,8 @@ export class Launcher {
     try {
       return await run;
     } catch (e) {
-      console.error("[launcher]", m.data.t, e instanceof Error ? e.message : typeof e); // the message only: never a path or an object
+      const code = (e as NodeJS.ErrnoException | undefined)?.code;
+      console.error("[launcher]", m.data.t, code ?? (e instanceof Error ? e.message : typeof e)); // an fs error carries a path in its message: log its code instead
       return { id, ok: false, error: `${m.data.t}_failed` };
     } finally {
       if (this.busy.get(key) === run) this.busy.delete(key);
@@ -135,13 +148,46 @@ export class Launcher {
 
   // ── profile dir ───────────────────────────────────────────────────────────────────────────────────────────
 
-  private chownTree(path: string, uid: number): void {
-    const st = lstatSync(path);
-    this.chown(path, uid, uid); // lchown: a symlink itself is given away, never followed
-    if (st.isDirectory()) for (const n of readdirSync(path)) this.chownTree(join(path, n), uid);
+  /** Every process of this uid is killed (a daemon that detached from Chrome outlives `kill` of the main pid). Root signals them one by one from /proc. */
+  private killAllOf(uid: number): void {
+    for (let round = 0; round < 5; round++) {
+      let any = false;
+      for (const n of readdirSync("/proc")) {
+        if (!/^\d+$/.test(n)) continue;
+        try {
+          if (Number(/^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${n}/status`, "utf8"))?.[1]) !== uid) continue;
+          process.kill(Number(n), "SIGKILL");
+          any = true;
+        } catch {
+          /* gone already */
+        }
+      }
+      if (!any) return;
+    }
   }
 
-  /** The profile dir exists as a REAL directory (not a symlink), mode 700, owned by the user's uid. Root has no CAP_FOWNER: chown to root, chmod, chown to the user. */
+  /**
+   * Walk a tree and give it to `uid`. ONLY for a legacy dir (owned by an uid that is not this user's), and only when no process of the
+   * old owner or of the new uid exists: nobody can swap a directory for a symlink under the walk. Regular files with other hard links are skipped.
+   */
+  private chownTree(path: string, uid: number, budget: { n: number }): void {
+    if (++budget.n > MAX_WALK) throw new Error("profile tree too large to hand over");
+    const st = lstatSync(path);
+    if (!st.isDirectory() && st.nlink > 1) return;
+    this.chown(path, uid, uid); // lchown: a symlink itself is given away, never followed
+    if (st.isDirectory()) for (const n of readdirSync(path)) this.chownTree(join(path, n), uid, budget);
+  }
+
+  /** One directory (no walk below it): root, mode 700, owner `uid`. Root has no CAP_FOWNER: chown to root, chmod, chown to the user. */
+  private fixTop(dir: string, uid: number): void {
+    const st = lstatSync(dir);
+    if ((st.mode & 0o777) === 0o700 && st.uid === uid && st.gid === uid) return;
+    this.chown(dir, 0, 0);
+    chmodSync(dir, 0o700);
+    this.chown(dir, uid, uid);
+  }
+
+  /** The profile dir is a REAL directory (not a symlink), mode 700, owned by the user's uid. The tree below it is never walked for a dir that is already the user's. */
   private ensureDir(dir: string, uid: number): void {
     let st = lstatSync(dir, { throwIfNoEntry: false });
     if (!st) {
@@ -149,14 +195,18 @@ export class Launcher {
       st = lstatSync(dir);
     }
     if (!st.isDirectory()) throw new Error("profile path is not a directory");
-    if ((st.mode & 0o777) === 0o700 && st.uid === uid && st.gid === uid) return;
+    if (st.uid === uid) return this.fixTop(dir, uid);
+    if (this.alloc.has(st.uid)) throw new Error("profile dir belongs to another user's uid"); // never hand one user's files to another
+    // legacy: a dir of the old shared chrome uid (or root). Nothing of that uid may still run while the tree is handed over.
+    if (st.uid !== 0) this.killUid(st.uid);
+    this.killUid(uid);
     this.chown(dir, 0, 0);
     chmodSync(dir, 0o700);
-    this.chownTree(dir, uid); // also the legacy files of a dir that belonged to another uid
+    this.chownTree(dir, uid, { n: 0 });
   }
 
   private profileDir = (profile: string): string => join(this.cfg.profileRoot, profile);
-  private dlDir = (profile: string): string => join(this.cfg.profileRoot, "_downloads", profile);
+  private dlDir = (profile: string): string => join(this.cfg.profileRoot, DL_ROOT, profile);
 
   // ── Chrome ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -236,7 +286,7 @@ export class Launcher {
   private readActivePort(file: string, uid: number): { port: number; path: string } | undefined {
     let fd: number | undefined;
     try {
-      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const st = fstatSync(fd);
       if (!st.isFile() || st.uid !== uid || st.size > 512) return undefined;
       const buf = Buffer.alloc(st.size);
@@ -257,37 +307,45 @@ export class Launcher {
     if (!p) return;
     this.procs.delete(profile);
     p.relay?.close();
-    if (p.proc.exitCode !== null) return;
+    if (p.proc.exitCode !== null) return void this.killUid(p.uid);
     const gone = new Promise<void>((r) => p.proc.once("exit", () => r()));
     p.proc.kill("SIGTERM");
     const t = setTimeout(() => p.proc.kill("SIGKILL"), this.graceMs);
     t.unref();
     await Promise.race([gone, sleep(this.graceMs + 500)]);
     clearTimeout(t);
+    this.killUid(p.uid); // helpers and any process Chrome left behind (setsid): none may outlive the session
   }
 
   killAll(): void {
-    for (const { proc, relay } of this.procs.values()) (relay?.close(), proc.kill("SIGKILL"));
+    for (const { proc, relay, uid } of this.procs.values()) (relay?.close(), proc.kill("SIGKILL"), this.killUid(uid));
     this.procs.clear();
   }
 
   // ── downloads ─────────────────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * Empty the user's download dir. The Chrome of that user may be running and may swap entries for symlinks at any moment, so root
+   * does NOT delete anything here: the contents are removed by a child running as the user's own uid (the worst it can do is delete
+   * the user's own files). Root only makes the (root-parented, so un-swappable) top dir and gives it to the user.
+   */
   private dlPrepare(profile: string): void {
     const uid = this.alloc.uidFor(profile);
-    const root = join(this.cfg.profileRoot, "_downloads");
+    const root = join(this.cfg.profileRoot, DL_ROOT);
     mkdirSync(root, { recursive: true, mode: 0o711 });
     const dir = this.dlDir(profile);
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { mode: 0o700 });
-    this.chown(dir, uid, uid);
+    const st = lstatSync(dir, { throwIfNoEntry: false });
+    if (st && !st.isDirectory()) rmSync(dir, { force: true }); // a file or symlink in the dir's place (the parent is root's: only root could have put it there)
+    if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir, { mode: 0o700 });
+    this.fixTop(dir, uid);
+    if (!this.emptyDir(dir, uid)) throw new Error("download dir could not be emptied");
   }
 
   private dlRead(profile: string, guid: string, max: number): Buffer | undefined {
     if (!GUID_RE.test(guid)) return undefined;
     let fd: number | undefined;
     try {
-      fd = openSync(join(this.dlDir(profile), guid), constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(join(this.dlDir(profile), guid), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const st = fstatSync(fd);
       if (!st.isFile() || st.uid !== this.fileUid(this.alloc.uidFor(profile)) || st.size < 1 || st.size > max) return undefined;
       const buf = Buffer.alloc(st.size);
@@ -301,7 +359,13 @@ export class Launcher {
 
   private dlWipe(profile: string, guid: string): void {
     if (!GUID_RE.test(guid)) return;
-    for (const s of ["", ".crdownload"]) rmSync(join(this.dlDir(profile), guid + s), { force: true });
+    for (const s of ["", ".crdownload"]) {
+      try {
+        rmSync(join(this.dlDir(profile), guid + s), { force: true }); // one name, not recursive: a symlink is removed itself, a directory is refused
+      } catch {
+        /* a directory of that name: left alone */
+      }
+    }
   }
 
   private dlList(profile: string): string[] {

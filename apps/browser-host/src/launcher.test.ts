@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,8 +135,10 @@ function rig(o: { onSpawn?: (dir: string, port: number) => void; tcp?: (table: {
   }) as never;
   const line = (t: { port: number; uid: number }, i: number) => `   ${i}: 0100007F:${t.port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 ${t.uid}        0 1 1 0000000000000000 100 0 0 10 0`;
   const readTcp = () => o.tcp?.(table) ?? `  sl  local_address ...\n${table.map(line).join("\n")}\n`;
-  const launcher = new Launcher(cfgFor(root), { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]), readTcp, polls: 3, killGraceMs: 10, fileUid });
-  return { root, spawned, chowned, launcher, table, procs };
+  const emptied: [string, number][] = [];
+  const killed: number[] = [];
+  const launcher = new Launcher(cfgFor(root), { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]), readTcp, polls: 3, killGraceMs: 10, fileUid, emptyDir: (d, u) => (emptied.push([d, u]), true), killUid: (u) => void killed.push(u) });
+  return { root, spawned, chowned, launcher, table, procs, emptied, killed };
 }
 
 // launcher-per-user-uid
@@ -237,8 +239,11 @@ test("launcher: after a restart a user keeps the uid that owns the profile dir; 
   mkdirSync(dir, { mode: 0o700 });
   const st = lstatSync(dir);
   // the dir is owned by this process's uid: pretend the range starts right there
-  const base = st.uid >= 1000 ? st.uid : undefined;
-  if (base === undefined) return; // root-owned test dir: nothing to claim
+  let base = st.uid >= 1000 ? st.uid : undefined;
+  if (base === undefined) {
+    chownSync(dir, 30001, 30001); // root-run suite: make the dir belong to an in-range uid, so the claim is really tested
+    base = 30001;
+  }
   const l = new Launcher(cfgFor(r.root, { uidBase: base, uidCount: 50, hostUid: 1, hostGid: 1 }), { fileUid, spawn: ((_b: string, args: string[], so: Spawned["o"]) => (writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "9100\n/devtools/browser/abcdef12-aaaa-bbbb\n"), { exitCode: null, kill() { return true; }, once() { return this; } })) as never, chown: () => undefined, readTcp: () => `h\n0: 0100007F:238C 00000000:0000 0A 0:0 0:0 0 ${base} 0 1`, polls: 2 });
   const a = await l.handle({ id: 1, t: "launch", userId: "kept" });
   assert.ok(a.ok && a.uid === base, "same uid as the dir's owner");
@@ -249,9 +254,13 @@ test("launcher: after a restart a user keeps the uid that owns the profile dir; 
 test("launcher downloads: a dir of the user's uid; read refuses symlinks, other owners, bad names and big files; wipe stays inside", async () => {
   const r = rig();
   const dir = join(r.root, "_downloads", profileName("u"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "left-by-an-earlier-session"), "x");
   assert.ok((await r.launcher.handle({ id: 1, t: "dl-prepare", userId: "u" })).ok);
-  assert.equal(lstatSync(dir).mode & 0o777, 0o700);
   const uid = r.launcher.alloc.uidFor(profileName("u"));
+  assert.deepEqual(r.emptied, [[dir, uid]], "the contents are removed by a child running as the USER's uid");
+  assert.ok(readdirSync(dir).includes("left-by-an-earlier-session"), "root itself deletes nothing in a dir the user's Chrome controls (symlink swaps)");
+  assert.equal(lstatSync(dir).mode & 0o777, 0o700);
   assert.deepEqual(r.chowned.at(-1), [dir, uid, uid]);
   const guid = "aaaaaaaa-1111-2222-3333-444444444444";
   writeFileSync(join(dir, guid), "hello");
@@ -352,4 +361,96 @@ test("launcher (pipe mode, the default): Chrome gets --remote-debugging-pipe and
   assert.equal(c.destroyed, false, "the first client is not disturbed");
   c.destroy();
   await l.handle({ id: 2, t: "kill", userId: "u" });
+});
+
+
+// launcher-no-root-walk
+test("launcher: a profile dir that already belongs to the user is NOT walked as root; a legacy dir is, but only after every process of the old and new uid is killed; another user's uid is never handed over", async () => {
+  const r = rig();
+  // already the user's uid (the chown below makes the dir look so): only the top dir is fixed
+  const first = await r.launcher.handle({ id: 1, t: "launch", userId: "mine" });
+  assert.ok(first.ok);
+  const dir = join(r.root, profileName("mine"));
+  mkdirSync(join(dir, "Default"), { recursive: true });
+  writeFileSync(join(dir, "Default", "Cookies"), "x");
+  const owner = lstatSync(dir).uid;
+  const same = new Launcher(cfgFor(r.root, { uidBase: owner >= 1000 ? owner : 20000, uidCount: 5, hostUid: 1, hostGid: 1 }), { spawn: (() => assert.fail("not started")) as never, chown: (p, u, g) => void r.chowned.push([p, u, g]), fileUid, killUid: (u) => void r.killed.push(u), emptyDir: () => true });
+  r.chowned.length = 0;
+  if (owner >= 1000) {
+    chmodSync(dir, 0o755); // the attacker's trick: break the fast path
+    await same.handle({ id: 2, t: "launch", userId: "mine" }).catch(() => undefined);
+    assert.ok(!r.chowned.some(([p]) => p.startsWith(join(dir, "Default"))), "nothing below the user's own dir is touched by root");
+  }
+  // legacy (owned by a uid outside every range): killed first, then walked, hard-linked files skipped
+  const legacy = rig();
+  const ld = join(legacy.root, profileName("old"));
+  mkdirSync(join(ld, "Default"), { recursive: true });
+  writeFileSync(join(ld, "Default", "Cookies"), "x");
+  writeFileSync(join(legacy.root, "outside-file"), "secret");
+  const { linkSync } = await import("node:fs");
+  linkSync(join(legacy.root, "outside-file"), join(ld, "Default", "hard"));
+  const a = await legacy.launcher.handle({ id: 3, t: "launch", userId: "old" });
+  assert.ok(a.ok);
+  const lst = lstatSync(ld);
+  assert.ok(lst.isDirectory());
+  assert.ok(legacy.killed.includes(a.uid!), "the new uid's processes are killed before the walk");
+  assert.ok(legacy.chowned.some(([p]) => p === join(ld, "Default", "Cookies")));
+  assert.ok(!legacy.chowned.some(([p]) => p === join(ld, "Default", "hard")), "a file with another hard link is skipped (it may be somebody else's)");
+  // a dir owned by an uid that belongs to ANOTHER profile is refused, never re-chowned
+  const x = rig();
+  const dx = join(x.root, profileName("victim"));
+  mkdirSync(dx, { mode: 0o700 });
+  const owner2 = lstatSync(dx).uid;
+  if (owner2 >= 1000) {
+    const l2 = new Launcher(cfgFor(x.root, { uidBase: owner2, uidCount: 5, hostUid: 1, hostGid: 1 }), { spawn: (() => assert.fail("not started")) as never, chown: () => assert.fail("no chown"), fileUid, killUid: () => undefined });
+    // "victim" holds owner2 after the scan; "thief" is a different profile whose dir is owned by that uid
+    const dt = join(x.root, profileName("thief"));
+    mkdirSync(dt, { mode: 0o700 });
+    const res = await l2.handle({ id: 4, t: "launch", userId: "thief" });
+    assert.equal(res.ok, false, "a dir owned by another user's uid is refused");
+  }
+});
+
+// launcher-underscore-name
+test("launcher: a profile name that starts with '_' keeps its uid after a restart; only the downloads dir name is skipped by the scan", async () => {
+  const root = mkdtempSync(join(tmpdir(), "finorch-us-"));
+  const dir = join(root, profileName("_weird id"));
+  assert.ok(profileName("_weird id").startsWith("_"));
+  mkdirSync(dir, { mode: 0o700 });
+  mkdirSync(join(root, "_downloads"), { mode: 0o700 });
+  const owner = lstatSync(dir).uid;
+  const base = owner >= 1000 ? owner : 30000;
+  if (owner < 1000) {
+    try {
+      chownSync(dir, base, base);
+    } catch {
+      return; // not root and not a normal uid: nothing to prove here (the root-run suite does)
+    }
+  }
+  const l = new Launcher(cfgFor(root, { uidBase: base, uidCount: 5, hostUid: 1, hostGid: 1 }), { chown: () => undefined });
+  assert.notEqual(l.alloc.uidFor(profileName("a-new-user")), base, "a new user never gets the uid that owns another user's profile, whatever its name starts with");
+  assert.equal(l.alloc.uidFor(profileName("_weird id")), base);
+});
+
+// client-endpoint-checks
+test("launcher client: the host refuses a DevTools endpoint whose socket is not its own, or whose TCP port belongs to another uid", async () => {
+  const { checkEndpoint } = await import("./launcher-client.ts");
+  const dir = mkdtempSync(join(tmpdir(), "finorch-ep-"));
+  const sock = join(dir, "a.sock");
+  const { createServer: srv } = await import("node:net");
+  const s = srv();
+  await new Promise<void>((r) => s.listen(sock, r));
+  const me = lstatSync(sock).uid;
+  try {
+    assert.deepEqual(checkEndpoint({ uid: 20000, sock }, me), { sock, uid: 20000 });
+    assert.throws(() => checkEndpoint({ uid: 20000, sock }, me + 1), /not ours/, "a socket another uid planted");
+    writeFileSync(join(dir, "plain"), "x");
+    assert.throws(() => checkEndpoint({ uid: 20000, sock: join(dir, "plain") }, me), /not ours/, "not a socket");
+    assert.throws(() => checkEndpoint({ uid: 0, sock }, me), /bad launcher answer/);
+    const tcp = () => `h\n0: 0100007F:2328 00000000:0000 0A 0:0 0:0 0 20001 0 1\n`;
+    assert.throws(() => checkEndpoint({ uid: 20000, port: 9000, path: "/devtools/browser/x" }, me, tcp), /another uid/);
+    assert.deepEqual(checkEndpoint({ uid: 20001, port: 9000, path: "/devtools/browser/x" }, me, tcp), { port: 9000, path: "/devtools/browser/x", uid: 20001 });
+  } finally {
+    s.close();
+  }
 });

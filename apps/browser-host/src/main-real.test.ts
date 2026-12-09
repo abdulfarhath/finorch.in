@@ -23,6 +23,8 @@ test("main (real, as root): reads the root-only secret file, binds, forks the la
   const secretFile = join(work, "secret");
   const SECRET = "main-real-secret-0123456789";
   writeFileSync(secretFile, SECRET, { mode: 0o600 });
+  const launchers = (): number => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => { try { return readFileSync(`/proc/${n}/cmdline`, "utf8").includes("launcher-main"); } catch { return false; } }).length;
+  const before = launchers();
   const { PATH } = process.env;
   const env = { PATH, BROWSER_HOST_SECRET_FILE: secretFile, APP_URL: "http://localhost:4519", EXTENSION_ORIGIN: "chrome-extension://abcdefghijklmnopabcdefghijklmnop", EXT_DIST: dist, PROFILE_ROOT: join(work, "profiles"), HOST_PORT: "4518", HOST_UID: "41990", HOST_GID: "41990", CHROME_UID_BASE: "41000", CHROME_UID_COUNT: "10" };
   const p: ChildProcess = spawn(process.execPath, [...process.execArgv, join(import.meta.dirname, "main.ts")], { env: env as never, stdio: ["ignore", "pipe", "pipe"] });
@@ -59,7 +61,7 @@ test("main (real, as root): reads the root-only secret file, binds, forks the la
     p.kill("SIGTERM");
     await new Promise((r) => (p.exitCode !== null ? r(0) : p.once("exit", r)));
   }
-  // the launcher goes with the host: nothing stays running as root
+  // the launcher goes with the host: no launcher-main process is left (an orphan would be re-parented to init, so look by command line)
   await new Promise((r) => setTimeout(r, 500));
-  assert.equal(readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => { try { return status(n).ppid === p.pid; } catch { return false; } }).length, 0);
+  assert.equal(launchers(), before, "no launcher outlives the host");
 });
