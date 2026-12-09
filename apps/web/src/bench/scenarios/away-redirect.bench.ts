@@ -11,6 +11,8 @@ import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { putTaskState } from "@orchesh/db";
 import { runById } from "../harness/flows";
+import { asOwner } from "../harness/gov-skills";
+import { humanDone } from "@/lib/engine/training";
 import { leave } from "../harness/states";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
@@ -21,7 +23,7 @@ const setFree = (w: World, on: boolean) =>
 const cards = async (w: World) => w.human.cards();
 
 /** A training run on a custom page (its own host, allowed) driven by `script`: the engine path of a chat start. */
-async function startOn(w: World, host: string, goal: string, o: { allow?: boolean } = {}): Promise<string> {
+async function startOn(w: World, host: string, goal: string, o: { allow?: boolean; afterStart?: () => Promise<void> } = {}): Promise<string> {
   if (o.allow !== false) await w.db.owner.insert(rules).values({ userId: w.user.id, domain: host, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
   await w.human.newChat().catch(() => undefined);
   const chatId = w.human.chatId!;
@@ -33,6 +35,7 @@ async function startOn(w: World, host: string, goal: string, o: { allow?: boolea
     return runId;
   }));
   await w.ext.start({ run_id: runId, mode: "training", title: goal, start_url: `https://${host}/` } as never);
+  await o.afterStart?.();
   await w.idle(4000).catch(() => undefined); // an away run polls every few seconds: never fully idle
   return runId;
 }
@@ -84,7 +87,68 @@ scenario("real-sign-in-redirect-still-waits", ROW, async (w) => {
   await leave(w, run as never);
 });
 
-// owner-ok-while-away-adopts-host: not covered here (the fake browser cannot make an agent click that leaves the site; see the report).
+// An away run on a non-sign-in page the SITE did not send us to: the owner (or anything) moved the tab while the explorer waited.
+// Not a positive site-made signal (no OPEN in flight, not the start load): the away wait stays, with its card.
+async function awayAfterOwnerMovedTheTab(w: World, to: string): Promise<string> {
+  await setFree(w, true);
+  w.browser.serve("teams.microsoft.com", () => ({ html: CHAT_HTML }));
+  w.browser.serve("docs.other.test", () => ({ html: SIGN_IN_HTML.replace("Sign in", "Docs") }));
+  w.browser.serve("third.other.test", () => ({ html: SIGN_IN_HTML.replace("Sign in", "Third") }));
+  let calls = 0;
+  w.model.use({ explore_act: (req) => {
+    if (viewOf(req).noPage) return { op: "OPEN", url: "https://teams.microsoft.com/", reason: "open the page" };
+    if (++calls === 1) void w.browser.load(w.browser.liveTabs()[0]!, `https://${to}/`, "GET", new URLSearchParams()); // the owner types another address
+    return { op: "WAIT", reason: "wait" };
+  } });
+  const id = await startOn(w, "teams.microsoft.com", "text farhath hi on teams");
+  return id;
+}
+
+scenario("owner-moved-tab-is-not-a-site-redirect-keeps-the-away-wait", ROW, async (w) => {
+  const id = await awayAfterOwnerMovedTheTab(w, "docs.other.test");
+  const run = await runById(w, id);
+  assert.equal(run?.loopState.training?.phase, "away", "no positive signal: the away wait stays");
+  assert.ok((await cards(w)).some((c) => c.t === "your_turn"), "the your-turn card");
+  assert.ok(!run?.loopState.training?.domains.includes("docs.other.test"), "the host is not adopted");
+  assert.ok(!(await hostsOf(w)).some((r) => r.d === "docs.other.test"), "no rule for it");
+  await leave(w, run as never);
+});
+
+scenario("owner-ok-while-away-adopts-host", ROW, async (w) => {
+  const id = await awayAfterOwnerMovedTheTab(w, "docs.other.test");
+  assert.equal((await runById(w, id))?.loopState.training?.phase, "away");
+  await w.human.say("it's done").catch(() => undefined);
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.ok(run?.loopState.training?.domains.includes("docs.other.test"), `the owner's ok adopted the host (phase ${run?.loopState.training?.phase})`);
+  assert.ok((await hostsOf(w)).some((r) => r.d === "docs.other.test" && r.v === "allow"), "free mode: the rule by code");
+  await leave(w, run as never);
+});
+
+scenario("owner-ok-for-another-host-is-refused", ROW, async (w) => {
+  const id = await awayAfterOwnerMovedTheTab(w, "docs.other.test");
+  const tab = w.browser.liveTabs()[0]!;
+  await w.browser.load(tab, "https://third.other.test/", "GET", new URLSearchParams()); // the tab moved on again, past the host the card named
+  await w.human.say("it's done").catch(() => undefined);
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.ok(!run?.loopState.training?.domains.includes("third.other.test"), "the host the owner never saw is not adopted");
+  assert.ok(!(await hostsOf(w)).some((r) => r.d === "third.other.test"), "no rule for it");
+  await leave(w, run as never);
+});
+
+scenario("humanDone-takes-no-consent-on-a-sign-in-away-run", ROW, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("teams.microsoft.com", () => ({ go: "https://login.microsoftonline.com/common" }));
+  w.browser.serve("login.microsoftonline.com", () => ({ html: SIGN_IN_HTML }));
+  script(w, /^open chat$/i);
+  const id = await startOn(w, "teams.microsoft.com", "text farhath hi on teams");
+  assert.equal((await runById(w, id))?.loopState.training?.phase, "away");
+  const r = await asOwner(w, (tx) => humanDone(tx, id, {}));
+  assert.equal(r, null, "a sign-in page is the owner's to finish: [done] does not adopt it");
+  assert.ok(!(await runById(w, id))?.loopState.training?.away?.consent, "no consent was stored");
+  await leave(w, (await runById(w, id)) as never);
+});
 
 // Fix 7: code's own "I am on this step now" was said while the run waited on the sign-in page (owner test 2).
 scenario("brain-never-claims-working-while-waiting", ROW, async (w) => {
@@ -95,9 +159,10 @@ scenario("brain-never-claims-working-while-waiting", ROW, async (w) => {
   const id = await startOn(w, "teams.microsoft.com", "text farhath hi on teams");
   assert.equal((await runById(w, id))?.status, "waiting_human");
   const before = (await w.human.cards()).length;
-  await w.human.say("it is done, go on").catch(() => undefined); // an away run polls: never idle
+  await w.human.say("it's done").catch(() => undefined); // an away run polls: never idle
   await w.idle(4000).catch(() => undefined);
   const said = JSON.stringify((await w.human.cards()).slice(before - 1).map((c) => c.data));
   assert.ok(!/I am on this step now/.test(said), `the run is waiting: no claim of working (${said.slice(0, 300)})`);
+  assert.ok(/not working now: the tab is on another site/.test(said), `code says the run waits on another site (${said.slice(0, 300)})`);
   await leave(w, (await runById(w, id)) as never);
 });

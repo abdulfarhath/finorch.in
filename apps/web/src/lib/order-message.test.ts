@@ -54,3 +54,13 @@ test("a person answer that is also the pattern's guess is kept: 'send ravi messa
 test("a quote that is not in the order is dropped", () => {
   assert.deepEqual(acceptAnswers(ORDER, ITEMS, [{ name: "session.contact", quote: "ravi", role: "person" }]), []);
 });
+
+test("regression: the same word at two places fills both values (the old equal-text dedupe dropped the second)", () => {
+  const order = "text hi to hi on whatsapp";
+  const got = acceptAnswers(order, ITEMS, [{ name: "session.contact", quote: "hi", role: "person" }, { name: "session.message", quote: "hi", role: "message" }]);
+  assert.deepEqual(pairs(got), [["session.contact", "hi"], ["session.message", "hi"]], "two places, two values");
+  const mail = acceptAnswers("email ravi subject hi body hi", [{ name: "session.subject", label: "Subject" }, { name: "session.body", label: "Body" }], [
+    { name: "session.subject", quote: "hi", role: "other" }, { name: "session.body", quote: "hi", role: "message" },
+  ]);
+  assert.equal(mail.length, 2, "subject and body both fill");
+});

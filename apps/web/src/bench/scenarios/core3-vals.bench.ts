@@ -11,7 +11,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { and, auditLog, eq, messages, putRunValue, readRunValueForTyping, rules, runValues, type Tx } from "@orchesh/db";
-import { proposeFromOrder, reapplyOrderValues } from "@/lib/order-values";
+import { fillFromOrder, proposeFromOrder, reapplyOrderValues } from "@/lib/order-values";
 import { loadRunView } from "@/lib/run-view";
 import { asOwner } from "../harness/gov-skills";
 import { intentReply } from "../harness/brain-policy";
@@ -219,6 +219,19 @@ scenario("a-correction-changes-the-order-values-of-the-run", {
   });
 });
 
+// Opus review 9 Dec: "hi" sits inside "which": a substring check let the AI's "hi" flip the contact on a step hint.
+scenario("a-quote-inside-another-word-of-the-correction-flips-nothing", { invariants: false }, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  await asOwner(w, async (tx) => {
+    assert.equal((await readRunValueForTyping(tx, ctx.runId, "session.contact"))?.value, "chinnu", "the order gave chinnu");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }) });
+    const r = await reapplyOrderValues(tx, ctx, WA, "click the chat which is first");
+    assert.deepEqual(r.changed, [], "nothing changed");
+    assert.equal((await readRunValueForTyping(tx, ctx.runId, "session.contact"))?.value, "chinnu", "the value stays");
+  });
+});
+
 scenario("propose-keeps-a-value-the-user-typed", {}, async (w) => {
   await w.human.say(WA);
   const ctx = await ofRun(w);
@@ -310,7 +323,7 @@ scenario("a-spoken-correction-changes-the-value-says-so-and-redoes-the-type", {
   await w.human.say("search for chinnu in the search box first");
   await w.idle();
   const value = await asOwner(w, (tx) => readRunValueForTyping(tx, run.id, "session.contact"));
-  assert.equal(value?.value, "chinnu", `the run's value changed (${JSON.stringify(w.model.log.filter((r) => r.tool === "brain_reply").slice(-2).map((r) => [r.text.slice(r.text.lastIndexOf("<state>"), r.text.lastIndexOf("<state>") + 600), JSON.stringify(r.out ?? r.reply ?? "").slice(0, 300)]))})`);
+  assert.equal(value?.value, "chinnu", "the run's value changed");
   const cards = (await w.human.cards()).map((c) => String((c.data as { markdown?: string }).markdown ?? ""));
   assert.ok(cards.some((m) => m.includes("Used “chinnu” from your order as Contact")), "the Used card says what changed");
   const reply = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
@@ -332,3 +345,25 @@ scenario("a-spoken-step-hint-changes-no-value-and-says-no-value-changed", {
   const all = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
   assert.ok(!/ is now “/.test(all), "no 'is now' for a step hint");
 });
+
+// Owner 9 Dec: "text hi to chinnu on whatsapp": the slot "Contact name to message" took "hi" because its label had the word
+// message. The AI names each quote's value and role; code only verifies. Through fillFromOrder with a stubbed AI transport.
+const TEXT_HI = "text hi to chinnu on whatsapp";
+const SLOTS = [{ name: "session.recipient", label: "Contact name to message" }, { name: "session.body", label: "Message to send" }];
+const slotRow = (title: string, answers: unknown[], expect: { contact?: string; message?: string }) =>
+  scenario(title, { invariants: false, world: { model: { order_propose: () => ({ values: [] }) } } }, async (w) => {
+    await w.human.say(WA);
+    const ctx = await ofRun(w);
+    await asOwner(w, async (tx) => {
+      w.model.use({ order_values: () => ({ answers }) });
+      await fillFromOrder(tx, ctx, TEXT_HI, SLOTS);
+      const contact = (await readRunValueForTyping(tx, ctx.runId, "session.recipient"))?.value;
+      const message = (await readRunValueForTyping(tx, ctx.runId, "session.body"))?.value;
+      assert.notEqual(contact, "hi", "hi is never the contact");
+      assert.equal(contact, expect.contact, "the contact slot");
+      assert.equal(message, expect.message, "the message slot");
+    });
+  });
+slotRow("order-slots-text-hi-to-chinnu-the-ai-roles-decide", [{ name: "session.recipient", quote: "chinnu", role: "person" }, { name: "session.body", quote: "hi", role: "message" }], { contact: "chinnu", message: "hi" });
+slotRow("order-slots-answer-without-a-role-is-thrown-away", [{ name: "session.recipient", quote: "hi" }, { name: "session.body", quote: "hi" }], {});
+slotRow("order-slots-role-other-never-takes-the-contact-before-a-person", [{ name: "session.recipient", quote: "hi", role: "other" }, { name: "session.body", quote: "hi", role: "message" }, { name: "session.other", quote: "chinnu", role: "person" }], { message: "hi" });

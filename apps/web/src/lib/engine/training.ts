@@ -1352,9 +1352,13 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     // X13: the run tab is on a host outside the allow-list. Nothing ran there; not a failed try (D-99).
     l.sent.shift();
     if ((await current(l))?.tr.stuck?.done) await doneChecked(l, undefined); // M8 F3: the step led off the site
-    const inf = (await current(l))?.tr.inFlight;
-    // 9 Dec: no act of the agent on the old page (the start page's own load, an OPEN, a WAIT): the SITE sent the tab on.
-    const siteMade = (!inf || inf.op === "OPEN") && (l.lastActOp === undefined || l.lastActOp === "OPEN" || l.lastActOp === "WAIT");
+    const nowTr = (await current(l))?.tr;
+    const inf = nowTr?.inFlight;
+    // 9 Dec: site-made only from a positive signal. (a) An OPEN of ours is in flight: its redirect chain ended on this host.
+    // (b) The run's own start-page load: the start URL is set and no snapshot was taken yet (tr.reset unset, no act).
+    // Anything else (the owner typing a URL, a late redirect after our CLICK or TYPE, a WAIT) keeps the away wait.
+    // shortcut: the extension does not send the redirect URL (only the host), so the rule's URL is https://<host>/ — upgrade: carry the URL in the away result.
+    const siteMade = inf?.op === "OPEN" || (!inf && !!nowTr?.startUrl && !nowTr.reset && nowTr.acts === 0 && l.lastActOp === undefined);
     if (inf?.op === "OPEN") {
       // The OPEN did navigate: the site sent the tab on (Gmail -> accounts.google.com to sign in).
       const host = openHost(inf.url ?? "");
@@ -2686,7 +2690,10 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false)
   if (!cur || isTerminal(cur.status)) return;
   if (cur.tr.phase === "away") {
     // The owner said go on while the tab is on a page that is not a sign-in: it is the task's site now.
-    if (cur.tr.away?.consent && !cur.tr.away.kind && host && !awayKind(host, undefined) && (await adoptRedirectHost(l, host))) return;
+    // Only the host the owner was shown (tr.away.host): another host than the one the card named gets no consent.
+    const consented = !!cur.tr.away?.consent && !cur.tr.away.kind;
+    if (consented && host && host === cur.tr.away?.host && !awayKind(host, undefined) && (await adoptRedirectHost(l, host))) return;
+    if (consented) await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.away) tr.away.consent = undefined; }));
     if (cur.status === S.running) {
       await db(l, (t) => moveTo(l, t, S.waiting_human));
       await notify(l);

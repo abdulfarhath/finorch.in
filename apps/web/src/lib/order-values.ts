@@ -148,8 +148,8 @@ export function acceptAnswers(
 }
 
 /**
- * Tries to fill `items` (value names + labels) of the run `ctx.runId` from `order`, that run's own order. M9 H3: a
- * one AI call at most (no pattern fills a value: an AiError saves nothing and the run asks);
+ * Tries to fill `items` (value names + labels) of the run `ctx.runId` from `order`, that run's own order. M9 H3: One
+ * AI call at most (no pattern fills a value: an AiError saves nothing and the run asks);
  * none when the order is empty or no item may be taken from an order. Only names the run does not hold a valid value
  * of are filled (`replace`: also a value an order gave, source `order`); a value the user typed or a file gave is
  * never overwritten. AiError -> [] (the ai_usage row stays in the caller's tx). Returns what was saved (the quote is
@@ -230,7 +230,13 @@ export async function reapplyOrderValues(
   if (!rows.length) return none;
   const before = new Map<string, string>();
   for (const r of rows) before.set(r.name, (await readRunValueForTyping(tx, ctx.runId, r.name))?.value ?? "");
-  const inWords = (q: string) => words.toLowerCase().includes(q.trim().toLowerCase());
+  // The quote must stand as its own word(s) inside the correction ("hi" is not in "which").
+  const inWords = (q: string) => {
+    const t = q.trim();
+    if (!t) return false;
+    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "iu").test(words);
+  };
   const same: OrderFilled[] = [];
   const changed = await fillFromOrder(tx, ctx, `${words} (the order: ${goal})`, rows.map((r) => ({ name: r.name, label: r.label ?? r.name })), {
     replace: true,
