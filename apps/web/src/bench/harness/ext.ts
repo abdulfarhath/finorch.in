@@ -16,7 +16,6 @@
  * Every frame in and out is logged; each `progress` frame is logged WITH the page state at that moment (the
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
-import { sleepReal } from "./clock";
 import { allowedWithRefetch } from "../../../../extension/src/allow-check.ts";
 import { withPressId } from "../../../../extension/src/press-id";
 import { createHash } from "node:crypto";
@@ -160,8 +159,9 @@ export class FakeExtension {
 
   private async allowed(): Promise<string[]> {
     const hosts = await (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
-    // The real read crosses chrome.* (an async hop, never a bare microtask): keep that hop so act timing in the bench stays as before the cache.
-    await sleepReal(2);
+    // TIMING ONLY: the read before the cache cost one DB query per call, and scenarios (replay-walks-loop, side-task-values-isolated)
+    // race the extension against the server at that pace. The query still runs; its answer is dropped: the cache decides.
+    await this.fetchAllowed();
     return hosts;
   }
 
