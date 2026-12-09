@@ -486,7 +486,7 @@ scenario("result-csv-after-the-sheet-is-replaced", { invariants: { skip: ["I1", 
   const r = await w.as(() => withUser(appDb(), w.user.id, (tx) => resultCsv(tx, w.user.id, listId)));
   assert.ok(r.ok, "the owner still gets the result");
   if (!r.ok) return;
-  const lines = r.body.replace(/^﻿/, "").trim().split(/\r?\n/);
+  const lines = r.body.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   assert.equal(lines[0], "Row,Status,Note");
   assert.deepEqual(lines.slice(1), ["1,done,", "2,done,"]);
   assert.ok(!/Amma|Ravi|note one/.test(r.body), "no sheet cell in the fallback");
