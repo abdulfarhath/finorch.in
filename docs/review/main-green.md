@@ -92,6 +92,7 @@ checked and do not leak between rows.
 | `pnpm test` run 1 (unit + whole bench) | unit 2253/2253, bench 648/648 |
 | `pnpm test` run 2, right after | unit 2253/2253, bench 648/648 |
 | after merging origin/main (lane/live-tests #7), `pnpm test` once more | unit 2254/2254, bench 649/649; typecheck, eslint, extension build green |
+| after merging origin/main again (lane/never-stuck #9, e6e45c72), `pnpm test` | unit 2274/2274, bench 668/668; typecheck, eslint, extension build green |
 
 Mutation proofs: `replay-walks-loop` red with the `stale_target` re-resolve removed (the state before this lane); the rollback
 row red with the old sleep and a 20 ms database hold, green with `w.idle()`; `test-switches.bench.ts` red with the old
