@@ -84,3 +84,11 @@ export const STUCK_GRACE_NOTE = "You answered STUCK, but your last action worked
  * A replay step that failed on such a page is not evidence that the saved steps stopped working (relearn.ts ignores it).
  */
 export const pageStillLoading = (s: Snapshot): boolean => actionableCount(s) < LOAD_MIN_CONTROLS && !showsGate(s);
+
+/**
+ * Did the step fail on a page that showed (almost) nothing, as the FAILURE snapshot saw it? The page the step started on
+ * does not say: one control that stayed so through the whole wait (loadWait few_ok, `loadedSig`) is a loaded error page
+ * ("Reload" link only), its failure is real, so that look never counts as loading.
+ */
+export const failedOnLoadingPage = (st: { loadedSig?: string }, failure: Snapshot | undefined): boolean =>
+  !!failure && pageStillLoading(failure) && failure.page_sig !== st.loadedSig;

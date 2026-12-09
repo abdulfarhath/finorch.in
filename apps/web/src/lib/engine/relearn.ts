@@ -16,15 +16,23 @@ export const RELEARN_AFTER = 2;
 
 type ReplayRow = { status: string; loopState: { needsRepair?: string; repairWhy?: "page_loading" } | null; createdAt?: Date };
 
+const brokeOrWaited = (r: ReplayRow) => r.status === "failed" || r.status === "needs_repair" || (r.status !== "done" && !!r.loopState?.needsRepair);
+
+/** True when the replay ended in repair only because the page still showed nothing (marker written by that hand-over). */
+const onLoadingPage = (r: ReplayRow) => r.loopState?.repairWhy === "page_loading" && brokeOrWaited(r);
+
 /** True when a replay run ended in repair (failed, needs_repair, or a step it could not do after self-heal). */
 export const endedInRepair = (r: ReplayRow) =>
   // 9 Dec: a replay whose step failed only because the page was still loading (0 controls) is no sign the steps broke.
-  r.loopState?.repairWhy === "page_loading" ? false
-    : r.status === "failed" || r.status === "needs_repair" || (r.status !== "done" && !!r.loopState?.needsRepair);
+  !onLoadingPage(r) && brokeOrWaited(r);
+
+/** A page that stays blank run after run is a real problem: this many loading failures in a row count after all. */
+export const LOADING_CAP = 3;
 
 /** RC-9 on the newest replays of a skill (newest first): the last RELEARN_AFTER all ended in repair. */
 export const relearnFrom = (newestFirst: readonly ReplayRow[]) =>
-  newestFirst.length >= RELEARN_AFTER && newestFirst.slice(0, RELEARN_AFTER).every(endedInRepair);
+  (newestFirst.length >= RELEARN_AFTER && newestFirst.slice(0, RELEARN_AFTER).every(endedInRepair))
+  || (newestFirst.length >= LOADING_CAP && newestFirst.slice(0, LOADING_CAP).every(onLoadingPage));
 
 /**
  * Is the skill (subagent) due for a re-learn? Reads the newest replay runs of its LIVE version (the newest approved,
@@ -55,7 +63,7 @@ export async function relearnState(tx: Tx, subagentId: string): Promise<RelearnS
     .orderBy(desc(skills.version)).limit(1);
   if (!live) return "none";
   const rows = await tx.select({ status: runs.status, loopState: runs.loopState, createdAt: runs.createdAt }).from(runs)
-    .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(RELEARN_AFTER);
+    .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(LOADING_CAP);
   if (!relearnFrom(rows as ReplayRow[])) return "none";
   const relearns = await tx.select({ createdAt: runs.createdAt }).from(runs)
     .where(and(eq(runs.mode, "training"), sql`${runs.loopState}->'training'->>'relearnOf' = ${subagentId}`))

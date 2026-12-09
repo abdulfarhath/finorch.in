@@ -87,7 +87,7 @@ import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { actionableCount, CANT_READ, loadDecision, pageStillLoading, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
+import { actionableCount, CANT_READ, failedOnLoadingPage, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
@@ -500,7 +500,7 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  * asked), and one gate adds at most EXT_GATE_ROWS_MAX rows to a run; past that the extension still holds its own
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
-async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
+async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string; loading?: boolean } = {}) {
   // Round 5c: a saved Submit / Send step whose LIVE page now says payment is a PAYMENT turn ("your turn: pay"), not "Click Submit?".
   if (kind === G.SUBMIT && stepId && livePaymentOnPage(st.snap, approveTargetOf(st.recipe.steps.find((s) => s.id === stepId))?.label)) kind = G.PAYMENT;
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
@@ -524,6 +524,12 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // CORE2-5 phase 2 (RN-5, A1): a saved replay step the run could not do is `needs_repair` ("needs repair: step n"),
     // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
     const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
+    // 9 Dec (fix-relearn2): the "page was still loading" marker belongs to THIS hand-over only: every hand-over that
+    // sets needs_repair writes it fresh, so an old marker never hides a later real failure from the re-learn rule.
+    if (repair) {
+      const why = opts.loading ? "page_loading" : undefined;
+      if (st.repairWhy !== why) { st.repairWhy = why; await saveState(t, st); }
+    }
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // D-integ-review1 (H1): an owner-final gate (SUBMIT; a last DSC / EVC) opened on a government page: the owner's Submit is
     // owed (also when the recipe's domains did not say so). A gate with no recipe step (the page showed it) counts (fail closed).
@@ -903,6 +909,7 @@ async function steps(st: RunState): Promise<void> {
  * D-fixg: replay's loading wait, the same decision as training (loadDecision, LOAD_BACKOFF_MS). "go": act on this page.
  * "stop": a new look is asked after the next wait, or the user has the step (the wait is over and the page shows nothing).
  */
+
 async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise<"go" | "stop"> {
   const controls = actionableCount(snap);
   const n = st.loadWaits ?? 0;
@@ -927,7 +934,8 @@ async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise
     return "stop";
   }
   st.loadWaits = st.loadWaitedMs = st.loadPaid = undefined;
-  await handToHuman(st, G.BLOCKED, step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" }, why: CANT_READ });
+  // The page showed nothing for the whole back-off (a splash): no sign the saved steps broke, so no count toward a re-learn.
+  await handToHuman(st, G.BLOCKED, step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" }, why: CANT_READ, loading: true });
   return "stop";
 }
 
@@ -1162,9 +1170,10 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   }
   // No table like the saved one (or the page would not answer): the run needs repair; the owner does this step.
   st.needsRepair = step.id;
-  st.repairWhy = pageStillLoading(snap) ? "page_loading" : undefined;
+  const loading = failedOnLoadingPage(st, snap);
+  st.repairWhy = loading ? "page_loading" : undefined;
   await tx(st, (t) => saveState(t, st));
-  await handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" }, repair: true });
+  await handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" }, repair: true, loading });
 }
 
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
@@ -1268,10 +1277,12 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
   const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
   // CORE2-3 (RC-8, RC-9): the step could not be done after the self-heal: the run needs repair (counted for a re-learn).
-  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; st.repairWhy = pageStillLoading(snap) ? "page_loading" : undefined; await tx(st, (t) => saveState(t, st)); }
+  const loading = exec === undefined && failedOnLoadingPage(st, r.snapshot);
+  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; st.repairWhy = loading ? "page_loading" : undefined; await tx(st, (t) => saveState(t, st)); }
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: exec === undefined && REPAIR.has(r.failure),
+    loading,
     why: r.detail,
   });
   return true;
