@@ -16,6 +16,7 @@ import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, zAiPurpo
 import { z } from "zod";
 import { REPEAT_COUNT_NAME } from "./engine/extend-types";
 import { FROM_ORDER, checkValue } from "./sessions";
+import { modelOpt } from "./ai/models";
 
 export { FROM_ORDER };
 const QUOTE_MAX = 200;
@@ -185,7 +186,7 @@ export async function fillFromOrder(
   try {
     ({ output: out } = await call(
       {
-        purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool,
+        purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool, ...modelOpt("route"),
         // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
         // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
         vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
@@ -293,7 +294,7 @@ export async function proposeFromOrder(
   let out: z.output<typeof zPropose>;
   try {
     ({ output: out } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "order-propose", schema: zPropose, tool: proposeTool, vars: { order: text } },
+      { purpose: zAiPurpose.enum.route, prompt: "order-propose", schema: zPropose, tool: proposeTool, ...modelOpt("route"), vars: { order: text } },
       { tx, userId: ctx.userId, sessionId: ctx.sessionId, runId: ctx.runId, ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     ));
   } catch (e) {

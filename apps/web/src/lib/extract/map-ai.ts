@@ -11,6 +11,7 @@
 import { AiError, call, loadPrompt, maskPii, scrubPageText, HIDDEN_TEXT, type CallCtx, type CodeTool } from "@orchesh/ai-proxy";
 import { zAiPurpose, zExtractionMap, type ExtractFormat, type ExtractionMap, type PageStructure, type SourceInfo } from "@orchesh/shared";
 import { z } from "zod";
+import { modelOpt } from "../ai/models";
 
 export interface MapAsk {
   (req: { system: string; user: string; tool: CodeTool; purpose?: "explore" | "repair" }): Promise<{ input: unknown; turns: number }>;
@@ -184,7 +185,7 @@ export function realMapAsk(ctx: CallCtx): MapAsk {
   return async (req) => {
     try {
       const out = await call(
-        { purpose: req.purpose === "repair" ? zAiPurpose.enum.repair : zAiPurpose.enum.explore, prompt: "extraction-map", vars: { request: req.user }, schema: zMapAnswer },
+        { purpose: req.purpose === "repair" ? zAiPurpose.enum.repair : zAiPurpose.enum.explore, prompt: "extraction-map", vars: { request: req.user }, schema: zMapAnswer, ...modelOpt("route") },
         ctx,
       );
       return { input: out.output, turns: out.turns };
