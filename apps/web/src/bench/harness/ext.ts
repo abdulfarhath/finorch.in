@@ -17,19 +17,21 @@
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
 import { withPressId } from "../../../../extension/src/press-id";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { fakeShot, realShot, type ShotMode } from "./shot";
-import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
+import { approvedClick, execAct, expectCheck, look, secretFill, type BenchFile, type Look } from "./exec";
+import type { Check } from "@orchesh/shared";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
   "gate", "human_step", "paused", "invalid_act", "open_bad_url", "open_not_allowed", "no_page", "stale_target", "no_match", "no_effect", "not_typed",
-  "tab_gone",
+  "tab_gone", "file_unavailable",
 ] as const;
 
 export type ExtStartMsg = {
@@ -84,6 +86,17 @@ export class FakeExtension {
   private shotReq?: { ids: number[]; sig: string };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
+  /**
+   * Feature #8: how this extension fetches an UPLOAD act's file (the real one GETs /api/extension/runs/:run/files/:key
+   * with the device token; a scenario sets this to call that route). undefined = `file_unavailable`.
+   */
+  fetchFile?: (runId: string, key: string) => Promise<BenchFile | undefined>;
+  /** Feature #8: a bench hook after a successful CLICK (a scenario simulates the site's download here). */
+  afterClick?: (runId: string, el: Element) => Promise<void>;
+  /** fix7: a bench hook that edits the `check` of a result (the page's own error, as the real extension would report it). */
+  patchCheck?: (check: Check, el: Element | undefined) => void;
+  /** Feature #8: every file the page received (never the bytes: name, size, mime, sha256 only). */
+  readonly uploads: { runId: string; key: string; name: string; size: number; mime: string; sha256: string }[] = [];
   /** L2: every WAIT the server sent (the learned wait is one long WAIT, a probe is a ladder of short ones). */
   readonly waits: { runId: string; ms: number }[] = [];
   /** Bench hook (D-core3-b5b): every OPEN `do` is answered with this failure (e.g. open_not_granted). */
@@ -391,7 +404,7 @@ export class FakeExtension {
     const held = this.held();
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
-    const act = f.act as { op: string; target_id?: number; url?: string; option?: string; submit?: boolean };
+    const act = f.act as { op: string; target_id?: number; url?: string; option?: string; submit?: boolean; file?: string };
     this.shotReq = Array.isArray(raw.shot_ids) && typeof raw.shot_sig === "string" ? { ids: raw.shot_ids as number[], sig: raw.shot_sig } : undefined;
     const prepare = this.mode === "prepare" || this.mode === "demo";
     if (prepare && act.op !== "WAIT") return this.send({ t: "result", ok: false, failure: "invalid_act" });
@@ -434,7 +447,11 @@ export class FakeExtension {
       else {
         const el = act.target_id !== undefined ? at.snapshot.els[act.target_id] : undefined;
         const started = tick();
-        const r = await execAct(tab, at, act, value);
+        const file = act.op === "UPLOAD" && act.file ? await this.fetchFile?.(runId, act.file) : undefined;
+        const r = await execAct(tab, at, act, value, file);
+        if (file && r.reply.ok) this.uploads.push({ runId, key: act.file!, name: file.name, size: file.bytes.length, mime: file.mime, sha256: createHash("sha256").update(file.bytes).digest("hex") });
+        // fix6: the site's download starts at the click whatever the page does after it (a download button often changes no page)
+        if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);
         acted = r.el;
         failure = r.reply.ok ? undefined : r.reply.failure;
         this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: failure ?? "ok", at: started });
@@ -451,6 +468,7 @@ export class FakeExtension {
     if (!tab) return this.send({ t: "result", ok: false, failure: "no_page" });
     const after = look(tab);
     const check = expectCheck(before, after, acted, act.target_id);
+    this.patchCheck?.(check, acted);
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
     this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
     await this.afterSnapshot(tab, after);

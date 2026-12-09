@@ -93,3 +93,11 @@
 .run-where { display: inline-flex; align-items: center; gap: var(--space-2xs); flex: none; font-size: var(--text-sm); color: var(--color-ink-2); }
 .run-where select { min-height: var(--control-xs); border-radius: 8px; border: 0; background: var(--color-paper-3); color: var(--color-ink); padding: 0 var(--space-xs); font: inherit; }
 .run-where select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* Feature #8: files the run kept. Same bubble fill as the card; one thin row per file; no borders or shadows. */
+.run-files { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-radius: 12px; background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-sm); line-height: 20px; }
+.hm .run-files__h { margin: 0; font: 600 var(--text-md)/20px var(--font-body); letter-spacing: normal; text-transform: none; }
+.run-files__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.run-files__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; }
+.run-files__main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 12rem; }
+.run-files__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }

@@ -34,6 +34,7 @@ test("0024 in the journal: after 0022 (and after learn's 0023 when it is there),
   const at = (t: string) => j.entries.findIndex((x) => x.tag === t);
   assert.ok(at("0024_skill_find") > at("0022_order_values_fix"));
   if (at("0023_learn_memory") >= 0) assert.equal(at("0024_skill_find"), at("0023_learn_memory") + 1, "learn's 0023 runs right before 0024");
-  assert.equal(j.entries.at(-1), e, "0024 is the last entry");
+  // Integ (9 Dec 2026): later lanes' migrations (0030+) follow 0024 in merge order; every one of them keeps a larger `when` (checked above).
+  assert.ok(j.entries.slice(at("0024_skill_find") + 1).every((x) => x.tag > "0024"), "only later-numbered migrations follow 0024");
   assert.ok(e.when > 1796900000000, "after lane/learn's 0023 (when 1796900000000), so a database that has applied 0023 still applies 0024");
 });

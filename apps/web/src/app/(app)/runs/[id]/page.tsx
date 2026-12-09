@@ -6,6 +6,9 @@ import { TERMS } from "@orchesh/shared";
 import { extensionId } from "@/lib/extension-id";
 import { loadRunView } from "@/lib/run-view";
 import { withRequestUser } from "@/lib/session";
+import { listStoredFiles } from "@orchesh/db";
+import { toFileItem } from "@/lib/stored-file-view";
+import { RunFiles } from "./RunFiles";
 import { RunLive } from "./RunLive";
 
 import "./run.css";
@@ -20,10 +23,18 @@ export const metadata: Metadata = { title: TERMS.run };
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
-  const view = await withRequestUser((tx) => loadRunView(tx, id.data)).catch((e: unknown) => {
+  const data = await withRequestUser(async (tx) => ({
+    view: await loadRunView(tx, id.data),
+    files: (await listStoredFiles(tx, { runId: id.data })).map(toFileItem), // feature #8: the files this run kept
+  })).catch((e: unknown) => {
     if (e instanceof RunError) return null;
     throw e;
   });
-  if (!view) notFound();
-  return <RunLive initial={view} extensionId={extensionId()} />;
+  if (!data) notFound();
+  return (
+    <>
+      <RunLive initial={data.view} extensionId={extensionId()} />
+      <div className="run-page"><RunFiles runId={id.data} initial={data.files} live={data.view.run.live} /></div>
+    </>
+  );
 }

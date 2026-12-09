@@ -25,6 +25,7 @@ import { explore } from "./explorer";
 import { qualityFirst } from "../policy";
 import { savedLabel, tagsOfRun } from "./learn-v4";
 import { appDb } from "../db";
+import { fileArrived } from "./step-file";
 
 export interface V4 {
   pages: Readonly<Record<string, RecipePage>>;
@@ -92,6 +93,18 @@ export const QUALITY_HEAL_TURNS = 3;
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
 
 /**
+ * fix7 (LOW-2): the check of a step with `saves_file`: the file arriving replaces only the PAGE-CHANGE part of the step's
+ * check. A field error on the page after the click still stops (failure `field_error` goes to the human, not the ladder's re-click).
+ */
+export function fileStepCheck(pageCheck: ReturnType<typeof v4Check>, file: { arrived: boolean }) {
+  return (st: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
+    const c = pageCheck(st, after, fp);
+    if (!c.ok && c.failure === "field_error") return c;
+    return file.arrived ? { ok: true } : { ok: false, failure: "expect_failed", detail: "the file did not arrive" };
+  };
+}
+
+/**
  * The step's check after an act (format 4): a field as before (filled, no field error); a click whose step names the
  * page after it (`post.page`) passes when the page is that recipe page; any other click as before minus the exact
  * signature (RC-5: `next_page` is not used). CORE2-4 (SPEC-5 §5.3): then the step's postcondition (`post`, the
@@ -151,13 +164,20 @@ export function healAct(a: { op: string; target_id?: number; value?: string; fil
  */
 export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: RecipeStep): Promise<ResolveDeps> {
   const hashes = await withUser(appDb(), c.userId, (t) => paramHashes(t, c.runId, v4.params));
+  // fix6 (M-2): a step with `saves_file` is done when its file arrived for this step in this run (a download usually changes
+  // no page). The check is sync, so the file is looked for right after the act and after each postcondition look (~5 s in all);
+  // a file that never arrives is `expect_failed`, which goes down the normal ladder (never a silent pass).
+  const file = step.saves_file ? { arrived: false } : undefined;
+  const probe = async () => { if (file && !file.arrived) file.arrived = await fileArrived(c.userId, c.runId, step.id, 0); };
+  const pageCheck = v4Check(v4, c.host, hashes);
   return {
     ...base,
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
-    check: v4Check(v4, c.host, hashes),
+    check: file ? fileStepCheck(pageCheck, file) : pageCheck,
     aiTurnsMax: qualityFirst() ? QUALITY_HEAL_TURNS : HEAL_TURNS, // Q5: up to 3 Opus looks, then the user
-    ...(c.look ? { look: c.look } : {}),
+    ...(file ? { execute: async (act: Act) => { file.arrived = false; const snap = await base.execute(act); await probe(); return snap; } } : {}),
+    ...(c.look ? { look: file ? async (ms: number) => { const snap = await c.look!(ms); await probe(); return snap; } : c.look } : {}),
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;

@@ -287,15 +287,31 @@ function select(tab: Tab, el: Element, value: string | undefined, option: string
   return { ok: true };
 }
 
+/** Feature #8: the bytes the fake extension fetched from the files route for an UPLOAD (used once, then dropped). */
+export interface BenchFile { name: string; mime: string; bytes: Buffer }
+
+/** UPLOAD as the content script does it: the file goes onto the file input, then `input` and `change` fire (jsdom has no DataTransfer). */
+function upload(tab: Tab, el: Element, file: BenchFile | undefined): ExecReply {
+  const w = tab.window;
+  if (!(el instanceof w.HTMLInputElement) || el.type !== "file" || el.disabled) return { ok: false, failure: "no_match" };
+  if (!file) return { ok: false, failure: "file_unavailable" };
+  const f = new w.File([new Uint8Array(file.bytes)], file.name, { type: file.mime });
+  Object.defineProperty(el, "files", { configurable: true, value: Object.assign([f], { item: (i: number) => (i === 0 ? f : null) }) });
+  el.dispatchEvent(new w.Event("input", { bubbles: true }));
+  el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  return { ok: true };
+}
+
 export interface ActIn {
   op: string;
   target_id?: number;
+  file?: string;
   option?: string;
   submit?: boolean;
 }
 
 /** One act on the look it was resolved on (`epoch` checked by the caller). */
-export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | undefined): Promise<{ reply: ExecReply; el?: Element }> {
+export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | undefined, file?: BenchFile): Promise<{ reply: ExecReply; el?: Element }> {
   if (act.op === "SCROLL" && act.target_id === undefined) return { reply: { ok: true } };
   if (act.target_id === undefined) return { reply: { ok: false, failure: "invalid_act" } };
   const el = at.refs[act.target_id];
@@ -309,6 +325,7 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
   }
   if (act.op === "TYPE") return { reply: await type(tab, el, value, act.submit === true), el };
   if (act.op === "SELECT") return { reply: select(tab, el, value, act.option), el };
+  if (act.op === "UPLOAD") return { reply: upload(tab, el, file), el };
   return { reply: { ok: false, failure: "invalid_act" }, el };
 }
 

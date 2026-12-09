@@ -14,7 +14,7 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runValueMeta, runs, skills, sql, subagents, type Tx,
+  evidenceNotDeletedTwin, agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runValueMeta, runs, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -202,7 +202,8 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
   const stepsByMethod: Partial<Record<StepMethod, number>> = {};
   for (const x of rows) if (x.method) stepsByMethod[x.method] = x.n;
   const ev = await tx.select({ id: evidence.id, kind: evidence.kind }).from(evidence)
-    .where(eq(evidence.runId, runId)).orderBy(asc(evidence.createdAt)).limit(50);
+    // D-dl-fix4-1: the twin of a kept file the owner deleted is not offered on the card.
+    .where(and(eq(evidence.runId, runId), evidenceNotDeletedTwin(evidence.id))).orderBy(asc(evidence.createdAt)).limit(50);
   const start = (r.startedAt ?? r.createdAt).getTime();
   const end = (r.endedAt ?? new Date()).getTime();
   // M12 J11: a finished learning run says what it did and about how many tokens its saved script takes next time.

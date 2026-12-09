@@ -21,6 +21,7 @@ import { diffText, parseCandidate, pretty } from "../skill-change";
 import { qualityFirst } from "../policy";
 import { runTokenCap } from "./explorer";
 import { applyNotes } from "./repair-notes";
+import { slotGuard } from "../file-slot-name";
 import { saveSubagentCard, writeReplayCard } from "./replay-cards";
 
 export { addNote, applyNotes, fieldNote, gateNote, targetNote } from "./repair-notes";
@@ -42,7 +43,8 @@ export async function draftFromNotes(
   const [s] = await tx.select({ subagentId: skills.subagentId, name: subagents.name, agentId: subagents.agentId, merged: subagents.mergedInto })
     .from(skills).innerJoin(subagents, eq(subagents.id, skills.subagentId)).where(eq(skills.id, r.skillId)).limit(1);
   if (!s || s.merged) return null; // a merged-away skill takes no new version (round 3)
-  const after = applyNotes(r.before, r.notes);
+  const check = r.notes.some((n) => n.kind === "field" && n.role === "file") ? await slotGuard(tx, r.userId, r.runId) : undefined; // fix5 L-2: a file slot is built from the safe builder
+  const after = applyNotes(r.before, r.notes, check);
   const checked = parseCandidate(pretty(after));
   if ("errors" in checked) {
     await auditAs(tx, { userId: r.userId, actor: "system" }, "skill.repair.draft_failed", r.runId, Object.keys(checked.errors).join(", "));

@@ -12,7 +12,7 @@
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { SessionError, asc, audit, blobDeletes, deleteSessionCascade, expireChatValues, gt, inArray, sql, workSessions, type Db } from "@orchesh/db";
+import { SessionError, and, asc, audit, blobDeletes, deleteSessionCascade, eq, evidence, expireChatValues, gt, inArray, keysInStoredFiles, purgeDue, sql, storedFiles, workSessions, type Db } from "@orchesh/db";
 import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
@@ -23,6 +23,7 @@ const SKIP = new Set(["users"]);
 /** SQL (over the deleted row) for the blob key a row points to. Keys: evidence `u/<user>/r/…`, session files `u/<user>/s/…`. */
 const BLOB_KEY: Record<string, string> = {
   evidence: "s3_key",
+  stored_files: "s3_key", // feature #8: no delete_after column (purgeStoredFiles below), listed for the orphan sweep and the blob outbox
   session_files: "s3_key",
   teach_sessions: "trace_key",
   skill_files: "'u/' || user_id || '/skills/' || skill_id || '/' || path", // packages/db/src/skills.ts blobKey
@@ -89,6 +90,40 @@ function deleteSql(t: { name: string; owned: boolean }, fks: Fk[]) {
 
 type Deleted = { user_id: string | null; blob: string | null };
 
+/**
+ * Feature #8 (D-dl-a-1): stored files that are `purgeDue` (expired, or soft-deleted longer than the undo window) are
+ * deleted, one batch per transaction. A blob is queued for deletion only when no other stored_files row and no evidence
+ * row still uses the same key (evidence is the proof of filing and keeps its own retention).
+ */
+async function purgeStoredFiles(db: Db): Promise<number> {
+  let total = 0;
+  for (let b = 0; b < MAX_BATCHES; b++) {
+    const n = await db.transaction(async (tx) => {
+      const due = await tx.select({ id: storedFiles.id }).from(storedFiles).where(purgeDue()).limit(BATCH);
+      if (!due.length) return 0;
+      const rows = await tx.delete(storedFiles).where(inArray(storedFiles.id, due.map((d) => d.id)))
+        .returning({ userId: storedFiles.userId, key: storedFiles.s3Key, evidenceId: storedFiles.evidenceId });
+      // M1 (D-dl-fix2-1): the evidence copy of a kept download goes with its file (same blob key), or the bytes would stay reachable.
+      const twins = rows.flatMap((r) => (r.evidenceId ? [r.evidenceId] : []));
+      if (twins.length) await tx.delete(evidence).where(and(inArray(evidence.id, twins), eq(evidence.kind, "download")));
+      const keys = [...new Set(rows.map((r) => r.key))];
+      const usedFiles = keys.length ? await tx.select({ k: storedFiles.s3Key }).from(storedFiles).where(inArray(storedFiles.s3Key, keys)) : [];
+      const usedEvidence = keys.length ? await tx.select({ k: evidence.s3Key }).from(evidence).where(inArray(evidence.s3Key, keys)) : [];
+      const usedByOthers = [...usedFiles, ...usedEvidence];
+      const used = new Set(usedByOthers.map((r) => r.k));
+      const free = keys.filter((k) => !used.has(k));
+      if (free.length) await tx.insert(blobDeletes).values(free.map((key) => ({ key }))).onConflictDoNothing();
+      const perUser = new Map<string, number>();
+      for (const r of rows) perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1);
+      for (const [userId, count] of perUser) await audit(tx, { userId, actor: "system", action: "retention.delete", target: "stored_files", detail: `${count} rows` });
+      return rows.length;
+    });
+    total += n;
+    if (n < BATCH) break;
+  }
+  return total;
+}
+
 /** Deletes the blobs listed in `blob_deletes`; a key leaves the table only when its delete succeeded. Returns the failures. */
 async function drainBlobDeletes(db: Db, blobs: BlobStore) {
   let failed = 0;
@@ -97,7 +132,12 @@ async function drainBlobDeletes(db: Db, blobs: BlobStore) {
     const rows = await db.select({ id: blobDeletes.id, key: blobDeletes.key }).from(blobDeletes)
       .where(gt(blobDeletes.id, after)).orderBy(asc(blobDeletes.id)).limit(BATCH);
     const done: string[] = [];
-    for (const r of rows) await blobs.delete(r.key).then(() => done.push(r.id), () => failed++);
+    // Feature #8: a key a live stored_files row still points to (evidence expired first) is not deleted; only its outbox row goes.
+    const held = rows.length ? await keysInStoredFiles(db, rows.map((r) => r.key)) : new Set<string>();
+    for (const r of rows) {
+      if (held.has(r.key)) { done.push(r.id); continue; }
+      await blobs.delete(r.key).then(() => done.push(r.id), () => failed++);
+    }
     if (done.length) await db.delete(blobDeletes).where(inArray(blobDeletes.id, done));
     if (rows.length < BATCH) return failed;
     after = rows[rows.length - 1]!.id;
@@ -165,6 +205,11 @@ export async function retentionJob(db: Db): Promise<string> {
     return 0;
   });
   if (chatValuesDeleted) totals.push(`chat_values ${chatValuesDeleted}`);
+  const filesPurged = await purgeStoredFiles(db).catch((e: unknown) => {
+    console.error(`jobs: retention stored files stopped: ${e instanceof Error ? e.name : "error"}`);
+    return 0;
+  });
+  if (filesPurged) totals.push(`stored_files ${filesPurged}`);
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);

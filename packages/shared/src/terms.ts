@@ -507,10 +507,10 @@ export const SAVE_SUBAGENT_TERMS = {
 export const FILES_TERMS = {
   pageTitle: "files",
   filterLabel: "filter files",
-  filters: { all: "all", uploads: "uploads", receipts: "receipts", evidence: "evidence" },
+  filters: { all: "all", uploads: "uploads", receipts: "receipts", evidence: "evidence", kept: "kept files" },
   cols: { file: "file", session: TERMS.session, run: TERMS.run, kind: "kind", size: "size", date: "date", action: "action" },
   caption: "Your files, newest first",
-  kind: { upload: "upload", receipt: "receipt", download: "download", screenshot: "masked screenshot" },
+  kind: { upload: "upload", receipt: "receipt", download: "download", screenshot: "masked screenshot", kept: "kept file" },
   open: "open",
   download: "download",
   openAria: (name: string) => `open ${name}`,
@@ -518,6 +518,40 @@ export const FILES_TERMS = {
   empty: "No files yet. Attach files on home.",
   emptyFilter: "No files in this filter.",
   evidenceName: (kind: string, run: string) => `${kind}, run ${run}`,
+} as const;
+
+/** Feature #8 (D-dl-ui-1): the kept-files list (run page and Files page), download and soft delete. Never file contents. */
+export const STORED_FILES_TERMS = {
+  title: "files",
+  caption: "Files of this run",
+  download: "download",
+  del: "delete",
+  confirm: "Delete this file?",
+  confirmYes: "yes, delete",
+  confirmNo: "no",
+  failed: "Could not delete the file. Try again.",
+  client: "client",
+  noClient: "no client",
+  clientLabel: "client name",
+  clientSave: "save",
+  clientFailed: "Could not save the client name. Try again.",
+  clientAria: (name: string) => `client name of ${name}`,
+  step: (s: string) => `step ${s}`,
+  source: { download: "download", upload: "upload", picked: "picked" },
+  downloadAria: (name: string) => `download ${name}`,
+  deleteAria: (name: string) => `delete ${name}`,
+  filterLabel: "client",
+  filterAll: "all clients",
+  show: "show",
+  /** D-dl-pick-1: "or pick a kept file" on the missing-data card. */
+  pick: {
+    legend: "or pick a kept file",
+    choose: "choose a file",
+    use: "use this file",
+    using: (name: string) => `Using ${name}.`,
+    failed: "Could not use that file. Try again.",
+    none: "No kept files yet.",
+  },
 } as const;
 
 /**

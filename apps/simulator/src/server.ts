@@ -50,7 +50,7 @@ interface Session {
   next?: string;
 }
 
-type Out = { html: string; status?: number } | { go: string } | { file: Upload };
+type Out = { html: string; status?: number } | { go: string } | { file: Upload } | { download: { name: string; type: string; bytes: Buffer } };
 /** A posted form: text fields, plus the files of a multipart post (empty file inputs left out). */
 interface Posted { body: URLSearchParams; uploads: Map<string, { name: string; bytes: Buffer }> }
 const NO_POST: Posted = { body: new URLSearchParams(), uploads: new Map() };
@@ -76,7 +76,7 @@ function sessionOf(req: IncomingMessage, res: ServerResponse): Session {
 }
 
 /** Whole-post cap. Above the per-file limits of pages.ts, so a too-large file gets the field error, not a 500. */
-const MAX_BODY = 8_000_000;
+const MAX_BODY = 12_000_000; // lite upload allows 10 MB (lite-files.ts)
 
 async function readBody(req: IncomingMessage): Promise<Posted> {
   const chunks: Buffer[] = [];
@@ -534,7 +534,7 @@ function uploaded(s: Session, name: string): Out {
 
 async function route(s: Session, path: string, post: boolean, posted: Posted, q: URLSearchParams): Promise<Out> {
   const { body } = posted;
-  if (path === "/lite" || path.startsWith("/lite/")) return liteRoute(s, path, post, body); // M12 short test flow (lite.ts)
+  if (path === "/lite" || path.startsWith("/lite/")) return liteRoute(s, path, post, body, posted.uploads, q); // M12 short test flow (lite.ts)
   switch (path) {
     case "/": return home(s);
     case "/login": return login(s, post, body);
@@ -587,6 +587,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const out = await route(s, url.pathname, post, post ? await readBody(req) : NO_POST, url.searchParams);
   if ("go" in out) {
     res.writeHead(303, { Location: out.go, "Cache-Control": "no-store" }).end();
+    return;
+  }
+  if ("download" in out) {
+    const d = out.download;
+    res.writeHead(200, { "Content-Type": d.type, "Content-Length": d.bytes.length, "Content-Disposition": `attachment; filename="${d.name}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" })
+      .end(d.bytes);
     return;
   }
   if ("file" in out) {

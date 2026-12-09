@@ -6,11 +6,13 @@
  * BlobStore under the user's prefix (RLS on the row, R9) and never read by the AI (R2/R3).
  */
 import { randomUUID, createHash } from "node:crypto";
-import { isTerminal } from "@orchesh/db";
+import { isTerminal, type NewStoredFile, type TrainingLoopState } from "@orchesh/db";
 import {
   DOWNLOADS_PER_RUN, DOWNLOAD_TYPES, bytesMatchType, cleanFileName, downloadAiLine, downloadSkipAiLine, zRunStatus,
   type DownloadHeaders, type DownloadSkip, type RunMode, type RunStatus,
 } from "@orchesh/shared";
+import { fileSlotFromLabel, type ValueCheck } from "./file-slot-name";
+import { stepIdOf } from "./engine/step-saver";
 
 /** Bytes of the name kept in the blob key (base64url fits the BlobStore key alphabet; the key stays under 512). */
 const NAME_KEY_BYTES = 240;
@@ -60,6 +62,10 @@ export interface DownloadDeps {
   remove(key: string): Promise<void>;
   insert(row: { stepId: string | null; kind: "download"; s3Key: string; sha256: string; masked: false }): Promise<string>;
   audit(evidenceId: string): Promise<void>;
+  /** Feature #8: the file slot of this step (`file.<snake>`) or null: replay = the recipe step's `saves_file`, training = from its target label. */
+  slotFor(stepId: string | null): Promise<string | null>;
+  /** Feature #8: the stored_files row for the same blob (same transaction as the evidence row). */
+  insertFile(row: Omit<NewStoredFile, "userId" | "runId" | "source" | "clientRef">): Promise<void>;
   /** Training runs only: one line for the explorer (tr.files). */
   noteForAi(line: string): Promise<void>;
 }
@@ -91,14 +97,40 @@ export async function saveDownload(
   // Blob first; a failed commit leaves an orphan blob that the retention job sweeps (A-58), as the screenshot route.
   await deps.put(s3Key, body, DOWNLOAD_TYPES[h.type].mime);
   try {
-    const id = await deps.insert({ stepId: h.stepId, kind: "download", s3Key, sha256: createHash("sha256").update(body).digest("hex"), masked: false });
+    const sha256 = createHash("sha256").update(body).digest("hex");
+    const id = await deps.insert({ stepId: h.stepId, kind: "download", s3Key, sha256, masked: false });
     await deps.audit(id);
-    if (run.mode === "training") await deps.noteForAi(downloadAiLine(h.name, h.type, h.stepId));
+    const slot = await deps.slotFor(h.stepId);
+    await deps.insertFile({
+      stepId: h.stepId, slot, name: h.name, size: body.length, mime: DOWNLOAD_TYPES[h.type].mime, type: h.type, sha256, s3Key, evidenceId: id,
+    });
+    if (run.mode === "training") await deps.noteForAi(downloadAiLine(h.name, h.type, h.stepId, slot));
     return { status: 201, id };
   } catch (e) {
     await deps.remove(s3Key).catch(() => {});
     throw e;
   }
+}
+
+/**
+ * Training run: the slot a step's download is stored under, from the step's target label (code, no word list). The label
+ * may hold a value of the run, so the slot is built only from its value-free words (fileSlotFromLabel, H1); nothing
+ * safe left = `file.download_<n>`, n = the step's number. The step is a saved one, or the act still in flight (its
+ * control is `seen.target`). null = unknown step. `check` = the user-wide value check (anyValueCheck, fix3 H-A).
+ *
+ * fix3 M-B: the extension's x-step-id is the id the step WILL get (`stepIdOf(tr.nextNo)`, sent with the act), not the
+ * in-flight act's own id (`a<n>`). A download that lands before the step is saved therefore matches `stepIdOf(nextNo)`.
+ */
+export function trainingSlot(
+  tr: Pick<TrainingLoopState, "steps" | "inFlight" | "seen" | "nextNo">, stepId: string | null, check: ValueCheck = () => false,
+): string | null {
+  if (!stepId) return null;
+  const at = tr.steps.findIndex((x) => x.id === stepId);
+  const saved = at >= 0 ? tr.steps[at] : undefined;
+  if (!saved && !(tr.inFlight && stepId === stepIdOf(tr.nextNo))) return null;
+  const label = saved ? saved.target?.label.find((l) => !l.startsWith("#")) : tr.seen?.target?.label;
+  const no = Number(/(\d+)$/.exec(stepId)?.[1]) || (at >= 0 ? at + 1 : tr.steps.length + 1);
+  return fileSlotFromLabel(label, check, no);
 }
 
 /** The explorer line for a skipped download (from `/evidence/missing` with kind `download`). */

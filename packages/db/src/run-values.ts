@@ -378,7 +378,15 @@ export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: st
   const old = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
     .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
   for (const r of old) add(r.salt, r.h);
-  return (w) => [...bySalt].some(([s, hs]) => hs.has(bindHash(s, w)));
+  // fix5 M-1: each distinct text is hashed once per salt per check instance (a bounded memo; callers test many windows).
+  const memo = new Map<string, boolean>();
+  return (w) => {
+    const hit = memo.get(w);
+    if (hit !== undefined) return hit;
+    const r = [...bySalt].some(([s, hs]) => hs.has(bindHash(s, w)));
+    if (memo.size < 20000) memo.set(w, r);
+    return r;
+  };
 }
 
 // ── Profile values ─────────────────────────────────────────────────────────

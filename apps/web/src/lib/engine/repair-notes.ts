@@ -3,6 +3,7 @@
  * changes a replay met, noted while the run goes on and applied as ONE draft new version at the end. Pure: labels,
  * roles, page signatures and gate kinds only, never a value (R2/R3).
  */
+import { fileSlotFromLabel, type ValueCheck } from "../file-slot-name";
 import type { MemoryRow, RepairNote, SkillContent } from "@orchesh/db";
 import { rulesBlock } from "../memory/memory";
 import { ENUMS, SESSION_VALUE_RE, zActOp, type Recipe, type RecipeStep } from "@orchesh/shared";
@@ -71,7 +72,7 @@ const slug = (label: string) => {
 };
 
 /** The skill files with every note applied: each new step goes right before the step where it was met. */
-export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillContent {
+export function applyNotes(before: SkillContent, notes: RepairNote[], check: ValueCheck = () => false): SkillContent {
   const recipe = structuredClone(before.recipe);
   const fieldmap = structuredClone(before.fieldmap);
   const gates = structuredClone(before.gates);
@@ -127,7 +128,8 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
       const op = n.role === "combobox" ? zActOp.enum.SELECT : zActOp.enum.TYPE;
       insert(n.before, { id, intent, page: n.page, target, op, value: name, expect: { state: "filled", no_field_error: true }, idempotent: true, by: "you" });
     } else if (n.role === "file") {
-      insert(n.before, { id, intent, page: n.page, target, op: zActOp.enum.UPLOAD, file: `file.${slug(n.label)}`, expect: { no_field_error: true }, by: "you" });
+      // fix5 L-2: the slot comes from the same safe builder as every other file slot
+      insert(n.before, { id, intent, page: n.page, target, op: zActOp.enum.UPLOAD, file: fileSlotFromLabel(n.label, check, recipe.steps.length + 1), expect: { no_field_error: true }, by: "you" });
     } else {
       insert(n.before, { id, intent, page: n.page, target, op: zActOp.enum.CLICK, expect: { no_field_error: true }, by: "you" });
     }

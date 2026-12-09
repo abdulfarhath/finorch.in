@@ -25,7 +25,7 @@ import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
-  runValueHashes,
+  runValueHashes, runFileSlots, detachStepFiles, dbNowMs,
 } from "@orchesh/db";
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
@@ -57,6 +57,8 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
+import { hasFileSlot } from "../file-slots";
+import { manualUploadSlot, memoCheck, slotGuard, slotHoldsValue } from "../file-slot-name";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
@@ -95,6 +97,7 @@ import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
+import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
@@ -876,9 +879,12 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     act = { ...act, value: name };
   }
   if (act.op === "UPLOAD") {
-    file = nameFrom("file", act.file!);
-    const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
-    if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
+    const slot = nameFrom("file", act.file!);
+    file = slot;
+    // L5 / H2: a file the route can serve to THIS run now: the session's file, this run's own, or one the owner picked for it.
+    // Another run's file in the slot is not used without the owner: the run asks and the card's picker lists it.
+    const have = await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot }));
+    if (!have) { await askFor(l, [{ name: slot, label: el?.label ?? labelOfName(slot) }], intent); return "done"; }
   }
   if (act.op === "CLICK" && el?.row) {
     const typed = await searchBefore(l, snap, el);
@@ -1066,11 +1072,14 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
     const held = snap && a.op !== "OPEN" ? await runValueHashes(t, l.runId) : undefined;
     const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
-    return updateTraining(t, l.runId, (tr, ls) => {
+    let actStep: string | undefined;
+    const sentAt = await dbNowMs(t); // round 5 L1: the DB clock, as stored_files.created_at
+    const sentOk = await updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
+      actStep = stepIdOf(tr.nextNo);
       tr.inFlight = {
-        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch,
+        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch, sentAt,
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
@@ -1086,6 +1095,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       extra.step_id = stepIdOf(tr.nextNo);
       return true;
     });
+    // fix7 (MED-1): a file still tagged with this step id is left from an earlier act (late, or after a lost reply): nothing carries over to the new act.
+    if (sentOk && actStep) await detachStepFiles(t, l.runId, actStep);
+    return sentOk;
   });
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
@@ -1215,7 +1227,8 @@ function dropDirectRetry(l: Pick<Live, "directRetry" | "directRetryOpened" | "di
 async function clearInFlight(l: Live, why: string | undefined, countTry: boolean) {
   clearTimeout(l.timer);
   l.result = undefined;
-  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+  await db(l, (t) => updateTraining(t, l.runId, async (tr) => {
+    if (tr.inFlight) await detachStepFiles(t, l.runId, stepIdOf(tr.nextNo)); // fix6 (M-2): the act is gone; so is the file's link to a step
     tr.inFlight = undefined;
     l.directSent = undefined; // N3: the act in flight is gone, so is the note that it was a direct OPEN
     dropDirectRetry(l); // D-core3-lows: a gate, a stop or a drop ends the retry; it must not type on the next page that has a box
@@ -1350,6 +1363,13 @@ async function settleAct(l: Live, after: Snapshot) {
   let checkJob: { stepId: string; intent: string; after: Snapshot } | undefined; // Q2: a saved step that changed the page
   // After a second look the extension's check is about the first one: the page facts come from this snapshot.
   if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
+  // fix6 (M-2): a download button does not change the page. A file the site downloads while the click is in flight is the click's
+  // effect: when the click showed none, wait a short while for the file (the extension uploads it a moment after) and let it pass.
+  const flying = (await current(l))?.tr;
+  const stepNow = flying ? stepIdOf(flying.nextNo) : undefined;
+  const noEffect = flying?.inFlight?.op === "CLICK" && !!r && (r.failure === "no_effect"
+    || (r.ok && ["none", "unsettled"].includes(clickEffect(before, after, r.check, { search: isSearchSubmit(before?.els.find((e) => e.id === flying.inFlight!.targetId)) }))));
+  const downloaded = !!stepNow && noEffect && (await fileArrived(l.userId, l.runId, stepNow, undefined, { since: flying!.inFlight!.sentAt ?? Date.now(), slotted: true }));
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       let triedBefore = 0; // L2: failed tries of this act before it passed (for the step memory)
@@ -1363,10 +1383,14 @@ async function settleAct(l: Live, after: Snapshot) {
       const clicked = before?.els.find((e) => e.id === inf.targetId);
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
+      // fix6 (M-2): the click's effect was a file: it passes (its step gets `saves_file` at the end; replay checks the file, not the page).
+      // fix7 (MED-1): never over a page or field error the click showed (r.check.new_error)
+      const viaFile = downloaded && inf.op === "CLICK" && !verdict.pass && !r?.check?.new_error && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
+      if (viaFile) verdict = { pass: true };
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.
       const post = asPost(inf.post);
-      const postFailed = verdict.pass && !!pv && !pv.pass;
+      const postFailed = verdict.pass && !viaFile && !!pv && !pv.pass;
       if (postFailed) verdict = { pass: false, why: `the page does not show it (${(pv as { reason: string }).reason})` };
       if (postFailed && post?.kind === "open_item" && !inf.heal && typeof post.header === "string") {
         const p = /^\{([a-z][a-z0-9_]{0,39})\}$/.exec(post.header);
@@ -1390,6 +1414,8 @@ async function settleAct(l: Live, after: Snapshot) {
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
       const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect" || postFailed);
       if (!verdict.pass) {
+        // fix6 (M-2): a file that came with an act that failed belongs to no step (the next act is saved under the same id).
+        await detachStepFiles(t, l.runId, stepIdOf(tr.nextNo));
         // CORE3-A2: a failed act ends any batch; a rung of the ladder that failed is not a model try (the ladder counts it).
         tr.batch = undefined;
         if (!inf.ladder) tr.tries += 1;
@@ -1450,11 +1476,11 @@ async function settleAct(l: Live, after: Snapshot) {
         id, intent: inf.reason, page: retryPage ?? inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
         labels: labelsOf(before, el ?? (inf.targetId !== undefined ? { id: inf.targetId, role: "button" } : undefined)),
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
-        expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
+        expect: viaFile ? {} : expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
       if (inf.submit) step.submit = true; // CORE3-A2: the replay presses Enter after typing, as this run did
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
-      if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
+      if (post && !viaFile) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
       // L2 (MED-2): in a savepoint: a failing memory write never aborts the transaction that saves the step.
       await t.transaction((sp) => learnSaved(sp, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1))
@@ -2159,8 +2185,13 @@ async function onManualStep(l: Live, step: ManualStep) {
   }
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
-    file = files.length === 1 ? files[0]!.name : nameFrom("file", labels[0] ?? "upload");
-    if (!files.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
+    // fix5 M-1: the guard (user-wide check + the explorer's label masking) is built only when a slot is made from the label.
+    // H1 / fix3 H-A: no value of the user in the slot name. Round 5 MED-A: the one session file's name is the owner's own
+    // file name ("ramesh@corp.in statement.pdf"): it becomes the recipe's slot only when the full check finds no value in it.
+    const guard = await db(l, (t) => slotGuard(t, l.userId, l.runId));
+    file = manualUploadSlot(files, labels[0], guard, cur.tr.nextNo);
+    const slot = file;
+    if (!(await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })))) ask.push({ name: file, label: labels[0] ?? "File" });
   }
   await db(l, async (t) => {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: a.name, label: a.label });
@@ -2600,7 +2631,14 @@ async function finish(l: Live, note?: string) {
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
   // CORE2-3 (RC-3, RC-10): labels and intents that hold a value become {param} first, so the tidy model never sees one.
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
-  const all = normaliseSteps(collapseRepeats(tr.steps), tagOf);
+  // Feature #8: a step whose click the site answered with a download is saved with the file slot (`saves_file`) its file was stored under.
+  const slots = await db(l, async (t) => {
+    const all = await runFileSlots(t, l.runId);
+    const check = all.size ? memoCheck(await anyValueCheck(t, l.userId)) : undefined; // fix5 M-1: only when a download slot exists
+    for (const [id, slot] of all) if (check && slotHoldsValue(slot, check)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
+    return all;
+  });
+  const all = normaliseSteps(collapseRepeats(slots.size ? tr.steps.map((s) => (slots.has(s.id) ? { ...s, saves_file: slots.get(s.id) } : s)) : tr.steps), tagOf);
   // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
   const tidied = await db(l, async (t) => {
     try {

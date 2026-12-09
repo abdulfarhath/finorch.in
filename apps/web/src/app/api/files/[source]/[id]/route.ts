@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { and, eq, evidence } from "@orchesh/db";
+import { and, eq, evidence, evidenceTwinDeleted } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { downloadNameOf } from "@/lib/evidence-download"; // D-158: a kept download keeps its file name
@@ -43,6 +43,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ source: 
   const row = await withRequestUser(async (tx, user) => {
     const [r] = await tx.select({ s3Key: evidence.s3Key, sha256: evidence.sha256, kind: evidence.kind })
       .from(evidence).where(and(eq(evidence.id, id), eq(evidence.userId, user.id))).limit(1);
+    // M1: the owner deleted the kept file this evidence row is the twin of: the same bytes are gone (bare 404).
+    if (r && (await evidenceTwinDeleted(tx, id))) return undefined;
     const found: { s3Key: string; sha256: string; name: string; mime: string | null } | undefined =
       r && { s3Key: r.s3Key, sha256: r.sha256, name: (r.kind === "download" && downloadNameOf(r.s3Key)) || `${r.kind}-${id.slice(-4)}`, mime: null };
     if (found) await auditAs(tx, { userId: user.id, actor: "user" }, "file.open", id, source);

@@ -11,6 +11,7 @@
 import { AiError, call } from "@orchesh/ai-proxy";
 import { modelOpt } from "../ai/models";
 import { eq, runs, withUser, type Tx } from "@orchesh/db";
+import { fileSlotFromLabel, slotGuard, slotHoldsValue, withoutAiSavesFile, type ValueCheck } from "../file-slot-name";
 import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "../db";
 import { fieldmapVar, traceVar } from "../teach-check";
@@ -44,9 +45,13 @@ function stepsFromTrace(trace: Trace): RecipeStep[] {
 }
 
 /** Unbound / unknown names become asked session names; returns the asks for the missing_data card. */
-async function bindLeniently(tx: Tx, userId: string, runId: string, steps: RecipeStep[], keepBy = false) {
+export async function bindLeniently(tx: Tx, userId: string, runId: string, steps: RecipeStep[], keepBy = false) {
   const asks = new Map<string, string>();
   const have = new Map((await runValueNames(tx, runId)).map((v) => [v.name, v.filled])); // CORE2-1: the run's values
+  // fix3 L-b: an upload slot is made from the control's label, so it gets the user-wide value check (built only when needed).
+  // fix5 L-1: a step that already has a valid slot is re-slotted when that slot holds a value of the user.
+  const needsSlot = steps.some((s) => s.op === "UPLOAD");
+  const userCheck: ValueCheck = needsSlot ? await slotGuard(tx, userId, runId) : () => false;
   const out = steps.map((s): RecipeStep => {
     if (s.gate) return { ...s, by: "gate" };
     let step: RecipeStep = { ...s, by: keepBy && s.by ? s.by : "you" };
@@ -56,7 +61,7 @@ async function bindLeniently(tx: Tx, userId: string, runId: string, steps: Recip
       step = { ...step, value: name };
       if (!have.get(name)) asks.set(name, label);
     } else if (s.value && isSessionValueName(s.value) && !have.get(s.value)) asks.set(s.value, s.target?.label[0] ?? labelOfName(s.value));
-    if (s.op === "UPLOAD" && !(s.file && isSessionFileName(s.file))) step = { ...step, file: nameFrom("file", s.target?.label[0] ?? "upload") };
+    if (s.op === "UPLOAD" && !(s.file && isSessionFileName(s.file) && !slotHoldsValue(s.file, userCheck))) step = { ...step, file: fileSlotFromLabel(s.target?.label[0] ?? "upload", userCheck, Number(/(\d+)$/.exec(s.id)?.[1]) || 1) };
     if (!step.target || step.target.label.length === 0) step = { ...step, target: { role: step.target?.role ?? "button", label: [`${step.target?.role ?? "button"} 1`] } };
     return step;
   });
@@ -80,7 +85,7 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
       if (!(e instanceof AiError)) throw e;
       note = "The recipe writer failed, so the steps are named after what you clicked and typed.";
     }
-    const raw = recipe?.steps ?? stepsFromTrace(trace);
+    const raw = withoutAiSavesFile(recipe?.steps ?? stepsFromTrace(trace)); // round 6 L2: code alone sets saves_file
     const hosts = trace.events.flatMap((e) => (e.type === "NAVIGATE" ? [e.host.replace(/:\d+$/, "")] : []));
     const domains = [...(recipe?.domains ?? []), ...hosts, ...(run.ls.training?.domains ?? [])];
     // CORE2-3 follow-up (RC-5): the recording's value-blind snapshots name its pages (URL pattern + landmarks).

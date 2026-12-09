@@ -4,7 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { eq, evidence } from "@orchesh/db";
+import { and, eq, evidence, evidenceNotDeletedTwin } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { withRequestUser } from "@/lib/session";
 
@@ -15,7 +15,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!id.success) return Response.json({ error: "Evidence not found." }, { status: 404, headers: NO_STORE });
   const row = await withRequestUser(async (tx) => {
     const [r] = await tx.select({ s3Key: evidence.s3Key, sha256: evidence.sha256 }).from(evidence)
-      .where(eq(evidence.id, id.data)).limit(1);
+      .where(and(eq(evidence.id, id.data), evidenceNotDeletedTwin(evidence.id))).limit(1);
     return r;
   });
   if (!row) return Response.json({ error: "Evidence not found." }, { status: 404, headers: NO_STORE });

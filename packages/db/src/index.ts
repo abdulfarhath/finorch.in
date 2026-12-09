@@ -32,3 +32,4 @@ export {
   listConnections, openTokens, replaceTokens, saveTokens, sealTokens, setConnectionConfig, setStatus, touchConnection, valueStamps,
   type ConnectionInfo, type ConnectionRow, type ConnectorCall,
 } from "./connections.ts";
+export * from "./stored-files.ts";

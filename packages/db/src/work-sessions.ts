@@ -14,6 +14,7 @@ import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
+import { keysInStoredFiles, softDeleteRunFiles } from "./stored-files.ts";
 import {
   SESSION_RETENTION_DAYS, aiUsage, chatTaskState, chatValues, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
@@ -225,6 +226,8 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   const keys: string[] = [];
   let nMessages = 0;
   let nEvidence = 0;
+  // M2 (D-dl-fix2-2, replaces D-dl-a-2): the session's kept files are soft deleted with it (purged after the 30-day window).
+  const nFiles = await softDeleteRunFiles(tx, runIds);
   if (runIds.length) {
     // Cards name their run by id; messages carry no session link of their own.
     for (const id of runIds) {
@@ -232,7 +235,9 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
     }
     const ev = await tx.delete(evidence).where(inArray(evidence.runId, runIds)).returning({ key: evidence.s3Key });
     nEvidence = ev.length;
-    keys.push(...ev.map((e) => e.key));
+    // Feature #8 (D-dl-a-2): a stored file keeps its blob when the run's evidence goes (the file is the owner's, per client).
+    const kept = await keysInStoredFiles(tx, ev.map((e) => e.key));
+    keys.push(...ev.map((e) => e.key).filter((k) => !kept.has(k)));
     await tx.delete(gateEvents).where(inArray(gateEvents.runId, runIds));
     await tx.delete(runSteps).where(inArray(runSteps.runId, runIds));
     await tx.delete(runFeedback).where(inArray(runFeedback.runId, runIds));
@@ -253,7 +258,7 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   const counts = { values: values.length, files: files.length, runs: runIds.length, evidence: nEvidence, messages: nMessages };
   await audit(tx, {
     userId: user.id, actor: "user", action: "session.delete", target: sessionId,
-    detail: `${counts.values} values, ${counts.files} files, ${counts.runs} runs, ${counts.evidence} evidence, ${counts.messages} messages`,
+    detail: `${counts.values} values, ${counts.files + nFiles} files, ${counts.runs} runs, ${counts.evidence} evidence, ${counts.messages} messages`,
   });
   return { keys, counts };
 }

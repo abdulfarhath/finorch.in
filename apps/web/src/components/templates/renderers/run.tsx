@@ -3,12 +3,13 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
-import { DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, STORED_FILES_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
+import { pickableFiles, pickLabel, slotOfKey, type KeptFile } from "../file-pick";
 import { handoffWords, workingWord } from "../handoff";
 import { collapseLines, fieldName, maskValue, resultWords, reviewWords, stepLines } from "../say";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
@@ -534,6 +535,8 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
   /** M12 J4: a password item: "save for next time" (off = only this run); after save it is never shown back. */
   const [keep, setKeep] = useState(false);
   const [secretSent, setSecretSent] = useState(false);
+  /** D-dl-pick-1: the name of the kept file the owner picked for a file field (the run goes on server side). */
+  const [pickedName, setPickedName] = useState<string | null>(null);
   const base = useId();
 
   // Site / option buttons: a card whose first item is a choice of at most 4 and whose other items are text ("another
@@ -600,7 +603,9 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
           </div>
         </fieldset>
       )}
-      {secretSent ? (
+      {pickedName ? (
+        <p className="tpl-fine" role="status">{STORED_FILES_TERMS.pick.using(pickedName)}</p>
+      ) : secretSent ? (
         <p className="tpl-fine" role="status">Saved. I type it into the password box only; the AI never sees it.</p>
       ) : sent ? (
         <p className="tpl-fine" role="status">
@@ -673,6 +678,9 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
                 {masked && <EyeToggle on={shownFor(it.key)} what={`what you typed in ${name}`} onToggle={(on) => setShown((s) => ({ ...s, [it.key]: on }))} />}
                 {one && <Btn primary type="submit">save</Btn>}
               </div>
+              {it.type === "file" && data.runId && slotOfKey(it.key) && (
+                <KeptFilePicker runId={data.runId} slot={slotOfKey(it.key)!} onDone={setPickedName} />
+              )}
               {err && (
                 <p id={errId} className="errline">
                   {err}
@@ -700,6 +708,57 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
       </form>
       )}
     </Say>
+  );
+}
+
+/**
+ * D-dl-pick-1 (shortcut 340): "or pick a kept file" under a file field. Lists the owner's live kept files (metadata
+ * only, newest 20) and sends the choice to POST /api/runs/:id/pick-file. The server copies the file; the AI never sees it.
+ */
+function KeptFilePicker({ runId, slot, onDone }: { runId: string; slot: string; onDone: (name: string) => void }) {
+  const [list, setList] = useState<KeptFile[] | null>(null);
+  const [chosen, setChosen] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const id = useId();
+  useEffect(() => {
+    let live = true;
+    fetch("/api/stored-files", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { files?: unknown } | null) => { if (live) setList(pickableFiles(j?.files, slot)); })
+      .catch(() => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [slot]);
+  if (!list || list.length === 0) return null;
+  const use = async () => {
+    const f = list.find((x) => x.id === chosen);
+    if (!f || busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const r = await fetch(`/api/runs/${runId}/pick-file`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slot, file_id: f.id }),
+      });
+      if (r.ok) onDone(f.name);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="tpl-ask">
+      <label htmlFor={id} className="tpl-fine">{STORED_FILES_TERMS.pick.legend}</label>
+      <div className="tpl-inline">
+        <select id={id} className="select" value={chosen} onChange={(e) => setChosen(e.target.value)}>
+          <option value="">{STORED_FILES_TERMS.pick.choose}</option>
+          {list.map((f) => <option key={f.id} value={f.id}>{pickLabel(f)}</option>)}
+        </select>
+        <Btn type="button" onClick={use} disabled={!chosen || busy}>{STORED_FILES_TERMS.pick.use}</Btn>
+      </div>
+      {failed && <p className="errline" role="alert">{STORED_FILES_TERMS.pick.failed}</p>}
+    </div>
   );
 }
 

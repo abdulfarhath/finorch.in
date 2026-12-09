@@ -36,7 +36,7 @@ of the saved subagent with few or no AI tokens.
 | Postgres | `docker compose start postgres` (first time: `PG_PORT=5433 docker compose up -d --wait`, then `pnpm db:migrate`, `pnpm db:seed`) |
 | Web app | `cd apps/web && pnpm dev` (or `pnpm dev` at the root). Port from `.env`: 3100 |
 | Extension | `node apps/extension/build.mjs` (reads `APP_URL` from `.env`), then reload `apps/extension/dist` in the browser |
-| Simulator | `pnpm sim` on :4000. Short test flow for Part J: `http://localhost:4000/lite/login` (login + captcha, 3 steps, Submit) |
+| Simulator | `pnpm sim` on :4000. Short test flow for Part J: `http://localhost:4000/lite/login` (login + captcha, 3 steps, Submit); file flow (feature #8): `/lite/returns` (downloads), `/lite/upload` (upload + ack), `pnpm --filter @orchesh/simulator e2e:files` |
 | Loop status | `MODE=status ./loop/loop.sh` (no agent call, no cost) |
 
 Never stop a server you did not start. Never print `.env`.

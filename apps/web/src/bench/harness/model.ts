@@ -43,7 +43,7 @@ type MessageCreateParamsNonStreaming = Parameters<ModelTransport>[0]["params"];
 type Message = Awaited<ReturnType<ModelTransport>>;
 
 /** A policy returns the tool input (checked by call() against the zod schema, as a real answer is). */
-export type Policy = (req: ModelRequest) => unknown;
+export type Policy = (req: ModelRequest) => unknown | Promise<unknown>;
 
 /** The text between the LAST `<tag>` and its `</tag>` in the request (the prompt's variable blocks). */
 export function tagOf(text: string, tag: string): string {
@@ -130,7 +130,7 @@ export class ScriptedModel {
     return { inTok: tok(full.length - prefix.length), readTok: tok(common), writeTok: tok(prefix.length - common) };
   }
 
-  private answer(purpose: AiPurpose, params: MessageCreateParamsNonStreaming): Message {
+  private async answer(purpose: AiPurpose, params: MessageCreateParamsNonStreaming): Promise<Message> {
     const tool = params.tools?.[0] as { name: string; input_schema: unknown } | undefined;
     const name = tool?.name ?? "none";
     const system = typeof params.system === "string" ? params.system : (params.system ?? []).map((b) => b.text).join("\n");
@@ -146,7 +146,7 @@ export class ScriptedModel {
     this.log.push(req);
     const p = this.policies.get(name);
     if (!p) throw new Error(`bench model: no policy for tool ${name} (purpose ${purpose})`);
-    const input = p(req);
+    const input = await p(req); // fix7: a policy may be async (a bench waits for a site event before the answer)
     req.answer = input;
     const outTok = Math.ceil(JSON.stringify(input ?? {}).length / 4);
     const { inTok, readTok, writeTok } = this.cacheUsage(params, name);

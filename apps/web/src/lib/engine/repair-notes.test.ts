@@ -95,3 +95,13 @@ test("triage: renamed label, moved field, new required field, page gone, unknown
   assert.equal(triageFailure(send, page, page, "page_left", recipe), "page_gone");
   assert.equal(triageFailure(send, page, pg("p2", "/chat", [{ role: "button", label: "Archive" }]), "no_match", recipe), "unknown");
 });
+
+// fix5 L-2: a new file field's slot comes from the safe builder, not from the raw label.
+test("a new file field note: the slot holds no value of the user and no 3+ digit word", () => {
+  const note = { kind: "field", before: "s02", page: "p2", role: "file", label: "Upload Ramesh Kumar 27ABCDE1234F1Z5 statement" } as never;
+  const held = (w: string) => w.toLowerCase() === "ramesh kumar";
+  const raw = applyNotes(before, [note], held).recipe.steps.find((s) => s.op === "UPLOAD")!;
+  assert.equal(raw.file, "file.upload_statement");
+  assert.ok(!/ramesh|kumar|27abc/.test(raw.file!));
+  assert.equal(applyNotes(before, [{ ...(note as object), label: "27ABCDE1234F1Z5" } as never]).recipe.steps.find((s) => s.op === "UPLOAD")!.file, "file.download_3", "nothing safe: numbered");
+});
