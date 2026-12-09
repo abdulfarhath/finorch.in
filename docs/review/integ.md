@@ -1,4 +1,4 @@
-STATUS: LANDED 12bc2ed2 into main (9 Dec 2026): fix lanes fix-ordervals, fix-ext2, fix-relearn2 reviewed on integ (rounds 5-7, final 0 / 0 / 3); gate green
+STATUS: READY 12bc2ed2 (code head), NOT yet in main: the cloud session's `git push origin main` was refused by its permission settings (see docs/review/landing.md). fix lanes fix-ordervals, fix-ext2, fix-relearn2 reviewed on integ (rounds 5-7, final 0 / 0 / 3); gate green
 
 Earlier: READY e6bfd44c (code head; later commits are docs only)
 
@@ -104,4 +104,4 @@ answers the rule card.
 D-integ-merge, D-integ-final (this file's author), D-integ-learn, D-integ-wf, D-integ-api, D-integ-review1, D-integ-review2,
 D-integ-review3 (fix agents), all "decided by cloud integrator, 9 Dec 2026", in docs/log/DECISIONS_LOG.md.
 
-D-land-away (landing review, 9 Dec 2026). Merged into main on the owner's order of 9 Dec 2026 (review and gate clean).
+D-land-away (landing review, 9 Dec 2026). Review and gate clean; main not updated (push refused, docs/review/landing.md).
