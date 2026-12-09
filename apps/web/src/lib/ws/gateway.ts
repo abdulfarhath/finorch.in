@@ -51,6 +51,8 @@ import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
 import { dropExtractWaits, extractReplied, setExtractSender } from "./extract-port";
+import { afterFrame, beforeAct, noteAiCall, noteStatus } from "./act-guard";
+import { onModelCall } from "@orchesh/ai-proxy";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -190,6 +192,8 @@ export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, 
   const c = state.conns.get(runId);
   if (!c || c.ws.readyState !== c.ws.OPEN) return false;
   if (c.outdated && ACT_FRAMES.includes(frame.t)) return false; // A4: an out-of-date extension acts on nothing
+  // Never-stuck: the one bound on every act, whatever path sent it (act-guard.ts). A stopped run sends nothing, as with no socket.
+  if (ACT_FRAMES.includes(frame.t) && beforeAct(runId, frame as { t: string; act?: unknown }, c.training)) return false;
   const seq = c.outSeq + 1;
   const msg = zServerFrame.safeParse({ ...frame, run_id: runId, seq });
   if (!msg.success) return false;
@@ -251,6 +255,7 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   const m = msg.data;
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
+  afterFrame(c.runId, m as Parameters<typeof afterFrame>[1], c.training); // never-stuck: activity, progress (a new page), refusals counted as tries
   if (m.t === "hello") return c.gotHello({ protocol: m.protocol, build: m.build }); // A4: read at once, not queued
   // Feature #7: an `extract_reply` is read at once, like `hello`: a caller (a loop step) is waiting for it, so it never queues behind a frame.
   if (m.t === "extract_reply") { extractReplied(c.runId, m); return; }
@@ -345,6 +350,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
     // A4: a start page only for a run that is queued or running. A paused / waiting run that reconnects (worker
     // restart, browser start) never opens its site again; the extension also opens it once per run only.
     const live = run?.status === "queued" || run?.status === "running";
+    if (run) noteStatus(c.runId, run.status, isTerminal(run.status), { register: true, training: mode === "training" }); // never-stuck: watched from its first socket
     const own = live ? trainingStartUrl(run?.loopState) : undefined;
     if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}), ...pinned };
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
@@ -475,7 +481,9 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
   });
   onRunStatus(extendEndHook); // EXT: an extend run that is done gets its end card (lib/extend-end.ts)
   later("extend end cards catch-up", catchUpExtendCards); // EXT: cards a restart lost
+  onModelCall(noteAiCall); // never-stuck: a model call of a run is work (the watchdog's silence clock)
   onRunStatus((runId, status) => {
+    noteStatus(runId, status, isTerminal(status)); // never-stuck: waits, owner answers, ends
     if (isTerminal(status)) {
       closeRun(runId, CLOSE.done);
       // D-rev21: stopping or ending a run (a told one too) passes the browser on.
@@ -484,7 +492,12 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
     }
     // Running = no gate open on the server (closeGate, resume). A gate closed in the app must close in the side panel
     // too, else the extension refuses every act with "gate" and the run stalls (e2e B18).
-    else if (status === "running") sendToRun(runId, { t: "gate_closed" });
+    else if (status === "running") {
+      sendToRun(runId, { t: "gate_closed" });
+      // Never-stuck: the run runs: a paused / taken over / human-step copy in the extension is old now (a resume or a
+      // continue in the chat, not in the panel). Without this the extension refuses every act with "paused".
+      sendToRun(runId, { t: "state_changed", facts: ["phase"], phase: "running" });
+    }
   });
   // A DB error or a dropped socket during the checks ends the attempt; the extension retries with a new JWT.
   return (req, socket, head) => void upgrade(wss, req, socket, head).catch(() => socket.destroy());
