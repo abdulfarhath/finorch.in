@@ -174,6 +174,8 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     ...base,
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
+    // C1: a param step leaves role + page only (no label: it would be the value), so the next replay can skip its confirm.
+    ...(targetHasParam(step) ? { sigOnly: { page: step.page, key: stepCacheKey(step) } } : {}),
     check: file ? fileStepCheck(pageCheck, file) : pageCheck,
     aiTurnsMax: qualityFirst() ? QUALITY_HEAL_TURNS : HEAL_TURNS, // Q5: up to 3 Opus looks, then the user
     ...(file ? { execute: async (act: Act) => { file.arrived = false; const snap = await base.execute(act); await probe(); return snap; } } : {}),

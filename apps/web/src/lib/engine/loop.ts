@@ -28,7 +28,7 @@ import {
 } from "@orchesh/db";
 import { notePmValue } from "@orchesh/db";
 import {
-  FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
+  FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fastMatch, fingerprint, resolve, ruleMatch, stepCacheKey, strictMatch, targetHasParam, cacheSlot, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
 import { gateStepPost, paramHashes, v4Deps, v4Of, v4Pages, healNote, type V4 } from "./replay-v4";
 import { v4HumanDone } from "./prepare-v4";
@@ -1040,6 +1040,27 @@ export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
   return false;
 }
 
+/**
+ * C1: does the stored fingerprint of this step match the page now? Reads the resolver cache (fingerprints only) and runs the same
+ * match the resolver will run (v4: strict by the run's value hashes; v3: the label rules). A read error is "no match": Q4 runs.
+ */
+// shortcut: trusts page_sig equality + one unique match, it does not re-read the page text for the confirm — upgrade: add a short hash of the target's neighbour labels to the row and compare it (SHORTCUTS 387)
+async function fastReplay(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
+  try {
+    if (!step.op || !step.target) return false;
+    const paramTarget = !!st.v4 && targetHasParam(step); // R2: its row holds role + page only
+    const slot = cacheSlot(step, snap, st.v4 ? { page: step.page, key: stepCacheKey(step) } : undefined);
+    const cached = await tx(st, (t) => dbCacheStore(t, st.userId).lookup(slot.page, slot.key));
+    if (!cached) return false;
+    const rule = st.v4
+      ? strictMatch(step, snap, await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params))).el
+      : ruleMatch(step, snap).el;
+    return fastMatch(snap, cached, rule, { paramTarget }).ok;
+  } catch {
+    return false;
+  }
+}
+
 /** Q6: a fresh look of the same page that carries a masked screenshot (undefined: no look came). `shot` stays unchecked. */
 async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined> {
   if (isGatePage(snap)) { const s = await look(st, 0); return s ? { snap: s } : undefined; } // a gate page is never photographed for a model (R4)
@@ -1194,8 +1215,11 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   st.loadPaid = undefined;
   if (paid > 0 && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = paid; }
   snap = pre.snap;
+  // C1 (fast replay): a page fingerprint that matches (same page_sig, the target found once, the step's own rule agrees, the step worked
+  // here before) acts with no look, no confirm and no model call. Drift or no fingerprint: Q4 below, then the resolver's tiers (heal on a miss).
+  const fast = qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode === M.replay ? await fastReplay(st, pre.step, snap) : false;
   // Q4 (quality mode): confirm the page and the target before acting (never for a gate step, a WAIT or a Prepare run).
-  if (qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
+  if (!fast && qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
     const seen = await lookWithShot(st, snap);
     if (seen && seen.snap.page_sig !== snap.page_sig) {
       // L3: the page moved while the look was taken: here(step), the loading wait and the gate checks were done on the old

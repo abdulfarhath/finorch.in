@@ -5,7 +5,8 @@ import { onExecuteMessage } from "./page/execute.ts";
 import { isNavMessage } from "./page/history-hook.ts";
 import { onMaskMessage } from "./page/mask.ts";
 import { noteRoute, onRecorderMessage } from "./page/recorder.ts";
-import { noteChange, whenQuiet } from "./page/settle.ts";
+import { net, noteChange, whenQuiet } from "./page/settle.ts";
+import { readNetMessage } from "./page/net-hook.ts";
 import { onSnapshotMessage } from "./page/snapshot.ts";
 import { watchUserInput } from "./page/user-input.ts";
 
@@ -31,7 +32,13 @@ if (!window.__orchesh) {
     noteChange();
     void whenQuiet().then(noteRoute);
   };
-  addEventListener("message", (e) => { if (e.source === window && isNavMessage(e.data)) onRoute(); });
+  addEventListener("message", (e) => {
+    if (e.source !== window) return;
+    if (isNavMessage(e.data)) return onRoute();
+    // C3: the MAIN-world hook says a request started / ended (a number only). The page can fake it: one more wait up to the cap.
+    const n = readNetMessage(e.data);
+    if (n) { if (n.start) net.start(n.id); else net.end(n.id); }
+  });
   addEventListener("popstate", onRoute);
   addEventListener("hashchange", onRoute);
 }
