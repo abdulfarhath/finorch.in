@@ -32,5 +32,5 @@ Decision row: D-followups-lows.
 ## Gate
 - `pnpm typecheck`: apps/web clean except `@finorch/sdk` (missing module, pre-existing, also fails `api.bench.ts`); apps/browser-host cannot run (node_modules missing in this container).
 - eslint on all changed files: clean. `node apps/extension/build.mjs`: ok.
-- Bench files alone: listloop 11/11, find 35/35, free-mode 30/30, controller 24/24 (workflow-blocks, workflow-resume, pwmgr: see final report).
+- Bench files alone: listloop 11/11, find 35/35, free-mode 30/30, controller 24/24 workflow-blocks 5/5, workflow-resume 18/18, pwmgr 8/8.
 - Unit alone: ssrf-one-table, net/ssrf, workflows/ssrf, workflows/http, connections/mcp, pwmgr/*: 56/56; gov.test 9/9.
