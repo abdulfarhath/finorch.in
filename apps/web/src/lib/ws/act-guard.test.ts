@@ -115,3 +115,44 @@ test("a wait with its card up still looks at most WAITING_LOOKS times (backstop)
   noteStatus("r13", "running", false); // the owner pressed done on the card that was up
   assert.equal(guardOf("r13")?.tripped, undefined, "the owner's answer lifts it");
 });
+
+test("review HIGH 2: the hard cap counts between owner answers; healthy progress plus an owner answer never stops a long run", () => {
+  for (let i = 0; i < GUARD.HARD_CAP; i++) { assert.equal(beforeAct("h2", click(i % 3)), undefined); noteProgress("h2", "step"); }
+  assert.equal(beforeAct("h2", click(1))?.kind, "hard_cap");
+  noteStatus("h2", "waiting_human", false);
+  noteStatus("h2", "running", false); // the owner pressed done
+  for (let i = 0; i < 50; i++) { assert.equal(beforeAct("h2", click(i % 3)), undefined, `after the answer, act ${i}`); noteProgress("h2", "step"); }
+});
+
+test("review HIGH 3: a run the guard thinks waits (a move to running with no event) is re-read and then stopped", async () => {
+  resetGuard(() => now, async () => "running");
+  noteStatus("h3", "waiting_human", false, { register: true });
+  now += GUARD.SILENT_MS + 1;
+  assert.deepEqual(sweep(), [], "first sweep re-reads the status");
+  await flush();
+  assert.equal(guardOf("h3")?.waiting, false);
+  assert.equal(sweep()[0]?.kind, "silent");
+});
+
+test("review HIGH 3: a real act clears a stale waiting flag", () => {
+  noteStatus("h3b", "waiting_human", false, { register: true });
+  beforeAct("h3b", click(1));
+  assert.equal(guardOf("h3b")?.waiting, false);
+});
+
+test("review MED 1: a page that flips between two states is not progress", () => {
+  let t: Trip | undefined;
+  for (let i = 0; i < 40 && !t; i++) {
+    t = beforeAct("m1", click(7));
+    afterFrame("m1", { t: "result", ok: false, failure: "no_effect" });
+    afterFrame("m1", { t: "snapshot", host: "a.test", snapshot: { page_sig: i % 2 ? "A" : "B", url_path: "/" } });
+  }
+  assert.ok(t, "stopped");
+});
+
+test("a look the loop paces itself (a watch while the owner works) is never counted", () => {
+  for (let i = 0; i < 2000; i++) assert.equal(beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 }), undefined);
+  now += GUARD.STALL_MS + 1;
+  beforeAct("p1", { t: "do", act: { op: "WAIT", reason: "snapshot" }, wait_ms: 3000 });
+  assert.deepEqual(sweep(), [], "a watch is not a stall");
+});

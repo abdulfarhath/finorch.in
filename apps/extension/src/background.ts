@@ -323,6 +323,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "pause") {
     if (!runId) return { ok: true };
+    ownerHeldAt = Date.now();
     await pauseGate();
     await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "running" ? "paused" : v.phase }));
     void cdp.release(); // B1: paused: no trusted input, and the bar goes
@@ -331,6 +332,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "take_over") {
     if (!runId) return { ok: true };
+    ownerHeldAt = Date.now();
     await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
     void cdp.release(); // B1: the user drives: no trusted input, and the bar goes
     await stopStuckRecorder();
@@ -590,6 +592,9 @@ async function beginRun(runId: string, view: RunView): Promise<void> {
 // ── FX5.3 start + OPEN ─────────────────────────────────────────────────────────────────────────────────────
 
 type StartMsg = Extract<z.infer<typeof zAppMessage>, { t: "start" }>;
+/** Never-stuck: when the owner last pressed pause / take over in the panel, and how long that press beats the server's "running". */
+let ownerHeldAt = 0;
+const OWNER_HOLD_GRACE_MS = 15_000;
 /** Never-stuck: the version (factVersion) of the allow-list copy the last OPEN check used; sent with an open_not_allowed refusal. */
 let refusedOnVer: string | undefined;
 type UrlCheck = { ok: true; url: string } | { ok: false; failure: "open_bad_url" | "open_not_allowed" | "open_not_granted"; host?: string };
@@ -1704,6 +1709,9 @@ setFrameHandler((msg, raw) => {
       if (facts.includes("phase") && phase === "running") {
         const v = await getRunView();
         if (v?.runId !== run_id || v.phase === "running") return;
+        // The owner's own pause / take over a moment ago wins: this "running" may have crossed it on the wire. If the
+        // server did not take the pause, its next refusal check sends this again after the grace.
+        if ((v.phase === "paused" || v.phase === "taken_over") && Date.now() - ownerHeldAt < OWNER_HOLD_GRACE_MS) return;
         if (v.phase === "stuck") {
           await stopStuckRecorder();
           await chrome.storage.session.remove(STUCK_STEP_KEY);

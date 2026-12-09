@@ -22,7 +22,7 @@ import { NEVER_STUCK_TERMS, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
-import { GUARD } from "@/lib/ws/act-guard";
+import { GUARD, sweep } from "@/lib/ws/act-guard";
 import { lastRun, runById, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { viewOf } from "../harness/explorer-policy";
 import { leave } from "../harness/states";
@@ -125,6 +125,28 @@ scenario("never-stuck:stale-allow-copy-free-mode (incident 01a25c98)", ROW, asyn
   await neverStuck(w, id, { words: [SKILL_MSG_TERMS.extensionCouldNotOpen("new.test")] });
 });
 
+// ── after a stop: the owner's done must start the run again (review HIGH 1: the loop acted before the stop was lifted) ──
+
+for (const kind of ["learning", "replay"] as const) {
+  scenario(`never-stuck:owner-done-after-a-stop-goes-on-${kind} (review)`, ROW, async (w) => {
+    const sub = kind === "replay" ? await saved(w) : undefined;
+    let fired = false;
+    w.ext.beforeDo = (op, n) => { if (n === 3 && !fired) { fired = true; sweep(Date.now() + GUARD.SILENT_MS + 1); } };
+    if (sub) await runSkill(w, sub, WA); else await w.human.say(WA);
+    const run = (await lastRun(w))!;
+    await w.idle(30_000).catch(() => undefined);
+    assert.ok(fired, "the watchdog stopped the run once");
+    assert.equal((await runById(w, run.id))?.status, "waiting_human", "the stop posted its card and waits");
+    assert.ok(textOf(await w.human.cards()).includes("Nothing happened for"), "the card says what happened");
+    const before = w.ext.doFrames.filter((d) => d.runId === run.id).length;
+    await w.human.action({ type: "continue", runId: run.id });
+    await w.idle(30_000).catch(() => undefined);
+    const after = w.ext.doFrames.filter((d) => d.runId === run.id).length;
+    assert.ok(after > before, `the owner's done sent acts again (${before} -> ${after}, status ${(await runById(w, run.id))?.status})`);
+    await neverStuck(w, run.id);
+  });
+}
+
 // ── unbounded paths: drops, lost replies, restarts ───────────────────────────────────────────────────────────
 
 scenario("never-stuck:socket-drops-on-every-click-learning (guard)", ROW, async (w) => {
@@ -206,7 +228,7 @@ scenario("never-stuck:session-timeout-redirects-to-login-mid-run (guard)", ROW, 
   await neverStuck(w, id);
 });
 
-scenario("never-stuck:portal-sends-the-tab-to-another-host (guard)", ROW, async (w) => {
+scenario("never-stuck:portal-sends-the-tab-to-another-host (fails before)", ROW, async (w) => {
   w.browser.serve("portal3.test", ({ url }) => (url.pathname === "/next" ? { go: "https://sso.other.test/login" } : { html: `<!doctype html><html><head><title>P</title></head><body><main><h1>Portal</h1><a href="/next">Continue to filing</a></main></body></html>` }));
   w.browser.serve("sso.other.test", () => ({ html: LOGIN }));
   w.model.use({ explore_act: (req) => {

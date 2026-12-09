@@ -43,7 +43,7 @@ import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
-import { holdTrip, noteProgress, setTripHandler } from "../ws/act-guard";
+import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
 import { cleanLabel, fillFromOrder, reapplyOrderValues } from "../order-values";
 import { textCard } from "../orchestrator-chat";
@@ -3329,7 +3329,7 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
  */
 setTripHandler("training", async (runId, trip) => {
   const l = lives.get(runId);
-  if (!l) return;
+  if (!l) return releaseTrip(runId); // not driven here: no card can be posted, so no stop is kept
   await enqueue(l, "never stuck", async () => {
     const cur = await current(l);
     if (!cur || isTerminal(cur.status)) return;

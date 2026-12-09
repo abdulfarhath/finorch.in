@@ -19,10 +19,12 @@
  * while a your-turn card is up is not a loop. Every other act is counted in any status. Values never reach this file: the act's `reason` (no value, R2), op, target id
  * and host only.
  */
+import { isTerminal } from "@orchesh/db";
 import { NEVER_STUCK_TERMS } from "@orchesh/shared";
+import { onRunStatus } from "../runs";
 
 export const GUARD = {
-  HARD_CAP: 400,
+  HARD_CAP: 2000,
   REPEAT_CAP: 4,
   NO_PROGRESS_ACTS: 16,
   WAIT_CAP: 40,
@@ -31,6 +33,10 @@ export const GUARD = {
   SILENT_MS: 3 * 60_000,
   STALL_MS: 8 * 60_000,
   SWEEP_MS: 15_000,
+  /** A look the loop paces itself (wait_ms at least this) is a watch while the owner works (prepare, a gate's page). */
+  PACED_MS: 2000,
+  /** Pages remembered since the last step / owner answer (a page seen again is not progress). */
+  PAGES_MAX: 200,
 } as const;
 
 export type TripKind = "repeat" | "no_progress" | "refusals" | "hard_cap" | "silent" | "stalled";
@@ -44,7 +50,7 @@ export interface Trip {
   host?: string;
 }
 
-type ActFrame = { t: string; act?: unknown };
+type ActFrame = { t: string; act?: unknown; wait_ms?: number };
 type LastAct = { op: string; reason: string; host?: string };
 
 interface Watch {
@@ -58,6 +64,8 @@ interface Watch {
   lastAct?: LastAct;
   lastRefusal?: { failure: string; host?: string };
   page?: string;
+  /** Pages seen since the last step saved or owner answer: only a NEW one is progress (a page that flips is not). */
+  seen: Set<string>;
   lastActivityAt: number;
   lastProgressAt: number;
   ai: number;
@@ -69,9 +77,23 @@ interface Watch {
 }
 
 type TripHandler = (runId: string, trip: Trip) => void | Promise<void>;
-type GuardState = { runs: Map<string, Watch>; handlers: { training?: TripHandler; loop?: TripHandler }; timer?: ReturnType<typeof setInterval>; now: () => number };
+type StatusReader = (runId: string) => Promise<string | undefined>;
+type GuardState = { runs: Map<string, Watch>; handlers: { training?: TripHandler; loop?: TripHandler }; timer?: ReturnType<typeof setInterval>; now: () => number; readStatus: StatusReader; hooked?: boolean };
 const gs = globalThis as unknown as { orcheshActGuard?: GuardState };
-const state: GuardState = (gs.orcheshActGuard ??= { runs: new Map(), handlers: {}, now: () => Date.now() });
+/** The run's status from the database (jobs role: the guard runs outside any user's request). */
+const dbStatus: StatusReader = async (runId) => {
+  const [{ dbFor }, { eq, runs }] = await Promise.all([import("../db"), import("@orchesh/db")]);
+  const [r] = await dbFor("JOBS_DATABASE_URL").select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return r?.status;
+};
+const state: GuardState = (gs.orcheshActGuard ??= { runs: new Map(), handlers: {}, now: () => Date.now(), readStatus: dbStatus });
+
+// The guard hears every status move BEFORE the run loops do: this module is imported by them (training.ts, loop.ts)
+// before they register their own listeners, so an owner's answer lifts a stop before the loop's first act after it.
+if (!state.hooked) {
+  state.hooked = true;
+  onRunStatus((runId, status) => noteStatus(runId, status, isTerminal(status)));
+}
 
 /** The run loops register how they stop a run the guard tripped (training.ts, loop.ts). */
 export function setTripHandler(kind: "training" | "loop", fn: TripHandler): void {
@@ -82,7 +104,7 @@ function watch(runId: string, training?: boolean): Watch {
   let w = state.runs.get(runId);
   if (!w) {
     const now = state.now();
-    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, refusals: 0, repeats: new Map(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
+    w = { training: !!training, total: 0, sinceProgress: 0, waitsSinceProgress: 0, waitingLooks: 0, refusals: 0, repeats: new Map(), seen: new Set(), lastActivityAt: now, lastProgressAt: now, ai: 0, waiting: false };
     state.runs.set(runId, w);
     ensureSweep();
   } else if (training !== undefined) w.training = training;
@@ -126,7 +148,10 @@ function trip(runId: string, w: Watch, kind: TripKind, n: number): Trip {
   w.tripHeld = w.waiting; // tripped while it waits for the owner: the card is up, the owner's answer lifts it
   console.warn(`act-guard: run ${runId} stopped (${kind}, n=${n}${t.failure ? `, ${t.failure}` : ""})`); // codes and counts only
   const h = w.training ? state.handlers.training : state.handlers.loop;
-  if (h) void Promise.resolve().then(() => h(runId, t)).catch((e: unknown) => console.error(`act-guard: trip handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
+  if (h) void Promise.resolve().then(() => h(runId, t)).catch((e: unknown) => {
+    console.error(`act-guard: trip handler failed for run ${runId}:`, e instanceof Error ? e.name : "error");
+    releaseTrip(runId); // no card could be posted: never keep a stop with no card (the watchdog tries again)
+  });
   return t;
 }
 
@@ -141,6 +166,13 @@ export function beforeAct(runId: string, frame: ActFrame, training?: boolean): T
   if (frame.t !== "do") return undefined; // approve_click / secret_fill / extract: activity, not a counted act (their own flows bound them)
   const a = actOf(frame);
   const wait = a.op === "WAIT";
+  // A look the loop paced itself (a watch while the owner works on the page: prepare mode, a gate's page not up yet):
+  // the owner's time, bounded in rate by its own pace. Activity, never a counted act, never a stall.
+  const waitMs = (frame as { wait_ms?: unknown }).wait_ms;
+  if (wait && typeof waitMs === "number" && waitMs >= GUARD.PACED_MS) { w.lastProgressAt = w.lastActivityAt; return undefined; }
+  // The loops send a real act only while the run runs: a status event the guard missed (a move to running with no
+  // event) must not leave it counting the run as waiting (the watchdog would skip it).
+  if (!wait) w.waiting = false;
   // A look while the run waits for the owner (is the away tab back?) is not counted. Any other act is, waiting or not:
   // a status the guard missed must never open a hole for clicks.
   if (wait && w.waiting) {
@@ -148,9 +180,11 @@ export function beforeAct(runId: string, frame: ActFrame, training?: boolean): T
     w.waitingLooks += 1;
     return w.waitingLooks > GUARD.WAITING_LOOKS ? trip(runId, w, "no_progress", GUARD.WAITING_LOOKS) : undefined;
   }
-  if (!wait) w.lastAct = { op: a.op, reason: a.reason, ...(a.host ? { host: a.host } : {}) };
-  w.total += 1;
-  if (w.total > GUARD.HARD_CAP) return trip(runId, w, "hard_cap", GUARD.HARD_CAP);
+  if (!wait) {
+    w.lastAct = { op: a.op, reason: a.reason, ...(a.host ? { host: a.host } : {}) };
+    w.total += 1;
+    if (w.total > GUARD.HARD_CAP) return trip(runId, w, "hard_cap", GUARD.HARD_CAP);
+  }
   if (wait) {
     w.waitsSinceProgress += 1;
     if (w.waitsSinceProgress > GUARD.WAIT_CAP) return trip(runId, w, "no_progress", GUARD.WAIT_CAP);
@@ -174,12 +208,13 @@ function progress(w: Watch): void {
   w.lastProgressAt = w.lastActivityAt = state.now();
 }
 
-/** A step was saved, or the owner answered: progress. */
+/** A step was saved, or the owner answered: progress (pages seen before count as new again). */
 export function noteProgress(runId: string, why: "step" | "owner"): void {
   const w = state.runs.get(runId);
   if (!w) return;
   progress(w);
-  if (why === "owner" && w.tripped) w.tripped = undefined;
+  w.seen.clear();
+  if (why === "owner") { w.total = 0; w.tripped = undefined; }
 }
 
 type InFrame = { t: string; ok?: boolean; failure?: string; host?: string; auto?: boolean; action?: string; snapshot?: unknown };
@@ -191,7 +226,10 @@ export function afterFrame(runId: string, m: InFrame, training?: boolean): void 
   if (m.t === "snapshot") {
     const s = (m.snapshot ?? {}) as { page_sig?: unknown; url_path?: unknown };
     const page = `${m.host ?? ""}|${typeof s.url_path === "string" ? s.url_path : ""}|${typeof s.page_sig === "string" ? s.page_sig : ""}`;
-    if (w.page !== undefined && page !== w.page) progress(w);
+    // Only a page not seen since the last step / owner answer is progress: a portal that flips between a spinner and its
+    // form (or login and back) would otherwise reset every count for ever.
+    if (w.page !== undefined && page !== w.page && !w.seen.has(page)) progress(w);
+    if (w.seen.size < GUARD.PAGES_MAX) w.seen.add(page);
     w.page = page;
     return;
   }
@@ -210,7 +248,7 @@ export function noteAiCall(runId: string, phase: "start" | "end"): void {
   const w = state.runs.get(runId);
   if (!w) return;
   w.ai = Math.max(0, w.ai + (phase === "start" ? 1 : -1));
-  w.lastActivityAt = w.lastProgressAt = state.now();
+  w.lastActivityAt = state.now(); // work, not progress: a loop of model calls with no step still stalls
 }
 
 /** The run's status moved (lib/runs.ts onRunStatus), or was read at a socket's start (`register`: watch it from now). */
@@ -221,7 +259,7 @@ export function noteStatus(runId: string, status: string, terminal: boolean, o: 
   const waiting = status !== "running" && status !== "queued";
   if (waiting && w.tripped) w.tripHeld = true;
   // The run waited after a trip (its card was up) and runs again: the owner answered (Continue on the card).
-  if (!waiting && w.waiting && w.tripped && w.tripHeld) { w.tripped = undefined; w.tripHeld = false; progress(w); }
+  if (!waiting && w.waiting && w.tripped && w.tripHeld) { w.tripped = undefined; w.tripHeld = false; progress(w); w.seen.clear(); w.total = 0; }
   // Back from any owner wait: the wait itself is no silence.
   if (!waiting && w.waiting) w.lastActivityAt = w.lastProgressAt = state.now();
   w.waiting = waiting;
@@ -234,11 +272,21 @@ export function noteStatus(runId: string, status: string, terminal: boolean, o: 
 export function sweep(now = state.now()): Trip[] {
   const out: Trip[] = [];
   for (const [runId, w] of state.runs) {
+    // A run the guard thinks waits, quiet for SILENT_MS: its status is read again (a move to running may have come with
+    // no event); a running one is watched from now on, so the next sweep can stop it.
+    if (w.waiting && !w.tripped && now - w.lastActivityAt > GUARD.SILENT_MS) void recheck(runId, w);
     if (w.waiting || w.tripped || w.ai > 0) continue;
     if (now - w.lastActivityAt > GUARD.SILENT_MS) out.push(trip(runId, w, "silent", now - w.lastActivityAt));
     else if (now - w.lastProgressAt > GUARD.STALL_MS) out.push(trip(runId, w, "stalled", now - w.lastProgressAt));
   }
   return out;
+}
+
+async function recheck(runId: string, w: Watch): Promise<void> {
+  const status = await state.readStatus(runId).catch(() => undefined);
+  if (status === undefined) return;
+  if (isTerminal(status as never)) { state.runs.delete(runId); return; }
+  if (status === "running") w.waiting = false;
 }
 
 function ensureSweep(): void {
@@ -264,8 +312,19 @@ export function guardOf(runId: string): Readonly<Pick<Watch, "total" | "sincePro
   return w && { total: w.total, sinceProgress: w.sinceProgress, refusals: w.refusals, waiting: w.waiting, tripped: w.tripped };
 }
 
-/** Tests and the bench: forget every run (a world closes), optionally set the clock. */
-export function resetGuard(now?: () => number): void {
+/** The trip handler has no live state for the run (another process, a restart): no card can be posted here, so the
+ * stop is lifted rather than kept with no card; the watchdog stops the run again if it is still stuck. */
+export function releaseTrip(runId: string): void {
+  const w = state.runs.get(runId);
+  if (!w) return;
+  w.tripped = undefined;
+  w.tripHeld = false;
+  progress(w);
+}
+
+/** Tests and the bench: forget every run (a world closes), optionally set the clock and the status reader. */
+export function resetGuard(now?: () => number, readStatus?: StatusReader): void {
   state.runs.clear();
   state.now = now ?? (() => Date.now());
+  state.readStatus = readStatus ?? dbStatus;
 }

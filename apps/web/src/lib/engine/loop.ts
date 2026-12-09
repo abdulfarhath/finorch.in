@@ -55,7 +55,7 @@ import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
-import { holdTrip, noteProgress, setTripHandler } from "../ws/act-guard";
+import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { isHumanDoneStep } from "./human-done";
 import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
@@ -170,6 +170,8 @@ interface RunState {
   lostLooks?: number;
   /** Never-stuck: refusals on an old copy in the extension (paused / gate the server does not hold) since the last act that ran. */
   staleRefusals?: number;
+  /** Never-stuck: `stale_target` answers for one step (the page moved on before the act came; nothing ran). */
+  staleTarget?: { stepId: string; n: number };
   /** `gate` and `continue` frames are handled one at a time, in arrival order. */
   human?: Promise<void>;
   /** Replies expected, in send order (one act in flight; WAITs queue behind it). */
@@ -1272,6 +1274,18 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   }
   const exec = st.execFailure;
   if (exec === "halt") return true; // paused, gate open or socket gone before anything was sent
+  // Never-stuck: `stale_target` = the extension's page moved on (a newer look) before this act came: nothing ran. Look
+  // again and do the step on the page as it is now, at most STALE_TARGET_TRIES times per step (each a counted try).
+  if (exec === "stale_target") {
+    const n = (st.staleTarget?.stepId === step.id ? st.staleTarget.n : 0) + 1;
+    st.staleTarget = { stepId: step.id, n };
+    if (n <= STALE_TARGET_TRIES) {
+      st.inFlight = undefined;
+      await tx(st, (t) => saveState(t, st));
+      poll(st, 0);
+      return true;
+    }
+  }
   // The value was empty at typing time ("" or invalid), or the extension could not fetch the file: the act did not
   // type anything. Ask in the chat and wait; the step runs again after the value is saved.
   if (exec === "missing_data" || exec === "file_unavailable") {
@@ -1616,6 +1630,16 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     else st.execFailure ??= "halt";
     throw e instanceof Error ? new Error(e.name) : new Error("execute");
   }
+  if (st.queue.length > 0) {
+    // A look went out while this act was built (a snapshot with no waiter kicked the loop, and a poll followed): the
+    // extension answers that look first, so this act would carry an old epoch (stale_target, nothing run). Do not send
+    // it; the look's answer drives this step again on the page as it is then.
+    built.extra.value = undefined;
+    st.inFlight = undefined;
+    await tx(st, (t) => saveState(t, st));
+    st.execFailure = "halt";
+    throw new Error("look pending");
+  }
   const reply = new Promise<{ r: ExecResult; s?: Snapshot }>((res) => enqueue(st, true, (r, s) => res({ r, s })));
   const w = st.queue[st.queue.length - 1]!;
   const sent = sendToRun(st.runId, built.frame, built.extra);
@@ -1879,6 +1903,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
  * refusals with no act that ran, the owner gets a card. Before: "halt" stopped the loop quietly, the chat said working.
  */
 const STALE_MAX = 3;
+const STALE_TARGET_TRIES = 2;
 async function staleCopy(st: RunState, failure: string): Promise<void> {
   const [r] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   const [open] = await tx(st, (t) => t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1));
@@ -2008,7 +2033,7 @@ setRunHandler({ onOpen, onFrame });
  */
 setTripHandler("loop", async (runId, trip) => {
   const st = states.get(runId);
-  if (!st) return;
+  if (!st) return releaseTrip(runId); // not driven here: no card can be posted, so no stop is kept
   failAll(st, "halt");
   await st.loop;
   const [r] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)));

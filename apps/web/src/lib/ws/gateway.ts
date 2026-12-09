@@ -51,7 +51,8 @@ import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
 import { dropExtractWaits, extractReplied, setExtractSender } from "./extract-port";
-import { afterFrame, beforeAct, noteAiCall, noteStatus } from "./act-guard";
+import { afterFrame, beforeAct, noteAiCall, noteStatus } from "./act-guard"; // its own status listener is registered on import, before the loops'
+
 import { onModelCall } from "@orchesh/ai-proxy";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
@@ -193,7 +194,7 @@ export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, 
   if (!c || c.ws.readyState !== c.ws.OPEN) return false;
   if (c.outdated && ACT_FRAMES.includes(frame.t)) return false; // A4: an out-of-date extension acts on nothing
   // Never-stuck: the one bound on every act, whatever path sent it (act-guard.ts). A stopped run sends nothing, as with no socket.
-  if (ACT_FRAMES.includes(frame.t) && beforeAct(runId, frame as { t: string; act?: unknown }, c.training)) return false;
+  if (ACT_FRAMES.includes(frame.t) && beforeAct(runId, { ...(frame as { t: string; act?: unknown }), ...(typeof extra.wait_ms === "number" ? { wait_ms: extra.wait_ms } : {}) }, c.training)) return false;
   const seq = c.outSeq + 1;
   const msg = zServerFrame.safeParse({ ...frame, run_id: runId, seq });
   if (!msg.success) return false;
@@ -483,7 +484,6 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
   later("extend end cards catch-up", catchUpExtendCards); // EXT: cards a restart lost
   onModelCall(noteAiCall); // never-stuck: a model call of a run is work (the watchdog's silence clock)
   onRunStatus((runId, status) => {
-    noteStatus(runId, status, isTerminal(status)); // never-stuck: waits, owner answers, ends
     if (isTerminal(status)) {
       closeRun(runId, CLOSE.done);
       // D-rev21: stopping or ending a run (a told one too) passes the browser on.
