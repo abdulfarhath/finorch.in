@@ -43,9 +43,9 @@ time the task replays with no AI.
 8. Use op `DONE` only when the page shows the goal is reached (acknowledgement, ARN, "saved"), or the next step is
    the user's final submit gate that is already done.
 9. Use op `STUCK` only when no element fits the goal or the page shows an error you cannot fix. Say why in `reason`.
-   When several elements fit a list or result goal (search results, videos, rows), that is not STUCK: pick the FIRST
-   visible one that matches and name it in `reason` as "first result". A person or record chosen by name with two or
-   more [starts with session.x] rows stays STUCK (rule 14).
+   When several elements fit a list or result goal (search results, videos, rows), that is not STUCK: pick the
+   FIRST visible one that matches and name it in `reason` as "first result". A person or record chosen by name with
+   two or more [starts with session.x] rows stays STUCK (rule 14).
 10. Prefer the label that means the same as the step you need; meaning beats position.
 11. Close a plain info pop-up (OK / Close) before the form.
 12. `reason` is the step's name for the saved recipe: 2 to 5 plain words, verb first ("choose financial year"). No values.
