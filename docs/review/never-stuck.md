@@ -1,6 +1,8 @@
 # never-stuck
 
-STATUS: lane/never-stuck (builds on lane/fix-allow-loop). Owner order, 10 Dec 2026: "Fix the reason why such things
+STATUS: done, review clean (lane/never-stuck, builds on lane/fix-allow-loop). Gate after the origin/main merge: typecheck,
+eslint on changed files, extension build, unit tests (shared 89, ai-proxy 46, extension 272, web lib 308), every bench
+file alone: 59 files, 665 tests, 0 failures. Owner order, 10 Dec 2026: "Fix the reason why such things
 happen, not only Teams. It must not get stuck on the GST portal, MCA, or any other site." Decision row: D-never-stuck.
 
 ## The incident and its cause class
@@ -32,12 +34,14 @@ Every act, from training, replay, extract, approve or fill, and from any path, l
 
 | Bound | Value | Reset by |
 |---|---|---|
-| hard cap (non-WAIT acts) | 2000 | an owner answer |
+| hard cap (non-WAIT acts) | 2000 | a saved step or an owner answer |
+| life cap (non-WAIT acts) | 20,000 | an owner answer |
 | the same act (op + target id + host/path; never a value or query) | 4 | progress |
 | acts in a row with no progress | 16 | progress |
 | looks (WAIT) in a row with no progress | 40 | progress |
 | refusals in a row (every refusal counts as a try) | 8 | progress |
-| looks while the run waits for the owner (backstop) | 300 | progress / owner answer |
+| looks while the run waits for the owner, paced or not (backstop) | 300 | progress / owner answer |
+| paced looks (wait_ms ≥ 2 s) while running, on pages already seen | 300 (15 min at 3 s), card "I watched the page for 15 minutes…" | progress |
 | watchdog: no frame, act or AI call while running | 3 min | any activity |
 | watchdog: no progress while running | 8 min | progress |
 
@@ -48,8 +52,9 @@ Every act, from training, replay, extract, approve or fill, and from any path, l
 - a step saved;
 - the owner's answer.
 
-An AI call is activity, not progress. A look the loop paces itself (`wait_ms` of 2 s or more: a replay watching while
-the owner works) is the owner's time. It is bounded in rate by its own pace and never counted.
+An AI call is activity, not progress. A look the loop declares an owner watch (`noteOwnerWatch`: prepare mode, where the
+owner does every step and FINORCH only ticks them) is the owner's time and is never counted. Every other paced look is
+bounded by the watch cap.
 
 **A trip** does two things:
 
@@ -70,8 +75,9 @@ waiting → running, do not.
 run loops import it, so it hears every status move before them. Without this, review HIGH 1: replay's first act after
 the owner's done was blocked and the run went silent.
 
-**A stale "waiting" flag is checked.** A run the guard thinks is waiting, quiet for 3 minutes, has its status read
-again from the database. A move to running that came with no event can no longer blind the watchdog (review HIGH 3).
+**A stale "waiting" flag is checked.** A run the guard thinks is waiting, with no status event or real act for 3
+minutes, has its status read again from the database (a read older than a status event that came meanwhile is
+ignored). A move to running that came with no event can no longer blind the watchdog (review HIGH 3).
 A real act also clears that flag.
 
 ### 2. Split state: the server's copy is the truth, and the extension is told
@@ -108,6 +114,7 @@ A real act also clears that flag.
 | replay held refusal → "halt" | stopped quietly: silent | `staleCopy`: refresh, backoff, card at 3 |
 | replay gate refusal → poll again in 3 s | for ever while the extension held a gate the server did not | `gate_closed` + card at 3; guard refusal cap |
 | replay `poll` away → poll again | for ever | guard look cap; watchdog |
+| replay gate step whose page is not up (`behind`) | a 3 s watch for ever, no card | OFF_PAGE_POLLS looks, then the gate is the owner's with its card |
 | replay act sent while a look was in flight (an older epoch) | `stale_target`, a lost step (found by the ext-y bench once the fake extension cached like the real one) | never sent behind a pending look; a bounded `stale_target` retry (2 per step) |
 | a reply that never comes (open socket, no answer) | replay: 45 s close → reconnect cycle; training: silent after the timer | watchdog "silent" card |
 | extract / approve_click / secret_fill | own bounds (`max_pages`, the owner's press) | counted as activity; reviewed: no unbounded path |
@@ -144,7 +151,7 @@ It has these fault hooks:
 
 ## Proofs and counts
 
-**Chaos bench: 18 rows, all pass.**
+**Chaos bench: 19 rows, all pass** (also under a loaded machine, with other bench files running beside it).
 
 **Pre-fix proof.** The same bench file was run on fix-allow-loop's code, with this lane's `training.ts`, `loop.ts` and
 `gateway.ts` reverted and the sweep turned off. These 6 rows fail:
@@ -192,14 +199,23 @@ showed 3 → 3 frames before the fix and 3 → 7 after it.
 | Round | Findings | Outcome |
 |---|---|---|
 | Round 1 | 3 HIGH, 2 MED, 6 LOW | every HIGH/MED fixed; 3 LOWs fixed (no-state handler, AI = activity only, trip handler failure); the others are noted below |
-| Round 2 | see the final commit | — |
+| Round 2 | 1 HIGH (paced looks unbounded), 3 LOW | all fixed: watch cap, gate-behind limit, recheck race, cap since last step |
+| Round 3 | 2 MED (stale waiting flag + paced looks; prepare-mode false stop) | both fixed: owner watch, backstop, recheck clock |
+| Round 4 | none: "clean" (both round-3 MEDs re-proved fixed; the origin/main merge adds no unbounded act path) | — |
 
 Unchanged:
 
 - Payment, OTP, captcha, DSC/EVC, gov Submit and sign-in stay the owner's (R4, R12, D-cc1, D-cc2).
 - R2 and R3: the guard sees op, target id, host/path and the act's own reason, never a value.
 
+**Found on the way (a pre-existing race):** replay built an act on an older snapshot while a look was in flight; the
+extension answered `stale_target` and a list step was lost. It showed only once the fake extension cached its list like
+the real one (`ext-y replay-walks-loop`). Now an act is never sent behind a pending look.
+
 **LOWs left open:**
 
 - The fake extension has no "taken_over" phase. Its refusal takes the same path as "paused".
 - A 300-look backstop trip during an away wait adds no new card, because one is already up.
+- A trip handler with no live run state (another process) releases the stop instead of posting a card from the
+  database; the watchdog stops the run again later.
+- The gate-behind hand-over can show a gate card about 15 s early while the owner is still on earlier pages.
