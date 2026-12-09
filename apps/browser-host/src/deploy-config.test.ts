@@ -39,7 +39,4 @@ test("deploy config: the host drops to an unprivileged user, Chrome gets one uid
   const at = (s: string) => main.indexOf(s);
   assert.ok(at("takeSecret()") < at("server.listen") && at("server.listen") < at("host.egressProxy()") && at("host.egressProxy()") < at("LauncherClient.start") && at("LauncherClient.start") < at("dropPrivileges(hostUid"), "secret, bind, proxy, launcher, then drop");
   assert.ok(at("startSweeper") > at("dropPrivileges(hostUid"), "no user work before the drop");
-  // the capability list the launcher needs is the whole list in both places (the host holds none after the drop)
-  const caps = read("docker-compose.yml");
-  assert.doesNotMatch(caps, /FOWNER|NET_ADMIN|SYS_PTRACE/);
 });

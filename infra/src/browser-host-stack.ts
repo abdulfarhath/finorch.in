@@ -4,7 +4,7 @@
  *
  * - ECS Fargate, 1 vCPU / 2 GB task (X86_64), in PRIVATE subnets with no public IP.
  * - An EFS file system for the Chrome profiles (logins persist), encrypted with its own KMS key, one access point per user
- *   is made at run time by the host's directory name (`/profiles/<user>`); here: one access point `/profiles`, POSIX uid 1000.
+ *   is made at run time by the host's directory name (`/profiles/<user>`); here: one access point `/profiles` (root-owned, 711; each profile dir is given to that user's own uid by the launcher).
  * - Egress: ONLY tcp 443 and 80 to the internet (a page may load sites, nothing else). Not deployed: this is the written rule.
  *   Metadata: the task metadata endpoint (169.254.170.2) and the VPC DNS are link-local and not governed by a security group, and
  *   0.0.0.0/0 on 80/443 also covers private addresses INSIDE the VPC. So the real block of private ranges is in Chrome
@@ -64,7 +64,7 @@ export class BrowserHostStack extends cdk.Stack {
     fs.connections.allowDefaultPortFrom(this.hostSecurityGroup, "the host task mounts the profiles");
     const ap = fs.addAccessPoint("Profiles", {
       path: "/profiles",
-      // No posixUser: an access point that forces one uid would make every user's profile dir the same uid (and the launcher's chown fail).
+      // No forced POSIX user on the access point: one that forces one uid would make every user's profile dir the same uid (and the launcher's chown fail).
       // The root launcher gives each profile dir to that user's own uid; /profiles itself is root's, mode 711 (traverse only).
       createAcl: { ownerUid: "0", ownerGid: "0", permissions: "711" },
     });
@@ -73,7 +73,7 @@ export class BrowserHostStack extends cdk.Stack {
     const task = new ecs.FargateTaskDefinition(this, "Task", { cpu: 1024, memoryLimitMiB: 2048, runtimePlatform: { cpuArchitecture: ecs.CpuArchitecture.X86_64, operatingSystemFamily: ecs.OperatingSystemFamily.LINUX } });
     task.addVolume({ name: "profiles", efsVolumeConfiguration: { fileSystemId: fs.fileSystemId, transitEncryption: "ENABLED", authorizationConfig: { accessPointId: ap.accessPointId, iam: "ENABLED" } } });
     fs.grantReadWrite(task.taskRole);
-    fs.grantRootAccess(task.taskRole); // the launcher runs as root and chowns profile dirs to each user's uid (an access point without posixUser needs ClientRootAccess)
+    fs.grantRootAccess(task.taskRole); // the launcher runs as root and chowns profile dirs to each user's uid (an access point without a forced POSIX user needs ClientRootAccess)
     key.grantEncryptDecrypt(task.taskRole);
 
     const image = new ecrAssets.DockerImageAsset(this, "Image", {
