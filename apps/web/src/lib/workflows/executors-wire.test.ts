@@ -14,3 +14,11 @@ test("wireExecutors changes the executors that globalThis holds (one set for eve
   assert.equal(held!.loop, loop as never, "a copy that reads globalThis sees the wired loop");
   wireExecutors({ loop: before });
 });
+
+test("D-integ-wf: the default loop and extract executors are the real ones (listloop driver, sheet reader), not stubs", async () => {
+  const { loopExecutor } = await import("./loop");
+  const { extractExecutor } = await import("./extract");
+  assert.equal(realExecutors.loop, loopExecutor);
+  assert.equal(realExecutors.extract, extractExecutor);
+  assert.equal(typeof realExecutors.loop.finish, "function", "a loop resumes row by row");
+});

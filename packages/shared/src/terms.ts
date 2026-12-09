@@ -1048,6 +1048,26 @@ export const WORKFLOW_TERMS = {
   queued: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser.",
 } as const;
 
+/** D-integ-wf: notes of the loop and extract blocks on the run page (names, counts and column numbers only, never a value). */
+export const WORKFLOW_BLOCK_TERMS = {
+  loopNeedsFile: (name: string) => `A loop goes over a table file (file.x), not ${name}. Save the list as a file first (an extract block).`,
+  loopNoOutputs: "A loop block cannot hand values on to later blocks yet. Remove its outputs.",
+  loopNoItemInput: (item: string) => `No input of this block takes ${item}, so the rows would not reach the skill.`,
+  loopOneItemInput: (item: string) => `Only one input of this block can take ${item}.`,
+  loopNoColumn: (item: string) => `The table has more than one column, and no column is named like ${item}. Name one column like it, or keep one column.`,
+  loopRows: (total: number) => `Going over ${total} rows, one at a time.`,
+  loopRow: (no: number, total: number) => `Row ${no} of ${total} started.`,
+  loopDone: (total: number) => `All ${total} rows are done.`,
+  loopSomeFailed: (failed: number, total: number) => `${failed} of ${total} rows did not finish.`,
+  loopStopped: "The list was stopped.",
+  loopNotStarted: (why: string) => `A row could not start: ${why}`,
+  noFile: (name: string) => `The file ${name} is missing.`,
+  notTable: (name: string) => `The file ${name} is not a table. Use a CSV or Excel (.xlsx) file.`,
+  extractOneValue: (name: string) => `${name} holds one value, but the table has more than one cell. Save it as a file (file.x) instead.`,
+  extractedTable: (rows: number, cols: number) => `Saved a table of ${rows} rows and ${cols} columns.`,
+  extractedValue: "Saved the value.",
+} as const;
+
 export const EMAIL_HTTP_TERMS = {
   emailNew: (label: string) => `Send the email "${label}" to a new address?`,
   emailAsk: (label: string) => `Send the email "${label}"?`,
