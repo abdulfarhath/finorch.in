@@ -11,6 +11,7 @@ import { and, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, isNull, mes
 import { labelOfName } from "@orchesh/shared";
 import { NOT_KEPT } from "../chat-turn";
 import { pageHasSecret } from "../engine/hints";
+import { allowedHosts } from "../engine/explorer";
 import { runRepeatCount } from "../engine/swapin";
 import { qualityFirst } from "../policy";
 import { siteKey } from "../memory/memory";
@@ -47,7 +48,9 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
   else if (tr?.phase === "stuck" && tr.stuck) waitingFor = { kind: "stuck", intent: tr.stuck.intent };
   else if (tr?.phase === "review" || r.status === "ready_to_submit") waitingFor = { kind: "review" };
   else if (tr?.phase === "away" && tr.away) waitingFor = { kind: "away", host: tr.away.host };
-  else if (tr?.phase === "rule" && tr.rule) waitingFor = { kind: "rule", host: tr.rule };
+  // Fix allow-loop: "waits for the user to allow <host>" only while the host has no allow rule. A host that is already allowed
+  // (free mode wrote the rule, the run is between its own OPEN tries) is not waiting for the user: say nothing false.
+  else if (tr?.phase === "rule" && tr.rule && !(await allowedHosts(tx)).includes(tr.rule)) waitingFor = { kind: "rule", host: tr.rule };
   const current = tr?.inFlight?.reason;
   const secretField = pageHasSecret(liveSnap(runId));
   return {
