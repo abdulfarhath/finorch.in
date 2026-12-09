@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { FIND_TERMS as T } from "@orchesh/shared";
-import { mergeSkill } from "./actions";
+import { mergeSkill } from "./merge-actions";
 
 /** "Merge into...": pick the skill to keep; this skill is retired and its ways of asking move there. */
 export function MergeSkill({ dropId, targets }: { dropId: string; targets: { id: string; name: string }[] }) {
