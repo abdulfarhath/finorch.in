@@ -12,6 +12,8 @@
  * PRIVACY (R2, R3): inputs are names, labels, intents and the snapshot table (no text_hashes, no values). The guide
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
+import { PM_USERNAME_NAME, hasPmSource } from "../pwmgr/source";
+import { PM_USERNAME_LABEL } from "../pwmgr/types";
 import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
 import { aiUsage, and, anyValueCheck, audit, onRunEnd, eq, isNotNull, rules, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
@@ -310,6 +312,9 @@ const H_SITES = "# Allowed sites";
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
   const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name)).filter((v) => v.name !== "session.run_id"); // CORE3-VALS: the run id is for code's recipes, never offered to the AI
+  // #12: with a password manager connected, the login's user name is a name the AI may type (code reads it from the
+  // manager at typing time, D-cc1); the password is never named (above). Only the name and a label: never a value (R2).
+  if (!values.some((v) => v.name === PM_USERNAME_NAME) && (await hasPmSource(tx))) values.push({ name: PM_USERNAME_NAME, label: PM_USERNAME_LABEL, filled: true });
   const files = await fileSlotNames(tx, input.sessionId, undefined, () => anyValueCheck(tx, input.userId)); // fix5 M-1: the check is built only when a name needs it. H1 / fix3 H-A: no slot name that holds a value of the user (any run); feature #8: session files + stored slots, names only (R2)
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;

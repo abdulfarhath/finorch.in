@@ -34,3 +34,7 @@ export {
   type ConnectionInfo, type ConnectionRow, type ConnectorCall,
 } from "./connections.ts";
 export * from "./stored-files.ts";
+export {
+  PM_SOURCE_PROVIDERS, deletePmSource, getLoginSource, getPmSource, listPmSources, openPmSecret, savePmSource, setLoginSource, setPmStatus,
+  touchPmSource, type LoginSource, type PmSourceInfo, type PmSourceProvider, type PmSourceRow,
+} from "./password-sources.ts";

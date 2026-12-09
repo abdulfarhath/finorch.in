@@ -7,13 +7,14 @@
  * sendToRun and then drop `extra.value`.
  */
 import {
-  eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
+  eq, pageSignatures, readProfileValueForTyping, runValueRows, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
 } from "@orchesh/db";
-import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { FIELD_VALIDATORS, evalWhen, isSecretName, secretNameFor, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
 import { freeMode } from "../policy";
+import { PM_USERNAME_NAME, hasPmSource, loginUsername, type LoginCtx, type PmRunner } from "../pwmgr/source";
 
 export const VALUE_TTL_MS = 30_000;
 
@@ -49,6 +50,31 @@ export async function valueToType(tx: Tx, scope: ValueScope, name: string): Prom
   return v.value;
 }
 const VALUE_MAX = 4096;
+
+/**
+ * #12 (D-cc1): the login context for a site when a password manager is connected (null = none connected: the vault
+ * path exactly as before, nothing new is read). Decided by value NAMES only (runValueRows: no decrypt); the user name
+ * and the site's password are decrypted only when that value is the one code types (pwmgr/source.ts).
+ */
+export async function loginCtxFor(run: PmRunner, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<LoginCtx | null> {
+  if (!(await run((t) => hasPmSource(t)))) return null;
+  const rows = await run((t) => runValueRows(t, scope.runId));
+  const has = (n: string) => rows.find((r) => r.name === n && r.filled && r.valid);
+  const u = has(PM_USERNAME_NAME);
+  const pw = secretNameFor(host);
+  return {
+    runId: scope.runId, host, pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`,
+    hasPassword: !!has(pw), userScope: u ? (u.scope === "run" ? "run" : "other") : null,
+    readUser: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+    readPassword: () => run((t) => valueToType(t, scope, pw)),
+  };
+}
+
+/** #12: a replay step that types `session.username`: the user name from the login source (undefined = no manager: as before). */
+export async function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null | undefined> {
+  const c = await loginCtxFor(run, scope, host, urlPath);
+  return c ? loginUsername(run, userId, c) : undefined;
+}
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 /**
@@ -93,6 +119,8 @@ interface DoContext {
   epoch?: number;
   /** Page the snapshot after this act is expected on (its static text set travels with the frame). */
   pageSig?: string;
+  /** #12: the login user name code already read from the source that wins (loginValue); used only for `session.username`. */
+  loginUser?: string | null;
 }
 
 /** EXT: the loop's count, read here (the one file that decrypts for replay) and for no other name: a whole number or a refusal (repeat.ts). */
@@ -128,7 +156,12 @@ async function swapIn(tx: Tx, run: DoContext, step: RecipeStep | undefined, act:
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
   if (isSecretName(bind)) throw new SwapInError("bad_bind"); // M12 J4: a secret goes only into the secret_fill frame
-  const field = await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
+  // #12 (review 3 LOW-3): a manager is connected but gave no one account (several, or none known): asked, never the
+  // profile's one-for-every-site user name typed silently.
+  if (bind === PM_USERNAME_NAME && run.loginUser === null) throw new SwapInError("missing_data");
+  const field = bind === PM_USERNAME_NAME && typeof run.loginUser === "string"
+    ? { value: run.loginUser, valid: true }
+    : await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;
   if (validator && !FIELD_VALIDATORS[validator].safeParse(field.value).success) throw new SwapInError("missing_data");

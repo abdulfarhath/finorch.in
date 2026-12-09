@@ -18,6 +18,7 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
+import { PM_USERNAME_NAME, hasPmSource } from "../pwmgr/source";
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import { modelOpt } from "../ai/models";
 import {
@@ -25,6 +26,7 @@ import {
   loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
+import { notePmValue } from "@orchesh/db";
 import {
   FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
@@ -79,7 +81,8 @@ import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { gatewayExtractPort } from "../ws/extract-port";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
+import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount, loginUserToType } from "./swapin";
+import { pageHost } from "./hands-rules";
 import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
@@ -1299,6 +1302,8 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
   const seen = new Set<string>();
   const produced = new Set<string>(); // feature #8: a slot an EARLIER step of this list downloads is not missing
   const list = st.recipe.steps;
+  // #12: with a password manager connected, the login's user name is read from it at typing time (a miss asks then).
+  const pmUser = await hasPmSource(t);
   for (const s of list.slice(Math.max(0, list.indexOf(from)))) {
     if (st.off.has(s.id) || gateOf(st, s)) continue;
     const name = stepName(s);
@@ -1308,6 +1313,7 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
     if (s.saves_file) produced.add(s.saves_file);
     if (!name || seen.has(name)) continue;
     seen.add(name);
+    if (pmUser && name === PM_USERNAME_NAME) continue;
     const file = name.startsWith("file.");
     // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
     const lacks = file ? !madeBefore && !(await hasFileSlot(t, { runId: st.runId, sessionId: st.sessionId, slot: name })) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
@@ -1493,8 +1499,20 @@ async function pastRepairs(t: Tx, subagentId: string): Promise<RepairNote[]> {
 /** Sends one act (swap-in, B4.4) and waits for its result + snapshot. Throws on any failure (never retried, A-24). */
 async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapshot> {
   const halt = (why: string): never => { st.execFailure = "halt"; throw new Error(why); };
+  // #12 (D-cc1): a saved step that types the login's user name reads it from the source that wins (vault or password
+  // manager) before the transaction (a manager is a network call).
+  const loginHost = act.op === zActOp.enum.TYPE && act.bind === PM_USERNAME_NAME ? pageHost(st.host) : undefined;
   let built;
   try {
+    const loginUser = loginHost
+      ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path).catch(() => undefined) // a failed read = the vault path, as before (review 4 LOW-1)
+      : undefined;
+    if (loginUser) {
+      // #12 (R2): its hashes mask a page echo like a vault value, and the run's cached held set knows it (review 3 MED-B:
+      // page-text stores and repair notes never keep it).
+      await tx(st, (t) => notePmValue(t, st.runId, loginUser));
+      st.valueHashes.add(textHash(loginUser));
+    }
     built = await tx(st, async (t) => {
       const [run] = await t.select({ status: runs.status, mode: runs.mode }).from(runs).where(eq(runs.id, st.runId));
       const [open] = await t.select({ id: gateEvents.id }).from(gateEvents)
@@ -1504,7 +1522,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
       assertActAllowed({ mode: st.mode }, act); // R11 on every act
       const pageSig = act.op === zActOp.enum.CLICK && step.expect?.next_page ? step.expect.next_page : st.snap?.page_sig;
       st.setSig = pageSig;
-      const out = await buildDo(t, { runId: st.runId, defaults: st.defaults, step, epoch: st.epoch, pageSig }, act, st.fieldmap);
+      const out = await buildDo(t, { runId: st.runId, defaults: st.defaults, step, epoch: st.epoch, pageSig, ...(loginUser !== undefined ? { loginUser } : {}) }, act, st.fieldmap);
       // Durable before the frame leaves: if the app dies before the step row is written, the act is treated as lost.
       st.inFlight = step.id;
       await saveState(t, st);

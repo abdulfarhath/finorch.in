@@ -276,12 +276,41 @@ export async function readProfileValueForTyping(tx: Tx, userId: string, name: st
 }
 
 /** textHash of every value the run can use (its own, the profile's, the built-ins): an echo never enters a static text set. */
+/**
+ * Feature #12 (R2): text and bind hashes (NEVER the value) of login values code typed into a page from a password manager in a
+ * run. A manager's value is not a run value (nothing from it is stored), so these hashes make page text that echoes it
+ * (a "Welcome, <user>" line) masked and treated as held, exactly like a vault value (runValueHashes / runValueTags).
+ */
+// shortcut: kept in this process's memory (bounded, oldest run dropped first): after a restart a page echo of the manager's user name is not masked until code types it again — upgrade: a hash-only column on runs written by the typing path
+// Kept on globalThis: server.ts (tsx) and the Next bundle each load their own copy of this module (review 2 MED-5).
+type PmHashes = { h: string; b: string; salt: string; userId: string };
+const PM_TYPED = ((globalThis as { finorchPmTyped?: Map<string, PmHashes[]> }).finorchPmTyped ??= new Map<string, PmHashes[]>());
+const PM_TYPED_RUNS = 5000;
+/**
+ * Code typed `value` from a password manager in `runId`: its text hash (exact) and its salted bind hash (masks it at
+ * the start of a longer text too, "client_a (GSTIN …)", review 3 MED-A), like a vault value. Hashes only.
+ */
+export async function notePmValue(tx: Tx, runId: string, value: string): Promise<void> {
+  if (!value.trim()) return;
+  const { userId } = await runOf(tx, runId);
+  const salt = (await profileSession(tx, userId)).bindSalt;
+  const one = { h: textHash(value), b: bindHash(salt, value), salt, userId };
+  let list = PM_TYPED.get(runId);
+  if (!list) {
+    if (PM_TYPED.size >= PM_TYPED_RUNS) PM_TYPED.delete(PM_TYPED.keys().next().value!);
+    list = [];
+    PM_TYPED.set(runId, list);
+  }
+  if (list.length < 10 && !list.some((x) => x.h === one.h)) list.push(one);
+}
+const pmTypedOf = (runId: string): PmHashes[] => PM_TYPED.get(runId) ?? [];
+
 export async function runValueHashes(tx: Tx, runId: string | null): Promise<Set<string>> {
   if (!runId) return new Set();
   const { userId } = await runOf(tx, runId);
   const own = await tx.select({ h: runValues.textHash }).from(runValues).where(and(eq(runValues.runId, runId), isNotNull(runValues.textHash)));
   const prof = await tx.select({ h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, userId));
-  return new Set([...own.map((r) => r.h!), ...prof.map((r) => r.h), ...BUILT_IN_VALUES.map((b) => textHash(builtInValue(b, runId)))]);
+  return new Set([...own.map((r) => r.h!), ...prof.map((r) => r.h), ...BUILT_IN_VALUES.map((b) => textHash(builtInValue(b, runId))), ...pmTypedOf(runId).map((x) => x.h)]);
 }
 
 /**
@@ -315,13 +344,15 @@ export async function profileBindHashes(tx: Tx, userId: string): Promise<{ salt:
 export async function runValueCheck(tx: Tx, runId: string): Promise<(words: string) => boolean> {
   const got = await runBindHashes(tx, runId).catch(() => null);
   if (!got) return () => true; // fail closed (R2)
-  const held = new Set(got.binds.map((b) => b.hash));
+  const held = new Set([...got.binds.map((b) => b.hash), ...pmTypedOf(runId).map((x) => x.b)]); // #12: manager values too
   // Passwords are left out of the binds above; they are never context words either way.
   return (words) => held.has(bindHash(got.salt, words));
 }
 
 /** The tag a value of ANOTHER run (or an old session value) gets in a model's page table: masked, but not a name to type. */
 export const EARLIER_VALUE_TAG = "a value of an earlier order";
+/** #12: the tag of a value code typed from a password manager (masked; not a value name a step may bind to). */
+export const PM_VALUE_TAG = "a value from your password manager";
 
 /**
  * R2 backstop masks (D-143) for a run: textHash -> tag (exact) and bindHash -> tag with the user's value salt
@@ -341,6 +372,7 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
   const own = await tx.select({ name: runValues.name, h: runValues.textHash, b: runValues.bindHash }).from(runValues)
     .where(and(eq(runValues.runId, runId), isNotNull(runValues.textHash)));
   for (const r of own) put(r.h, r.b, r.name);
+  for (const x of pmTypedOf(runId)) put(x.h, x.b, PM_VALUE_TAG); // #12: a manager's value (exact and starts-with; no name to map a step to)
   for (const p of await tx.select({ name: profileValues.name, h: profileValues.textHash, b: profileValues.bindHash }).from(profileValues).where(eq(profileValues.userId, userId))) {
     put(p.h, p.b, sessionNameOf(p.name));
   }
@@ -361,6 +393,13 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
  * salt, case and spaces do not count. For words that go to a model as context (brain, memory, follow-up guide).
  * `userId` narrows to one user; without it the caller's RLS view decides (withUser: the user's own rows).
  */
+/** The transaction's RLS user (withUser sets app.user_id), or null. */
+async function rlsUser(tx: Tx): Promise<string | null> {
+  const r = await tx.execute(sql`select current_setting('app.user_id', true) as id`).catch(() => null);
+  const rows = ((r as unknown as { rows?: { id?: string | null }[] } | null)?.rows ?? (r as unknown as { id?: string | null }[] | null)) ?? [];
+  return rows[0]?.id || null;
+}
+
 export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: string) => boolean> {
   const bySalt = new Map<string, Set<string>>();
   const add = (salt: string, h: string | null) => { if (h) (bySalt.get(salt) ?? bySalt.set(salt, new Set()).get(salt)!).add(h); };
@@ -378,6 +417,10 @@ export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: st
   const old = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
     .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
   for (const r of old) add(r.salt, r.h);
+  // #12 (review 4 MED-1): a value code typed from a password manager is held too (chat hints, memory rules refuse it).
+  // Only this user's entries (review 5 LOW-A): with no `userId`, the transaction's RLS user (app.user_id); none = none.
+  const me = userId ?? (await rlsUser(tx));
+  if (me) for (const list of PM_TYPED.values()) for (const x of list) if (x.userId === me) add(x.salt, x.b);
   // fix5 M-1: each distinct text is hashed once per salt per check instance (a bounded memo; callers test many windows).
   const memo = new Map<string, boolean>();
   return (w) => {

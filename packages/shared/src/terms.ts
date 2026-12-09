@@ -1000,6 +1000,39 @@ export const FREE_TERMS = {
   failed: "Could not save. Try again.",
 } as const;
 
+/** Feature #12: password managers as login sources (Settings › Security). */
+export const PWMGR_TERMS = {
+  heading: "Password managers",
+  help: "Connect Bitwarden or 1Password. When a site asks you to sign in, FINORCH finds the login saved for that site and code fills the user name and password. The AI never sees them. You still type the captcha and the OTP.",
+  connect: "Connect",
+  test: "Test",
+  disconnect: "Disconnect",
+  connected: "Connected",
+  broken: "Not working: test or connect again",
+  notConnected: "Not connected",
+  winsHeading: "Which one fills a login first",
+  winsVault: "FINORCH saved passwords first",
+  winsPm: "Password manager first",
+  winsHelp: "If the first has no login for the site, the other one is used.",
+  saved: "Saved.",
+  testOk: "It works.",
+  disconnected: "Disconnected. The token is deleted.",
+  fields: {
+    bwBaseUrl: "Vault server address (bw serve)",
+    bwSecret: "Proxy secret (needed unless bw serve runs on this computer)",
+    opServer: "Connect server URL",
+    opToken: "Connect token",
+    opVault: "Vault id (empty = every vault)",
+  },
+  why: {
+    bad_input: "Check the address and the token.",
+    unauthorized: "The password manager refused the token, or the vault is locked.",
+    unreachable: "The password manager did not answer. Check the address.",
+    bad_answer: "The password manager gave an answer FINORCH did not understand.",
+    not_found: "Not found.",
+  },
+} as const;
+
 /**
  * D-158 (P5b): keep files the site downloads during a run as evidence. Settings toggle (Settings › this browser),
  * the extension's small grant window, and the evidence page rows.
