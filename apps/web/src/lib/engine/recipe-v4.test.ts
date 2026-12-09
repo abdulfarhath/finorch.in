@@ -8,6 +8,7 @@ import { kindOf, normaliseSteps, searchFirst, searchNameFrom, startOf, toFormat4
 import { healAct, healGoal, v4Check, v4Of } from "./replay-v4";
 import { endedInRepair, relearnFrom, relearnGuide } from "./relearn";
 import { applyNotes } from "./repair-notes";
+import { pageStillLoading } from "./guard";
 
 const snap = (els: Omit<SnapEl, "id">[], url_path = "/", page_sig = "aaaaaaaaaaaaaaaa"): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
@@ -134,6 +135,17 @@ test("RC-9: two replays in a row that needed repair make the next order learn ag
   const guide = relearnGuide(wa());
   assert.match(guide, /1\. search the contact/);
   assert.match(guide, /Start from https:\/\/whatsapp\.test\//);
+});
+
+test("9 Dec: a replay that failed only because the page was still loading does not count for a re-learn", () => {
+  const loading = { status: "stopped", loopState: { needsRepair: "s01", repairWhy: "page_loading" as const } };
+  const broken = { status: "stopped", loopState: { needsRepair: "s01" } };
+  assert.ok(!endedInRepair(loading));
+  assert.ok(!endedInRepair({ status: "failed", loopState: { repairWhy: "page_loading" } }));
+  assert.ok(!relearnFrom([loading, broken]), "one loading failure and one real repair: not 2 in a row");
+  assert.ok(relearnFrom([broken, broken]), "two real repairs still re-learn");
+  assert.equal(pageStillLoading(snap([], "/")), true, "0 controls");
+  assert.equal(pageStillLoading(snap([{ role: "button", label: ["a"] }, { role: "link", label: ["b"] }] as never)), false, "2 controls: loaded");
 });
 
 // ── CORE2-4 (SPEC-5 §5.3): the postcondition a learning run checked goes into the format 4 step ─────────────────

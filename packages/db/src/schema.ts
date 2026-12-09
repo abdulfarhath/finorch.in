@@ -73,6 +73,8 @@ export interface RunLoopState {
   reset?: boolean;
   /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
   needsRepair?: string;
+  /** 9 Dec: why `needsRepair` was set when the page was only still loading (0 controls): such a replay does not count for a re-learn. */
+  repairWhy?: "page_loading";
   /**
    * Feature #7 (W6): the extract step's retry state after a lost connection: how many times the page did not answer
    * (capped, then the owner does the step) and the first page's key of the first attempt (a retry that starts on another
