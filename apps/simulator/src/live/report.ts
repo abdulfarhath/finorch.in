@@ -95,3 +95,8 @@ export function cardWords(card: unknown): { kind: string; text: string } {
   if (!parts.length) parts.push(JSON.stringify(d).slice(0, 300));
   return { kind, text: parts.join(" ") };
 }
+
+/** The run's answer: the words of the last assistant card that is not a site rule question or a wait card. */
+export function finalAnswer(cards: { role: string; kind: string; text: string }[]): string {
+  return cards.filter((k) => k.role === "assistant" && k.kind !== "rule_confirm" && k.kind !== "your_turn").at(-1)?.text ?? "";
+}
