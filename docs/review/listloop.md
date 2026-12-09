@@ -1,10 +1,10 @@
-STATUS: BLOCKED push denied in the cloud session (code ready at 0205247, gate green, review clean; lane/listloop is committed locally only)
+STATUS: READY 531c5a8
 
 # Lane listloop: #6 LOOP OVER A LIST
 
 Branch `lane/listloop` from `lane/integ` 052c91d. Order: "do X for every client in clients.xlsx".
 
-**Blocked on one thing only:** every `git push` from this cloud session was denied by the environment's permission check (not by git). The code is ready at 0205247 (gate green, review clean); the commits are local on `lane/listloop`. When the push is allowed, this first line becomes `STATUS: READY <head sha>`.
+Pushed to origin/lane/listloop on 9 Dec 2026 (after the owner allowed lane pushes in .claude/settings.json).
 
 ## What was built
 - **(a) Sheet + map.**
@@ -102,7 +102,7 @@ The bench fails row 2 through the engine's own seam: `transition` + `runStatusCh
 - Also kept on purpose: the review's LOW-1 (a run the owner stops, for example a declined Pay, stops the whole list). The list can be resumed, and nothing runs more rows after an owner's stop without the owner.
 
 ## Open items
-1. **Push lane/listloop.** It was denied in this session.
+1. Pushed on 9 Dec 2026 (no force, not main).
 2. **Shortcuts:**
    - 322: XLSX dates stay serial numbers.
    - 323: the next row needs the chat page open (a server push to the extension would remove this).
