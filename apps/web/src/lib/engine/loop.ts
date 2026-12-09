@@ -19,6 +19,7 @@
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
+import { modelOpt } from "../ai/models";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
   loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
@@ -64,6 +65,9 @@ import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
+import { confirmStep as askConfirm } from "./quality";
+import { isGatePage, shotIds } from "../ai/shot";
+import { qualityFirst } from "../policy";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
 import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
@@ -106,6 +110,8 @@ interface Waiter {
 interface RunState {
   /** D-free: gate steps auto-approved this run: the same step asked again is NOT clicked a second time (no double send). */
   freeTried?: Set<string>;
+  /** Q6: the newest snapshot's screenshot frame, UNCHECKED, in memory only (explore() / quality.ts verify it before a model sees it). */
+  shot?: unknown;
   runId: string;
   userId: string;
   /** The run's work session (files, cards). CORE2-1: values are the RUN's (run_values -> recipe default -> profile). */
@@ -159,6 +165,8 @@ interface RunState {
   offPage?: { stepId: string; polls: number };
   /** D-fixg: loading waits spent on a page with too few controls (the training back-off, guard.ts); the page whose wait is over. */
   loadWaits?: number;
+  /** L3: how many times the Q4 look found the page moved (the loop then re-checks the new page). */
+  confirmMoves?: number;
   loadedSig?: string;
   /** L2: the probe looks of a step showed another page and the loop started again (`n` times); `waited` = what a found target cost. */
   reenter?: { stepId: string; n: number; waited?: number };
@@ -863,15 +871,57 @@ const healContext = (st: RunState, step: RecipeStep) => {
     host: () => st.host,
     aiError: (e: AiError) => { st.aiError = e; },
     look: (waitMs: number) => look(st, waitMs),
+    lookShot: (snap: Snapshot) => lookWithShot(st, snap),
   };
 };
 
+/** L3: the page moved under a Q4 look. True = look again (up to 3 moves in a row); the 4th resets the count (L-c) so a resumed run starts fresh, and the caller hands to the user. */
+export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
+  if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return true;
+  st.confirmMoves = undefined;
+  return false;
+}
+
+/** Q6: a fresh look of the same page that carries a masked screenshot (undefined: no look came). `shot` stays unchecked. */
+async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined> {
+  if (isGatePage(snap)) { const s = await look(st, 0); return s ? { snap: s } : undefined; } // a gate page is never photographed for a model (R4)
+  const tags = await tx(st, (t) => sessionValueTags(t, st.runId));
+  st.shot = undefined;
+  const s = await look(st, 0, { ids: shotIds(snap, tags), sig: snap.page_sig });
+  if (!s) return undefined;
+  return { snap: s, ...(s.page_sig === snap.page_sig && st.shot ? { shot: st.shot, ...(st.epoch !== undefined ? { epoch: st.epoch } : {}) } : {}) };
+}
+
+/**
+ * Q4: before a replay step acts, a quick confirm (Sonnet): is this the right page and the right target for the saved step?
+ * A doubt gets an Opus look. Still a wrong page or target = the step is not done: the user is asked (repair). A model that
+ * cannot answer (no key, outage, bad output) never blocks the run: the resolver's own checks go on. Code still types the
+ * values (R2); this call only reads.
+ */
+async function confirmBefore(st: RunState, step: RecipeStep, snap: Snapshot, shot: unknown, epoch?: number): Promise<"go" | "stop"> {
+  const ctx = { userId: st.userId, runId: st.runId, sessionId: st.sessionId };
+  const view = { intent: step.intent, op: step.op, target: step.target, bind: step.value, file: step.file };
+  const good = (c: { right_page: string; right_target: string }) => c.right_page === "yes" && c.right_target === "yes";
+  let c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot, epoch }));
+  if (c.failed || good(c)) return "go";
+  c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot, epoch, role: "look" }));
+  if (c.failed || good(c)) return "go";
+  if (c.right_page !== "no" && c.right_target !== "no") return "go"; // unsure after the Opus look: the resolver decides
+  await handToHuman(st, G.BLOCKED, step.id, {
+    row: { pageSig: snap.page_sig, method: zStepMethod.enum.human, ms: 0, aiTurns: st.stepTurns, ok: false, failureClass: c.right_page === "no" ? "confirm_page" : "confirm_target" },
+    repair: true,
+    why: c.right_page === "no" ? "this does not look like the page this step was saved on" : "the control this step was saved on is not clearly on the page",
+  });
+  return "stop";
+}
+
 /** CORE2-4: a fresh snapshot after `waitMs` for a postcondition poll (undefined when none came: halt, timeout). */
-function look(st: RunState, waitMs: number): Promise<Snapshot | undefined> {
+function look(st: RunState, waitMs: number, shot?: { ids: number[]; sig: string }): Promise<Snapshot | undefined> {
   return new Promise((res) => {
     const w = enqueue(st, true, (r, s) => res(r.ok && s ? s : undefined));
     const sig = st.snap?.page_sig;
-    const { frame, extra } = waitDo(st.current, waitMs, sig, sig ? st.staticSets.get(sig) : undefined);
+    const { frame, extra: base } = waitDo(st.current, waitMs, sig, sig ? st.staticSets.get(sig) : undefined);
+    const extra = shot ? { ...base, shot_ids: shot.ids, shot_sig: shot.sig } : base; // Q6: this look carries a masked screenshot
     if (!sendToRun(st.runId, frame, extra)) settle(st, w, { ok: false, failure: "halt" });
   });
 }
@@ -885,7 +935,8 @@ function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
 const REENTER_MAX = 2;
 
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
-async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
+async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promise<boolean> {
+  let snap = snapIn;
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; } // same step again (pause, reconnect, restart): the count goes on (R4)
   st.execFailure = undefined;
   st.aiError = undefined;
@@ -914,6 +965,20 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
     if (w && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = w; }
   }
   snap = pre.snap;
+  // Q4 (quality mode): confirm the page and the target before acting (never for a gate step, a WAIT or a Prepare run).
+  if (qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
+    const seen = await lookWithShot(st, snap);
+    if (seen && seen.snap.page_sig !== snap.page_sig) {
+      // L3: the page moved while the look was taken: here(step), the loading wait and the gate checks were done on the old
+      // page. Nothing is resolved on this one: the main loop starts again from the new snapshot (st.snap).
+      if (confirmMoveAllowed(st)) return false;
+      await handToHuman(st, G.BLOCKED, step.id, { row: { pageSig: seen.snap.page_sig, method: zStepMethod.enum.human, ms: 0, aiTurns: st.stepTurns, ok: false, failureClass: "page_left" }, why: "the page keeps changing" });
+      return true;
+    }
+    st.confirmMoves = undefined;
+    if (seen) snap = seen.snap;
+    if ((await confirmBefore(st, pre.step, snap, seen?.shot, seen?.epoch)) === "stop") return true;
+  }
   const t0 = Date.now();
   const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));
   const ms = Date.now() - t0;
@@ -1211,7 +1276,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
           st.hidden = undefined;
         }
         try {
-          const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
+          const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct, ...modelOpt("heal") }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
           st.stepTurns += o.turns;
           await saveState(t, st); // with the ai_usage rows: a restart cannot hand the step fresh turns
           return o;
@@ -1467,6 +1532,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   }
   const { snapshot, epoch, host } = parsed.data;
   st.snap = snapshot;
+  st.shot = parsed.data.shot;
   st.epoch = epoch;
   st.stale = false;
   st.host = host; // round 4: a snapshot without a host leaves the host unknown (free mode then asks), never an older one

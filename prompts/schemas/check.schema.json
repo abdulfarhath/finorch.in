@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "effect check",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["happened", "reason"],
+  "properties": {
+    "happened": { "enum": ["yes", "no", "unsure"] },
+    "reason": { "type": "string", "maxLength": 160 }
+  }
+}

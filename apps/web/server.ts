@@ -10,6 +10,7 @@ import "./als-global.ts";
 import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
+import { WS_MAX_PAYLOAD } from "@orchesh/shared";
 import { startGateway } from "./src/lib/ws/gateway.ts";
 import { handleStreamUpgrade } from "./src/lib/browser/stream.ts";
 import { devAuthBypass } from "./src/lib/dev-auth.ts";
@@ -31,8 +32,8 @@ const app = next({ dev, hostname: "localhost", port, httpServer: nextUpgrades })
 await app.prepare();
 const handle = app.getRequestHandler();
 
-// 8 MiB: a snapshot frame (≤ 5000 elements, ≤ 20000 text hashes) fits well below it.
-const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }));
+// 8 MiB (shared WS_MAX_PAYLOAD): the extension drops a shot that would push a frame past WS_SAFE_FRAME_BYTES (M5).
+const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD }));
 
 // D-srv: the server browser's viewer socket (frames out, takeover input in); the host's own port is never public.
 const viewerWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });

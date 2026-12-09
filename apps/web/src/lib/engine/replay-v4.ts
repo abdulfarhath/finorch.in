@@ -22,6 +22,7 @@ import { zActOp, type Act, type Recipe, type RecipePage, type RecipeParam, type 
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { actionableCount, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { explore } from "./explorer";
+import { qualityFirst } from "../policy";
 import { savedLabel, tagsOfRun } from "./learn-v4";
 import { appDb } from "../db";
 
@@ -79,10 +80,14 @@ export interface HealContext {
   aiError(e: AiError): void;
   /** CORE2-4: a fresh look at the page after `waitMs` (the postcondition poll). */
   look?(waitMs: number): Promise<Snapshot | undefined>;
+  /** Q5/Q6: a fresh look that carries the extension's masked screenshot frame (unchecked: explore() verifies it). */
+  lookShot?(snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined>;
 }
 
 /** RC-8: AI re-inferences per step miss in a format 4 replay: one look, then the user. */
 export const HEAL_TURNS = 1;
+/** Q5: in quality mode a step miss gets up to 3 Opus looks (full table, screenshot, the saved steps so far), then the user. */
+export const QUALITY_HEAL_TURNS = 3;
 
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
 
@@ -151,7 +156,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
     check: v4Check(v4, c.host, hashes),
-    aiTurnsMax: HEAL_TURNS,
+    aiTurnsMax: qualityFirst() ? QUALITY_HEAL_TURNS : HEAL_TURNS, // Q5: up to 3 Opus looks, then the user
     ...(c.look ? { look: c.look } : {}),
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
@@ -167,11 +172,18 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
         if (!next) return { op: zActOp.enum.BLOCKED, reason: "the page did not load" };
         snap = next;
       }
+      // Q5/Q6 (quality mode): one more look that brings the masked screenshot of this page (every input and echoed value covered).
+      let shot: unknown;
+      let shotEpoch: number | undefined;
+      if (qualityFirst() && c.lookShot) {
+        const seen = await c.lookShot(snap);
+        if (seen) { snap = seen.snap; shot = seen.shot; shotEpoch = seen.epoch; }
+      }
       const out = await withUser(appDb(), c.userId, async (t) => {
         try {
           return await explore(t, {
             runId: c.runId, userId: c.userId, sessionId, goal: healGoal(c, input.step), done: c.done,
-            lastError: input.last_failure, snap, site: c.site,
+            lastError: input.last_failure, snap, site: c.site, role: "heal", ...(shot ? { shot, ...(shotEpoch !== undefined ? { shotEpoch } : {}) } : {}),
           });
         } catch (e) {
           if (e instanceof AiError) return e;

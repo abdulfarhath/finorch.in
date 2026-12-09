@@ -26,6 +26,8 @@ const BENCH_ENV: Record<string, string> = {
   MODEL_SMALL: "bench-small",
   MODEL_LARGE: "bench-large",
   ORCHESH_BRAIN: "1",
+  // Q1: the older benches pin today's behaviour (small-first ladder, no check calls): quality mode is OFF here; quality.bench.ts turns it on.
+  QUALITY_FIRST: "0",
   ORCHESH_GOV_AUTOMATION: "off",
   // D-free: the bench default is free mode OFF, so every old row keeps testing the restrictions; a free-mode row switches it ON per user.
   FINORCH_FREE_DEFAULT: "off",

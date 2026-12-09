@@ -49,8 +49,10 @@ export function explorerTable(
   delta?: PageDelta,
   /** CORE3-A2: a larger budget (the retry ladder's re-ask sends the full table). */
   maxChars: number = EXPLORER_TABLE_CHARS,
+  /** Quality mode (Q3): no label cap, no repeat or run cut; only `maxChars` (the context limit) cuts. */
+  full = false,
 ): { text: string; sent: number; total: number; reasons: string[] } {
   const guarded = withoutInjection(snap);
-  const table = toBudgetTable(withoutSessionText(guarded.snap, tags.exact, tags.prefix), maxChars, delta);
+  const table = toBudgetTable(withoutSessionText(guarded.snap, tags.exact, tags.prefix), maxChars, delta, full);
   return { ...table, reasons: guarded.reasons };
 }

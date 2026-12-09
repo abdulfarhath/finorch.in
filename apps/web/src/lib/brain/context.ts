@@ -61,12 +61,24 @@ export type BrainFacts = {
   parked?: string | null;
   /** C1 (D-conn1): tools of the apps the user connected (names, kinds, descriptions; `untrusted`: from a custom MCP server). */
   connectors?: BrainConnectorTool[];
+  /**
+   * Q7 (quality mode only; the loader sets these, so with quality OFF they are undefined and the request is today's):
+   * `full`: the whole chat is in `turns` (trimmed oldest-first to QUALITY_CHAT_CHARS here); `skill`: the NAME of the saved
+   * skill in play (a label, never a value); `repeat`: the run's repeat count (a whole number 1..20).
+   */
+  full?: boolean;
+  skill?: string | null;
+  repeat?: number | null;
 };
 
 export type BrainConnectorTool = { name: string; kind: string; description: string; app: string; untrusted: boolean };
 
 /** Last chat turns the brain reads. */
 export const BRAIN_TURNS = 12;
+/** Q7: the most chat rows read in quality mode (the character budget trims further). */
+export const QUALITY_CHAT_ROWS = 1000;
+/** Q7: the character budget of the chat history in quality mode (about 15k tokens: far above a normal chat, well below the context limit). */
+export const QUALITY_CHAT_CHARS = 60_000;
 const LINE_MAX = 240;
 const MESSAGE_MAX = 400;
 
@@ -324,6 +336,9 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
   }
   // M12 J7: a run paused for a side task; when the side task ends the app asks "Back to …?" with [resume].
   if (f.parked) lines.push(`A task is parked (paused for a side task): ${blind(f.parked, isValue, 120)}. Only one task can be parked.`);
+  // Q7 (quality mode): the skill in play and the repeat count, as facts (names and a number only).
+  if (f.skill) lines.push(`Skill in play: ${blind(f.skill, isValue, 80)}.`);
+  if (f.repeat) lines.push(`Repeat count: ${f.repeat} time(s).`);
   if (f.gave?.length) lines.push(`The user just gave: ${f.gave.join(", ")} (saved; you never see the value).`);
   return lines.join("\n");
 }
@@ -408,10 +423,19 @@ export function connectorsText(tools: readonly BrainConnectorTool[] | undefined,
   return !text ? "(none)" : text.length > CONNECTORS_TEXT_MAX ? `${text.slice(0, CONNECTORS_TEXT_MAX - 1)}…` : text;
 }
 
+/** Q7: the newest lines that fit `budget` characters (oldest dropped first); the newest line always stays. */
+export function fitChat(lines: readonly string[], budget: number): string {
+  let used = 0;
+  let from = lines.length;
+  while (from > 0 && (from === lines.length || used + lines[from - 1]!.length + 1 <= budget)) used += lines[--from]!.length + 1;
+  return lines.slice(from).join("\n");
+}
+
 /** The prompt's `{{slots}}` (prompts/system/brain.md). `message` = the user's words after typedValues (or "" for an event). */
 export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue): Record<string, string> {
   const isValue = exceptOrder(valueCheck, f.goal);
-  const chat = f.turns.slice(-BRAIN_TURNS).map((t) => turnLine(t, isValue)).filter(Boolean).join("\n");
+  const lines = (f.full ? f.turns : f.turns.slice(-BRAIN_TURNS)).map((t) => turnLine(t, isValue)).filter(Boolean);
+  const chat = f.full ? fitChat(lines, QUALITY_CHAT_CHARS) : lines.join("\n");
   return {
     chat: chat || "(empty: this is the first message)",
     // M12 J9: the older turns, folded by summary.ts; scrubbed like the history (each sentence passes `blind`).

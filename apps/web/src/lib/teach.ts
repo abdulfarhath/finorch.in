@@ -5,6 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
+import { modelOpt } from "./ai/models";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
   agents, and, desc, eq, inArray, isNull, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
@@ -92,7 +93,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       let recipe: Recipe;
       try {
         ({ output: recipe } = await call(
-          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await teachNames(tx, userId, s.sessionId)), trace: traceVar(trace) }, schema: zRecipe },
+          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await teachNames(tx, userId, s.sessionId)), trace: traceVar(trace) }, schema: zRecipe, ...modelOpt("route") },
           { tx, userId },
         ));
       } catch (e) {

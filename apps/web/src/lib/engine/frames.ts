@@ -3,7 +3,7 @@
  * zClientFrame keeps `snapshot` as an open record and `failure` as any short string; these narrow both.
  */
 import { z } from "zod";
-import { zFieldState, zTraceRole } from "@orchesh/shared";
+import { zFieldState, zShot, zTraceRole } from "@orchesh/shared";
 import { looksLikeValue, type Snapshot } from "@orchesh/snapshot";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
@@ -65,6 +65,8 @@ export const zSnapshotFrame = z.object({
   host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).transform((h) => h.replace(/:\d+$/, "")).optional(),
   /** CORE3-B5: HTTP status of the tab's main document, when the extension sent one (additive; a bad value parses to absent). */
   status: z.int().min(100).max(599).optional().catch(undefined),
+  /** Q6: the masked screenshot of this page (quality mode). Checked again by lib/ai/shot.ts before any model sees it; a bad value parses to absent. */
+  shot: zShot.optional().catch(undefined),
 });
 
 /** `result.failure` values from the extension executor. */

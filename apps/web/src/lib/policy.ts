@@ -21,6 +21,7 @@ export const freeDefault = (): boolean => (process.env.FINORCH_FREE_DEFAULT ?? "
 
 /** Is free mode ON for this user? Call inside the user's transaction (RLS: the user's own row). */
 export async function freeMode(tx: Tx, userId: string): Promise<boolean> {
+  if (freeOverride !== null) return freeOverride;
   const [row] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
   const v = (row?.settings as { freeMode?: unknown } | undefined)?.freeMode;
   return typeof v === "boolean" ? v : freeDefault();
@@ -54,3 +55,18 @@ export async function setFreeMode(tx: Tx, userId: string, on: boolean): Promise<
   await auditAs(tx, { userId, actor: "user" }, "settings.free_mode", userId, on ? "on" : "off");
   return true;
 }
+
+let freeOverride: boolean | null = null;
+/** Tests only (quality gate rows): force free mode on / off for every user (null = each user's own switch again). */
+export const setFreeModeForTest = (v: boolean | null): void => { freeOverride = v; };
+
+/**
+ * Quality first (owner decision 8 Dec 2026): the one switch for the quality layer: the model map (lib/ai/models.ts),
+ * plan / check calls, the full page table, a confirm before each replay act, the repair upgrade and masked
+ * screenshots. Default ON. Env QUALITY_FIRST=0 (or off / false / no) turns it OFF: then every path is exactly today's.
+ * Read at each call, so a test can flip it. It never touches free mode, a gate, a Pay / gov rule (D-cc2, R4, R12).
+ */
+let qualityOverride: boolean | null = null;
+export const qualityFirst = (): boolean => qualityOverride ?? !/^(0|off|false|no)$/i.test((process.env.QUALITY_FIRST ?? "").trim());
+/** Tests: force the switch (null = follow the env again). */
+export const setQualityFirst = (v: boolean | null): void => { qualityOverride = v; };

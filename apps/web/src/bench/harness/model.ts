@@ -27,6 +27,11 @@ export interface ModelRequest {
   msgs: string[];
   /** The model the request named (bench-small / bench-large). */
   model: string;
+  /** Q6: screenshots the request carried (count) and their size in image tokens (ceil(w/28) * ceil(h/28): 28px patches, as lib/ai/shot.ts and platform.claude.com/docs/en/build-with-claude/vision count them). */
+  images: number;
+  /** Q6: the base64 PNGs themselves (bench only), to look at their pixels. */
+  imageData: string[];
+  imageTokens: number;
   /** The schema error of a retry turn (empty on a first turn). */
   retry: string;
   /** The tool schema sent (the brain's intent list lives here after CORE2-2). */
@@ -132,7 +137,10 @@ export class ScriptedModel {
     const msgs = params.messages.map((m) => blockText(m.content));
     // A fix request of call() (schema error) is the last message; in the growing explorer chat later messages are plain turns.
     const retry = params.messages.length > 1 && /Invalid tool input|tool now with your answer/.test(msgs.at(-1) ?? "") ? msgs.slice(1).join("\n") : "";
+    const imgs = params.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => (b as { type?: string }).type === "image") as { source: { data: string } }[];
+    const imageTokens = imgs.reduce((n, b) => { const h = Buffer.from(b.source.data.slice(0, 48), "base64"); return n + Math.ceil(h.readUInt32BE(16) / 28) * Math.ceil(h.readUInt32BE(20) / 28); }, 0);
     const req: ModelRequest = {
+      images: imgs.length, imageTokens, imageData: imgs.map((b) => b.source.data),
       n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs[0] ?? "", msgs, model: params.model, retry, toolSchema: tool?.input_schema,
     };
     this.log.push(req);
@@ -146,7 +154,7 @@ export class ScriptedModel {
       id: `msg_bench_${req.n}`, type: "message", role: "assistant", model: params.model, container: null,
       content: [{ type: "tool_use", id: `toolu_bench_${req.n}`, name, input: input as Record<string, unknown> }],
       stop_reason: "tool_use", stop_sequence: null,
-      usage: { input_tokens: inTok, output_tokens: outTok, cache_read_input_tokens: readTok, cache_creation_input_tokens: writeTok, server_tool_use: null, service_tier: null },
+      usage: { input_tokens: inTok + req.imageTokens, output_tokens: outTok, cache_read_input_tokens: readTok, cache_creation_input_tokens: writeTok, server_tool_use: null, service_tier: null },
     } as unknown as Message;
   }
 }

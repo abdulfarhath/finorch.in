@@ -485,10 +485,11 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): PageDelta {
  * every other row before the first priority row: a dialog the page appends at the end of <body> (Gmail compose) is
  * never lost to page chrome. With `delta`, one line says what the last action changed.
  */
-export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delta?: PageDelta): { text: string; sent: number; total: number } {
+export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delta?: PageDelta, full = false): { text: string; sent: number; total: number } {
   const total = s.els.length;
   const fresh = delta && !delta.newPage ? delta.fresh : undefined;
   const cap = (el: SnapEl): SnapEl => {
+    if (full) return el; // quality mode (Q3): no label cut
     const n = LABEL_MAX[el.role];
     return n && el.label && el.label.length > n ? { ...el, label: `${el.label.slice(0, n - 1)}…` } : el;
   };
@@ -510,13 +511,13 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
     const pri = el.layer === true || fresh?.has(el.id) === true;
     if (el.role === "link" || el.role === "text" || el.role === "button" || el.role === "tab") {
       const k = `${pri ? 1 : 0}\u0000${el.role}\u0000${el.label ?? ""}`;
-      if (el.label !== undefined && seen.has(k)) continue; // (3)
+      if (!full && el.label !== undefined && seen.has(k)) continue; // (3)
       seen.add(k);
     }
     if (pri) { rows.push({ id: el.id, role: el.role, line: lineOf(el), pri, layer: el.layer }); continue; }
     const repeatable = el.role === "link" || el.role === "text";
     if (!repeatable) flush();
-    else if (++runLen > RUN_KEEP) { runHidden.push(el.id); continue; } // (4)
+    else if (!full && ++runLen > RUN_KEEP) { runHidden.push(el.id); continue; } // (4)
     rows.push({ id: el.id, role: el.role, line: lineOf(el), pri });
   }
   flush();

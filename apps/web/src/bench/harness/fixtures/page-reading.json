@@ -1,0 +1,5 @@
+{
+  "note": "Page-reading behaviour per model for the Q7 scorecard. NOT measured: no paid model is called in the bench, and a scripted answer cannot tell how well a real model reads a page. `fumbleEvery: 0` means the profile adds no mistakes (the scripted explorer answers for both). When the owner runs a live eval (EVALS_LIVE) and records how often each model picks a wrong or missing target, put that rate here (every Nth page-reading answer is a wrong target) and the scorecard shows what it costs in asks, wrong acts and time.",
+  "sonnet": { "fumbleEvery": 0 },
+  "opus": { "fumbleEvery": 0 }
+}

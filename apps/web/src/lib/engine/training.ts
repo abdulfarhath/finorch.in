@@ -47,6 +47,10 @@ import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay
 import { cleanLabel, fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
+import { isGatePage } from "../ai/shot";
+import { checkEffect, qualityPlan } from "./quality";
+import { shotIds } from "../ai/shot";
+import { qualityFirst } from "../policy";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
@@ -118,6 +122,13 @@ const MAX_IDLE_CALLS = 4;
 interface Live {
   /** D-free: gates auto-approved this run (stepId|page_sig): the same gate asked again is NOT clicked a second time (no double send). */
   freeTried?: Set<string>;
+  /** Q6: the newest snapshot's screenshot frame, UNCHECKED and in memory only (explore() / quality.ts run acceptShot on it). */
+  shot?: unknown;
+  /** Q6: looks asked for a screenshot before this explorer call (at most 2), and whether the look in flight is one (it keeps `changedFrom`). */
+  shotTries?: number;
+  shotLook?: boolean;
+  /** Q2: the plan call was made for this connection (once). */
+  planTried?: boolean;
   runId: string;
   userId: string;
   sessionId: string;
@@ -260,8 +271,8 @@ function sendProgress(l: Live, tr: TrainingLoopState) {
 }
 
 /** `do` WAIT 0: the extension answers with result + a fresh snapshot (no act runs). */
-function askSnapshot(l: Live, waitMs = 0) {
-  if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs })) l.sent.push("wait");
+function askSnapshot(l: Live, waitMs = 0, extra: Record<string, unknown> = {}) {
+  if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs, ...extra })) l.sent.push("wait");
 }
 
 // ── Cards ──────────────────────────────────────────────────────────────────
@@ -457,6 +468,10 @@ async function advance(l: Live): Promise<void> {
       }
     }
 
+    // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value), once per explorer call.
+    if (snap && (await wantShot(l, snap))) return;
+    l.shotTries = 0;
+
     // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
     // its own state and must not use up the calls the re-ask needs.
     if (snap) {
@@ -467,6 +482,9 @@ async function advance(l: Live): Promise<void> {
       }));
     }
 
+    // Q2: the plan (Opus), once, before the first act of a run that has none (the chat's own plan wins).
+    if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
+
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
     const res = await db(l, async (t) => {
       try {
@@ -474,6 +492,7 @@ async function advance(l: Live): Promise<void> {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
+          ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -500,6 +519,44 @@ async function advance(l: Live): Promise<void> {
     if (decided === "again") continue;
     return;
   }
+}
+
+/** Q6: ask the extension for a look with a masked screenshot. True = asked (advance() returns; the snapshot frame brings it back). */
+async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
+  if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2 || isGatePage(snap)) return false; // a gate page is never photographed for a model (R4)
+  const tags = await db(l, (t) => sessionValueTags(t, l.runId));
+  l.shotTries = (l.shotTries ?? 0) + 1;
+  l.shotLook = true;
+  askSnapshot(l, 0, { shot_ids: shotIds(snap, tags), shot_sig: snap.page_sig });
+  return true;
+}
+
+/** Q2: Opus writes a short plan from the order and the step labels so far; it shows on the run card as the checklist (code ticks it). */
+async function quickPlan(l: Live, tr: TrainingLoopState) {
+  l.planTried = true;
+  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, tr.steps.map((s) => s.intent)));
+  if (!steps?.length) return;
+  await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { if (!ls.plan?.length) { ls.plan = steps; ls.planDone = 0; } }));
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+}
+
+/**
+ * Q2: after a saved step that changed the page: did its intended effect happen? A step that ran and changed the page stays
+ * saved whatever the check says: its act is done (it may be the step that reached this page), so it is never taken back out
+ * and never asked for again (a second Save / Add / Next click would double it). A "no" is only a doubt: it is noted for the
+ * explorer (look at the page before acting; do not repeat the act) and costs no try. The FINAL check of the whole task is
+ * the one that blocks Done. "unsure" or no answer lets the run go on. Never called for a gate step.
+ */
+async function stepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }) {
+  const cur = await current(l);
+  if (!cur) return;
+  const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+  if (v.happened !== "no") return;
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+    if (!tr.steps.some((s) => s.id === job.stepId)) return;
+    tr.lastError = `"${job.intent}": the act was done and is saved, but the check did not see its effect (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page first. Do not repeat that act unless the page clearly still needs it.`.slice(0, 300);
+  }));
 }
 
 /**
@@ -715,6 +772,14 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
       const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
+      // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
+      if (qualityFirst()) {
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+        if (fin.happened !== "yes") {
+          await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
+          return "again";
+        }
+      }
       await finish(l);
       return "done";
     }
@@ -1282,6 +1347,7 @@ async function settleAct(l: Live, after: Snapshot) {
   const before = l.before;
   l.changedFrom = before;
   let ask: { hint: string; host: string } | undefined;
+  let checkJob: { stepId: string; intent: string; after: Snapshot } | undefined; // Q2: a saved step that changed the page
   // After a second look the extension's check is about the first one: the page facts come from this snapshot.
   if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
   await db(l, async (t) => {
@@ -1393,6 +1459,10 @@ async function settleAct(l: Live, after: Snapshot) {
       // L2 (MED-2): in a savepoint: a failing memory write never aborts the transaction that saves the step.
       await t.transaction((sp) => learnSaved(sp, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1))
         .catch((e) => console.warn(`[learn] learnSaved skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`)); // L2: site step memory (the page the element was on)
+      if (qualityFirst() && before) {
+        const d = diffSnapshots(before, after);
+        if (d.fresh.size > 0 || d.gone > 0 || d.newPage) checkJob = { stepId: id, intent: inf.reason, after };
+      }
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
       // CORE3-B5 (7): the search-submit key is for the click that came right after the TYPE into THIS page's search box and moved the address.
       // Two search-flagged buttons on the page (Search and Clear) are ambiguous: not stored, not served.
@@ -1409,6 +1479,7 @@ async function settleAct(l: Live, after: Snapshot) {
     });
     if (ask) await askKeepRule(t, l, ask);
   });
+  if (checkJob) await stepCheck(l, checkJob);
 }
 
 /**
@@ -2786,6 +2857,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   l.noPage = false;
   l.host = p.data.host;
   l.status = p.data.status;
+  l.shot = p.data.shot; // Q6: only what the frame carried for THIS snapshot
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);
@@ -2796,7 +2868,8 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     if (await postPolled(l, cur.tr.inFlight, p.data.snapshot)) return;
     await settleAct(l, p.data.snapshot);
   } else {
-    l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page
+    if (!l.shotLook) l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page (a screenshot look keeps what the last act changed)
+    l.shotLook = false;
     if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
     else if (cur.tr.phase === "stuck" && cur.tr.stuck?.done) { if (!(await doneChecked(l, p.data.snapshot))) return; }
     else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }

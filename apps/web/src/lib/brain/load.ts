@@ -1,19 +1,23 @@
 /**
  * M10 I1: the DB side of the brain's context (pure part: context.ts). Runs in the caller's RLS tx. Reads words,
- * card kinds, step intents, value NAMES and labels only: no session value is selected or decrypted (the value check
- * is by bind hash, lib/memory/server valueCheck).
+ * card kinds, step intents, value NAMES and labels only: no session value reaches the brain (the value check is by bind
+ * hash, lib/memory/server valueCheck). One exception in the code, not in the data: quality mode's repeat count
+ * (qualityRunFacts) calls runRepeatCount, which DECRYPTS the run's repeat value inside the server to turn it into a number;
+ * only that number is kept. It runs in a savepoint, so a SQL error there cannot abort the chat's transaction.
  */
 import { freeModeHere } from "../policy";
 import { asksBeforeSend } from "../memory/memory";
-import { and, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, type Tx } from "@orchesh/db";
+import { and, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, subagents, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
 import { NOT_KEPT } from "../chat-turn";
 import { pageHasSecret } from "../engine/hints";
+import { runRepeatCount } from "../engine/swapin";
+import { qualityFirst } from "../policy";
 import { siteKey } from "../memory/memory";
 import { valueCheck } from "../memory/server";
 import { connectorToolList } from "../connections/server";
 import { parkedRunOf } from "./park";
-import { BRAIN_TURNS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
+import { BRAIN_TURNS, QUALITY_CHAT_ROWS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
 
 export type LoadedFacts = {
   facts: BrainFacts;
@@ -70,8 +74,9 @@ const liveSnap = (runId: string) =>
 /** Everything the brain reads for one chat: the last turns, the task, its run, the taught rules. */
 export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFacts> {
   const isValue = await valueCheck(tx);
+  const quality = qualityFirst(); // Q7: OFF = today's last BRAIN_TURNS rows and no extra facts
   const rows = await tx.select({ role: messages.role, card: messages.card }).from(messages)
-    .where(eq(messages.chatId, chatId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(BRAIN_TURNS);
+    .where(eq(messages.chatId, chatId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(quality ? QUALITY_CHAT_ROWS : BRAIN_TURNS);
   const turns: BrainTurn[] = rows.reverse().map((m) => {
     const c = (m.card ?? {}) as { t?: unknown; data?: { markdown?: unknown } };
     if (m.role === "user") return { role: "user", text: c.t === "text" && typeof c.data?.markdown === "string" ? c.data.markdown : cardLine(c, isValue) };
@@ -95,8 +100,17 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
     // C1 (D-conn1): tool names and descriptions of the connected apps only (never a value or a token). In a
     // savepoint: a failure here (e.g. migration 0017 not applied yet) leaves the chat working without connectors.
     connectors: await tx.transaction((sp) => connectorToolList(sp)).catch(() => []),
+    ...(quality ? { full: true, ...(await qualityRunFacts(tx, chatId, task?.runId ?? null)) } : {}),
   };
   return { facts, isValue, first: !task, runId: task?.runId ?? null, sessionId: run?.sessionId ?? null };
+}
+
+/** Q7: the saved skill's NAME in play (the chat's skill) and the open run's repeat count: a label and a number, no value. */
+async function qualityRunFacts(tx: Tx, chatId: string, runId: string | null): Promise<{ skill: string | null; repeat: number | null }> {
+  const cs = await chatAgentSkill(tx, chatId);
+  const [sub] = cs?.subagentId ? await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, cs.subagentId)).limit(1) : [];
+  const n = runId ? await tx.transaction((sp) => runRepeatCount(sp, runId)).catch(() => null) : null;
+  return { skill: sub?.name ?? null, repeat: n && n.ok ? n.count : null };
 }
 
 function stripSession(r: BrainRun & { sessionId: string }): BrainRun {

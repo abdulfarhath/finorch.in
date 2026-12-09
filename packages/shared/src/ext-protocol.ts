@@ -65,6 +65,13 @@ export const zDoExtra = z.object({
   static_set: z.array(zHash).max(20000).optional(),
   page_sig: zHash.optional(),
   step_id: zStepId.optional(),
+  /**
+   * Q6 (quality mode): with a WAIT look: attach a masked screenshot to the snapshot that follows. `shot_ids` = snapshot ids
+   * whose text holds a typed value (the server knows them from the value tags): the extension covers them too. `shot_sig` =
+   * the page the server means; another page = no screenshot.
+   */
+  shot_ids: z.array(z.int().min(0)).max(20000).optional(),
+  shot_sig: zHash.optional(),
 });
 export type DoExtra = z.infer<typeof zDoExtra>;
 
@@ -219,6 +226,42 @@ export type ControlAction = z.infer<typeof zControlAction>;
 /** B3: an act duration for the `result` frame, always inside the schema (a metric never loses the frame). */
 export const clampMs = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.min(600_000, Math.round(n))) : 0);
 
+/**
+ * Q6 (D-vision): a masked screenshot of the snapshot's page, sent with the snapshot in quality mode. `png` = base64 PNG
+ * of the visible tab AFTER the content script covered every input, textarea, select, contenteditable, password / OTP /
+ * card field, iframe, canvas and every text that holds a typed value with an opaque black box (`rects`, CSS px, viewport),
+ * and the worker checked those boxes are black in the image. `masked_ids` = snapshot ids the boxes cover. The server
+ * checks all of it again before any model sees the image (lib/ai/shot.ts); a frame that fails is dropped, never kept.
+ */
+/**
+ * M5: the server's WebSocket maxPayload (apps/web/server.ts) and the size an extension frame may reach (a margin under it:
+ * above maxPayload the socket closes with 1009 and the extension reconnects forever). A shot that would push the frame past
+ * WS_SAFE_FRAME_BYTES is dropped by the extension; the snapshot goes alone.
+ */
+export const WS_MAX_PAYLOAD = 8 * 1024 * 1024;
+export const WS_SAFE_FRAME_BYTES = 6 * 1024 * 1024;
+/** The longest base64 PNG the server's zShot accepts; the extension drops a longer one (it would be uploaded and then dropped silently). */
+export const SHOT_PNG_MAX_CHARS = 3_000_000;
+/** The frame as sent, minus its `shot` when the serialized frame would be over WS_SAFE_FRAME_BYTES (pure, tested). */
+export function withinFrameLimit<T extends { shot?: unknown }>(frame: T, limit: number = WS_SAFE_FRAME_BYTES): T {
+  if (frame.shot === undefined) return frame;
+  const png = (frame.shot as { png?: unknown } | null)?.png;
+  const tooBig = typeof png === "string" && png.length > SHOT_PNG_MAX_CHARS;
+  if (!tooBig && new TextEncoder().encode(JSON.stringify(frame)).length <= limit) return frame;
+  const { shot: _dropped, ...rest } = frame;
+  return rest as T;
+}
+export const zShot = z.object({
+  png: z.string().max(SHOT_PNG_MAX_CHARS).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  w: z.int().min(1).max(8000), h: z.int().min(1).max(8000),
+  dpr: z.number().min(0.1).max(8), // a shot downscaled to 1568 px on a wide / zoomed-out screen has a ratio well under 0.5
+  rects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000),
+  masked_ids: z.array(z.int().min(0)).max(20_000),
+  epoch: z.int().min(0),
+  page_sig: z.string().regex(/^[0-9a-f]{16}$/),
+});
+export type Shot = z.infer<typeof zShot>;
+
 export const zClientFrame = z.discriminatedUnion("t", [
   /**
    * A4 (D-core3-a4-1): the first frame of every socket. Which wire protocol (shared ext-build.ts PROTOCOL_VERSION) and
@@ -233,6 +276,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     tab_id: z.int().min(0).optional(),
     /** CORE3-B5: HTTP status of the tab's main document (`responseStatus`), when the browser gives one. Additive: absent = unknown. */
     status: z.int().min(100).max(599).optional(),
+    /** Q6: a masked, verified screenshot of this page (quality mode). Additive; a bad value parses to absent. */
+    shot: zShot.optional().catch(undefined),
   }),
   z.object({
     t: z.literal("result"),

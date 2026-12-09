@@ -18,10 +18,17 @@ import { SKILL_MSG_TERMS, zAiPurpose, zChangeSummary } from "@orchesh/shared";
 import { textCard } from "../orchestrator-chat";
 import { auditAs } from "../audit";
 import { diffText, parseCandidate, pretty } from "../skill-change";
+import { qualityFirst } from "../policy";
+import { runTokenCap } from "./explorer";
 import { applyNotes } from "./repair-notes";
 import { saveSubagentCard, writeReplayCard } from "./replay-cards";
 
 export { addNote, applyNotes, fieldNote, gateNote, targetNote } from "./repair-notes";
+
+/** The change-summary call's context. Quality runs carry the run's proper cap (the 30k default would stop the call after a long run); OFF passes none (today's default). */
+export async function summaryCtx(tx: Tx, userId: string, runId: string): Promise<{ tx: Tx; userId: string; runId: string; runTokenCap?: number }> {
+  return { tx, userId, runId, ...(qualityFirst() ? { runTokenCap: await runTokenCap(tx, userId) } : {}) };
+}
 
 /**
  * Writes the draft new version for the run's notes and its result card with [Save] (loop 9.6). Returns the draft id, or null when
@@ -58,7 +65,7 @@ export async function draftFromNotes(
   try {
     const { output } = await call(
       { purpose: zAiPurpose.enum.summary, prompt: "change-summary", vars: { diff: diffText(r.before, content) }, schema: zChangeSummary },
-      { tx, userId: r.userId, runId: r.runId },
+      await summaryCtx(tx, r.userId, r.runId),
     );
     summary = [output.headline, ...output.changes].join(" · ");
   } catch (e) {

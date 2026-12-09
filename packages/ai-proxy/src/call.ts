@@ -29,12 +29,37 @@ const MAX_TOKENS: Record<PromptName, number> = {
   brain: 900,
   // M12 J9: one summary of <= 600 characters.
   "chat-summary": 300,
+  // Q2 / Q4 (quality mode): a plan of <= 8 short lines; one verdict + a sentence.
+  plan: 700, check: 400, confirm: 300,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
  * (D-102). An API that rejects the option (HTTP 400 naming it) gets the request again without it, once per process.
  */
-const EFFORT: Partial<Record<PromptName, "low" | "medium">> = { explorer: "low" };
+const EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = { explorer: "low" };
+/**
+ * Quality mode (req.model set by code: apps/web lib/ai/models.ts). Authoritative facts (claude-api skill, 8 Dec 2026):
+ * claude-opus-5-5 and claude-sonnet-5-5 think ADAPTIVELY whenever `thinking` is omitted (it cannot be disabled on Opus 5.5),
+ * thinking tokens count toward max_tokens, and the default effort differs (Opus 5.5 `medium`, Sonnet 5.5 `high`). So a small
+ * max_tokens can end in stop_reason max_tokens before the tool call (-> invalid_output), and effort must be set explicitly.
+ * We send no `thinking` field (adaptive, the only mode both accept), an explicit effort per prompt and a roomy max_tokens.
+ * Cost is not a limit here (owner, 8 Dec); the run / day caps below stay finite.
+ */
+const QUALITY_EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = {
+  brain: "high", plan: "high", check: "high", confirm: "medium", explorer: "medium", "route-skill": "medium",
+  "recipe-writer": "high", legality: "high", "order-values": "medium", "order-propose": "medium", "order-site": "medium",
+};
+const QUALITY_MAX_TOKENS = 8_000;
+const QUALITY_MAX_TOKENS_LONG = 16_000;
+/** max_tokens and effort for one request. `quality` = code chose the model (req.model); false = today's values exactly. */
+export function requestTuning(prompt: PromptName, o: { quality: boolean; effortRejected?: boolean; effortOff?: boolean }): { max_tokens: number; effort: "low" | "medium" | "high" | undefined } {
+  if (!o.quality) return { max_tokens: MAX_TOKENS[prompt], effort: o.effortRejected ? undefined : EFFORT[prompt] };
+  const effort = o.effortRejected ? undefined : QUALITY_EFFORT[prompt] ?? "medium";
+  return { max_tokens: Math.max(MAX_TOKENS[prompt], prompt === "recipe-writer" ? QUALITY_MAX_TOKENS_LONG : QUALITY_MAX_TOKENS), effort };
+}
+/** Quality-mode caps (weighted tokens): calls carry the full page table + a screenshot, so the 30k / 400k defaults cannot hold. Finite on purpose. */
+export const QUALITY_RUN_TOKEN_CAP = 2_000_000;
+export const QUALITY_BRAIN_DAY_CAP = 4_000_000;
 const effortRejected = new Set<string>(); // by model: one model refusing the option does not take it from the others
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
@@ -83,6 +108,16 @@ interface CallReq<S extends z.ZodType> {
    * new page type, a failed schema). Replaces the prompt's `model_class` and the ai_models row. Never the model's choice.
    */
   tier?: "small" | "large";
+  /**
+   * Quality mode (Q1, apps/web lib/ai/models.ts): the exact model id CODE chose for this role. Replaces the tier / ai_models
+   * pick, sends the tool as `auto` (the big models reject a forced tool) and no `low` effort. Unset = today's pick.
+   */
+  model?: string;
+  /**
+   * Quality mode (Q6): masked screenshots (PNG, base64) added to the first user message. The caller has verified every
+   * one (apps/web lib/ai/shot.ts); call() only sends them. Their tokens are in the API's usage, so in the ai_usage row (R11).
+   */
+  images?: { mediaType: "image/png"; data: string }[];
   /** CORE3 B2: with `tier: "small"`, a schema failure sends the one fix retry to the large model. */
   escalateOnInvalid?: boolean;
   /**
@@ -140,7 +175,7 @@ const sumWithPurpose = { ...sumColumns, purpose: true } as const;
 
 /** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
 // shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
-const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose) => {
+const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose, quality = false) => {
   const brain = purpose === "chat";
   const now0 = new Date();
   if (brain) {
@@ -150,14 +185,14 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
       where: (t, { and, eq, gte }) => and(eq(t.userId, userId), eq(t.purpose, "chat"), gte(t.createdAt, dayStart)),
     });
     const used = rows.reduce((n, r) => n + tokens(r), 0);
-    const cap = brainDayCap ?? brainDayCapFromEnv();
+    const cap = brainDayCap ?? (quality && !(Number(process.env.BRAIN_DAY_TOKEN_CAP) > 0) ? QUALITY_BRAIN_DAY_CAP : brainDayCapFromEnv());
     if (used >= cap) {
       console.warn(`ai-proxy: brain day budget reached (${used}/${cap})`);
       throw new AiError("cap_brain", `brain daily budget reached (${used}/${cap})`);
     }
   }
   if (runId && !brain) {
-    const cap = runTokenCap ?? RUN_TOKEN_CAP;
+    const cap = runTokenCap ?? (quality ? QUALITY_RUN_TOKEN_CAP : RUN_TOKEN_CAP);
     const rows = await tx.query.aiUsage.findMany({ columns: sumWithPurpose, where: (t, { eq }) => eq(t.runId, runId) });
     const used = runCapUsed(rows);
     if (used >= cap) throw new AiError("cap_run", `run token cap reached (${used}/${cap})`);
@@ -303,15 +338,16 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
-  let model = await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  let model = req.model ?? await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  const imageBlocks: ContentBlockParam[] = (req.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
   const messages: MessageParam[] = req.conv?.history.length && req.conv.follow
     ? [...req.conv.history, { role: "user", content: req.conv.follow }]
-    : [{ role: "user", content: user }];
+    : [{ role: "user", content: imageBlocks.length ? [...user, ...imageBlocks] : user }];
   // Large-model prompts (explorer, recipe-writer, legality) and prompts with extended thinking use tool_choice auto:
   // the large models (Sonnet 5.5+) reject a forced tool (HTTP 400), and thinking needs auto. The switch is the
   // model class, not only `extended_thinking`, because explorer.md is large without thinking. An answer without
   // the tool call is retried once below (A-87). Small-model prompts keep the forced tool.
-  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large"
+  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large" || req.model !== undefined
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let tool_choice = choiceFor(tierNow);
@@ -323,17 +359,17 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
-    await checkCaps(ctx, req.purpose);
-    if (turn > 1 && req.escalateOnInvalid && tierNow === "small") {
+    await checkCaps(ctx, req.purpose, req.model !== undefined);
+    if (turn > 1 && req.escalateOnInvalid && tierNow === "small" && !req.model) {
       // B2: the small model's answer failed its schema: the fix retry goes to the large model (code decides).
       tierNow = "large";
       model = await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
-    const effort = effortRejected.has(model) ? undefined : EFFORT[req.prompt];
+    const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model) });
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
-      model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
+      model, max_tokens, system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
       ...(effort ? { output_config: { effort } } : {}),
     };
     const { params, masked } = maskRequest(built);

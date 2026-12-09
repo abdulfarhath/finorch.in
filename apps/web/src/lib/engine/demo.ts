@@ -9,6 +9,7 @@
  * PRIVACY: the trace holds element ids, roles, labels, bind names and value-blind snapshots only (zTrace).
  */
 import { AiError, call } from "@orchesh/ai-proxy";
+import { modelOpt } from "../ai/models";
 import { eq, runs, withUser, type Tx } from "@orchesh/db";
 import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "../db";
@@ -72,7 +73,7 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
     let note: string | undefined;
     try {
       ({ output: recipe } = await call(
-        { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await runNames(tx, runId, run.sessionId)), trace: traceVar(trace) }, schema: zRecipe },
+        { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await runNames(tx, runId, run.sessionId)), trace: traceVar(trace) }, schema: zRecipe, ...modelOpt("route") },
         { tx, userId, runId, sessionId: run.sessionId, runTokenCap: Number.MAX_SAFE_INTEGER },
       ));
     } catch (e) {
