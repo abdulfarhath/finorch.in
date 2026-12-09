@@ -14,6 +14,7 @@ import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { and, isBuiltInValue, putRunValue, readRunValueForTyping, runValueRows, runValues, eq, type Tx } from "@orchesh/db";
 import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
+import { REPEAT_COUNT_NAME } from "./engine/extend-types";
 import { FROM_ORDER, checkValue } from "./sessions";
 
 export { FROM_ORDER };
@@ -48,7 +49,7 @@ const tool: CodeTool = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["name", "quote"],
+          required: ["name", "quote", "role"],
           properties: {
             name: { type: "string", maxLength: 120 },
             quote: { type: ["string", "null"], maxLength: 400 },
@@ -61,7 +62,7 @@ const tool: CodeTool = {
   },
 };
 const zOut = z.object({
-  answers: z.array(z.object({ name: z.string().max(120), quote: z.string().max(400).nullable(), role: z.enum(["person", "message", "other"]).optional() })).max(20),
+  answers: z.array(z.object({ name: z.string().max(120), quote: z.string().max(400).nullable(), role: z.enum(["person", "message", "other"]) })).max(20),
 });
 type OrderAnswer = z.output<typeof zOut>["answers"][number];
 
@@ -93,100 +94,62 @@ function withoutLabel(quote: string | null, label: string): string | null {
   return rest || quote;
 }
 
-/** First words that show X is not the message ("send a message", "msg to chinnu", "send whatsapp message"). */
-const NOT_MESSAGE = new Set([
-  "a", "an", "the", "my", "this", "that", "it", "them", "him", "her", "to", "for", "on", "in", "of", "with", "some",
-  "new", "quick", "short", "long", "voice", "whatsapp", "sms", "text", "email", "mail", "telegram", "instagram", "dm",
-  "direct", "message", "msg", "money", "rs", "file", "files", "photo", "photos", "image", "pic", "document", "pdf",
-  "report", "location", "contact", "payment", "link",
-]);
-/** Sites where "send X to <name> on <site>" means X is a message. */
-const CHAT_SITES = /^(?:whatsapp|telegram|instagram|insta|messenger|signal|slack|teams|sms|imessage)\b/i;
-const UNQUOTED_MAX_WORDS = 8;
-
-/**
- * M9 H3: the message in the order, by pattern, before the AI call (pure; tested). Quoted text (“…”, "…", '…') wins
- * and is returned as written. Else "send X msg|message …", "msg|message|text X to …", and "send X to <name> on
- * <chat site>"; X must not start with a word that shows it is not the message (NOT_MESSAGE) and has at most
- * UNQUOTED_MAX_WORDS words. The order's own characters are returned (the caller still checks the value). null: none.
- */
-export function messageFromOrder(order: string): string | null {
-  // Review 6 Dec: quotes are read on the raw order (kept as typed) and only next to a message word; the first quote
-  // anywhere ("search \"iphone 15\" … message hi") is not a message.
-  const quoteRe = /“([^”]+)”|"([^"]+)"|(?:^|[\s(:])'([^']+)'(?=$|[\s.,!?)])|‘([^’]+)’/g;
-  for (let m = quoteRe.exec(order); m; m = quoteRe.exec(order)) {
-    const before = order.slice(Math.max(0, m.index - 30), m.index);
-    if (!MESSAGE_WORD_BEFORE.test(before)) continue;
-    const q = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
-    if (q) return q;
-  }
-  const text = order.replace(/\s+/g, " ").trim();
-  const ok = (x: string | undefined) => {
-    const v = (x ?? "").trim();
-    const w = v.split(" ");
-    if (!v || w.length > UNQUOTED_MAX_WORDS || NOT_MESSAGE.has(w[0]!.toLowerCase())) return null;
-    // "send chinnu a message saying hi": "chinnu a" is a person plus an article, not a message.
-    if (ARTICLE.has(w[w.length - 1]!.toLowerCase())) return null;
-    return v;
-  };
-  const sendMsg = /\bsend\s+(.+?)\s+(?:msg|message)\b/i.exec(text);
-  if (sendMsg && ok(sendMsg[1])) return ok(sendMsg[1]);
-  // "msg|text X to <name> on <chat site>", and "send X to <name> on <chat site>"; never "message mom to buy milk".
-  const toOn = /(?:^|\s)(?:send|msg|message|text)\s+(.+?)\s+to\s+(\S+)(?:\s+\S+)?\s+on\s+(\S+)/i.exec(text);
-  if (toOn && CHAT_SITES.test(toOn[3]!) && !TO_VERB.has(toOn[2]!.toLowerCase()) && ok(toOn[1])) return ok(toOn[1]);
-  return null;
-}
-
-/** A message word just before a quote ("send", "saying", "msg:"). */
-const MESSAGE_WORD_BEFORE = /\b(?:send|sending|msg|message|text|saying|say|says|write|reply|tell(?:\s+\S+)?)\W*$/i;
-const ARTICLE: ReadonlySet<string> = new Set(["a", "an", "the", "my", "this"]);
-/** "to <verb>" after X means X is the person ("message mom to buy milk"). */
-const TO_VERB: ReadonlySet<string> = new Set([
-  "buy", "call", "come", "bring", "pick", "get", "tell", "send", "pay", "check", "go", "take", "ask", "meet", "book",
-  "remind", "reply", "share", "see", "be", "do", "make", "join", "wait", "stop", "start",
-]);
-
 type OrderFilled = { name: string; label: string; quote: string };
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** [start, end) of the first place `quote` sits in `text` that no span in `taken` covers (case-insensitive), or null. */
+function freeSpan(text: string, quote: string, taken: readonly [number, number][]): [number, number] | null {
+  const fold = text.toLowerCase().length === text.length; // lower-casing keeps the offsets
+  const hay = fold ? text.toLowerCase() : text;
+  const needle = fold ? quote.toLowerCase() : quote;
+  const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+  const places: { span: [number, number]; whole: boolean }[] = [];
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
+    const end = at + needle.length;
+    const whole = !(word(hay[at - 1]) && word(needle[0])) && !(word(hay[end]) && word(needle[needle.length - 1]));
+    places.push({ span: [at, end], whole });
+  }
+  // A whole-word place first ("hi" is not the "hi" inside "chinnu"); a quote that only sits inside a word still counts.
+  const pool = places.some((p) => p.whole) ? places.filter((p) => p.whole) : places;
+  for (const { span: [at, end] } of pool) if (!taken.some(([s0, e0]) => at < e0 && end > s0)) return [at, end];
+  return null;
+}
+
 /**
  * Pure: the AI's answers, checked by code. One answer per listed name; the quote is a piece of the order (verifyQuote,
- * label words stripped); ONE quote never fills two different values (the first listed name keeps it); an answer the AI
- * marked as a person never equals the message (the hint, or a quote the AI marked as the message).
+ * label words stripped); every value sits on its OWN place in the order (a span): one piece of the order never fills two
+ * values, but the same word at two places can ("text hi to hi on whatsapp"). When answers compete for a place the one
+ * the AI marked `message` wins, then `other`, then `person`: a person is never the message. No word list decides a slot.
  */
 export function acceptAnswers(
   text: string,
   items: { name: string; label: string }[],
   answers: readonly OrderAnswer[],
-  messageHint: string | null,
 ): OrderFilled[] {
-  const want = new Map(items.map((i) => [i.name, i]));
   const byName = new Map<string, OrderAnswer>();
-  for (const a of answers) if (want.has(a.name) && !byName.has(a.name)) byName.set(a.name, a);
+  const listed = new Set(items.map((i) => i.name));
+  for (const a of answers) if (listed.has(a.name) && !byName.has(a.name)) byName.set(a.name, a);
   const checked = items.flatMap((it) => {
     const a = byName.get(it.name);
     const quote = a ? withoutLabel(verifyQuote(text, a.quote), it.label) : null;
-    return a && quote ? [{ it, quote, role: a.role ?? "other" }] : [];
+    return a && quote ? [{ it, quote, role: a.role }] : [];
   });
-  const messages = [...(messageHint ? [messageHint] : []), ...checked.filter((c) => c.role === "message").map((c) => c.quote)];
-  // The message answer keeps a shared quote, a person answer loses it (rank), else the listed order decides.
   const rank = (c: { role: string }) => (c.role === "message" ? 0 : c.role === "person" ? 2 : 1);
+  const taken: [number, number][] = [];
   const kept = new Set<string>();
-  const used: string[] = [];
   for (const c of [...checked].sort((x, y) => rank(x) - rank(y))) {
-    if (c.role === "person" && messages.some((m) => sameText(m, c.quote))) continue;
-    if (used.some((u) => sameText(u, c.quote))) continue;
-    used.push(c.quote);
+    const span = freeSpan(text, c.quote, taken);
+    if (!span) continue;
+    taken.push(span);
     kept.add(c.it.name);
   }
-  const out = checked.filter((c) => kept.has(c.it.name)).map((c) => ({ name: c.it.name, label: c.it.label, quote: c.quote }));
-  return out;
+  return checked.filter((c) => kept.has(c.it.name)).map((c) => ({ name: c.it.name, label: c.it.label, quote: c.quote }));
 }
 
 /**
  * Tries to fill `items` (value names + labels) of the run `ctx.runId` from `order`, that run's own order. M9 H3: a
- * message-like value is first taken by pattern (`messageFromOrder`, no AI). Then one AI call at most for the rest;
+ * one AI call at most (no pattern fills a value: an AiError saves nothing and the run asks);
  * none when the order is empty or no item may be taken from an order. Only names the run does not hold a valid value
  * of are filled (`replace`: also a value an order gave, source `order`); a value the user typed or a file gave is
  * never overwritten. AiError -> [] (the ai_usage row stays in the caller's tx). Returns what was saved (the quote is
@@ -197,7 +160,7 @@ export async function fillFromOrder(
   ctx: { userId: string; sessionId: string; runId: string; runTokenCap?: number },
   order: string,
   items: { name: string; label: string; why?: string }[],
-  opts: { replace?: boolean } = {},
+  opts: { replace?: boolean; accept?: (f: OrderFilled) => boolean } = {},
 ): Promise<OrderFilled[]> {
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
   if (!text) return [];
@@ -214,10 +177,9 @@ export async function fillFromOrder(
     return !!opts.replace && r.source === "order"; // only a value the order gave; never one the user typed
   }).slice(0, 20);
   if (!todo.length) return [];
-  // The message found by pattern is only a HINT for the AI (owner 9 Dec: "Contact name to message" took "hi" because its
-  // label had the word message). The AI assigns each quote to a value name; code verifies it (acceptAnswers).
+  // The AI assigns each quote to a value name and says its role (owner 9 Dec: "Contact name to message" took "hi" because
+  // its label had the word message). Code only verifies (acceptAnswers); no word list picks a slot.
   const saved: OrderFilled[] = [];
-  const hint = messageFromOrder(text);
   const rest = todo;
   let out: z.output<typeof zOut>;
   try {
@@ -226,7 +188,7 @@ export async function fillFromOrder(
         purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool,
         // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
         // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
-        vars: { order: text, hint: hint ? `Message found by pattern (a hint, not an answer): ${hint}` : "No message found by pattern.", values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
+        vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
       },
       { tx, userId: ctx.userId, sessionId: ctx.sessionId, runId: ctx.runId, ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     ));
@@ -234,7 +196,8 @@ export async function fillFromOrder(
     if (e instanceof AiError) return saved;
     throw e;
   }
-  for (const f of acceptAnswers(text, rest, out.answers, hint)) {
+  for (const f of acceptAnswers(text, rest, out.answers)) {
+    if (opts.accept && !opts.accept(f)) continue;
     const c = checkValue(f.name, f.quote);
     if ("error" in c) continue;
     await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: f.name, value: c.value, source: "order", label: f.label });
@@ -243,24 +206,41 @@ export async function fillFromOrder(
   return saved;
 }
 
+/** The run's order values re-read after the user's correction: what changed, and what the correction named but already was. */
+export type Reapplied = { changed: OrderFilled[]; same: OrderFilled[] };
+
 /**
- * 9 Dec: the user corrects the order while the run works ("search for chinnu, not hi"). Code reads the order WITH the
- * correction again for the values this run took from the order (source `order`; never a value the user typed) and
- * returns only those whose value really changed (new quote differs from the old one). Same checks as `fillFromOrder`.
+ * 9 Dec: the user corrects the order while the run works ("search for chinnu, not hi"). Code reads the user's OWN words
+ * (`correction`, first in the text so the 500-char cut never drops it, then the order as context) again for the values
+ * this run took from the order (source `order`; never a value the user typed, never a code-owned name). A new value is
+ * taken only when its quote comes from the correction itself (an unrelated steer cannot flip a value by re-quoting the
+ * order). Same checks as `fillFromOrder`. `same`: the correction names a value that already holds it.
  */
 export async function reapplyOrderValues(
   tx: Tx,
   ctx: { userId: string; sessionId: string; runId: string; runTokenCap?: number },
   goal: string,
   correction: string,
-): Promise<OrderFilled[]> {
-  const rows = await tx.select({ name: runValues.name, label: runValues.label }).from(runValues)
-    .where(and(eq(runValues.runId, ctx.runId), eq(runValues.source, "order")));
-  if (!rows.length) return [];
+): Promise<Reapplied> {
+  const none: Reapplied = { changed: [], same: [] };
+  const words = correction.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!words) return none;
+  const rows = (await tx.select({ name: runValues.name, label: runValues.label }).from(runValues)
+    .where(and(eq(runValues.runId, ctx.runId), eq(runValues.source, "order")))).filter((r) => r.name !== REPEAT_COUNT_NAME && !isBuiltInValue(r.name));
+  if (!rows.length) return none;
   const before = new Map<string, string>();
   for (const r of rows) before.set(r.name, (await readRunValueForTyping(tx, ctx.runId, r.name))?.value ?? "");
-  const filled = await fillFromOrder(tx, ctx, `${goal} ${correction}`, rows.map((r) => ({ name: r.name, label: r.label ?? r.name })), { replace: true });
-  return filled.filter((f) => !sameText(before.get(f.name) ?? "", f.quote));
+  const inWords = (q: string) => words.toLowerCase().includes(q.trim().toLowerCase());
+  const same: OrderFilled[] = [];
+  const changed = await fillFromOrder(tx, ctx, `${words} (the order: ${goal})`, rows.map((r) => ({ name: r.name, label: r.label ?? r.name })), {
+    replace: true,
+    accept: (f) => {
+      if (!inWords(f.quote)) return false;
+      if (sameText(before.get(f.name) ?? "", f.quote)) { same.push(f); return false; }
+      return true;
+    },
+  });
+  return { changed, same };
 }
 
 // ── CORE3-VALS: the order's values up front ────────────────────────────────────────────────────────────────

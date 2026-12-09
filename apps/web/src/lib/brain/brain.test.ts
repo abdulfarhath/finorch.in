@@ -575,3 +575,9 @@ test("Q7: brainVars reads 12 turns without `full`, all of them with it; skill an
   assert.match(on.state!, /Repeat count: 4 time\(s\)\./);
   assert.ok(QUALITY_CHAT_CHARS > 20_000);
 });
+
+test("9 Dec: the brain's state says the hands are not working while the run waits (fix 7)", () => {
+  const facts = (status: string) => ({ turns: [], goal: "text farhath hi on teams", site: null, run: { status, mode: "training", done: [] }, rules: [], summary: null, parked: null, connectors: [] }) as unknown as BrainFacts;
+  assert.match(stateText(facts("waiting_human")), /hands are NOT working/);
+  assert.match(stateText(facts("running")), /hands are working now/);
+});

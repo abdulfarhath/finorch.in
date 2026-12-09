@@ -20,7 +20,7 @@
  * frame's `value` extra once, and dropped; it is never logged, stored in a step or sent to the AI. Gates are never
  * automated (R4): a gate control or a gate page always goes to the user.
  */
-import { AiError } from "@orchesh/ai-proxy";
+import { AiError, scanPii } from "@orchesh/ai-proxy";
 import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
@@ -166,6 +166,8 @@ interface Live {
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
+  /** 9 Dec: the op of the last act sent since the last snapshot (a page that left the site after a CLICK / TYPE is no site redirect). */
+  lastActOp?: string;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
   /** CORE2-4: looks taken for the in-flight act's (or the closed gate's) postcondition (POST_POLL_MS, ~5 s). */
@@ -1216,6 +1218,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.relooks = 0;
   l.polls = 0;
   l.postVerdict = undefined;
+  l.lastActOp = direct.url ? "OPEN" : a.op;
   const ok = sendToRun(l.runId, { t: "do", act: direct.url ? { op: "OPEN", reason: a.reason, url: direct.url } : a, value_ttl_ms: VALUE_TTL_MS }, extra);
   l.directSent = direct.url && tpl?.ok && sentId ? { id: sentId, host: tpl.host, path: urlPattern(tpl.template.replace(/\{session\.[a-z0-9_]+\}/, "x")), sig: snap?.page_sig ?? "" } : undefined;
   direct.url = undefined; // D-core3-b5: the filled address leaves once, like the value
@@ -1350,6 +1353,8 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     l.sent.shift();
     if ((await current(l))?.tr.stuck?.done) await doneChecked(l, undefined); // M8 F3: the step led off the site
     const inf = (await current(l))?.tr.inFlight;
+    // 9 Dec: no act of the agent on the old page (the start page's own load, an OPEN, a WAIT): the SITE sent the tab on.
+    const siteMade = (!inf || inf.op === "OPEN") && (l.lastActOp === undefined || l.lastActOp === "OPEN" || l.lastActOp === "WAIT");
     if (inf?.op === "OPEN") {
       // The OPEN did navigate: the site sent the tab on (Gmail -> accounts.google.com to sign in).
       const host = openHost(inf.url ?? "");
@@ -1360,7 +1365,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }));
     }
     if (inf) await clearInFlight(l, undefined, false);
-    return enterAway(l, msg.host);
+    return enterAway(l, msg.host, siteMade);
   }
   if (l.sent.shift() === "wait") {
     const was = await current(l);
@@ -2367,6 +2372,8 @@ export async function humanDone(tx: Tx, runId: string, o: { force?: boolean; ste
   const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
   if (!r || r.mode !== "training" || isTerminal(r.status)) return null;
   const ok = await updateTraining(tx, runId, (tr) => {
+    // 9 Dec: [done] / a consent while the run waits on an outside page that is no sign-in: the loop adopts that host (onRunning).
+    if (tr.phase === "away" && tr.away && !tr.away.kind) { tr.away.consent = true; return true; }
     if (tr.phase !== "stuck" || !tr.stuck || tr.stuck.load) return false;
     if (tr.manual) return true; // the recorded step is saved when its snapshot arrives
     // Review 6 Dec: "force" only answers the no-change question of THIS step; an old [yes] in the chat (another
@@ -2464,11 +2471,14 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
  */
 /** What code changed in the run's order values because of the user's words (labels and quotes; the quote is the user's own text). */
 export type ChangedValues = { name: string; label: string; quote: string }[];
+/** `changed`: values code changed; `same`: named by the correction but already so; `redone`: labels of the typing steps that run again. */
+export type Corrected = { changed: ChangedValues; same: ChangedValues; redone: string[] };
+const NOT_CORRECTED: Corrected = { changed: [], same: [], redone: [] };
 
 type SteerResult =
-  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>>; changed: ChangedValues }
-  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>>; changed: ChangedValues }
-  | { took: "kept"; state: SteerState; changed: ChangedValues }
+  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>>; corrected: Corrected }
+  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>>; corrected: Corrected }
+  | { took: "kept"; state: SteerState; corrected: Corrected }
   | { took: "no"; why: "not_live" | "refused" };
 
 /**
@@ -2478,7 +2488,7 @@ type SteerResult =
  * unless it is in the order, and on a page with a password field only a sentence (hintOkOnSecretPage). Never logs the
  * words. The brain's `steer` tool calls this (or turnTraining).
  */
-export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; redo?: boolean } = {}): Promise<SteerResult> {
+export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; redo?: boolean; userWords?: string } = {}): Promise<SteerResult> {
   const hint = cleanHint(words);
   if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
   const [r] = await tx.select({ userId: runs.userId, mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
@@ -2493,50 +2503,72 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   // CORE2-1: a value of this run, another run, the profile or an old session (bind hash, hashes only).
   const isValue = await anyValueCheck(tx, r.userId);
   if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused" };
+  // Owner 9 Dec: the user's OWN words may correct a value the order gave ("search for chinnu, not hi"; the brain's `hint`
+  // holds no values). The AI call runs here, BEFORE the run row is locked (updateTraining); code writes the values and says so.
+  const found = await correctOrderValues(tx, runId, r, o.userWords);
+  const redoNote = (tr: TrainingLoopState, ls: RunLoopState): string[] => {
+    // The last saved typing step of each changed value runs again (value-blind: the step's label only).
+    const labels = found.changed.flatMap((c) => {
+      const s = [...tr.steps].reverse().find((x) => x.value === c.name && (x.op === "TYPE" || x.op === "SELECT"));
+      return s ? [ls.stepInfo?.[s.id]?.label ?? s.intent.slice(0, 80)] : [];
+    });
+    if (labels.length) {
+      tr.lastError = `${tr.lastError ? `${tr.lastError} ` : ""}The value of "${labels.join('", "')}" changed. Do that step again with the new value: clear the box, type it once, check it.`.slice(0, 300);
+    }
+    return labels;
+  };
+  let redone: string[] = [];
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
   const done = await updateTraining(tx, runId, (tr, ls): SteerWay | "cancel" => {
     const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
     // D-rev22 (1): "type it again" at the "Click Send?" wait: the SUBMIT wait is cancelled and the step is done again
     // (then Send is asked again). Only a redo does this; other words at that wait are kept as a hint (R4).
-    if (o.redo && tr.phase === "gate" && openGate === "SUBMIT" && reopenHint(tr, hint, { atGate: true })) {
+    // 9 Dec: a changed value reopens the SUBMIT wait too (the typed text is stale), and every branch tells the explorer to type again.
+    const atSubmit = tr.phase === "gate" && openGate === "SUBMIT";
+    if ((o.redo || found.changed.length) && atSubmit && reopenHint(tr, hint, { atGate: true })) {
       if (ls.planDone) ls.planDone -= 1;
+      redone = redoNote(tr, ls);
       return "cancel";
     }
-    if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
+    if (now === "resume") { if (!takeHint(tr, hint)) return "no"; redone = redoNote(tr, ls); return "resume"; }
     if (now === "reopen") {
       if (!reopenHint(tr, hint)) return "no";
       if (ls.planDone) ls.planDone -= 1; // the checklist un-ticks the last item: it is done again
+      redone = redoNote(tr, ls);
       return "reopen";
     }
-    if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
+    if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); redone = redoNote(tr, ls); return "keep"; }
     return "no";
   });
   if (done !== "no") { const l = lives.get(runId); if (l) dropDirectRetry(l); } // D-core3-lows: a hint ends the code's search retry
-  // Owner 9 Dec: the words may correct a value the order gave ("search for chinnu, not hi"). Code changes the run's order
-  // values first (a card says what), so the next step types the new value and the reply can state what changed.
-  const changed = done === "no" ? [] : await correctOrderValues(tx, runId, r, hint);
-  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId), changed };
-  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running), changed };
-  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId), changed };
+  const corrected: Corrected = { ...found, redone };
+  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId), corrected };
+  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running), corrected };
+  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId), corrected };
   if (done === "keep") {
     await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
-    return { took: "kept", state: steerState(r.status), changed };
+    return { took: "kept", state: steerState(r.status), corrected };
   }
   return { took: "no", why: "not_live" };
 }
 
-/** The run's order values re-read with the user's correction; one "Used “x” …" card per value that changed. A failure never stops the steer. */
-async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; sessionId: string; goal: string | null }, hint: string): Promise<ChangedValues> {
-  if (!r.goal?.trim()) return [];
+/**
+ * The run's order values re-read with the user's own words; one "Used “x” …" card per value that changed. Words that fail
+ * the privacy checks (a personal number, a secret) are never read. A failure never stops the steer (logged by kind only).
+ */
+async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; sessionId: string; goal: string | null }, userWords: string | undefined): Promise<Corrected> {
+  const words = userWords?.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!words || !r.goal?.trim() || hintHasSecret(words) || scanPii([words]).length > 0) return NOT_CORRECTED;
   try {
     return await tx.transaction(async (sp) => {
-      const f = await reapplyOrderValues(sp, { userId: r.userId, sessionId: r.sessionId, runId, runTokenCap: await runTokenCap(sp, r.userId) }, r.goal!, hint);
-      for (const x of f) await appendRunCard(sp, r.userId, r.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), runId);
-      return f;
+      const f = await reapplyOrderValues(sp, { userId: r.userId, sessionId: r.sessionId, runId, runTokenCap: await runTokenCap(sp, r.userId) }, r.goal!, words);
+      for (const x of f.changed) await appendRunCard(sp, r.userId, r.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), runId);
+      return { changed: f.changed, same: f.same, redone: [] };
     });
-  } catch {
-    return [];
+  } catch (e) {
+    if (!(e instanceof AiError)) logErr("steer: order values", runId, e);
+    return NOT_CORRECTED;
   }
 }
 
@@ -2546,10 +2578,10 @@ async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; se
  * (kept; M10 I3: in every live state, `state` says where it waits), null: not taken. `took` (optional) names the case.
  * steerRun gives the reason for a null too.
  */
-export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
+export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; userWords?: string } = {}) {
   const s = await steerRun(tx, runId, words, o);
-  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took, changed: s.changed };
-  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state, changed: s.changed };
+  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took, corrected: s.corrected };
+  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state, corrected: s.corrected };
   return null;
 }
 
@@ -2648,11 +2680,13 @@ function awayKind(host: string, before: Snapshot | undefined): "LOGIN" | "PAYMEN
  * to do, no AI call and no snapshot while away (the extension refuses there), a `do WAIT` every few seconds. The
  * first snapshot from an allowed host ends it (backFromAway), as does "i did it, continue" when the tab is back.
  */
-async function enterAway(l: Live, rawHost: string | undefined) {
+async function enterAway(l: Live, rawHost: string | undefined, siteMade = false) {
   const host = (rawHost ?? "").toLowerCase().slice(0, 253);
   let cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (cur.tr.phase === "away") {
+    // The owner said go on while the tab is on a page that is not a sign-in: it is the task's site now.
+    if (cur.tr.away?.consent && !cur.tr.away.kind && host && !awayKind(host, undefined) && (await adoptRedirectHost(l, host))) return;
     if (cur.status === S.running) {
       await db(l, (t) => moveTo(l, t, S.waiting_human));
       await notify(l);
@@ -2669,6 +2703,9 @@ async function enterAway(l: Live, rawHost: string | undefined) {
   if (!(cur.tr.phase === "explore" || (cur.tr.phase === "gate" && !cur.openGate))) return;
   const site = cur.ls.site ?? cur.tr.domains[0] ?? (cur.tr.startUrl ? openHost(cur.tr.startUrl) : undefined) ?? "the allowed site";
   const kind = cur.tr.gate ? undefined : awayKind(host, l.snap);
+  // 9 Dec: the site itself sent the tab to another host (teams.microsoft.com -> teams.cloud.microsoft) and it is no sign-in
+  // or payment page: that host is the same task's site. Code adds it, the rule follows (free mode: by code; else one card).
+  if (siteMade && !kind && !cur.tr.gate && host && (await adoptRedirectHost(l, host))) return;
   const where = host || "another site";
   await db(l, async (t) => {
     let stepNo = 1;
@@ -2691,6 +2728,36 @@ async function enterAway(l: Live, rawHost: string | undefined) {
   if (now) sendProgress(l, now.tr);
   l.snap = undefined;
   pollAway(l);
+}
+
+/**
+ * 9 Dec: the host the site redirected to becomes one of the run's domains (and the run's site). Already allowed: the loop
+ * looks at the page and goes on. No rule yet: the rule flow (free mode: auto-allow by code; else one confirm card), then
+ * the run opens the host itself. The owner's stop / "you do it" rule for the host stands (false: the away wait as before).
+ * True = handled (the run goes on or waits for the rule card).
+ */
+async function adoptRedirectHost(l: Live, host: string): Promise<boolean> {
+  if (!trainingMay(host)) return false;
+  const state = await db(l, (t) => hostState(t, host));
+  if (state === "stop" || state === "human") return false;
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr, ls) => {
+      if (!tr.domains.includes(host)) tr.domains.push(host);
+      ls.site = host;
+      tr.away = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await moveTo(l, t, S.running);
+  });
+  l.snap = undefined;
+  if ((await db(l, (t) => allowedHosts(t))).includes(host)) {
+    askSnapshot(l);
+    return true;
+  }
+  await ruleFlow(l, host, `https://${host}/`, "continue on the page the site moved to");
+  return true;
 }
 
 function pollAway(l: Live) {
@@ -2939,6 +3006,11 @@ async function onRunning(l: Live) {
   const tr = cur.tr;
   if (tr.phase === "review") return afterReview(l);
   if (tr.phase === "finishing") return finish(l);
+  if (tr.phase === "away" && tr.away?.consent && !tr.away.kind) {
+    // The owner said go on: look at the tab; the answer ("away" with its host) is adopted in enterAway (consent).
+    askSnapshot(l);
+    return;
+  }
   let open: string | undefined;
   if (tr.phase === "rule") {
     const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : false;
@@ -3026,6 +3098,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     return;
   }
   l.snap = p.data.snapshot;
+  l.lastActOp = undefined;
   l.epoch = p.data.epoch;
   l.noPage = false;
   l.host = p.data.host;

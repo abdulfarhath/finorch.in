@@ -29,7 +29,7 @@ import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
-import { changedValueWords, hintHasSecret, steerWords } from "@/lib/engine/hints";
+import { correctedWords, hintHasSecret, steerWords, stillWorkingWords } from "@/lib/engine/hints";
 import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
@@ -197,7 +197,6 @@ const RULE_CARD_OPEN = "The rule card above is still open: press keep this or fo
 const RUN_SAVED = "run the saved task";
 const REVIEW_PRESSED = "Thanks. I check the page, then you name and save the agent.";
 const REVIEW_NOT_SEEN = "I see no sent message on the page yet. Check the values on the card; then I ask you before I click Send.";
-const STILL_WORKING = "I am on this step now. I check the page when it is done.";
 const VALUE_STILL_ASKED = (label: string) => `I still need the ${label}. Type it here, or fill the card above.`;
 /** retry_step: the words the training hands get to do the last step again (TYPE: clear, type, read back). */
 const REDO_WORDS = "Do the last step again: clear the field first, type the text once, then check it.";
@@ -550,20 +549,20 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       out.start = await startFrame(runId); // the same run id: the extension reconnects, no second tab
       return ok();
     },
-    steerRun: async (runId, words, repeatCount) => {
+    steerRun: async (runId, words, repeatCount, userWords) => {
       // EXT: a checked count from the brain's steer ("stop after 5") changes the run's loop; the cover ends (setRepeatCount), the next Send asks again.
       // A refusal (no loop, fewer than already done) is said in plain words; the words still go on as a hint.
       let refused: string | undefined;
       if (repeatCount !== undefined) {
         try { await tx.transaction((sp) => setRepeatCount(sp, runId, repeatCount)); } catch (e) { if (e instanceof RunError) refused = e.message; else throw e; }
       }
-      const t = await turnTraining(tx, runId, words);
+      const t = await turnTraining(tx, runId, words, userWords ? { userWords } : {});
       if (!t) return fail();
       if (t.resumed) moved({ id: t.resumed.id, status: t.resumed.status });
       // Owner 2026-12-06: the run waits for the user (or is paused): the hands do nothing now. Code says so.
       // Owner 9 Dec: what code changed in the run's order values is said by code (it overrides the brain's words), so the
       // reply never promises a value change code did not make.
-      const changedSay = changedValueWords(t.changed);
+      const changedSay = correctedWords(t.corrected);
       const pre = [refused, changedSay].filter(Boolean).join(" ");
       const preSp = pre ? `${pre} ` : "";
       if (t.noted && t.state === "waiting") return ok(`${preSp}${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}`);
@@ -712,7 +711,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
           moved(r);
           return ok();
         }
-        return of === "step" ? ok(STILL_WORKING) : fail(STILL_WORKING);
+        const now = await statusOf(runId);
+        const still = stillWorkingWords({ status: now?.status ?? "running", phase: now?.ls.training?.phase });
+        return of === "step" ? ok(still) : fail(still);
       }
       const r = await closeGate(tx, runId);
       await auditAs(tx, who(user), "run.continue", r.id, r.status);

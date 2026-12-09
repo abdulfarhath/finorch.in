@@ -297,10 +297,24 @@ export function ruleAskDue(tr: TrainingLoopState, actNo?: number): string | unde
 }
 
 /**
- * Owner 9 Dec: the chat words for values code changed because of the user's correction ("Contact is now “chinnu”.").
- * Code's own fact, so the reply never promises a change code did not make. Empty list: "" (the brain's words stand).
+ * Owner 9 Dec: the chat words for what code did with a correction of the order's values ("Contact is now “chinnu”. I redo
+ * type Contact in Search."). Code's own fact, so the reply never promises a change code did not make. "": nothing in the
+ * correction named a value (the brain's own words stand).
  */
-export function changedValueWords(changed: readonly { label: string; quote: string }[]): string {
-  if (!changed.length) return "";
-  return `${changed.map((c) => `${c.label} is now “${c.quote}”.`).join(" ")}`;
+export function correctedWords(c: { changed: readonly { label: string; quote: string }[]; same: readonly { label: string; quote: string }[]; redone: readonly string[] }): string {
+  if (c.changed.length) {
+    const is = c.changed.map((x) => `${x.label} is now “${x.quote}”.`).join(" ");
+    return c.redone.length ? `${is} I redo: ${c.redone.join("; ")}.` : is;
+  }
+  if (c.same.length) return `No value changed: ${c.same.map((x) => `${x.label} is already “${x.quote}”`).join(", ")}.`;
+  return "";
+}
+
+/** The reply of "is it done?" / a done press while no step is ready to close: code's own words from the run's status (9 Dec). */
+export const STILL_WORKING_WORDS = "I am on this step now. I check the page when it is done.";
+export function stillWorkingWords(r: { status: string; phase?: string }): string {
+  if (r.status === "running" || r.status === "queued") return STILL_WORKING_WORDS;
+  if (r.status === "paused") return "The task is paused. Press resume to go on.";
+  if (r.phase === "away") return "I am not working now: the tab is on another site. Finish what that page asks, or tell me it is fine to go on.";
+  return "I am not working now: the task waits for you. Do what the card above asks, then I go on.";
 }

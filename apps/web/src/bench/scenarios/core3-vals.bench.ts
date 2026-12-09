@@ -14,6 +14,8 @@ import { and, auditLog, eq, messages, putRunValue, readRunValueForTyping, rules,
 import { proposeFromOrder, reapplyOrderValues } from "@/lib/order-values";
 import { loadRunView } from "@/lib/run-view";
 import { asOwner } from "../harness/gov-skills";
+import { intentReply } from "../harness/brain-policy";
+import { sectionOf } from "../harness/model";
 import { lastRun, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { find, whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
@@ -206,11 +208,14 @@ scenario("a-correction-changes-the-order-values-of-the-run", {
     assert.equal(await read("session.contact"), "hi", "the wrong value the order gave");
     w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }) });
     const changed = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
-    assert.deepEqual(changed.map((c) => [c.name, c.quote]), [["session.contact", "chinnu"]]);
+    assert.deepEqual(changed.changed.map((c) => [c.name, c.quote]), [["session.contact", "chinnu"]]);
     assert.equal(await read("session.contact"), "chinnu", "the run's value changed");
     assert.equal(await read("session.note"), "hi", "a value the user typed is never touched");
     const again = await reapplyOrderValues(tx, ctx, WA, "search for chinnu");
-    assert.deepEqual(again, [], "nothing changed the second time: nothing to say");
+    assert.deepEqual(again.changed, [], "nothing changed the second time");
+    assert.equal(again.same.length, 1, "the correction names a value that already holds it");
+    w.model.use({ order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }) });
+    assert.deepEqual((await reapplyOrderValues(tx, ctx, WA, "click the search icon first")).changed, [], "a quote that is not in the correction flips nothing");
   });
 });
 
@@ -279,4 +284,51 @@ scenario("a-relearn-start-does-not-propose-values", { invariants: false }, async
   await w.human.say("message husn saying hello on whatsapp");
   assert.equal((await lastRun(w))!.mode, "training", "the re-learn started");
   assert.equal(w.model.byTool("order_propose").length, before, "a re-learn fills its values through the skill, not through a proposal");
+});
+
+// ── Owner 9 Dec: a correction said in the chat during a live run ────────────────────────────────────────────────
+
+/** The run types the contact, then is unsure (STUCK) until the user's hint, then does the careful flow. */
+const stuckAfterSearch = (): ExplorerScript => {
+  const base = whatsappScript();
+  return (v) => {
+    const hinted = /search for chinnu|search icon/i.test(sectionOf(v.req.user, "Guide from the user (taught rules and guidance, may be empty)"));
+    return !hinted && v.done.some((d) => /search/i.test(d)) && !v.noPage ? { op: "STUCK", reason: "the search shows no chat" } : base(v);
+  };
+};
+const WRONG_CONTACT = { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }, { name: "session.message", label: "Message", quote: "hi" }] }) };
+const steerWords = (msg: string, _state: string, req: Parameters<typeof intentReply>[0]) =>
+  /^(search for chinnu|click the search icon)/i.test(msg) ? intentReply(req, { intent: "steer", hint: msg }) : null;
+
+scenario("a-spoken-correction-changes-the-value-says-so-and-redoes-the-type", {
+  invariants: false,
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }), } , brainWords: steerWords },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "waiting_human", "the run is unsure and waits");
+  await w.human.say("search for chinnu in the search box first");
+  await w.idle();
+  const value = await asOwner(w, (tx) => readRunValueForTyping(tx, run.id, "session.contact"));
+  assert.equal(value?.value, "chinnu", `the run's value changed (${JSON.stringify(w.model.log.filter((r) => r.tool === "brain_reply").slice(-2).map((r) => [r.text.slice(r.text.lastIndexOf("<state>"), r.text.lastIndexOf("<state>") + 600), JSON.stringify(r.out ?? r.reply ?? "").slice(0, 300)]))})`);
+  const cards = (await w.human.cards()).map((c) => String((c.data as { markdown?: string }).markdown ?? ""));
+  assert.ok(cards.some((m) => m.includes("Used “chinnu” from your order as Contact")), "the Used card says what changed");
+  const reply = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
+  assert.ok(reply.includes("Contact is now “chinnu”"), "code says what changed, not the brain's promise");
+  const lastExplore = w.model.byTool("explore_act").map((r) => r.text).join("\n");
+  assert.ok(lastExplore.includes("Do that step again with the new value"), "the explorer was told to do the typing step again");
+});
+
+scenario("a-spoken-step-hint-changes-no-value-and-says-no-value-changed", {
+  invariants: false,
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }), } , brainWords: steerWords },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  await w.human.say("click the search icon first");
+  await w.idle();
+  const value = await asOwner(w, (tx) => readRunValueForTyping(tx, run.id, "session.contact"));
+  assert.equal(value?.value, "hi", "no value changed");
+  const all = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join("\n");
+  assert.ok(!/ is now “/.test(all), "no 'is now' for a step hint");
 });

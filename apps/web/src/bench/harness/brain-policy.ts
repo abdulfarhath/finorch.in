@@ -186,7 +186,9 @@ export const orderValuesPolicy: Policy = (req) => {
     if (/query|song|video|search|title/.test(n) && o.got.search_query) return o.got.search_query;
     return null;
   };
-  return { answers: asked.map((name) => ({ name, quote: pick(name) })) };
+  // The scripted model also names each answer's role (the real prompt requires it).
+  const roleOf = (name: string) => (/message|text|msg/.test(name) ? "message" : /contact|recipient|person|name/.test(name) ? "person" : "other");
+  return { answers: asked.map((name) => ({ name, quote: pick(name), role: roleOf(name) })) };
 };
 
 /** CORE3-VALS "values up front": one proposal per value the order grammar gives (the same words the explorer scripts use). Only the WhatsApp names: the YouTube scripts name their own value (session.q / session.song / session.search_query) and two names for one text would hide the row from them. */

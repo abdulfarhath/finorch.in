@@ -332,6 +332,8 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
     if (r.current) lines.push("The hands are on a step now (in <page_data>).");
     const why = stopFact(r);
     if (why) lines.push(why);
+    // 9 Dec: the hands' state as a fact, so the brain never says "I am on this step now" while the run waits for the user.
+    if (OPEN.has(r.status)) lines.push(["running", "queued"].includes(r.status) ? "The hands are working now." : "The hands are NOT working now: the task waits for the user (or is paused). Never say you are working on it or that you continue until it is running again.");
     if (r.waitingFor) lines.push(waitLine(r.waitingFor, isValue));
     if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120)).join(" | ")}`);
   }
