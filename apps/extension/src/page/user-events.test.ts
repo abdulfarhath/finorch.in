@@ -178,3 +178,12 @@ test("round 3: in an empty box a digit value must not touch added digits", () =>
   assert.equal(typedOk("+91 9876543210", "9876543210", ""), true, "a non-digit prefix with a space");
   assert.equal(typedOk("₹500", "500", ""), true);
 });
+
+test("round 4: old text split by a match inside it, or the value written twice, is not typed", () => {
+  for (const shown of ["chinnuhi", "hi chinnu", "chinnu hi", "chinnu, hi"]) assert.equal(typedOk(shown, "hi", "chinnu"), false, shown);
+  assert.equal(typedOk("hichinnuhi", "hi", "Hi Chinnu"), false);
+  assert.equal(typedOk("hi all", "hi", "a"), true, "old text under 2 characters is ignored");
+  assert.equal(typedOk("hi", "hi", "chinnu"), true);
+  for (const shown of ["500 500", "500\n500", "hihi", "chinnuchinnu"]) assert.equal(typedOk(shown, shown.startsWith("h") ? "hi" : shown.startsWith("c") ? "chinnu" : "500", ""), false, shown);
+  assert.equal(typedOk("10, 50", "1050", ""), false, "a comma followed by a space is not dropped");
+});

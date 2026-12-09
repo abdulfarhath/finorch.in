@@ -123,9 +123,7 @@ function compareForm(x: string): { s: string; gap: boolean[] } {
     const c = src[i]!;
     if (/\s/.test(c)) { space = true; continue; }
     if (c === ",") {
-      let n = i + 1;
-      while (n < src.length && /\s/.test(src[n]!)) n++;
-      if (isDigit(s[s.length - 1]) && isDigit(src[n])) continue;
+      if (isDigit(s[s.length - 1]) && isDigit(src[i + 1])) continue; // only a comma with a digit right after it
     }
     gap.push(space);
     space = false;
@@ -171,16 +169,17 @@ export const typedOk = (shown: string, value: string, before = ""): boolean => {
   if (nv === "") return shown.replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim() === value.replace(/\s+/g, " ").trim();
   if (ns === nv) return true;
   const nb = compareForm(before).s;
-  for (let at = ns.indexOf(nv); at >= 0; at = ns.indexOf(nv, at + 1)) {
-    if (!bordersOk(sh, at, nv.length, nv)) continue;
-    const prefix = ns.slice(0, at);
-    const suffix = ns.slice(at + nv.length);
-    if (nb === "") return true;
-    // The old text starts the value (a retype): it is only the value itself when nothing of the old text is in front or behind.
-    if (nv.startsWith(nb)) { if (at === 0 && !suffix.includes(nb)) return true; continue; }
-    if (ns !== nb && !(prefix + suffix).includes(nb)) return true;
-  }
-  return false;
+  const occurrences = (t: string): number[] => {
+    const at: number[] = [];
+    for (let i = ns.indexOf(t); t !== "" && i >= 0; i = ns.indexOf(t, i + 1)) at.push(i);
+    return at;
+  };
+  const found = occurrences(nv);
+  if (found.length !== 1) return false; // missing, or the value written twice
+  const at = found[0]!;
+  if (!bordersOk(sh, at, nv.length, nv)) return false;
+  // Old text (2+ characters) must be gone, or be part of the value: every place it still shows must lie inside the match.
+  return nb.length < 2 || occurrences(nb).every((i) => i >= at && i + nb.length <= at + nv.length);
 };
 
 /** The typed text is in the box (whitespace folded; the box may hold more, e.g. a signature). Content script only. */

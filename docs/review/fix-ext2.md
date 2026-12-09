@@ -1,4 +1,4 @@
-STATUS: READY c76cef66 (code; the tip adds only this line)
+STATUS: READY TBD
 
 # fix-ext2 (extension: focused-click and TYPE read-back)
 
@@ -23,5 +23,10 @@ Known limit: if the old text is very short (e.g. "91") and the page adds a prefi
 - compareForm keeps ".", "-", "(" ")" and treats "/" as "-"; strips only spaces, zero-width and commas between digits. 10.00/1000, -500/500, (500)/500, 12/03/1203 fail. Test "round 3: digits, a decimal point...".
 - Digit-like values: no digit/point/minus/bracket touching the match unless a space separates it (+91 9876... ok, 500.00 ok, 5000 and 15000 fail). Test "round 3: in an empty box...".
 - clickedFocusedBox also checks act.closest("[role=combobox]"). The repo has no WhatsApp search fixture (only the message box); the test uses the usual shape (contenteditable role=textbox aria-label, no combobox/expanded/haspopup) and stays ok. Not verified against the live WhatsApp DOM: if it carries aria-expanded the click would return no_effect again.
-- `before` is cleared in finally blocks (typeEditable, typeTrusted, synthetic path).
+- (Round 4: the `before = ""` finally lines are removed; they had no effect. `before` is a local const that never leaves the function.)
 - Left as is (noted): label lookups and boxText perf. Known: shown "(022) 1234" for value "0221234" is not matched (brackets are kept), safe side not_typed.
+
+## Round 4
+- One old-text rule: the value must occur exactly once in the box; old text (2+ chars) may show only inside that match. Old "chinnu" + value "hi": chinnuhi, "hi chinnu", "chinnu hi", "chinnu, hi" fail; old "Hi Chinnu": hichinnuhi fails; old "a" + value "hi" ("hi all") passes; value written twice (500 500, hihi, chinnuchinnu) fails. Test "round 4: ..." (failed on c76cef66).
+- A comma is dropped only when a digit follows it directly ("10, 50" is not 1050).
+- Accepted safe wrong-fails (give not_typed, never a wrong ok): dashes or dots a page adds inside a phone number, a shortened decimal (10.50 shown as 10.5), brackets around an area code.
