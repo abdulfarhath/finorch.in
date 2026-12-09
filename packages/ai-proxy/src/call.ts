@@ -342,7 +342,34 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
 /** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
 type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
+/**
+ * Never-stuck (D-never-stuck): listeners told when a model call of a run starts and ends (the gateway's progress
+ * watchdog: a run whose model is thinking is not silent). Run id only; never the prompt or the answer.
+ */
+type ModelCallListener = (runId: string, phase: "start" | "end") => void;
+const mg = globalThis as unknown as { orcheshModelCall?: Set<ModelCallListener> };
+const modelCallListeners = (mg.orcheshModelCall ??= new Set());
+export function onModelCall(fn: ModelCallListener): () => void {
+  modelCallListeners.add(fn);
+  return () => modelCallListeners.delete(fn);
+}
+const tellModelCall = (runId: string | undefined, phase: "start" | "end") => {
+  if (!runId) return;
+  for (const fn of modelCallListeners) {
+    try { fn(runId, phase); } catch { /* a listener never costs the call */ }
+  }
+};
+
 export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string } }> {
+  tellModelCall(ctx.runId, "start");
+  try {
+    return await callInner(req, ctx);
+  } finally {
+    tellModelCall(ctx.runId, "end");
+  }
+}
+
+async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string } }> {
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;

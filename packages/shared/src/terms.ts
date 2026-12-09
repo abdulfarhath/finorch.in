@@ -868,6 +868,37 @@ export const RELEARN_TERMS = {
   whichApp: "Which app should I use?",
 } as const;
 
+/**
+ * Never-stuck (D-never-stuck): the card a run posts when the act guard or the progress watchdog stops it. Each line names
+ * what the run was trying and what blocked it, from the real state (the last act's own reason, the last refusal code, the
+ * host). Short lines: a your_turn card shows up to 6 lines of 120 characters. No value ever goes in (`doing` is the act's
+ * reason, which never holds one, R2).
+ */
+export const NEVER_STUCK_TERMS = {
+  /** What blocked the act, from the extension's last refusal code (or none). */
+  blocker: (failure: string | undefined, host: string | undefined): string => {
+    if (failure === "open_not_allowed" || failure === "open_not_granted") return `the extension kept refusing to open ${host ?? "the site"}`;
+    if (failure === "paused" || failure === "taken_over" || failure === "human_step") return "the extension kept saying the run is paused";
+    if (failure === "gate") return "the extension kept holding a step for you that the app had already closed";
+    if (failure === "timeout" || failure === "lost") return "the page gave no answer";
+    if (failure === "no_page" || failure === "snapshot_failed" || failure === "tab_gone") return "the site tab could not be read";
+    if (failure && failure !== "no_effect") return `it kept failing (${failure.replace(/_/g, " ")})`;
+    return "the page did not change";
+  },
+  repeat: (doing: string, n: number, blocker: string) => `I tried "${doing}" ${n} times and ${blocker}.`,
+  noProgress: (n: number, doing: string, blocker: string) => `${n} actions in a row changed nothing. Last: "${doing}": ${blocker}.`,
+  refusals: (n: number, blocker: string) => `The extension refused ${n} actions in a row: ${blocker}.`,
+  watched: (min: number) => `I watched the page for ${min} minutes and it did not change.`,
+  hardCap: (n: number) => `I stopped after ${n} actions without finishing the task.`,
+  silent: (min: number) => `Nothing happened for ${min} minutes: the ${TERMS.orchestrator} extension did not answer.`,
+  stalled: (min: number, doing: string, blocker: string) => `No step was done in ${min} minutes. Last: "${doing}": ${blocker}.`,
+  /** The second line: what the owner can do. */
+  next: "Check the site tab, then press done to try again, or stop the run.",
+  nextSilent: `Check that the ${TERMS.orchestrator} extension is on and the site tab is open, then press done, or stop the run.`,
+  /** The extension's copy of the run's phase is old (it refused acts as "paused" while the run runs). */
+  stalePhase: "The extension still showed this run as paused.",
+} as const;
+
 export const SKILL_MSG_TERMS = {
   /** Fix allow-loop: the app allows the site but the extension keeps refusing to open it (it never learned the new rule). */
   extensionCouldNotOpen: (host: string) => `The extension could not open ${host}. Reload the FINORCH extension, then press Continue.`,
