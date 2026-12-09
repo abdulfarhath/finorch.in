@@ -1,4 +1,6 @@
-STATUS: READY e6bfd44c (code head; later commits are docs only)
+STATUS: LANDED 12bc2ed2 into main (9 Dec 2026): fix lanes fix-ordervals, fix-ext2, fix-relearn2 reviewed on integ (rounds 5-7, final 0 / 0 / 3); gate green
+
+Earlier: READY e6bfd44c (code head; later commits are docs only)
 
 # lane/integ: integration of the finished lanes (cloud integrator, 9 Dec 2026)
 
@@ -61,6 +63,9 @@ Other test fixes made during the integration (each keeps the row's intent):
 | 2 | 074b00d7 | 0 / 2 / 5 | abe68748 (D-integ-review2). MED: a read-only gov page with a "Submit" query button made the run owed; an unmarked Submit gate the owner pressed could never be cleared. Added the owner's [I submitted it] / [Nothing to submit] card (closes shortcut 378), sweep skips held blocks, loop resumes only its own pause, training cover checks the live host, no-host is never "owed". |
 | 3 | 6ee3f8a8 | 0 / 1 / 5 | e6bfd44c (D-integ-review3). MED: recording a Submit on Continue when the page changed could record one the owner never made (session timeout, back to dashboard): the inference is removed; the run stays owed and the owner answers the card. The card acts only on an ended run; `learnedWithOwnerSubmit` narrowed. |
 | 4 | e6bfd44c (+ last pass over the whole diff) | **0 / 0 / 4** | none needed |
+| 5 | dd742501 (e6bfd44c..dd742501: fix-ordervals + fix-ext2 + fix-relearn2 merged, typecheck cast) | 0 / 1 / 5 (+ 2 gate failures) | 19505cde, e9a0c6ae, 04a6467c (D-land-away). Gate: extract.bench `lost-socket-three-times-hands-over` failed (fix-relearn2 made every replay BLOCKED hand-over set needsRepair) -> only marked hand-overs mark; handle.test steerRun row expected the old 3-arg call -> asserts the user's words too. MED: the owner's [done] while away wrote a lasting free-mode allow rule for any non-sign-in host -> always the R5 rule card (`askOwner`); a stale resume no longer drops the open rule phase. |
+| 6 | 04a6467c | 0 / 1 / 2 | 12bc2ed2. MED: after 19505cde a confirmBefore wrong-page hand-over no longer counted toward re-learn -> handToHuman marks when `opts.repair` (was dead) or `opts.loading`. quality.bench `replay-wrong-page-is-not-acted-on` asserts needsRepair. |
+| 7 | 12bc2ed2 | **0 / 0 / 3** | none needed (mutations of the mark condition each fail a bench) |
 
 Owner rules checked in every round: free mode clicks Send / Submit / File on normal sites only; Pay, gov-portal submits, OTP,
 captcha, card/PIN, DSC/EVC stay the owner's (free mode, quality confirm/check, workflows, API, listloop, server browser,
@@ -76,9 +81,27 @@ rules); R12 off = prepare only; R2: no value reaches a model, log, audit row, AP
 6. The extract block's saved CSV has no formula guard (cells kept exactly so a later loop types them as they are).
 7. Learning does not save a government Submit the owner pressed by hand as a gate step (the root fix behind items 1-2; changes what every learned skill holds, left to the learn lane).
 
+## Landing gate (on 12bc2ed2, each file alone, 4 at a time)
+
+| Check | Result |
+|---|---|
+| `pnpm install --frozen-lockfile`, `pnpm typecheck` | pass |
+| eslint on every changed file vs origin/main (486 files) | clean |
+| `node apps/extension/build.mjs` | builds |
+| Fresh migrate on a clean Postgres 16 database | 37 migrations applied |
+| Every bench file alone (52 files) | **596 pass, 0 fail** |
+| Every unit test file alone (307 files) | **2129 pass, 0 fail**: apps/web 207 files 1414; apps/extension 32 files 251; apps/simulator 4 files 19; apps/browser-host 10 files 67 (smoke.test passed here too); packages 54 files 378 |
+
+Open LOWs from rounds 5-7 (none blocks): the free-mode-ON "type the corrected value again" is a hint to the AI, not
+enforced by code; values can change while a steer is refused (race); typedOk passes a partial old-text leftover (not a
+regression); no bench for a late redirect with no act in flight, for a correction at the Send wait, or for the
+page-keeps-changing / behind hand-overs leaving needsRepair unset; a run whose open hand-over is a non-marked kind still has
+status needs_repair (relearn counts the status while it is open); the adopted host joins `tr.domains` before the owner
+answers the rule card.
+
 ## Decisions logged
 
 D-integ-merge, D-integ-final (this file's author), D-integ-learn, D-integ-wf, D-integ-api, D-integ-review1, D-integ-review2,
 D-integ-review3 (fix agents), all "decided by cloud integrator, 9 Dec 2026", in docs/log/DECISIONS_LOG.md.
 
-Not merged into main: the owner does that.
+D-land-away (landing review, 9 Dec 2026). Merged into main on the owner's order of 9 Dec 2026 (review and gate clean).

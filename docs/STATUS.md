@@ -5,6 +5,14 @@ Nothing is pushed or deployed. The plan is one list: `loop/fix_plan.json` (`MODE
 Older state (fix kit, round 3 tests, plan v2.1): git tag `pre-cleanup-2026-12-06` (`archive/`), copy in
 `~/Documents/_archive/orchesh-repo-archive-2026-12-06/`.
 
+## Landed in main (9 Dec 2026)
+
+lane/integ (12 lanes + fix-ordervals, fix-ext2, fix-relearn2 + landing fixes D-land-away) merged into main after 7 review
+rounds (final 0 HIGH / 0 MED) and a full gate (596 bench, 2129 unit, 0 fail; fresh migrate 37). See docs/review/integ.md.
+Owner retest: `rm -rf apps/web/.next/dev/types`, restart the app on :3100, `node apps/extension/build.mjs`, reload the
+extension; then "send hi to chinnu on whatsapp" (sends by itself in free mode), "do it 3 more times", "learn again"
+(updates the same skill). New: a [done] while the tab is on an outside site asks the site rule card (no auto allow).
+
 ## Server browser (D-srv, lane/srvbrowser, 8 Dec) - built, not merged, not deployed
 
 Run a task in a Chrome on OUR server and watch it in the run page (browser centre, run card right). `apps/browser-host`
