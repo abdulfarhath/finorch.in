@@ -116,6 +116,8 @@ test("C6: the normal table lists what is wholly off screen in one line; ids stay
   assert.deepEqual(ids(line!), [[btn.id, "Load more clips"], [mail.id, "Email address"]], "the controls keep their table ids");
   assert.match(line!, /6 texts \/ links not shown/);
   assert.match(t, /Please fix the form/, "an error is never cut for being off screen");
+  assert.match(t, /^\[\d+\] error "Please fix the form"/m, "the error is a row of its own, not an entry of the off-screen line");
+  assert.doesNotMatch(line!, /Please fix the form/, "the off-screen line does not hold the error");
   assert.equal(t.split("\n").filter((l) => l.startsWith("off-screen")).length, 1);
 });
 

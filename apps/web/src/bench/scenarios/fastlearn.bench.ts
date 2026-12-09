@@ -2,7 +2,8 @@
  * FAST-LEARN bench (lane/fast-learn; docs/review/fast-learn.md). A learning run at about 1 s per step: the model chains every act
  * it already knows in ONE call (C2), the table carries only what changed or is on screen (C6), the fixed prompt comes first and the
  * fresh page last (C8). Fake model only (no paid call). Each row fails without its fix (mutation proofs in the review file).
- * Rows: chain-four-acts-one-call, chain-stops-at-an-unexpected-page-change, chain-never-passes-a-gate,
+ * Rows: chain-four-acts-one-call, chain-stops-at-an-unexpected-page-change, chain-stops-at-a-page-change-on-the-same-address,
+ * chain-never-passes-a-gate,
  * prompt-puts-the-page-last, repeat-look-is-smaller, off-screen-controls-are-one-line.
  */
 import "../harness/env";
@@ -10,6 +11,8 @@ import assert from "node:assert/strict";
 import { SIM } from "../../../../simulator/src/pages";
 import type { Snapshot } from "@orchesh/snapshot";
 import * as ex from "@/lib/engine/explorer";
+import { MODEL_IDS } from "@/lib/ai/models";
+import { setQualityFirst } from "@/lib/policy";
 import { lastRun, ytOrder } from "../harness/flows";
 import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript } from "../harness/explorer-policy";
@@ -114,6 +117,31 @@ scenario("chain-stops-at-an-unexpected-page-change", { world: { values: VALUES }
   assert.match(w.ext.tab!.url, /\/lite\/(step\/[23]|submit)$/, "the run went on from the new page");
 });
 
+scenario("chain-stops-at-a-page-change-on-the-same-address", {}, async (w) => {
+  // Review (mutation a): in the lite row above the act past Next is stopped by other guards too (an id not on the page is
+  // never kept; a second Next is a repeat). Here only the page-change rule can stop it: WhatsApp opens a chat on the SAME
+  // address (page_sig changes), and the act after the click is a TYPE into the search box that BOTH pages show (same role
+  // and label, not a repeat of the click). The chat opens, so code drops the rest: the model looks at the chat first.
+  let searchTypesAtChat: number | undefined; // TYPEs into the search box when the model first sees the open chat
+  let chained = 0;
+  w.model.use({ explore_act: (req: Parameters<ReturnType<typeof base>>[0]) => {
+    const v = viewOf(req);
+    const one = base()(req);
+    const box = v.rows.find((r) => r.role === "textbox" && /^search/i.test(r.label ?? ""));
+    const composer = v.rows.some((r) => r.role === "textbox" && r.label === "Type a message");
+    if (composer && searchTypesAtChat === undefined) searchTypesAtChat = w.ext.acts.filter((a) => a.op === "TYPE" && box !== undefined && a.label === box.label).length;
+    if (one.op === "CLICK" && /open the chat/.test(one.reason) && box) {
+      chained++;
+      return { acts: [one, { op: "TYPE", target_id: box.id, value: "session.contact", reason: "blind search" }] };
+    }
+    return { acts: [one] };
+  } });
+  await w.human.say("message chinnu saying hi on whatsapp");
+  assert.equal(chained, 1, "the model sent the chain [open the chat, type into search]");
+  assert.equal(searchTypesAtChat, 1, "only the first search was typed before the model looked at the open chat");
+  assert.ok(!calls(w).some((r) => viewOf(r).done.some((d) => /blind search/.test(d))), "the act past the page change was never done");
+});
+
 scenario("chain-never-passes-a-gate", { world: { values: VALUES }, ...inv, invariants: false }, async (w) => {
   // On the login page a chain names the user box, then the Login button. Login (captcha) is the user's gate (D-cc1): the
   // click on Login is never sent by code, whatever the list says.
@@ -130,6 +158,9 @@ scenario("chain-never-passes-a-gate", { world: { values: VALUES }, ...inv, invar
   await w.human.say("register my business on the portal");
   assert.ok(sent.length === 1, "the model sent the chain with the Login click");
   assert.ok(!acted(w).some((x) => /^CLICK:(Log ?in|Sign ?in)/i.test(x)), "no click on Login came from code");
+  // The SERVER holds the gate (R4 / D-cc1): no CLICK on Login even left it, so this does not lean on the extension's refusal.
+  const dos = w.ext.framesIn.filter((f) => f.frame.t === "do").map((f) => (f.frame as unknown as { act: { op: string; target_id?: number } }).act);
+  assert.deepEqual(dos.filter((a) => a.op === "CLICK" && a.target_id !== undefined && sent.includes(a.target_id)), [], "no click on Login left the server");
   assert.match(w.ext.tab!.url, /\/lite\/login/, "still on the login page: the user's gate");
 });
 
@@ -166,8 +197,8 @@ const snapOf = (n: number, o: { offFrom?: number; state?: "filled" } = {}): Snap
     ...(o.offFrom !== undefined ? [{ id: 2 + n * 2, role: "button" as const, label: "Load more clips", off: true as const }] : []),
   ],
 });
-async function look(w: World, runId: string, sessionId: string, snap: Snapshot, o: { done?: string[]; before?: Snapshot } = {}) {
-  return ex.explore(w.db.owner as never, { runId, userId: w.user.id, sessionId, goal: "find the clip", done: o.done ?? [], snap, ...(o.before ? { before: o.before } : {}) });
+async function look(w: World, runId: string, sessionId: string, snap: Snapshot, o: { done?: string[]; before?: Snapshot; lastError?: string } = {}) {
+  return ex.explore(w.db.owner as never, { runId, userId: w.user.id, sessionId, goal: "find the clip", done: o.done ?? [], snap, ...(o.before ? { before: o.before } : {}), ...(o.lastError ? { lastError: o.lastError } : {}) });
 }
 async function aRun(w: World) {
   await ytOrder(w, "play husn song on youtube");
@@ -207,4 +238,33 @@ scenario("off-screen-controls-are-one-line", {}, async (w) => {
   assert.match(t(cut!), /off-screen \(scroll down or up to see them; the ids work as they are\): \[\d+\] button "Load more clips"; \d+ texts \/ links not shown/, "one line lists the off-screen control and counts the rest");
   assert.ok(t(cut!).length < t(all!).length * 0.6, `the cut page is under 60% (${t(cut!).length} vs ${t(all!).length})`);
   assert.equal(t(cut2!).includes("Load more clips"), true, "a later look still names the control");
+});
+
+scenario("quality-page-reading-is-fast-unless-stuck", {}, async (w) => {
+  // C7 (review, mutation f): in quality mode a routine page read goes to Sonnet at LOW effort; a retry-ladder look (last
+  // error) and the look after a STUCK answer go to Opus at the prompt's own effort (not low).
+  const run = await aRun(w);
+  setQualityFirst(true);
+  try {
+    let stuck = false;
+    w.model.use({ explore_act: () => ({ acts: [stuck ? { op: "STUCK", reason: "nothing fits" } : { op: "CLICK", target_id: 0, reason: "go on" }] }) });
+    await look(w, run.id, run.sessionId, snapOf(3));
+    const routine = calls(w).at(-1)!;
+    assert.equal(routine.model, MODEL_IDS.sonnet, "a routine page read: Sonnet");
+    assert.equal(routine.effort, "low", "a routine page read: low effort");
+    await look(w, run.id, run.sessionId, snapOf(3), { done: ["x"], lastError: "the click did nothing" });
+    const ladder = calls(w).at(-1)!;
+    assert.equal(ladder.model, MODEL_IDS.opus, "a ladder look: Opus");
+    assert.notEqual(ladder.effort, "low", "a ladder look: not low effort");
+    stuck = true;
+    await look(w, run.id, run.sessionId, snapOf(3), { done: ["x", "y"] });
+    stuck = false;
+    await look(w, run.id, run.sessionId, snapOf(3), { done: ["x", "y", "z"] });
+    const after = calls(w).at(-1)!;
+    assert.equal(after.model, MODEL_IDS.opus, "the look after STUCK: Opus");
+    assert.notEqual(after.effort, "low");
+    await look(w, run.id, run.sessionId, snapOf(3), { done: ["x", "y", "z", "w"] });
+    assert.equal(calls(w).at(-1)!.model, MODEL_IDS.sonnet, "back to routine: Sonnet");
+    assert.equal(calls(w).at(-1)!.effort, "low");
+  } finally { setQualityFirst(null); }
 });

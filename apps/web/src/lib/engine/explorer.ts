@@ -210,10 +210,14 @@ export function diffTable(prev: ReadonlyMap<number, string>, table: string): str
   // An open dialog is told by the section lines of the full table: that table is sent whole.
   if (lines.some((l) => l.startsWith("open dialog / new elements"))) return undefined;
   const out = [DIFF_MARK, lines[0]!];
-  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+")) out.push(l);
+  // FAST-LEARN C6 (review): the off-screen line is a note too (the page may have scrolled: same page_sig, other rows on
+  // screen); a control listed there only scrolled off, its id still works, so it is not "no longer shown".
+  const offLine = lines.find((l) => l.startsWith("off-screen"));
+  const offIds = new Set([...(offLine ?? "").matchAll(/\[(\d+)\] /g)].map((m) => Number(m[1])));
+  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+") || l === offLine) out.push(l);
   const changed = lines.filter((l) => { const r = ROW_LINE.exec(l); return r && prev.get(Number(r[1])) !== l.replace(/ new$/, ""); });
   out.push(changed.length ? "changed or new rows:" : "no row changed.", ...changed);
-  const gone = [...prev.keys()].filter((id) => !now.has(id)).sort((a, b) => a - b);
+  const gone = [...prev.keys()].filter((id) => !now.has(id) && !offIds.has(id)).sort((a, b) => a - b);
   if (gone.length) out.push(`no longer shown: ${idRanges(gone)}`);
   out.push("Every other row is the same as in the table above (same id, same text).");
   const text = out.join("\n");

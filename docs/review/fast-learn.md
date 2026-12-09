@@ -34,11 +34,21 @@ Long page (30 shelves, `fastlearn.bench` `off-screen-controls-are-one-line`): ta
 the part below the fold cut (-47%). Repeat look on the same page (`repeat-look-is-smaller`): under 30% of the first look; the first message of
 the chat stays byte for byte (cached prefix).
 
+Mode of these numbers: the bench runs with quality mode OFF (`QUALITY_FIRST=0`). With quality ON (the default) the explorer sends
+the full table (Q3) as a plain request (no chat, no diff), so C6 and the diff do not shrink the prompt there; the C2 saving (fewer calls)
+and C7 (Sonnet at low effort) do apply (bench row `quality-page-reading-is-fast-unless-stuck`).
+
+Review fixes: a page change sent as a diff now carries the off-screen line and does not call a control that only scrolled off
+"no longer shown" (explorer.test `FAST-LEARN C6 (review)`); new bench rows `chain-stops-at-a-page-change-on-the-same-address`
+(the old lite row passes even without the page-change rule: an act past Next was dropped by other guards) and
+`quality-page-reading-is-fast-unless-stuck`; `chain-never-passes-a-gate` now checks that no Login click left the server.
+
 Seconds per step (estimate, not measured live): the owner's test had 1.2-2.6 s per Sonnet call and one act per call; at 4 acts per call
 and low effort the model time per step is about 0.3-0.6 s, plus the extension's waits (C3, another lane).
 
 ## Tests added
 
 - bench `fastlearn.bench.ts`: chain-four-acts-one-call, chain-every-page-one-call-per-step-page, chain-stops-at-an-unexpected-page-change,
+  chain-stops-at-a-page-change-on-the-same-address, quality-page-reading-is-fast-unless-stuck,
   chain-never-passes-a-gate, prompt-puts-the-page-last, repeat-look-is-smaller, off-screen-controls-are-one-line.
 - `packages/snapshot` core.test (4 rows) and dom.test (1 row); `packages/ai-proxy` call.test (2 rows).
