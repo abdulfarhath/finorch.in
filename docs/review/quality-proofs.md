@@ -1,8 +1,8 @@
 | Row | Break applied | Result | Failing assertion |
 |---|---|---|---|
-| models-map-opus-for-check-sonnet-for-pages | check role mapped to Sonnet | FAIL as expected | checks: Opus |
-| models-map-opus-for-check-sonnet-for-pages | page-reading switch (QUALITY_PAGE_MODEL) ignored | FAIL as expected | one switch: pages on Opus |
-| models-map-opus-for-check-sonnet-for-pages | brain role mapped to Sonnet | FAIL as expected | the chat brain: Opus |
+| models-map-fast-tier-sonnet-for-pages | check role mapped to Sonnet | FAIL as expected | checks: Opus |
+| models-map-fast-tier-sonnet-for-pages | page-reading switch (QUALITY_PAGE_MODEL) ignored | FAIL as expected | one switch: pages on Opus |
+| models-map-fast-tier-sonnet-for-pages | brain role mapped to Sonnet | FAIL as expected | the chat brain: Opus |
 | quality-off-restores-old-behaviour | qualityFirst() always true | FAIL as expected | only the bench models: claude-opus-5-5,bench-small,claude-sonnet-5-5 |
 | quality-off-restores-old-behaviour | model map ignores the switch | FAIL as expected | only the bench models: claude-opus-5-5,bench-small,claude-sonnet-5-5 |
 | plan-shown-and-updated | qualityPlan makes no call | FAIL as expected | one plan call |
@@ -55,7 +55,7 @@ QUALITY_PROOF=off (switch OFF for feature rows; invariant rows keep their mode):
 
 | Row | Kind | Result under off | Expected | First failing assertion |
 |---|---|---|---|---|
-| models-map-opus-for-check-sonnet-for-pages | feature | FAIL | FAIL | pages: Sonnet |
+| models-map-fast-tier-sonnet-for-pages | feature | FAIL | FAIL | pages: Sonnet |
 | quality-off-restores-old-behaviour | invariant | pass | pass |  |
 | plan-shown-and-updated | feature | FAIL | FAIL | one plan call |
 | check-blocks-done-when-message-missing | feature | FAIL | FAIL | no Done without a passed final check |

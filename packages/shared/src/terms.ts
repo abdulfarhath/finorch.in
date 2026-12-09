@@ -257,6 +257,14 @@ export const RULES_TERMS = {
   checkDone: "Proposal ready. It shows above under new site, confirm once.",
 } as const;
 
+/** Send / Submit with no button the code could attach (Part A of docs/plans/speed-and-send.md): words of the wait and of the refusal. */
+export const SEND_TERMS = {
+  /** The wait of a SUBMIT gate with no control attached: the owner presses it in the tab, or says which one it is. */
+  pressInTab: "I could not find the button to press. Press it yourself in the tab, or tell me which one it is.",
+  /** "send it" and no control could be found or checked (the old literal of chat/actions.ts approveClick). */
+  noButton: "I don't know which button to press here. Press it yourself in the tab.",
+} as const;
+
 /** Extension start replies (FX4.4, apps/extension CONTRACT.md §3): what the chat says after a run starts. */
 export const EXT_START_TERMS = {
   ok: "Started. The extension picked it up; watch it in your browser tab.",
@@ -861,6 +869,8 @@ export const RELEARN_TERMS = {
 } as const;
 
 export const SKILL_MSG_TERMS = {
+  /** Fix allow-loop: the app allows the site but the extension keeps refusing to open it (it never learned the new rule). */
+  extensionCouldNotOpen: (host: string) => `The extension could not open ${host}. Reload the FINORCH extension, then press Continue.`,
   notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
   noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,
   imported: `Imported ${TERMS.subagent}`,

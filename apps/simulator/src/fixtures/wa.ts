@@ -47,10 +47,15 @@ export interface WaOptions {
   slowOpenMs?: number;
   /** Q7 scorecard: Send sits in the chat header, before the message box in the page (a moved button). Default false. */
   sendMoved?: boolean;
+  /**
+   * Send is an icon-only arrow like WhatsApp's: `named` = an inner `data-icon` name only ("send"), `unnamed` = a bare svg arrow
+   * with no name at all (site-written test id only). Default off: the button reads "Send".
+   */
+  iconSend?: "named" | "unnamed";
 }
 
 export interface WaState {
-  readonly opts: Required<Omit<WaOptions, "openAtLoad" | "history">> & { history: NonNullable<WaOptions["history"]> } & { openAtLoad?: string };
+  readonly opts: Required<Omit<WaOptions, "openAtLoad" | "history" | "iconSend">> & { iconSend: NonNullable<WaOptions["iconSend"]> | "" } & { history: NonNullable<WaOptions["history"]> } & { openAtLoad?: string };
   /** Page loads so far (the rotation and the unread chat number). */
   loads: number;
 }
@@ -61,7 +66,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [], slowMs: o.slowMs ?? 0, slowOpenMs: o.slowOpenMs ?? 0, sendMoved: o.sendMoved ?? false,
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [], slowMs: o.slowMs ?? 0, slowOpenMs: o.slowOpenMs ?? 0, sendMoved: o.sendMoved ?? false, iconSend: o.iconSend ?? "",
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -86,7 +91,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, slowMs: s.opts.slowMs, slowOpenMs: s.opts.slowOpenMs, sendMoved: s.opts.sendMoved, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, slowMs: s.opts.slowMs, slowOpenMs: s.opts.slowOpenMs, sendMoved: s.opts.sendMoved, iconSend: s.opts.iconSend, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -164,7 +169,10 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     current = name;
     model = "";
     const main = document.getElementById("main");
-    const sendBtn = '<button type="button" data-send="1" aria-label="Send">Send</button>';
+    const ARROW = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>';
+    const sendBtn = cfg.iconSend === "named" ? '<button type="button" data-send="1"><span data-icon="wds-ic-send-filled">' + ARROW + '</span></button>'
+      : cfg.iconSend === "unnamed" ? '<button type="button" data-send="1" data-testid="compose-btn">' + ARROW + '</button>'
+      : '<button type="button" data-send="1" aria-label="Send">Send</button>';
     const footer = '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>' + (cfg.sendMoved ? "" : sendBtn) + '</footer>';
     main.innerHTML = '<header><h2 id="title"></h2>' + (cfg.sendMoved ? sendBtn : "") + '</header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
       + (cfg.slowOpenMs > 0 ? "" : footer);

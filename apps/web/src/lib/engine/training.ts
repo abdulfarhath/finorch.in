@@ -30,9 +30,9 @@ import {
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CONTROL_TERMS
+  SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -105,6 +105,7 @@ import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
+import { pickSendControl } from "./send-pick";
 import { approveTargetOf } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
@@ -1246,6 +1247,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     ? await loginCtxOf(l, loginHost, snap).then((c) => (c ? loginUsername(pmRun(l), l.userId, c) : undefined))
     : undefined;
   let loginTyped: string | undefined;
+  let capped = false;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -1265,6 +1267,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     let actStep: string | undefined;
     const sentAt = await dbNowMs(t); // round 5 L1: the DB clock, as stored_files.created_at
     const sentOk = await updateTraining(t, l.runId, (tr, ls) => {
+      // Fix allow-loop: the hard cap on EVERY path (advance() is skipped by a refused OPEN's retry, a rule's held OPEN, a ladder rung).
+      if (tr.acts >= MAX_ACTS) { capped = true; return false; }
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
       actStep = stepIdOf(tr.nextNo);
@@ -1293,6 +1297,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const typedHost = pageHost(l.host);
   if (sent && sent !== "missing" && loginTyped !== undefined && typedHost) noteLoginTyped(l.runId, typedHost, loginTyped);
   loginTyped = undefined;
+  if (capped) { await finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`); return "done"; }
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
   if (a.target_id !== undefined && l.epoch !== undefined && !direct.url) extra.epoch = l.epoch;
@@ -1524,8 +1529,20 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     return askSnapshot(l);
   }
   if (failure === "open_not_allowed") {
-    await clearInFlight(l, undefined, false);
     const host = openHost(inf.url ?? "");
+    // Fix allow-loop (run 01a25c98): the app already allows this host, so the rule flow cannot help: the extension has an old
+    // allow-list. A failed try (bounded by MAX_TRIES), a look again later; then the owner, with the one thing that fixes it.
+    if (host && (await db(l, (t) => allowedHosts(t))).includes(host)) {
+      await clearInFlight(l, `The extension refused to open ${host} although the app allows it.`, true);
+      sendToRun(l.runId, { t: "allowlist_changed" });
+      if (((await current(l))?.tr.tries ?? 0) >= MAX_TRIES) {
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
+        return pauseWith(l, SKILL_MSG_TERMS.extensionCouldNotOpen(host), "OPEN_FAILED");
+      }
+      setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+      return;
+    }
+    await clearInFlight(l, undefined, false);
     return host ? ruleFlow(l, host, inf.url!, inf.reason) : undefined;
   }
   if (failure === "open_not_granted") {
@@ -1856,6 +1873,12 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   const cur0 = await current(l);
   const free = (await db(l, (t) => freeMode(t, l.userId))) &&
     freeHostsOk(l.host, [host, ...(cur0?.tr.domains ?? []), cur0?.tr.startUrl ? openHost(cur0.tr.startUrl) : null]);
+  // Part A (send-word): a SUBMIT gate always asks for the page's Send control (the GATE answer of the explorer too). None found by
+  // structure: in free mode the order's own words name it (AI id, checked by code); else the owner's words do, later (attachSendFromWords).
+  if (kind === "SUBMIT" && !o.target && snap && scan) {
+    const found = submitControl(snap, scan) ?? (free ? await db(l, (t) => pickSendControl(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, snap, l.goal)) : undefined);
+    if (found) o = { ...o, target: found };
+  }
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -1948,7 +1971,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         });
       }
     }
-    await appendRunCard(t, l.userId, l.sessionId, gateTurnCard(l.runId, stepNo, kind, site));
+    await appendRunCard(t, l.userId, l.sessionId, gateTurnCard(l.runId, stepNo, kind, site, kind === "SUBMIT" && !g?.target));
   });
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
@@ -1978,7 +2001,9 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
 }
 
 /** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
-const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined) => yourTurnCard(runId, stepNo, kind, [
+const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined, noButton = false) => yourTurnCard(runId, stepNo, kind, [
+  // Part A (send-word): a Send / Submit with no control attached is a wait to press it in the tab, never a Yes / No it cannot act on.
+  ...(noButton ? [SEND_TERMS.pressInTab] : []),
   // CORE2-5 RN-5: the chat says what the run waits for ("waiting for you: sign in to …"), never only "paused".
   `Waiting for you: ${waitingWhat({ gate: checkpointOf(kind), site })}.`,
   `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
@@ -2004,10 +2029,37 @@ function passwordBox(snap: Snapshot, scan: GateScan): SnapEl | undefined {
 /** M12 J3: the element the approve gate clicks on Yes (D-rev12: button / link only; a label with a value: key only). */
 const approveTarget = approveTargetFor;
 
-/** M12 J3: the SUBMIT control the detector saw (first button / link of the gate that is a SUBMIT control). */
+/**
+ * M12 J3 / Part A (send-word): the Send / Submit control of the page, by the one finder the pre-AI detector and the explorer's
+ * GATE answer both use (@orchesh/snapshot findSendControl): a labelled Submit that opened the gate, a "Send", or an icon-only
+ * send arrow right after a filled box. Never a payment, OTP, login or signing control.
+ */
 function submitControl(snap: Snapshot, scan: GateScan): SnapEl | undefined {
-  const ids = scan.gates.find((g) => g.kind === "SUBMIT")?.elementIds ?? [];
-  return ids.map((id) => snap.els[id]).find((e): e is SnapEl => !!e && (e.role === "button" || e.role === "link") && scan.controls.get(e.id) === "SUBMIT");
+  return findSendControl(snap, scan);
+}
+
+/**
+ * Part A (send-word): the owner said "send it" at a SUBMIT gate that holds no control. The AI names an element id from the
+ * owner's words (labels and roles only), code checks it (sendControlOk) and, when it holds, attaches it to the gate. The owner's
+ * words ARE the Yes: the caller presses it right after. false = nothing attached (no such gate, the page moved, no control fits).
+ */
+export async function attachSendFromWords(tx: Tx, runId: string, words: string): Promise<boolean> {
+  const l = lives.get(runId);
+  const snap = l?.snap;
+  if (!l || !snap) return false;
+  const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const tr = r?.ls.training;
+  if (!tr || tr.phase !== "gate" || tr.gate?.kind !== "SUBMIT" || tr.gate.target || tr.gate.sig !== snap.page_sig) return false;
+  const el = await pickSendControl(tx, { userId: l.userId, runId, sessionId: l.sessionId }, snap, words);
+  if (!el) return false;
+  const held = await runValueHashes(tx, runId);
+  const target = approveTarget(el, (x) => held.has(textHash(x)));
+  if (!target) return false;
+  return updateTraining(tx, runId, (t) => {
+    if (t.gate?.kind !== "SUBMIT" || t.gate.target || t.gate.sig !== snap.page_sig) return false;
+    t.gate.target = target;
+    return true;
+  });
 }
 
 /**
@@ -3112,7 +3164,10 @@ async function onRunning(l: Live) {
   let open: string | undefined;
   if (tr.phase === "rule") {
     const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : false;
-    if (ok) open = tr.ruleUrl;
+    if (ok) {
+      open = tr.ruleUrl;
+      sendToRun(l.runId, { t: "allowlist_changed" }); // fix allow-loop: the rule was just confirmed (free mode or a card): the extension reads its list now
+    }
     await db(l, (t) => updateTraining(t, l.runId, (x) => {
       x.phase = "explore";
       x.rule = undefined;
