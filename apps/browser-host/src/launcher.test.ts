@@ -273,7 +273,8 @@ test("launcher downloads: a dir of the user's uid; read refuses symlinks, other 
   symlinkSync("/etc/hostname", join(dir, "bbbbbbbb-1111"));
   assert.equal(await bytes(r.launcher, "bbbbbbbb-1111", 100), undefined, "a symlink is not followed");
   assert.equal(await bytes(r.launcher, "../../etc/passwd", 100), undefined, "a path is not a guid");
-  assert.deepEqual(await r.launcher.handle({ id: 7, t: "dl-list", userId: "u" }), { id: 7, ok: true, names: readdirSync(dir) });
+  const listed = (await r.launcher.handle({ id: 7, t: "dl-list", userId: "u" })) as { names: string[] };
+  assert.deepEqual([...listed.names].sort(), readdirSync(dir).sort());
   await r.launcher.handle({ id: 8, t: "dl-wipe", userId: "u", guid });
   assert.ok(!readdirSync(dir).includes(guid));
   writeFileSync(join(r.root, "keep"), "x");
@@ -495,34 +496,63 @@ test("launcher (root): a legacy dir of an old uid: BOTH the old owner's and the 
 });
 
 // launcher-killall
-test("launcher killAllOf: stops everything first (a stopped process cannot fork), kills only when nothing is still running, throws when processes will not die; an unreadable /proc entry counts as alive", () => {
-  const mkL = (list: (u: number) => { pid: number; state: string; unsure: boolean }[], signal: (pid: number, s: string) => void) =>
-    new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-kill-"))), { listProcs: list, signal: signal as never }) as unknown as { killAllOf(u: number): void };
-  // a "fork bomb": every scan finds the old processes plus two new children, until the processes are STOPPED
-  const sent: string[] = [];
-  let stopped = new Set<number>();
+test("launcher killAllOf: stops what runs (a stopped process cannot fork), kills what is stopped, in D sleep or a zombie leader with live threads; throws when processes will not die; an unreadable /proc entry counts as alive", async () => {
+  type P = { pid: number; state: string; unsure: boolean };
+  const mkL = (list: (u: number) => P[], signal: (pid: number, s: string, uid: number) => void) =>
+    new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-kill-"))), { listProcs: list, signal: signal as never }) as unknown as { killAllOf(u: number): Promise<void> };
+  // a "fork bomb": every scan finds the old processes plus two new children, as long as anything still runs; STOPPED ones cannot fork
+  const sent: [number, string][] = [];
+  const procs = new Map<number, string>([[1, "S"], [2, "R"]]);
   let next = 100;
   const bomb = mkL(
     (u) => {
       assert.equal(u, 20000);
-      const all = [...stopped, ...(stopped.size >= 6 ? [] : [next++, next++])];
-      return sent.includes("KILL") && stopped.size === 0 ? [] : all.map((pid) => ({ pid, state: stopped.has(pid) ? "T" : "S", unsure: false }));
+      if ([...procs.values()].some((s) => s !== "T")) for (let i = 0; i < 2; i++) procs.set(next++, "S"); // children of a running process
+      return [...procs].map(([pid, state]) => ({ pid, state, unsure: false }));
     },
     (pid, s) => {
-      sent.push(s === "SIGSTOP" ? "STOP" : "KILL");
-      if (s === "SIGSTOP") stopped.add(pid);
-      else stopped = new Set();
+      sent.push([pid, s]);
+      if (s === "SIGSTOP") procs.set(pid, "T");
+      else procs.delete(pid);
     },
   );
-  stopped = new Set([1, 2]);
-  bomb.killAllOf(20000);
-  const firstKill = sent.indexOf("KILL");
-  assert.ok(firstKill > 0 && sent.slice(0, firstKill).every((x) => x === "STOP"), "all stops come before the first kill");
-  assert.ok(sent.filter((x) => x === "STOP").length > 2, "it kept stopping the new children round after round");
+  await bomb.killAllOf(20000);
+  assert.equal(procs.size, 0, "everything is gone");
+  assert.ok(sent.some(([, s]) => s === "SIGSTOP") && sent.some(([, s]) => s === "SIGKILL"));
+  assert.ok(sent.filter(([, s]) => s === "SIGKILL").every(([pid]) => pid > 0));
+  // a parent asleep in D (vfork): SIGSTOP never reaches it, so it must be SIGKILLed, and a zombie leader with live threads too
+  for (const state of ["D", "Z"]) {
+    const live = new Map<number, string>([[7, state]]);
+    const log: string[] = [];
+    await mkL(
+      () => [...live].map(([pid, st]) => ({ pid, state: st, unsure: false })),
+      (pid, s) => (log.push(s), s === "SIGKILL" ? live.delete(pid) : undefined),
+    ).killAllOf(20000);
+    assert.deepEqual(log, ["SIGKILL"], `${state}: killed at once, never waited to be stopped`);
+  }
   // never dies
-  assert.throws(() => mkL(() => [{ pid: 5, state: "S", unsure: false }], () => undefined).killAllOf(20000), /would not die/);
+  await assert.rejects(mkL(() => [{ pid: 5, state: "S", unsure: false }], () => undefined).killAllOf(20000), /would not die/);
   // an entry that could not be read (not "gone": e.g. EMFILE) is never reported as dead
-  assert.throws(() => mkL(() => [{ pid: 0, state: "?", unsure: true }], () => undefined).killAllOf(20000), /would not die/);
+  await assert.rejects(mkL(() => [{ pid: 0, state: "?", unsure: true }], () => undefined).killAllOf(20000), /would not die/);
+});
+
+// launcher-procsof
+test("launcher procsOf: a zombie with other threads alive is alive; a lone zombie is dead; only a gone process is skipped, any other read error is 'unsure'", () => {
+  const root = mkdtempSync(join(tmpdir(), "finorch-proc-"));
+  const mk = (pid: string, uid: number, state: string, threads: number) => {
+    mkdirSync(join(root, pid));
+    writeFileSync(join(root, pid, "status"), `Name:\tx\nState:\t${state} (x)\nThreads:\t${threads}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+  };
+  mk("10", 20000, "S", 1);
+  mk("11", 20000, "Z", 3); // main thread exited, two threads run on
+  mk("12", 20000, "Z", 1); // dead
+  mk("13", 20001, "S", 1); // another user
+  mkdirSync(join(root, "14")); // no status file: gone while we scanned (ENOENT)
+  mkdirSync(join(root, "15"));
+  mkdirSync(join(root, "15", "status")); // reading a directory as a file: EISDIR, not "gone"
+  writeFileSync(join(root, "self"), "x"); // not a pid
+  const l = new Launcher(cfgFor(mkdtempSync(join(tmpdir(), "finorch-p2-")), {}), { procRoot: root }) as unknown as { procsOf(u: number): { pid: number; state: string; unsure: boolean }[] };
+  assert.deepEqual(l.procsOf(20000), [{ pid: 10, state: "S", unsure: false }, { pid: 11, state: "Z", unsure: false }, { pid: 0, state: "?", unsure: true }]);
 });
 
 // launcher-stop-without-entry
@@ -563,4 +593,14 @@ test("launcher (root): a download dir owned by another user's uid (or the host's
   chownSync(h, 1000, 1000);
   assert.equal((await l.handle({ id: 2, t: "dl-prepare", userId: "hosty" })).ok, false);
   assert.deepEqual(log, [], "nothing was chowned or emptied");
+});
+
+// launcher-dllist-cap
+test("launcher: dl-list of a user-filled directory returns at most 1000 names", async () => {
+  const r = rig();
+  const dir = join(r.root, "_downloads", profileName("u"));
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < 1200; i++) writeFileSync(join(dir, `f${i}`), "");
+  const l = (await r.launcher.handle({ id: 1, t: "dl-list", userId: "u" })) as { names: string[] };
+  assert.equal(l.names.length, 1000);
 });

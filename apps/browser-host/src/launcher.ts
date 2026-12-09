@@ -6,7 +6,7 @@
 // DevToolsActivePort, and the host (an unprivileged uid) can read none of them either.
 import { type ChildProcess, spawn } from "node:child_process";
 import { type Server, type Socket, createServer } from "node:net";
-import { constants, lchownSync, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from "node:fs";
+import { constants, lchownSync, chmodSync, opendirSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { chromeArgs, chromeEnv, profileName } from "./chrome-launch.ts";
@@ -44,12 +44,14 @@ export interface LauncherDeps {
   /** Tests only: empty a download dir as `uid` (the real one needs root to switch uid). */
   emptyDir?: (dir: string, uid: number) => Promise<boolean>;
   /** Tests only: kill every process of a uid (the real one scans /proc and needs root). */
-  killUid?: (uid: number) => void;
+  killUid?: (uid: number) => void | Promise<void>;
   /** The longest the user-run emptying child may take before SIGKILL (default 30 s). */
   emptyMs?: number;
   /** Tests only: the process list and signal sender of killAllOf. */
   listProcs?: (uid: number) => { pid: number; state: string; unsure: boolean }[];
-  signal?: (pid: number, sig: NodeJS.Signals) => void;
+  signal?: (pid: number, sig: NodeJS.Signals, uid: number) => void;
+  /** Tests only: where /proc is. */
+  procRoot?: string;
 }
 
 const userId = z.string().min(1).max(100);
@@ -102,7 +104,8 @@ export class Launcher {
   private readonly graceMs: number;
   private readonly fileUid: (uid: number) => number;
   private readonly emptyDir: (dir: string, uid: number) => Promise<boolean>;
-  private readonly killUid: (uid: number) => void;
+  private readonly killUid: (uid: number) => void | Promise<void>;
+  private readonly killUidNow: (uid: number) => void;
   private readonly busy = new Map<string, Promise<unknown>>();
 
   constructor(readonly cfg: LauncherConfig, private readonly deps: LauncherDeps = {}) {
@@ -117,6 +120,7 @@ export class Launcher {
     this.fileUid = deps.fileUid ?? ((u) => u);
     this.emptyDir = deps.emptyDir ?? ((d, u) => emptyAs(d, u, deps.emptyMs ?? cfg.emptyMs));
     this.killUid = deps.killUid ?? ((u) => this.killAllOf(u));
+    this.killUidNow = deps.killUid ? (u) => void deps.killUid!(u) : (u) => this.killAllOfNow(u);
     this.scan();
   }
 
@@ -185,22 +189,28 @@ export class Launcher {
 
   // ── profile dir ───────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Every non-zombie process of `uid`: its pid and /proc state letter. Only "gone already" errors are ignored; any other error means "cannot tell". */
+  /**
+   * Every live process of `uid`: pid, /proc state letter. A zombie LEADER whose other threads still run (the main thread called
+   * pthread_exit) counts as alive. Only "gone already" errors are ignored; any other error means "cannot tell" (unsure).
+   */
   private procsOf(uid: number): { pid: number; state: string; unsure: boolean }[] {
+    const root = this.deps.procRoot ?? "/proc";
     const out: { pid: number; state: string; unsure: boolean }[] = [];
     let names: string[];
     try {
-      names = readdirSync("/proc");
+      names = readdirSync(root);
     } catch {
       return [{ pid: 0, state: "?", unsure: true }];
     }
     for (const n of names) {
       if (!/^\d+$/.test(n)) continue;
       try {
-        const status = readFileSync(`/proc/${n}/status`, "utf8");
+        const status = readFileSync(`${root}/${n}/status`, "utf8");
         if (Number(/^Uid:\s+(\d+)/m.exec(status)?.[1]) !== uid) continue;
         const state = /^State:\s+(\w)/m.exec(status)?.[1] ?? "?";
-        if (state !== "Z" && state !== "X") out.push({ pid: Number(n), state, unsure: false }); // a zombie is dead already (waiting for its parent to reap it)
+        const threads = Number(/^Threads:\s+(\d+)/m.exec(status)?.[1] ?? 1);
+        if (state === "X" || (state === "Z" && threads <= 1)) continue; // dead already (a zombie waits for its parent to reap it)
+        out.push({ pid: Number(n), state, unsure: false });
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code;
         if (code !== "ENOENT" && code !== "ESRCH") out.push({ pid: 0, state: "?", unsure: true });
@@ -209,30 +219,46 @@ export class Launcher {
     return out;
   }
 
-  /**
-   * Every process of this uid is killed (a daemon that detached from Chrome outlives `kill` of the main pid). A plain scan-and-SIGKILL loses
-   * to a fork bomb (children born after each scan survive the round), so first everything seen is STOPPED (a stopped process cannot fork),
-   * round after round until a scan finds nothing still running; only then is everything SIGKILLed. Throws when it cannot get to zero.
-   */
-  private killAllOf(uid: number): void {
+  /** Signal a pid only if it still belongs to `uid` (a pid read a moment ago may have been reused by another user's process). */
+  private signalIfUid(pid: number, sig: NodeJS.Signals, uid: number): void {
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    if (Number(/^Uid:\s+(\d+)/m.exec(status)?.[1]) === uid) process.kill(pid, sig);
+  }
+
+  /** One scan-and-signal round. A process already stopped, or asleep in D (a parent in vfork: SIGSTOP never reaches it), gets SIGKILL: a pending kill blocks any further fork. Everything else is STOPPED first. Returns how many were found. */
+  private sweepOnce(uid: number): number {
     const list = this.deps.listProcs ?? ((u: number) => this.procsOf(u));
-    const sig = this.deps.signal ?? ((pid: number, s: NodeJS.Signals) => process.kill(pid, s));
-    const send = (pid: number, s: NodeJS.Signals): void => {
+    const sig = this.deps.signal ?? ((pid: number, s: NodeJS.Signals, u: number) => this.signalIfUid(pid, s, u));
+    const procs = list(uid);
+    for (const p of procs) {
+      if (p.pid <= 0) continue;
       try {
-        sig(pid, s);
+        // a zombie leader with live threads never shows as stopped: kill the whole thread group right away
+        sig(p.pid, p.state === "T" || p.state === "t" || p.state === "D" || p.state === "Z" ? "SIGKILL" : "SIGSTOP", uid);
       } catch {
         /* gone, or not allowed: the next scan decides */
       }
-    };
+    }
+    return procs.length;
+  }
+
+  /**
+   * Every process of this uid is killed (a daemon that detached from Chrome outlives `kill` of the main pid). A plain scan-and-SIGKILL loses
+   * to a fork bomb (children born after each scan survive the round), so what is running is STOPPED (a stopped process cannot fork) and what
+   * is already stopped is killed, round after round until a scan finds nothing. ASYNC with a short sleep between rounds, so other users'
+   * requests are served meanwhile. Throws when it cannot get to zero.
+   */
+  private async killAllOf(uid: number): Promise<void> {
     for (let round = 0; round < 40; round++) {
-      if (round > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-      const procs = list(uid);
-      if (procs.length === 0) return;
-      const running = procs.filter((p) => p.pid > 0 && p.state !== "T" && p.state !== "t");
-      for (const p of running) send(p.pid, "SIGSTOP");
-      if (running.length === 0 && procs.every((p) => p.pid > 0)) for (const p of procs) send(p.pid, "SIGKILL");
+      if (round > 0) await sleep(25);
+      if (this.sweepOnce(uid) === 0) return;
     }
     throw new Error("processes of that uid would not die"); // a handover walk must not start with a racer alive
+  }
+
+  /** Shutdown only (synchronous, best effort): the launcher is going away and no Chrome may outlive it. */
+  private killAllOfNow(uid: number): void {
+    for (let round = 0; round < 5; round++) if (this.sweepOnce(uid) === 0) return;
   }
 
   /**
@@ -257,18 +283,18 @@ export class Launcher {
   }
 
   /** The profile dir is a REAL directory (not a symlink), mode 700, owned by the user's uid. The tree below it is never walked for a dir that is already the user's. */
-  private ensureDir(dir: string, uid: number): void {
+  private async ensureDir(dir: string, uid: number): Promise<void> {
     let st = lstatSync(dir, { throwIfNoEntry: false });
     if (!st) {
       mkdirSync(dir, { mode: 0o700 });
       st = lstatSync(dir);
     }
     if (!st.isDirectory()) throw new Error("profile path is not a directory");
-    if (st.uid === uid) return this.fixTop(dir, uid);
+    if (st.uid === uid) return void this.fixTop(dir, uid);
     if (this.alloc.has(st.uid) || st.uid === this.cfg.hostUid) throw new Error("profile dir belongs to another user's uid"); // never hand one user's files to another, and never kill the host
     // legacy: a dir of the old shared chrome uid (or root). Nothing of that uid may still run while the tree is handed over.
-    if (st.uid !== 0) this.killUid(st.uid);
-    this.killUid(uid);
+    if (st.uid !== 0) await this.killUid(st.uid);
+    await this.killUid(uid);
     this.chown(dir, 0, 0);
     chmodSync(dir, 0o700);
     this.chownTree(dir, uid, { n: 0 });
@@ -283,7 +309,7 @@ export class Launcher {
     const uid = this.alloc.uidFor(profile);
     await this.stop(profile); // one Chrome per user
     const dir = this.profileDir(profile);
-    this.ensureDir(dir, uid);
+    await this.ensureDir(dir, uid);
     const pipe = (this.cfg.devtools ?? "pipe") === "pipe";
     const file = join(dir, "DevToolsActivePort");
     rmSync(file, { force: true });
@@ -374,19 +400,19 @@ export class Launcher {
     const p = this.procs.get(profile);
     if (!p) {
       const u = this.alloc.peek(profile); // never allocate a uid just to kill
-      if (u !== undefined) this.killUid(u);
+      if (u !== undefined) await this.killUid(u);
       return;
     } // Chrome's main process may have exited on its own; a daemon of the user may not
     this.procs.delete(profile);
     p.relay?.close();
-    if (p.proc.exitCode !== null) return void this.killUid(p.uid);
+    if (p.proc.exitCode !== null) return void (await this.killUid(p.uid));
     const gone = new Promise<void>((r) => p.proc.once("exit", () => r()));
     p.proc.kill("SIGTERM");
     const t = setTimeout(() => p.proc.kill("SIGKILL"), this.graceMs);
     t.unref();
     await Promise.race([gone, sleep(this.graceMs + 500)]);
     clearTimeout(t);
-    this.killUid(p.uid); // helpers and any process Chrome left behind (setsid): none may outlive the session
+    await this.killUid(p.uid); // helpers and any process Chrome left behind (setsid): none may outlive the session
   }
 
   killAll(): void {
@@ -394,7 +420,7 @@ export class Launcher {
       relay?.close();
       proc.kill("SIGKILL");
       try {
-        this.killUid(uid);
+        this.killUidNow(uid);
       } catch {
         /* the others still must go */
       }
@@ -452,7 +478,14 @@ export class Launcher {
 
   private dlList(profile: string): string[] {
     try {
-      return readdirSync(this.dlDir(profile)).slice(0, 1000); // a user-filled dir: never an unbounded reply
+      const d = opendirSync(this.dlDir(profile));
+      try {
+        const names: string[] = [];
+        for (let e = d.readSync(); e && names.length < 1000; e = d.readSync()) names.push(e.name); // a user-filled dir: at most 1000 entries are even read
+        return names;
+      } finally {
+        d.closeSync();
+      }
     } catch {
       return [];
     }
