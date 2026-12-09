@@ -116,7 +116,8 @@ export async function apiRun(tx: Tx, runId: string, browser?: ApiRun["browser"])
  * run ended still owing the owner's government Submit is needs_owner (SUBMIT), never done. needs_owner names the open
  * gate of the current block's waiting skill run (else OWNER: a question of the workflow in the app).
  */
-// The engine fails the block of an owed government run (executors.ts / loop.ts finish, SHORTCUTS 376 closed); the API keeps needs_owner for it.
+// The engine holds the block of an owed government run for the owner (executors.ts / loop.ts finish: waiting_owner whatever its
+// onFail, SHORTCUTS 376 closed, D-integ-review1 M1); the API says needs_owner (SUBMIT) for it, whatever the workflow's status (M2).
 async function apiWorkflowRun(tx: Tx, w: WfRow, browser?: ApiRun["browser"]): Promise<ApiRun> {
   const ids = childRunIds(w);
   const kids = ids.length ? await tx.select().from(runs).where(inArray(runs.id, ids)) : [];
@@ -130,7 +131,7 @@ async function apiWorkflowRun(tx: Tx, w: WfRow, browser?: ApiRun["browser"]): Pr
       const t = ownerTask(apiStatusOf(k.status as RunStatus, submitOwed(k)), k.status as RunStatus, await openGateOf(tx, k.id), k.endedAt ?? k.updatedAt);
       if (t) { task = t; break; }
     }
-    needs = task ?? (owedKid && w.status === "done" ? { kind: "SUBMIT", opened_at: (owedKid.endedAt ?? owedKid.updatedAt).toISOString() } : { kind: "OWNER", opened_at: w.updatedAt.toISOString() });
+    needs = task ?? (owedKid ? { kind: "SUBMIT", opened_at: (owedKid.endedAt ?? owedKid.updatedAt).toISOString() } : { kind: "OWNER", opened_at: w.updatedAt.toISOString() });
   }
   const last = kids.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).at(-1);
   return {
@@ -231,7 +232,7 @@ const WORKFLOW_ERRORS = { not_found: "not_found", bad_value: "bad_request", conf
  * NAME (stored in the run's vault, typed by code; never echoed back). Its skill blocks start their own runs (executors.ts),
  * so nothing is launched here; those runs obey every gate as an API skill run does.
  */
-// shortcut: no webhook event for a workflow run itself (its skill runs send their run.* events; clients poll GET for the workflow) — upgrade: a trigger on workflow_runs writing run.* outbox rows like 0040's (SHORTCUTS 374)
+// shortcut: no webhook event for a workflow run itself (its skill runs send their run.* events; clients poll GET for the workflow) — upgrade: a trigger on workflow_runs writing run.* outbox rows like 0040's (SHORTCUTS 377)
 async function startApiWorkflowRun(tx: Tx, a: { userId: string; keyPrefix: string; workflowId: string; body: ApiRunStart }): Promise<ApiRun> {
   const values = Object.fromEntries(Object.entries(a.body.values ?? {}).map(([k, v]) => [valueName(k), v]));
   let id: string;

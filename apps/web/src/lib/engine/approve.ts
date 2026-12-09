@@ -14,6 +14,7 @@ import { baseId, loopIds } from "./repeat";
 import { coverNames, grantCover } from "./cover";
 import { loopSendOk } from "./extend";
 import { recipeDefaults, runRepeatCount } from "./swapin";
+import { govOrUnknownHosts } from "../gov";
 
 type ApproveCheck =
   | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget } }
@@ -36,7 +37,8 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
     if (r.ls.training?.phase !== "gate" || tg?.kind !== g.kind || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };
     // EXT / D-cc2 (7 Dec): [Yes, N] on the first Send of a declared loop: one Yes covers the N sends (engine/cover.ts).
     const ext = r.ls.training?.extend;
-    if (all && ext?.repeat && ext.repeat.count > 1 && loopSendOk(ext, tg.target, 1) && ext.iter === 1) {
+    // D-integ-review1 (L4): never on a government portal (or with no host known): each government Submit is asked on its own.
+    if (all && !govOrUnknownHosts(r.ls.training?.domains ?? []) && ext?.repeat && ext.repeat.count > 1 && loopSendOk(ext, tg.target, 1) && ext.iter === 1) {
       const body = ext.keep?.filter((s) => ext.repeat!.stepIds.includes(s.id)) ?? [];
       await grantCover(tx, runId, { stepId: ext.repeat.stepIds.at(-1)!, count: ext.repeat.count, names: coverNames(body) });
     }
@@ -50,7 +52,7 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
   // CORE2-3 (RC-5): a format 4 step names a page id, not a signature: the page the gate opened on (loop_state) is it.
   const sig = step && /^[0-9a-f]{16}$/.test(step.page) ? step.page : r.ls.approveSig;
   if (!step || !target || !sig || !/^[0-9a-f]{16}$/.test(sig)) return { ok: false, why: "unknown" };
-  if (all && recipe.repeat && g.stepId === loopIds(recipe).at(-1) && step.gate === "SUBMIT") {
+  if (all && !govOrUnknownHosts(recipe.domains) && recipe.repeat && g.stepId === loopIds(recipe).at(-1) && step.gate === "SUBMIT") {
     const n = await runRepeatCount(tx, runId, recipeDefaults(recipe));
     if (n.ok && n.count > 1) {
       await grantCover(tx, runId, { stepId: g.stepId!, count: n.count, names: coverNames(recipe.steps.filter((x) => loopIds(recipe).includes(x.id))) });

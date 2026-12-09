@@ -301,7 +301,8 @@ export function rowStatusOf(status: RunStatus): ListRowStatus | undefined {
 
 /**
  * The row of a run follows the run (call under the run owner's RLS). A failed row stops the list only when the owner chose
- * that; a stopped run stops the list (the owner said stop); a paused run pauses it and a resumed run resumes it.
+ * that; a stopped run stops the list (the owner said stop); a paused run pauses it and a resumed run resumes it; a done run
+ * that still owes the owner's government Submit pauses it (D-integ-review1 L1).
  */
 export async function rowRunChanged(tx: Tx, runId: string, status: RunStatus): Promise<{ listId: string; list: ListStatus; row: ListRowStatus } | null> {
   const [row] = await tx.select({ id: listRows.id, listId: listRows.listId, status: listRows.status, idx: listRows.idx }).from(listRows).where(eq(listRows.runId, runId)).limit(1);
@@ -312,7 +313,7 @@ export async function rowRunChanged(tx: Tx, runId: string, status: RunStatus): P
   let list = l.status;
   // Review M5: a run that ended before it ever started (the extension did not take it: endUnstartedRun) is not a failed row:
   // the row goes back to queued and the list pauses, so a missing extension never burns through the list.
-  const [run] = await tx.select({ startedAt: runs.startedAt }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const [run] = await tx.select({ startedAt: runs.startedAt, owed: runs.govSubmitOwed, submitted: runs.ownerSubmitAt }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (isTerminal(status) && status !== "done" && !run?.startedAt && (row.status === "running" || row.status === "needs_you")) {
     await tx.update(listRows).set({ status: "queued", runId: null, note: LIST_WORDS.notStarted }).where(eq(listRows.id, row.id));
     if (list === "running") {
@@ -322,11 +323,17 @@ export async function rowRunChanged(tx: Tx, runId: string, status: RunStatus): P
     }
     return { listId: l.id, list, row: "queued" };
   }
+  // D-integ-review1 (L1): a row whose government run ended without the owner's own Submit (R4, R12) is done, but the list
+  // PAUSES before the next row (chat lists and workflow loop blocks alike: both come through here). The owner's Resume goes on.
+  const owed = status === "done" && !!run?.owed && !run.submitted;
   if (next && next !== row.status && row.status !== "done" && row.status !== "failed") {
-    const note = status === "failed" ? LIST_WORDS.rowFailed : status === "stopped" ? LIST_WORDS.rowStopped : null;
+    const note = status === "failed" ? LIST_WORDS.rowFailed : status === "stopped" ? LIST_WORDS.rowStopped : owed ? LIST_WORDS.rowSubmitOwed : null;
     await tx.update(listRows).set({ status: next, note }).where(eq(listRows.id, row.id));
+    if (owed && list === "running") list = "paused";
   }
-  if (status === "paused" && list === "running") list = "paused";
+  const held = list !== l.status; // paused above for an owed Submit
+  if (held) list = "paused";
+  else if (status === "paused" && list === "running") list = "paused";
   else if ((status === "running" || status === "waiting_human") && list === "paused") list = "running";
   else if (status === "stopped" && (list === "running" || list === "paused")) list = "stopped";
   else if (status === "failed" && l.stopOnFail && list === "running") list = "stopped";

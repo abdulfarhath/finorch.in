@@ -8,14 +8,18 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { eq, insertStoredFile, listRows, listRuns, sessionValues, sql, withUser, workflowRuns, type Tx } from "@orchesh/db";
+import { eq, inArray, insertStoredFile, listRows, listRuns, runs, sessionValues, sql, withUser, workflowRuns, type Tx } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
+import { LIST_TERMS, WORKFLOW_TERMS } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import "@/lib/workflows/listener";
 import { setRunStarter, type RunStart } from "@/lib/workflows/executors";
 import { plainCsv } from "@/lib/workflows/extract";
 import { workflowStore } from "@/lib/workflows/store";
 import { savedSubagent, waOrder } from "../harness/flows";
+import { GOV_VALUES, govSubmits, learnGov, serveGov, withGov } from "../harness/gov-skills";
+import { resumeFromRun } from "@/lib/workflows/engine";
+import { apiRun } from "@/lib/api/runs";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -193,4 +197,118 @@ scenario("workflow-loop-extract-fail-closed", { world: NO_ROTATE, invariants: SK
   const lists = await listsOf(w, id);
   assert.equal(lists[0]!.status, "stopped");
   assert.deepEqual(sent(w), ["chinnu:hi"], "no row of the stopped list ran");
+});
+
+// ── D-integ-review1: a government run owes the owner's Submit only when it holds or meets one ──────────────────────────────
+
+const GOV_WORLD = { ...NO_ROTATE, values: GOV_VALUES };
+const checks = (w: World) => w.browser.events.filter((e) => e.kind === "checked").length;
+
+/** The fake extension starts every block's run; the run of the block labelled `fileFrom` also "downloads" `file`. */
+function govStarter(w: World, fileFrom: string, file: Download): RunStart[] {
+  const started: RunStart[] = [];
+  setRunStarter({
+    start: async (_userId, s) => {
+      started.push(s);
+      if (s.title === fileFrom) await downloaded(w, s.run_id, file);
+      await w.ext.start(s as never);
+      return true;
+    },
+  });
+  return started;
+}
+
+const govFlow = (w: World, name: string, blocks: Raw[], startValues: string[]) =>
+  inTx(w, (tx) => workflowStore.create(tx, w.user.id, { name, definition: { blocks, startValues }, schedule: null } as never));
+
+// H1: a READ-ONLY government skill (check an ARN) is a done skill block and a done loop row: it owes no Submit.
+scenario("workflow-gov-read-only-skill-and-loop-done", { world: GOV_WORLD, invariants: SKIP, timeout: 180_000 }, async (w) => {
+  await serveGov(w);
+  const status = await learnGov(w, "status");
+  await setFree(w, true);
+  const c0 = checks(w);
+  const started = govStarter(w, "Check one", csvFile("file.arns", ["ARN"], [["AA0799000201"], ["AA0799000202"]]));
+  try {
+    const { workflowId } = await govFlow(w, "Check every ARN", [
+      { kind: "skill", id: "b1", label: "Check one", subagentId: status, inputs: { "session.arn": "session.a" }, outputs: ["file.arns"], onFail: "stop" },
+      { kind: "loop", id: "b2", label: "Check each", subagentId: status, over: "file.arns", itemAs: "session.item", inputs: { "session.arn": "session.item" }, outputs: [], onFail: "stop" },
+    ], ["session.a"]);
+    const id = await withGov("fill", async () => {
+      const { workflowRunId } = await inTx(w, (tx) => workflowStore.start(tx, w.user.id, workflowId, { trigger: "manual", values: { "session.a": "AA0799000200" } }));
+      await w.idle();
+      return workflowRunId;
+    });
+    const v = await view(w, id);
+    assert.equal(v.status, "done", notes(v));
+    assert.deepEqual(v.blocks.map((b) => b.status), ["done", "done"]);
+    assert.equal(v.blocks[1]!.note, "All 2 rows are done.");
+    assert.equal(checks(w) - c0, 3, "the skill block and both rows checked a status");
+    const kids = await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed }).from(runs).where(inArray(runs.id, started.map((s) => s.run_id)));
+    assert.equal(kids.length, 3);
+    assert.ok(kids.every((k) => k.status === "done" && !k.owed), `no run owes a Submit: ${JSON.stringify(kids)}`);
+    const lists = await listsOf(w, id);
+    assert.equal(lists[0]!.status, "done");
+    assert.deepEqual((await w.db.owner.select().from(listRows).where(eq(listRows.listId, lists[0]!.id))).map((r) => r.status), ["done", "done"]);
+    assert.equal((await inTx(w, (tx) => apiRun(tx, id))).status, "done", "the API says done");
+  } finally {
+    setRunStarter(null);
+  }
+});
+
+// M1 + L1: a loop row's government run that ends still owing the owner's Submit holds the loop block (onFail continue too): the
+// list pauses at that row, no next row and no later block start. Once that row's Submit is recorded, the list goes on.
+scenario("workflow-gov-loop-row-owed-holds", { world: GOV_WORLD, invariants: SKIP, timeout: 240_000 }, async (w) => {
+  await serveGov(w);
+  const status = await learnGov(w, "status");
+  const ret = await learnGov(w, "return");
+  await setFree(w, true);
+  const c0 = checks(w);
+  const s0 = govSubmits(w);
+  const started = govStarter(w, "Check one", csvFile("file.gstins", ["GSTIN"], [["29AAACB1234C1ZB"], ["27ABCPE1234F1ZB"]]));
+  try {
+    const { workflowId } = await govFlow(w, "Prepare every return", [
+      { kind: "skill", id: "b1", label: "Check one", subagentId: status, inputs: { "session.arn": "session.a" }, outputs: ["file.gstins"], onFail: "stop" },
+      { kind: "loop", id: "b2", label: "Prepare each", subagentId: ret, over: "file.gstins", itemAs: "session.item", inputs: { "session.gstin": "session.item" }, outputs: [], onFail: "continue" },
+      { kind: "skill", id: "b3", label: "Check again", subagentId: status, inputs: { "session.arn": "session.a" }, outputs: [], onFail: "continue" },
+    ], ["session.a"]);
+    const id = await withGov("fill", async () => {
+      const { workflowRunId } = await inTx(w, (tx) => workflowStore.start(tx, w.user.id, workflowId, { trigger: "manual", values: { "session.a": "AA0799000200" } }));
+      await w.idle();
+      return workflowRunId;
+    });
+    let v = await view(w, id);
+    assert.equal(v.status, "waiting_owner", notes(v));
+    assert.deepEqual(v.blocks.map((b) => b.status), ["done", "waiting_owner", "pending"], "onFail continue does not step past an owed Submit");
+    assert.equal(v.blocks[1]!.note, WORKFLOW_TERMS.submitOwed);
+    const lists = await listsOf(w, id);
+    assert.equal(lists[0]!.status, "paused", "the driver paused the list at the owed row");
+    const rows = async () => (await w.db.owner.select().from(listRows).where(eq(listRows.listId, lists[0]!.id))).sort((a, b) => a.idx - b.idx);
+    let rs = await rows();
+    assert.deepEqual(rs.map((r) => r.status), ["done", "queued"], "row 2 did not start");
+    assert.equal(rs[0]!.note, LIST_TERMS.rowSubmitOwed);
+    assert.equal(started.length, 2, "the skill block's run and row 1's only");
+    assert.equal(checks(w) - c0, 1, "block 3 never ran");
+    assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
+    assert.equal((await inTx(w, (tx) => apiRun(tx, id))).status, "needs_owner");
+
+    // The owner's Submit for row 1 is recorded: the block finishes that row and row 2 runs, which holds again (its own Submit).
+    const done = async (runId: string) => {
+      await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, runId));
+      await withGov("fill", async () => { await inTx(w, (tx) => resumeFromRun(tx, id)); await w.idle(); });
+    };
+    await done(rs[0]!.runId!);
+    v = await view(w, id);
+    rs = await rows();
+    assert.deepEqual(rs.map((r) => r.status), ["done", "done"], notes(v));
+    assert.deepEqual(v.blocks.map((b) => b.status), ["done", "waiting_owner", "pending"], "row 2 owes its own Submit: held again");
+    assert.equal(started.length, 3);
+    await done(rs[1]!.runId!);
+    v = await view(w, id);
+    assert.equal(v.status, "done", notes(v));
+    assert.deepEqual(v.blocks.map((b) => b.status), ["done", "done", "done"]);
+    assert.equal(checks(w) - c0, 2, "block 3 ran once every row's Submit was recorded");
+    assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
+  } finally {
+    setRunStarter(null);
+  }
 });

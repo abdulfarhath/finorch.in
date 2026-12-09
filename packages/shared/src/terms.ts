@@ -1046,8 +1046,8 @@ export const WORKFLOW_TERMS = {
   runStates: { running: "running", waiting_owner: "waiting for you", done: "done", failed: "failed", stopped: "stopped" },
   stop: "stop",
   queued: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser.",
-  /** D-integ-final-2: a government skill run ended before the owner's own Submit: the workflow does not go on by itself. */
-  submitOwed: "The government Submit is yours and was not done in the run. Submit it on the portal, then run the rest yourself.",
+  /** D-integ-final-2 / D-integ-review1: a government skill run ended before the owner's own Submit: the workflow waits here. */
+  submitOwed: "The government Submit is yours and was not done in the run, so the workflow waits here. Submit it on the portal, then stop this workflow and run the rest yourself.",
 } as const;
 
 /** D-integ-wf: notes of the loop and extract blocks on the run page (names, counts and column numbers only, never a value). */
@@ -1430,6 +1430,8 @@ export const LIST_TERMS = {
   rowGoal: (name: string, no: number, total: number) => `${name} (row ${no} of ${total})`,
   rowFailed: "The run failed.",
   rowStopped: "Stopped.",
+  /** D-integ-review1 (L1): the row's government run ended without the owner's own Submit: the list pauses before the next row. */
+  rowSubmitOwed: "Done, but the government Submit is yours. Submit it on the portal, then press Resume for the next row.",
   rowStarted: (no: number, total: number) => `Row ${no} of ${total} started.`,
   statusLine: (status: string) => ({ ready: "The list has not started.", running: "The list is running.", paused: "The list is paused.", stopped: "The list is stopped.", done: "The list is done." } as Record<string, string>)[status] ?? "The list is not running.",
   offer: (name: string, rows: number, file: string) => `I can run ${name} once for each of the ${rows} rows in ${file}. These columns fill these values:`,

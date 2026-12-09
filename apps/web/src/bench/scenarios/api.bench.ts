@@ -25,6 +25,8 @@ import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { putTaskState } from "@orchesh/db";
 import { savedSubagent, waOrder } from "../harness/flows";
+import { GOV_VALUES, govSubmits, learnGov, serveGov, withGov as govMode } from "../harness/gov-skills";
+import { resumeFromRun } from "@/lib/workflows/engine";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -619,8 +621,9 @@ scenario("api-workflow-run", { invariants: { skip: ["I6"] }, world: NO_ROTATE },
     assert.equal(owed.status, "needs_owner", "a workflow with an owed government Submit is needs_owner");
     assert.equal(owed.needs_owner?.kind, "SUBMIT");
     // Integ review (closes shortcut 376): the workflow engine never counts such a run as a done block (fail closed: no next block).
+    // D-integ-review1 (M1): the block HOLDS for the owner (waiting_owner whatever its onFail), never a failed block "continue" steps past.
     const fin = await w.db.owner.transaction((t) => skillExecutor.finish!(t as never, {} as never, {} as never, {} as never, [kid]));
-    assert.deepEqual(fin, { outcome: "failed", note: WORKFLOW_TERMS.submitOwed }, "an owed government run is not a done block");
+    assert.deepEqual(fin, { hold: WORKFLOW_TERMS.submitOwed }, "an owed government run is not a done block");
     await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, kid));
     assert.equal(((await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).json.run as ApiView).status, "done", "done once the owner's Submit is recorded");
     // Idempotency: the same key + body replays the same workflow run; no second run.
@@ -665,6 +668,124 @@ scenario("api-workflow-cancel", { invariants: { skip: ["I6"] }, world: NO_ROTATE
     const kid = wr?.blocks[0]?.runIds?.[0];
     assert.ok(kid, "the block had started its skill run");
     assert.equal((await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, kid)))[0]?.status, "stopped", "its skill run was stopped too");
+  } finally {
+    setRunStarter(null);
+  }
+});
+
+// ── D-integ-review1: only a run that holds (or meets) the owner's government Submit owes it ─────────────────────────────
+
+const GOV_WORLD = { ...NO_ROTATE, values: GOV_VALUES };
+
+// H1: a READ-ONLY government skill (check an ARN) via the API ends done: no Submit is owed, so the API never says needs_owner forever.
+scenario("api-gov-read-only-skill-done", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 180_000 }, async (w) => {
+  launchInBench(w);
+  await serveGov(w);
+  const sub = await learnGov(w, "status");
+  await setFree(w, true);
+  await withUser(appDb(), w.user.id, (tx) => createWebhook(tx, w.user.id, "https://hooks.example.com/finorch", { resolve: async () => ["93.184.216.34"] }));
+  const k = await key(w);
+  const checked0 = w.browser.events.filter((e) => e.kind === "checked").length;
+  await govMode("fill", async () => {
+    const started = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sub, values: { arn: "AA0799000123" } } });
+    assert.equal(started.status, 201, started.text);
+    const runId = started.json.id as string;
+    await w.idle();
+    const [r] = await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed }).from(runs).where(eq(runs.id, runId));
+    assert.equal(r?.status, "done", "the replay checked the status");
+    assert.equal(r?.owed, false, "a read-only government skill owes no Submit");
+    assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0 + 1, "it pressed Check status once");
+    const v = (await call(getRunRoute, k, { path: `/v1/runs/${runId}`, params: { id: runId } })).json.run as ApiView;
+    assert.equal(v.status, "done", `the API says done: ${JSON.stringify(v)}`);
+    assert.equal(v.needs_owner, null);
+    const events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.runId, runId));
+    assert.equal(events.at(-1)?.type, "run.done", `the last webhook event is run.done: ${events.map((e) => e.type).join(" ")}`);
+  });
+});
+
+/**
+ * M1 + M2: a workflow (started by the API) whose government skill run ends still owing the owner's Submit HOLDS at that block,
+ * even with onFail "continue": no later block runs, the run waits for the owner, and the API says needs_owner (SUBMIT) whatever
+ * the workflow's own status (held, then canceled by the client). Once the owner's Submit is recorded the block finishes and the
+ * workflow goes on.
+ */
+scenario("api-workflow-owed-submit-holds-and-needs-owner", { invariants: { skip: ["I6"] }, world: GOV_WORLD, timeout: 240_000 }, async (w) => {
+  await serveGov(w);
+  const ret = await learnGov(w, "return");
+  const status = await learnGov(w, "status");
+  await setFree(w, true);
+  setRunStarter({ start: async (_userId, s) => { await w.ext.start(s as never); return true; } });
+  try {
+    const { workflowId } = await withUser(appDb(), w.user.id, (tx) => workflowStore.create(tx, w.user.id, {
+      name: "File then check", schedule: null,
+      definition: {
+        blocks: [
+          { kind: "skill", id: "b1", label: "Prepare the return", subagentId: ret, inputs: { "session.gstin": "session.g" }, outputs: [], onFail: "continue" },
+          { kind: "skill", id: "b2", label: "Check the status", subagentId: status, inputs: { "session.arn": "session.a" }, outputs: [], onFail: "continue" },
+        ],
+        startValues: ["session.g", "session.a"],
+      },
+    } as never));
+    const k = await key(w);
+    const sent0 = govSubmits(w);
+    const checked0 = w.browser.events.filter((e) => e.kind === "checked").length;
+    const startOne = async () => {
+      const started = await govMode("fill", async () => {
+        const r = await call(startRunRoute, k, { path: "/v1/runs", body: { workflow_id: workflowId, values: { g: "33AAACZ9999K1ZD", a: "AA0799000123" } } });
+        await w.idle();
+        return r;
+      });
+      assert.equal(started.status, 201, started.text);
+      return started.json.id as string;
+    };
+    const get = async (id: string) => (await call(getRunRoute, k, { path: `/v1/runs/${id}`, params: { id } })).json.run as ApiView;
+    const wfRun = async (id: string) => (await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.id, id)))[0]!;
+
+    // 1. Held: block 1's run is done but owes the Submit; block 2 (onFail continue on block 1) never starts.
+    const id = await startOne();
+    let wr = await wfRun(id);
+    const kid = wr.blocks[0]!.runIds![0]!;
+    const [kr] = await w.db.owner.select({ status: runs.status, owed: runs.govSubmitOwed }).from(runs).where(eq(runs.id, kid));
+    assert.deepEqual(kr, { status: "done", owed: true }, "the prepared return ended on the unfiled review page: the Submit is owed");
+    assert.equal(govSubmits(w), sent0, "code never pressed the government Submit");
+    assert.equal(wr.status, "waiting_owner", "the workflow waits for the owner");
+    assert.deepEqual(wr.blocks.map((b) => b.status), ["waiting_owner", "pending"], "onFail continue does not step past an owed Submit");
+    assert.equal(wr.blocks[0]!.note, WORKFLOW_TERMS.submitOwed);
+    assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0, "block 2 never ran");
+    let v = await get(id);
+    assert.equal(v.status, "needs_owner");
+    assert.equal(v.needs_owner?.kind, "SUBMIT");
+    // A late or repeated run event changes nothing while the Submit is owed.
+    assert.equal(await withUser(appDb(), w.user.id, (tx) => resumeFromRun(tx, id)), "waiting_owner");
+    assert.deepEqual((await wfRun(id)).blocks.map((b) => b.status), ["waiting_owner", "pending"]);
+
+    // 2. M2: the client cancels it: the workflow is stopped, but the owner's Submit is still owed: needs_owner (SUBMIT), never a
+    // terminal status a client would retry a government filing on.
+    const c = await call(cancelRunRoute, k, { path: `/v1/runs/${id}/cancel`, params: { id }, body: {} });
+    assert.equal(c.status, 200, c.text);
+    assert.equal((await wfRun(id)).status, "stopped");
+    v = await get(id);
+    assert.equal(v.status, "needs_owner", `a stopped workflow with an owed government Submit is needs_owner: ${JSON.stringify(v)}`);
+    assert.equal(v.needs_owner?.kind, "SUBMIT");
+    await w.db.owner.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, id));
+    assert.equal((await get(id)).status, "needs_owner", "a failed workflow with an owed Submit is needs_owner too");
+
+    // 3. A second run: held, then the owner's Submit is recorded (the owner's own act; shortcut 378 is the button for it): the block
+    // finishes and the workflow goes on to block 2 and ends done.
+    const id2 = await startOne();
+    wr = await wfRun(id2);
+    assert.deepEqual(wr.blocks.map((b) => b.status), ["waiting_owner", "pending"]);
+    await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, wr.blocks[0]!.runIds![0]!));
+    await govMode("fill", async () => {
+      await withUser(appDb(), w.user.id, (tx) => resumeFromRun(tx, id2));
+      await w.idle();
+    });
+    wr = await wfRun(id2);
+    assert.deepEqual(wr.blocks.map((b) => b.status), ["done", "done"], JSON.stringify(wr.blocks));
+    assert.equal(wr.status, "done");
+    assert.equal(w.browser.events.filter((e) => e.kind === "checked").length, checked0 + 1, "block 2 ran once the Submit was recorded");
+    assert.equal((await get(id2)).status, "done");
+    assert.equal(govSubmits(w), sent0, "code never pressed the government Submit");
   } finally {
     setRunStarter(null);
   }

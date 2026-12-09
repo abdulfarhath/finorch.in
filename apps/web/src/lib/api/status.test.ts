@@ -34,6 +34,9 @@ test("D-integ-api: a government run is never done before the owner's own Submit 
   assert.equal(workflowApiStatus("done", false), "done");
   assert.equal(workflowApiStatus("waiting_owner", false), "needs_owner");
   assert.equal(workflowApiStatus("stopped", false), "canceled");
+  // D-integ-review1 (M2): an owed government Submit is needs_owner whatever the workflow's own status (never a terminal failure to retry).
+  for (const s of ["running", "waiting_owner", "done", "failed", "stopped"] as const) assert.equal(workflowApiStatus(s, true), "needs_owner", `${s} + owed`);
+  assert.equal(workflowApiStatus("failed", false), "failed");
 });
 
 test("the idempotency hash ignores key order, not content; it is keyed (HMAC), not a plain sha256", () => {

@@ -220,4 +220,6 @@ export interface WorkflowBlockState {
   send?: "intent" | "sending" | "sent";
   /** When `send` last changed (ISO). */
   sendAt?: string;
+  /** D-integ-review1 (M1): the block's run ended still owing the owner's government Submit: it waits for the owner (no onFail). */
+  held?: true;
 }

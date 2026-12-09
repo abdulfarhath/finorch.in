@@ -9,7 +9,7 @@
  * (or the training start URL). Every doubt resolves to prepare (fail closed).
  */
 import { and, eq, isNull, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
-import { zActOp, zRunMode, type Act, type RunMode } from "@orchesh/shared";
+import { zActOp, zRunMode, type Act, type Gates, type Recipe, type RunMode } from "@orchesh/shared";
 
 const M = zRunMode.enum;
 const GOV_SUFFIXES = ["gov.in", "nic.in"] as const;
@@ -71,10 +71,12 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
   const skillId = run.skillId;
   try {
     return await tx.transaction(async (sp) => {
-      const { recipe } = await loadVerifiedSkill(sp, skillId);
+      const { recipe, gates } = await loadVerifiedSkill(sp, skillId);
       const mode = runModeFor(recipe.domains);
       await setRunMode(sp, run.id, mode);
-      if (anyGov(recipe.domains)) await markGovSubmitOwed(sp, run.id);
+      // D-integ-review1 (H1): only a government skill that holds the owner's final Submit owes it. A read-only one
+      // (download GSTR-2B, check an ARN) ends done; the loop still marks a run whose live page opens such a gate (loop.ts handToHuman).
+      if (anyGov(recipe.domains) && recipeOwesSubmit(recipe, gates)) await markGovSubmitOwed(sp, run.id);
       return mode;
     });
   } catch {
@@ -84,25 +86,63 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
 }
 
 /**
- * D-integ-api: this run is on a government portal, so its final Submit is the owner's own (R4, R12) and is OWED until the
- * owner does it: the public API and its webhooks report the run `needs_owner` (SUBMIT), never `done`, until
- * recordOwnerSubmit. Set when the mode is decided, and by the loop when a live page turns out to be a government host.
+ * D-integ-api: this run is on a government portal and holds the owner's own final Submit (R4, R12), so that Submit is OWED
+ * until the owner does it: the public API and its webhooks report the run `needs_owner` (SUBMIT), never `done`, until
+ * recordOwnerSubmit. D-integ-review1 (H1): set when the run's verified recipe holds an owner-final gate step on a government
+ * portal (applyRunMode), when its skill does not verify (fail closed), and by the loop when a live government page opens an
+ * owner-final gate (engine/loop.ts handToHuman) or the replay ends on a government page that still shows one (owedByLastPage: a
+ * skill saved without its Submit step). A government page alone (a read-only skill, a login page passed) owes nothing.
  */
 export async function markGovSubmitOwed(tx: Tx, runId: string) {
   await tx.update(runs).set({ govSubmitOwed: true }).where(and(eq(runs.id, runId), eq(runs.govSubmitOwed, false)));
 }
 
-/** Gate kinds whose step, done by the owner, is the owner's own final act on a government portal (it files the return). */
-export const OWNER_FINAL_GATES: ReadonlySet<string> = new Set(["SUBMIT", "PAYMENT", "DSC", "EVC"]);
+/**
+ * D-integ-review1 (L5): the gate kinds that are "the owner's Submit" of a government filing. SUBMIT always. DSC and EVC only
+ * when no later step of the recipe is a SUBMIT, PAYMENT, DSC or EVC gate (then signing IS the filing, as on the GST portal's
+ * "File with DSC / EVC"); a signature followed by a Submit is not the filing, the Submit is. PAYMENT never counts: paying a
+ * challan files nothing (the return is filed after it). The same rule decides what is owed and what records it as done.
+ */
+export const OWNER_FINAL_GATES: ReadonlySet<string> = new Set(["SUBMIT"]);
+const SIGN_GATES: ReadonlySet<string> = new Set(["DSC", "EVC"]);
+const LATER_FINAL: ReadonlySet<string> = new Set(["SUBMIT", "PAYMENT", "DSC", "EVC"]);
 
 /**
- * D-integ-api: the owner's own Submit (or Pay / DSC / EVC) step of a government run was confirmed (engine/loop.ts
+ * Is a gate of `kind` the owner's final act? `later` = the gate kinds of the recipe steps after it (undefined = no gate);
+ * null = not known (no recipe step: a gate the page showed by itself), which counts a signature as final (fail closed).
+ */
+export function isOwnerFinalGate(kind: string | null | undefined, later: readonly (string | null | undefined)[] | null): boolean {
+  if (!kind) return false;
+  if (OWNER_FINAL_GATES.has(kind)) return true;
+  if (!SIGN_GATES.has(kind)) return false;
+  return later === null || !later.some((k) => !!k && LATER_FINAL.has(k));
+}
+
+/** The owner-final test for step `i` of `steps`, with `kindOf` the step's gate kind (recipe `gate` or gates.json). */
+export const ownerFinalAt = <S>(steps: readonly S[], i: number, kindOf: (s: S) => string | null | undefined): boolean =>
+  i < 0 ? false : isOwnerFinalGate(kindOf(steps[i]!), steps.slice(i + 1).map(kindOf));
+
+/** True when the recipe holds a step whose gate (its own, or gates.json's for that step id) is the owner's final act. */
+export function recipeOwesSubmit(recipe: Pick<Recipe, "steps">, gates: Gates): boolean {
+  const by = new Map(gates.map((g) => [g.where.step_id, g.kind] as const));
+  const kindOf = (s: Recipe["steps"][number]) => s.gate ?? by.get(s.id) ?? null;
+  return recipe.steps.some((_, i) => ownerFinalAt(recipe.steps, i, kindOf));
+}
+
+/**
+ * D-integ-api: the owner's own final step (see OWNER_FINAL_GATES) of a government run was confirmed (engine/loop.ts
  * confirmHuman). Only a run that owes it is marked: there free mode never approves in code (freeHostsOk refuses a
  * government host), so the confirmed step is the owner's own press or the owner's [Yes].
  */
 export async function recordOwnerSubmit(tx: Tx, runId: string) {
   await tx.update(runs).set({ ownerSubmitAt: new Date() }).where(and(eq(runs.id, runId), eq(runs.govSubmitOwed, true), isNull(runs.ownerSubmitAt)));
 }
+
+/** True when any host is a government host or not a clean hostname (fail closed), or there is none: a cover or a code approval is refused there. */
+export const govOrUnknownHosts = (hosts: readonly (string | null | undefined)[]): boolean => {
+  const hs = hosts.filter((h): h is string => !!h && h.trim() !== "").map((h) => h.replace(/:\d+$/, ""));
+  return hs.length === 0 || anyGov(hs);
+};
 
 export class ActNotAllowedError extends Error {}
 

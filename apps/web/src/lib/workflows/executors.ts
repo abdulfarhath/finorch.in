@@ -18,7 +18,7 @@ import { later } from "../later";
 import { emailExecutor } from "./email";
 import { extractExecutor } from "./extract";
 import { httpExecutor } from "./http";
-import { loopExecutor } from "./loop";
+import { loopExecutor, stopListsOfRuns } from "./loop";
 import { fileFromRuns, readInputs, START_AFTER_MS, startSkillRun } from "./skill-run";
 import type { BlockExecutor, Executors } from "./types";
 
@@ -43,9 +43,10 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
     const rows = await tx.select({ id: runs.id, status: runs.status, owed: runs.govSubmitOwed, submitted: runs.ownerSubmitAt }).from(runs).where(inArray(runs.id, runIds));
     const outcome: WorkflowOutcome = rows.length > 0 && rows.every((r) => r.status === "done") ? "done" : rows.some((r) => r.status === "stopped") ? "stopped" : "failed";
     if (outcome !== "done") return { outcome, note: outcome === "stopped" ? "The run was stopped." : "The run did not finish." };
-    // R4 / R12 (integ review, closes shortcut 376): a government run that ended still owing the owner's own Submit is not a
-    // done block: the workflow never goes on past a filing the owner has not made (fail closed; the API says needs_owner too).
-    if (rows.some((r) => r.owed && !r.submitted)) return { outcome: "failed", note: WORKFLOW_TERMS.submitOwed };
+    // R4 / R12 (integ review, closes shortcut 376; D-integ-review1 M1): a government run that ended still owing the owner's own
+    // Submit is not a done block: the block HOLDS for the owner (waiting_owner, whatever its onFail), so the workflow never goes
+    // on past a filing the owner has not made (the API says needs_owner too).
+    if (rows.some((r) => r.owed && !r.submitted)) return { hold: WORKFLOW_TERMS.submitOwed };
     // The declared outputs: the run's own values (and its files, which live in the same work session) by name.
     const missing: string[] = [];
     for (const name of block.outputs) {
@@ -66,9 +67,11 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
   },
 };
 
-/** Stops the skill runs of a stopped workflow (an ended one is left alone). The listeners hear it after the commit. */
+/** Stops the skill runs of a stopped workflow (an ended one is left alone), and a loop block's list. The listeners hear it after the commit. */
 export async function stopSkillRuns(tx: Tx, userId: string, runIds: string[]): Promise<void> {
   const { controlRun, runStatusChanged } = await import("../runs");
+  // D-integ-review1 (M1): a loop block held for the owner's government Submit has a paused list and an ended run: stop the list.
+  await stopListsOfRuns(tx, userId, runIds);
   const rows = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(inArray(runs.id, runIds));
   for (const r of rows) {
     if (["done", "failed", "stopped"].includes(r.status)) continue;

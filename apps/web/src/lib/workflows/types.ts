@@ -72,7 +72,15 @@ export interface BlockExecutor<B extends WorkflowBlock = WorkflowBlock> {
  * What `finish` says: the block's outcome, or (a loop block, D-integ-wf) the NEXT skill run it started: the engine keeps the
  * block running and waits for that run (its id replaces the ended ones on the block).
  */
-export type FinishResult = { outcome: WorkflowOutcome; note?: string } | { more: string[]; note?: string };
+export type FinishResult =
+  | { outcome: WorkflowOutcome; note?: string }
+  | { more: string[]; note?: string }
+  /**
+   * D-integ-review1 (M1): the block's run(s) ended but the owner still owes a government Submit (R4, R12). The block and the
+   * run wait for the owner (`waiting_owner`) whatever the block's onFail: no later block runs. The block keeps its run ids,
+   * so it is finished again when the owner's Submit is recorded (resumeFromRun); the owner may stop the workflow.
+   */
+  | { hold: string };
 
 type Of<K extends WorkflowBlock["kind"]> = Extract<WorkflowBlock, { kind: K }>;
 

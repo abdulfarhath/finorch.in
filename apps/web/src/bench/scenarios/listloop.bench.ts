@@ -25,6 +25,7 @@ import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { xlsxBytes } from "../harness/xlsx";
+import { GOV_VALUES, govRoute, govSubmits, learnGov, RETURN_HOST, serveGov, withGov } from "../harness/gov-skills";
 
 const WA = "message chinnu saying hi on whatsapp";
 const ORDER = "message everyone saying their note for each row in clients.csv on whatsapp";
@@ -430,4 +431,44 @@ scenario("unstarted-row-requeues-and-pauses", { invariants: { skip: ["I1", "I2",
   assert.deepEqual(f.rows.map((r) => r.status), ["queued", "queued"], "row 1 is queued again, not failed");
   assert.equal(f.counts.failed, 0);
   assert.equal(f.wantsNext, false, "a paused list asks for no row");
+});
+
+// ── D-integ-review1 (L1) ──────────────────────────────────────────────────────────────────────────────────────────
+
+// A row's government run that ends still owing the owner's own Submit (the return skill stops on the unfiled review page): the
+// row is done, but the list PAUSES before the next row (the same driver path as a workflow loop block). Nothing runs behind the
+// owner's back; the owner's Resume goes on to the next row.
+scenario("gov-row-owed-pauses-list", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: { ...NO_ROTATE, values: GOV_VALUES }, timeout: 180_000 }, async (w) => {
+  await serveGov(w);
+  await learnGov(w, "return");
+  await storeSheet(w, "file.clients", csvOf(["GSTIN"], [["29AAACB1234C1ZB"], ["27ABCPE1234F1ZB"]]));
+  await setFree(w, true);
+  w.model.use({ route_skill: govRoute(RETURN_HOST), map_columns: mapPolicy });
+  const s0 = govSubmits(w);
+  await withGov("fill", async () => {
+    await w.human.say(ORDER);
+    const listId = await listIdOf(w);
+    assert.deepEqual((await facts(w, listId)).map, [{ header: "GSTIN", label: "GSTIN" }]);
+    await w.human.action({ type: "list_start", listId });
+    let f = await facts(w, listId);
+    assert.deepEqual(f.rows.map((r) => r.status), ["done", "queued"], "row 2 did not start after the owed row");
+    assert.equal(f.status, "paused", "the list paused at the owed row");
+    assert.equal(f.rows[0]!.note, LIST_TERMS.rowSubmitOwed);
+    assert.equal(f.wantsNext, false, "the card does not ask for the next row");
+    assert.equal(f.resumable, true, "the owner may resume");
+    const r1 = await runById(w, f.rows[0]!.runId!);
+    assert.equal(r1?.status, "done");
+    assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
+    const runs0 = (await w.allRuns()).length;
+    await w.human.action({ type: "list_next", listId });
+    assert.equal((await w.allRuns()).length, runs0, "list_next on the paused list starts no run");
+    // The owner's Resume: row 2 runs (and owes its own Submit: the last row, so the list is done).
+    await w.human.action({ type: "list_control", listId, control: "resume" });
+    f = await driveList(w, listId);
+    assert.deepEqual(f.rows.map((r) => r.status), ["done", "done"]);
+    assert.equal(f.rows[1]!.note, LIST_TERMS.rowSubmitOwed);
+    assert.equal(f.status, "done");
+    assert.equal((await w.allRuns()).length, runs0 + 1, "one run for row 2");
+    assert.equal(govSubmits(w), s0, "code never pressed the government Submit");
+  });
 });

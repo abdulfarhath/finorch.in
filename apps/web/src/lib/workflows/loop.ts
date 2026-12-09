@@ -17,7 +17,7 @@
  */
 import { and, eq, inArray, listRows, listRuns, runs, sessionFile, sql, type Tx } from "@orchesh/db";
 import { WORKFLOW_BLOCK_TERMS as T, WORKFLOW_TERMS, isSessionFileName, type WorkflowBlock } from "@orchesh/shared";
-import { controlList, nextRow, offerList, startList, type MapColumns, type StartRow } from "../list/driver";
+import { controlList, nextRow, offerList, rowRunChanged, startList, type MapColumns, type StartRow } from "../list/driver";
 import type { ColumnMap } from "../list/map";
 import type { ExtStart } from "../tell-extension";
 import { readInputs, startSkillRun } from "./skill-run";
@@ -86,7 +86,7 @@ async function outcomeOfList(tx: Tx, ctx: WorkflowCtx, listId: string, why: { no
 }
 
 /** The next row, or the end. */
-async function step(tx: Tx, ctx: WorkflowCtx, block: LoopBlock, listId: string, constants: Record<string, string>): Promise<FinishResult> {
+async function step(tx: Tx, ctx: WorkflowCtx, block: LoopBlock, listId: string, constants: Record<string, string>): Promise<Exclude<FinishResult, { hold: string }>> {
   const why: { note?: string } = {};
   const next = await nextRow(tx, { id: ctx.userId }, listId, rowStarter(ctx, block, constants, why));
   if (next.start) {
@@ -127,7 +127,7 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
   },
 
   async finish(tx, ctx, block, scope, runIds) {
-    const [row] = await tx.select({ listId: listRows.listId }).from(listRows)
+    const [row] = await tx.select({ listId: listRows.listId, status: listRows.status, list: listRuns.status }).from(listRows)
       .innerJoin(listRuns, and(eq(listRuns.id, listRows.listId), eq(listRuns.sessionId, ctx.sessionId)))
       .where(inArray(listRows.runId, runIds)).limit(1);
     if (!row) return { outcome: "failed", note: T.loopStopped };
@@ -137,10 +137,16 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
       await controlList(tx, { id: ctx.userId }, row.listId, "stop");
       return { outcome: "stopped", note: T.loopStopped };
     }
-    // R4 / R12: a row's government run that ended owing the owner's own Submit stops the list; no next row starts (fail closed).
+    // R4 / R12 (D-integ-review1 M1, L1): a row's government run that ended owing the owner's own Submit: the driver paused the
+    // list at that row (rowRunChanged, the same path as a chat list); the block holds for the owner, whatever its onFail. No
+    // next row starts. Once the Submit is recorded, the block is finished again here and the list goes on.
     if (ended.some((r) => r.status === "done" && r.owed && !r.submitted)) {
-      await controlList(tx, { id: ctx.userId }, row.listId, "stop");
-      return { outcome: "failed", note: WORKFLOW_TERMS.submitOwed };
+      for (const id of runIds) await rowRunChanged(tx, id, "done");
+      return { hold: WORKFLOW_TERMS.submitOwed };
+    }
+    if (row.status === "done" && row.list === "paused" && ended.every((r) => r.status === "done")) {
+      // The owner's Submit of the held row is recorded now: the list the driver paused for it goes on.
+      await controlList(tx, { id: ctx.userId }, row.listId, "resume");
     }
     const constants = await constantsOf(tx, ctx, block, scope);
     if (!constants.ok) {
@@ -150,3 +156,10 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
     return step(tx, ctx, block, row.listId, constants.values);
   },
 };
+
+/** D-integ-review1 (M1): the owner stopped the workflow: the list of a loop block whose row ran `runIds` stops too (a held row's run has ended). */
+export async function stopListsOfRuns(tx: Tx, userId: string, runIds: string[]): Promise<void> {
+  if (!runIds.length) return;
+  const rows = await tx.select({ listId: listRows.listId }).from(listRows).where(inArray(listRows.runId, runIds));
+  for (const listId of new Set(rows.map((r) => r.listId))) await controlList(tx, { id: userId }, listId, "stop");
+}

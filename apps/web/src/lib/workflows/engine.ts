@@ -161,6 +161,9 @@ export async function retryBlock(tx: Tx, id: string, blockId?: string): Promise<
   const run = await lockRun(tx, id);
   if (!run || run.status !== "waiting_owner") return run?.status ?? null;
   if (blockId !== undefined && run.blocks[run.cursor]?.id !== blockId) return run.status;
+  // D-integ-review1 (M1): a block that holds skill run(s) (a run waiting for the owner, or a government Submit still owed) is no
+  // question: it is never started again here (that would start a second run); resumeFromRun finishes it.
+  if (run.blocks[run.cursor]?.runIds?.length) return run.status;
   const states = run.blocks.map((s, i) => (i === run.cursor && s.status === "waiting_owner" ? { id: s.id, status: "pending" as const } : s));
   await tx.update(workflowRuns).set({ status: "running", blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
   return drive(tx, { ...run, status: "running", blocks: states }, await depsOf(), null);
@@ -188,10 +191,18 @@ export async function resumeFromRun(tx: Tx, id: string, runStatus?: string): Pro
     return want;
   }
   void runStatus;
+  // D-integ-review1 (M1): a block held for the owner's government Submit stays held (no write) until that Submit is recorded.
+  if (st.held && st.status === "waiting_owner" && run.status === "waiting_owner" && (await submitStillOwed(tx, st.runIds))) return "waiting_owner";
   return drive(tx, { ...run, status: "running" }, await depsOf(), { runIds: st.runIds });
 }
 
 type Finished = { runIds: string[] } | { result: { outcome: WorkflowOutcome; note?: string } };
+
+/** A done run of these still owes the owner's government Submit (runs.gov_submit_owed and no owner_submit_at). */
+async function submitStillOwed(tx: Tx, runIds: string[]): Promise<boolean> {
+  const rows = await tx.select({ status: runs.status, owed: runs.govSubmitOwed, at: runs.ownerSubmitAt }).from(runs).where(inArray(runs.id, runIds));
+  return rows.some((r) => r.status === "done" && r.owed && !r.at);
+}
 
 async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | null): Promise<WorkflowRunStatus> {
   if (run.status !== "running") return run.status;
@@ -232,7 +243,7 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
     const end = (outcome: WorkflowOutcome, note?: string) => {
       const failed = isFailed(outcome);
       states[cursor] = {
-        ...st, status: failed ? "failed" : outcome === "skipped" ? "skipped" : "done", outcome, ...(note ? { note: note.slice(0, 300) } : {}),
+        ...st, held: undefined, status: failed ? "failed" : outcome === "skipped" ? "skipped" : "done", outcome, ...(note ? { note: note.slice(0, 300) } : {}),
         endedAt: d.now().toISOString(), startedAt: st.startedAt ?? d.now().toISOString(), ...(st.send ? { send: "sent" as const } : {}),
       };
       if (failed && b.onFail === "stop") {
@@ -261,10 +272,18 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
           r = { outcome: "failed", note: noteOfError(e) };
         }
       }
+      if ("hold" in r) {
+        // D-integ-review1 (M1): the owner's government Submit is owed: the block and the run wait for the owner, whatever the
+        // block's onFail (never a failed block that "continue" would step past). Its run ids stay: resumeFromRun checks again.
+        states[cursor] = { ...st, status: "waiting_owner", held: true, note: r.hold.slice(0, 300), startedAt: st.startedAt ?? d.now().toISOString() };
+        status = "waiting_owner";
+        await audit(tx, { userId: run.userId, actor: "system", action: "workflow.block.owner_submit", target: run.id, detail: `block ${b.id}` });
+        break;
+      }
       if ("more" in r) {
         // D-integ-wf: a loop block started its next row's run: the block keeps running and waits for THAT run.
         if (r.more.length) {
-          states[cursor] = { ...st, status: "running", runIds: r.more, ...(r.note ? { note: r.note.slice(0, 300) } : {}) };
+          states[cursor] = { ...st, held: undefined, status: "running", runIds: r.more, ...(r.note ? { note: r.note.slice(0, 300) } : {}) };
           break;
         }
         r = { outcome: "failed", note: "The block started nothing." }; // fail closed: never wait on no run

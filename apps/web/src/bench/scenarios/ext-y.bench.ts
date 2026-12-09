@@ -9,7 +9,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, approveAndSign, auditLog, gateEvents, isNull, runs, type Tx, canonicalJson, eq, loadVerifiedSkill, putRunValue, putTaskState, runSteps, skillFiles, skills, subagents, withUser, workSessions } from "@orchesh/db";
+import { and, approveAndSign, auditLog, gateEvents, isNull, runs, sql, type Tx, canonicalJson, eq, loadVerifiedSkill, putRunValue, putTaskState, runSteps, skillFiles, skills, subagents, withUser, workSessions } from "@orchesh/db";
 import { zRecipe, type Recipe } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
@@ -180,6 +180,30 @@ scenario("one-yes-covers-n-bound-by-hash", {}, async (w) => {
   const run = await runOf(w, id);
   assert.equal(run.loopState.training!.steps.filter((s) => s.gate === "SUBMIT").length, 3, "every send is its own step");
   assert.equal(run.loopState.cover, undefined, "the cover ended with the last covered send");
+});
+
+// D-integ-review1 (L4): on a government portal one Yes never covers N Submits (R12 = fill or not): no [Yes, N] card, a forged
+// cover is not granted, and every send is asked on its own. The run has opened a government page (its training domains say so).
+scenario("gov-loop-send-asks-each-time", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,domains}', (loop_state -> 'training' -> 'domains') || '["msg.gov.in"]'::jsonb) where id = ${id}`);
+  await reviewYes(w);
+  assert.equal(await w.human.button(/^Yes, \d+/), undefined, "no [Yes, N] card on a government portal");
+  const yes = await w.human.button("Yes");
+  assert.ok(yes, "the first send is asked on its own");
+  const forged = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, id, String(yes.action.gateId), { cover: true })));
+  assert.equal(forged.ok, true, "a forged [Yes, N] is only the plain Yes for this gate");
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "no cover is granted on a government portal");
+  await w.human.yes();
+  assert.equal(sentCount(w) - sent0, 1, "one Yes, one send");
+  assert.equal((await runOf(w, id)).status, "waiting_human", "the second send is asked again");
+  await w.human.yes();
+  assert.equal(sentCount(w) - sent0, 2);
+  await w.human.yes();
+  assert.equal(sentCount(w) - sent0, 3, "each send needed its own Yes");
+  assert.equal((await audits(w, "run.approve_click")).filter((c) => String(c.target).includes("covered by the owner's Yes")).length, 0, "no send rode a cover");
 });
 
 scenario("changed-value-reasks", {}, async (w) => {

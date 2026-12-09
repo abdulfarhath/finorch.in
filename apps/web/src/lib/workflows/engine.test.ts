@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { eq, sql, uuidv7, withUser, workflowRuns, type Tx } from "@orchesh/db";
 import { benchDb, type BenchDb } from "../../bench/harness/db";
 import { appDb } from "../db";
-import { advance, retryBlock, setEngineDeps, stopWorkflowRun } from "./engine";
+import { advance, resumeFromRun, retryBlock, setEngineDeps, stopWorkflowRun } from "./engine";
 import { workflowStore } from "./store";
 import type { BlockExecutor, Executors } from "./types";
 
@@ -119,4 +119,32 @@ test("a start value the definition does not list is refused", async () => {
   deps(fake({}));
   const wf = await make([extract("b1", "session.seed", "session.a")]);
   await assert.rejects(startOnly(wf.workflowId, { "session.nope": "v" }), /not a start value/);
+});
+
+test("D-integ-review1 (M1): a hold (owed government Submit) waits for the owner whatever onFail; nothing re-runs the block", async () => {
+  let runs = 0, finishes = 0;
+  const kid = uuidv7();
+  deps(fake({
+    extract: {
+      run: async () => { runs++; return { kind: "started", runIds: [kid] }; },
+      finish: async () => { finishes++; return { hold: "The Submit is yours." }; },
+    } as unknown as BlockExecutor<never>,
+  }));
+  const wf = await make([extract("b1", "session.seed", "session.a", { onFail: "continue" }), extract("b2", "session.a", "session.b", { onFail: "continue" })]);
+  const id = (await startOnly(wf.workflowId)).workflowRunId;
+  assert.equal(await inTx((tx) => resumeFromRun(tx, id)), "waiting_owner");
+  let v = await view(id);
+  assert.equal(v.status, "waiting_owner");
+  assert.deepEqual(v.blocks.map((b) => b.status), ["waiting_owner", "pending"], "onFail continue never steps past a hold");
+  assert.equal(v.blocks[0]!.note, "The Submit is yours.");
+  assert.deepEqual(v.blocks[0]!.runIds, [kid], "the block keeps its run ids");
+  assert.equal(v.blocks[0]!.held, true);
+  assert.equal(await inTx((tx) => retryBlock(tx, id)), "waiting_owner", "the stranded-ask re-drive never starts a held skill block again");
+  assert.equal(await inTx((tx) => advance(tx, id)), "waiting_owner");
+  assert.equal(runs, 1, "one run only");
+  assert.equal(finishes, 1);
+  await inTx((tx) => stopWorkflowRun(tx, userId, id));
+  v = await view(id);
+  assert.equal(v.status, "stopped", "the owner may stop it");
+  assert.deepEqual(v.blocks.map((b) => b.status), ["failed", "skipped"]);
 });

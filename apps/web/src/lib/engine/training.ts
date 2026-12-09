@@ -36,7 +36,7 @@ import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, typ
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
-import { freeHostsOk, isGovHost, isPayHost, modeForHosts } from "../gov";
+import { freeHostsOk, govOrUnknownHosts, isGovHost, isPayHost, modeForHosts } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL } from "../policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -1815,10 +1815,12 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       const loopSend = !!rp && loopSendOk(ex, g.target, 1);
       const body = rp ? (ex!.keep ?? []).filter((s) => rp.stepIds.includes(s.id)) : [];
       const sendId = rp?.stepIds.at(-1);
-      const taken = loopSend && ex!.iter! > 1 ? await takeCover(t, l.runId, { stepId: sendId!, count: rp!.count, names: coverNames(body) }) : "none";
-      if (cur.training?.extend && !loopSend) await endCover(t, l.runId); // a SUBMIT that is not the loop's Send never rides a cover
+      // D-integ-review1 (L4): on a government portal (or with no host known) one Yes never covers N Submits: each is asked.
+      const gov = govOrUnknownHosts([l.host, host, ...(cur.training?.domains ?? [])]);
+      const taken = loopSend && !gov && ex!.iter! > 1 ? await takeCover(t, l.runId, { stepId: sendId!, count: rp!.count, names: coverNames(body) }) : "none";
+      if (cur.training?.extend && (!loopSend || gov)) await endCover(t, l.runId); // a SUBMIT that is not the loop's Send (or is on a government portal) never rides a cover
       const fm = Object.fromEntries((await runValueNames(t, l.runId)).map((v) => [v.name, { label: v.label }]));
-      const words = loopSend && rp!.count > 1 && ex!.iter === 1 ? coverWords({ steps: ex!.keep ?? [], repeat: { from: rp!.stepIds[0]!, to: sendId!, count: rp!.countName } }, fm as never) : undefined;
+      const words = loopSend && !gov && rp!.count > 1 && ex!.iter === 1 ? coverWords({ steps: ex!.keep ?? [], repeat: { from: rp!.stepIds[0]!, to: sendId!, count: rp!.countName } }, fm as never) : undefined;
       if (taken === "covered") {
         coverGate = gate.id; // the owner's one Yes covers this Send: no card to answer, no panel button; its own audit row below
         return;
