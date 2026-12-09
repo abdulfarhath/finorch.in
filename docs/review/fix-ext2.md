@@ -1,4 +1,4 @@
-STATUS: READY TBD
+STATUS: READY 91d55d3c (code; the tip adds only this line)
 
 # fix-ext2 (extension: focused-click and TYPE read-back)
 
