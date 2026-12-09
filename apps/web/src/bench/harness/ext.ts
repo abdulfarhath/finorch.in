@@ -16,6 +16,7 @@
  * Every frame in and out is logged; each `progress` frame is logged WITH the page state at that moment (the
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
+import { sleepReal } from "./clock";
 import { allowedWithRefetch } from "../../../../extension/src/allow-check.ts";
 import { withPressId } from "../../../../extension/src/press-id";
 import { createHash } from "node:crypto";
@@ -157,8 +158,11 @@ export class FakeExtension {
     private readonly probe: (tab: Tab | undefined) => Record<string, unknown> | null,
   ) {}
 
-  private allowed(): Promise<string[]> {
-    return (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
+  private async allowed(): Promise<string[]> {
+    const hosts = await (this.cache ??= this.fetchAllowed().then((h) => { this.allowFetches++; return h; }));
+    // The real read crosses chrome.* (an async hop, never a bare microtask): keep that hop so act timing in the bench stays as before the cache.
+    await sleepReal(2);
+    return hosts;
   }
 
   /** background.ts: pair / permissions.onAdded / a start drop the cache (the next read fetches). */
