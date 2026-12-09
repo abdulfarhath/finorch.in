@@ -12,6 +12,7 @@ import { AiError, call, type CallCtx, type CodeTool } from "@orchesh/ai-proxy";
 import type { AiPurpose, Template } from "@orchesh/shared";
 import { AI_CONTEXT, CATALOG, catalogEntry } from "@/components/templates/catalog";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
+import { modelOpt } from "../ai/models";
 
 type CardContext = keyof typeof AI_CONTEXT;
 
@@ -85,7 +86,7 @@ export async function showCard(
 ): Promise<ShowCardResult> {
   try {
     const { output, turns } = await call(
-      { purpose: req.purpose, prompt: req.prompt, vars: req.vars, schema: zShowCard(req.context), tool: showCardTool(req.context) },
+      { purpose: req.purpose, prompt: req.prompt, vars: req.vars, schema: zShowCard(req.context), tool: showCardTool(req.context), ...modelOpt("route") },
       ctx,
     );
     return { card: output, fallback: false, turns };

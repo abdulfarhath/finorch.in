@@ -25,7 +25,7 @@ import { runValueNames } from "../sessions";
 import { fileSlotNames } from "../file-slots";
 import { guideWithRules } from "../memory/memory";
 import { qualityFirst, rulesForUser } from "../policy";
-import { MODEL_IDS, modelFor } from "../ai/models";
+import { lowEffortAllowed, MODEL_IDS, modelFor } from "../ai/models";
 import { acceptShot } from "../ai/shot";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
@@ -296,7 +296,7 @@ export async function runAiStats(tx: Tx, runId: string) {
   const rows = await tx.select().from(aiUsage).where(and(eq(aiUsage.runId, runId), eq(aiUsage.purpose, "explore")));
   const large = process.env.MODEL_LARGE;
   const calls = rows.length;
-  const largeCalls = rows.filter((r) => r.model === large).length;
+  const largeCalls = rows.filter((r) => r.model === large || r.model === MODEL_IDS.opus).length;
   const smallCalls = calls - largeCalls;
   const weighted = rows.reduce((n, r) => n + weightedTokens(r), 0);
   const read = rows.reduce((n, r) => n + r.cacheReadT, 0);
@@ -371,11 +371,11 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   });
   // Q1: in quality mode there is no small-first ladder: one model per role (lib/ai/models.ts), plain requests (no growing chat).
   const role = input.role ?? "page";
-  // FAST-LEARN C7: page reading is a routine step: the fast model at LOW effort. Only when code says the step is hard (a
+  // FAST-LEARN C7 (FINORCH_MODEL_TIER=fast only; the accurate default is Opus at the prompt's own effort): page reading is a routine step: the fast model at LOW effort. Only when code says the step is hard (a
   // retry-ladder rung, a STUCK answer, a schema failure: pickTier) does it go up to the big model at its own effort.
   const stuckUp = role === "page" && (picked.why === "ladder" || picked.why === "stuck" || picked.why === "schema");
   const model = stuckUp && quality ? MODEL_IDS.opus : modelFor(role);
-  const routine = quality && !!model && role === "page" && !stuckUp;
+  const routine = quality && !!model && role === "page" && !stuckUp && lowEffortAllowed();
   const { tier, why }: { tier: Tier; why: TierWhy } = quality && model ? { tier: "large", why: "quality" } : picked;
   const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
   // A chat pays only where several acts follow on ONE long page (a form: two or more fields); its first turn costs a 1.25x write.
