@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tx } from "@orchesh/db";
-import { learnPostSafe, learnPreSafe, type LearnCtx, type Pre } from "./step-learn";
+import { ELEMENT_FAILS, learnPostSafe, learnPre, learnPreSafe, type LearnCtx, type Pre } from "./step-learn";
 import { preferFor, preferStep, recordStep, stepKeyOf, targetOnPage, type Prefer } from "./step-memory";
 
 const step = { op: "TYPE", target: { role: "textbox", label: ["Search"] } };
@@ -31,6 +31,13 @@ test("H4: the stored page signature must equal the page's", () => {
   assert.equal(preferStep(step, { ...prefer, pageSig: undefined }, one, "P1"), step, "no stored page: no swap");
   assert.equal(preferFor({ candidates: [{ ...prefer, pageSig: "P0" }, prefer] }, "P1"), prefer, "the candidate of this page is taken");
   assert.equal(preferFor({ candidates: [{ ...prefer, pageSig: "P0" }] }, "P1"), undefined);
+});
+
+test("LOW: preferFor skips a candidate equal to the saved target and tries the next one", () => {
+  const same: Prefer = { role: "textbox", label: " search ", score: 5, pageSig: "P1" };
+  assert.equal(preferFor({ candidates: [same, prefer] }, "P1", step.target), prefer);
+  assert.equal(preferFor({ candidates: [same] }, "P1", step.target), undefined);
+  assert.equal(preferFor({ candidates: [same] }, "P1"), same, "no saved target given: unchanged");
 });
 
 test("H4: a secret element is never preferred", () => {
@@ -83,4 +90,24 @@ test("M2: a write is one INSERT ... ON CONFLICT DO UPDATE (no select-then-insert
   } as unknown as Tx;
   await recordStep(tx, { userId: "u", site: "wa.test", stepKey: "type:search", role: "textbox", label: "Search", ok: true, waitMs: 500 });
   assert.deepEqual(seen, ["upsert", "upsert"], "the wait row and the element row are both upserts");
+});
+
+test("MED: a BLOCKED failure (a login, OTP, captcha, payment or submit gate page) is never counted", async () => {
+  let calls = 0;
+  const run: LearnCtx["run"] = async () => { calls++; throw new Error("must not be touched"); };
+  await learnPostSafe(mkCtx(run), pre({ missed: true, found: false, waited: 1500 }), step as never, { ok: false, failure: "blocked", pageSig: "P1" });
+  assert.equal(calls, 0, "blocked: no row read or written, no doubled wait");
+  assert.ok(!ELEMENT_FAILS.has("blocked"));
+  for (const f of ["no_match", "ambiguous", "stale_target"]) assert.ok(ELEMENT_FAILS.has(f));
+});
+
+test("R2: a page with a secret field is never swapped on (learnPre waits, no swap)", async () => {
+  const els = [{ id: 1, role: "textbox", label: "Search or start" }, { id: 2, role: "textbox", label: "Password", secret: true }];
+  const run: LearnCtx["run"] = async (fn) => fn({
+    select: () => ({ from: () => ({ where: async () => [{ role: "textbox", label: "Search or start", score: 5, fails: 0, pageSig: "P1", waitMs: 0, lastOkAt: new Date() }] }) }),
+  } as never);
+  const withSecret = await learnPre(mkCtx(run), step as never, snapOf(els as never));
+  assert.equal(withSecret.swapped, undefined, "secret page: no swap");
+  const without = await learnPre(mkCtx(run), step as never, snapOf([els[0]!]));
+  assert.equal(without.swapped, true, "no secret field: the swap happens");
 });

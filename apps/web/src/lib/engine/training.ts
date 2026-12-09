@@ -1390,7 +1390,9 @@ async function settleAct(l: Live, after: Snapshot) {
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
-      await learnSaved(t, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1); // L2: site step memory (the page the element was on)
+      // L2 (MED-2): in a savepoint: a failing memory write never aborts the transaction that saves the step.
+      await t.transaction((sp) => learnSaved(sp, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1))
+        .catch((e) => console.warn(`[learn] learnSaved skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`)); // L2: site step memory (the page the element was on)
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
       // CORE3-B5 (7): the search-submit key is for the click that came right after the TYPE into THIS page's search box and moved the address.
       // Two search-flagged buttons on the page (Search and Clear) are ambiguous: not stored, not served.

@@ -14,6 +14,7 @@ import type { Tx } from "@orchesh/db";
 import type { RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
 import { savedLabel, tagsOfRun } from "../engine/learn-v4";
+import { pageHasSecret } from "../engine/hints";
 import { PROBE_MS, preferFor, preferStep, recallStep, recordStep, stepKeyOf, targetOnPage } from "./step-memory";
 
 export interface LearnCtx {
@@ -29,9 +30,9 @@ export interface LearnCtx {
 
 /**
  * Resolver failures that mean "the element is not here": the only ones the step memory counts against an element.
- * `blocked` = the AI looked at the page and said the step's element is not there (a slow page that is still loading).
+ * `blocked` is NOT one: the AI says BLOCKED on a login, OTP, captcha, payment or submit gate page (resolver.md rule 8a).
  */
-export const ELEMENT_FAILS: ReadonlySet<string> = new Set(["no_match", "ambiguous", "stale_target", "blocked"]);
+export const ELEMENT_FAILS: ReadonlySet<string> = new Set(["no_match", "ambiguous", "stale_target"]);
 
 export interface Pre {
   step: RecipeStep; snap: Snapshot; key?: string; missed: boolean; waited: number; found: boolean; learnedWait: number;
@@ -51,11 +52,16 @@ export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot, o:
   if (targetOnPage(step, snap.els)) return { ...base, key, learnedWait: mem.waitMs };
   // Not on the page. A remembered element that worked on THIS page replaces it (a repair), else the page is waited for:
   // the learned time once, or a short ladder of looks.
-  const swap = (s: Snapshot) => { const s2 = preferStep(step, preferFor(mem, s.page_sig), s.els, s.page_sig); return s2 === step ? undefined : s2; };
+  // R2 / D-cc1: a page that holds a secret field (password, OTP, PIN, captcha) is never swapped on: a TYPE meant for a secret
+  // field must not land in another box. The page is waited for, nothing more.
+  const swap = (s: Snapshot) => { if (pageHasSecret(s)) return undefined; const s2 = preferStep(step, preferFor(mem, s.page_sig, step.target), s.els, s.page_sig); return s2 === step ? undefined : s2; };
   let cur = snap;
   const first = swap(cur);
   if (first && targetOnPage(first, cur.els)) return { ...base, step: first, key, swapped: true, learnedWait: mem.waitMs };
   if (o.noProbe) return { ...base, key, learnedWait: mem.waitMs };
+  // LOW-4: this page already gave a step an element that worked (another element than the saved one; the saved label is simply not its name: the step resolves by the
+  // cache or the label rules), and no wait was ever learned for it. Probing 0.5 s + 1 s on every replay would buy nothing.
+  if (mem.waitMs === 0 && mem.candidates.some((x) => x.pageSig === snap.page_sig && !(x.role === step.target?.role && norm(x.label) === norm(step.target?.label[0] ?? "")))) return { ...base, key };
   let waited = 0;
   const waits = mem.waitMs > 0 ? [mem.waitMs] : [...PROBE_MS];
   let found = false;

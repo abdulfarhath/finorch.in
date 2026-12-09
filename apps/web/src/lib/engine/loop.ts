@@ -160,6 +160,8 @@ interface RunState {
   /** D-fixg: loading waits spent on a page with too few controls (the training back-off, guard.ts); the page whose wait is over. */
   loadWaits?: number;
   loadedSig?: string;
+  /** L2: the probe looks of a step showed another page and the loop started again (`n` times); `waited` = what a found target cost. */
+  reenter?: { stepId: string; n: number; waited?: number };
   noted: Set<string>;
   /** Static text sets by page signature, as last read (sent with WAIT frames). */
   staticSets: Map<string, string[]>;
@@ -879,6 +881,8 @@ function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
   st.planDone = planDoneAfter(st.plan, st.planDone ?? 0, step.intent, { aiStep: by === "code" });
 }
 
+const REENTER_MAX = 2;
+
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
 async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; } // same step again (pause, reconnect, restart): the count goes on (R4)
@@ -887,6 +891,27 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
   const pre = await learnPreSafe(learnCtx(st), step, snap, { noProbe: true }); // L2: the element that worked last time; loadWait owns the wait
+  // L2 (MED-1): the probe looks may have shown ANOTHER page (the human moved on, a redirect): this step is then not resolved on it.
+  // The loop starts again on the fresh look, so behind / here(step) / offPath run on the page that is really up.
+  // The re-entry is counted per step: a page whose controls keep changing (a live list) is not looped on forever. After REENTER_MAX
+  // the fresh look is used only when it is this step's page, else the step goes to the human (page_left). A target the probe FOUND
+  // is a wait learned: it is carried to the re-entered step (`reenter.waited`), which records it (the new control changes the page_sig).
+  if (pre.snap.page_sig !== snap.page_sig) {
+    const n = st.reenter?.stepId === step.id ? st.reenter.n : 0;
+    const there = st.v4 ? v4Pages(st.v4, st.host, pre.snap).has(step.page) : pre.snap.page_sig === step.page;
+    if (n < REENTER_MAX) {
+      st.reenter = { stepId: step.id, n: n + 1, ...(pre.found && pre.waited > 0 ? { waited: pre.waited } : st.reenter?.stepId === step.id && st.reenter.waited ? { waited: st.reenter.waited } : {}) };
+      poll(st, 0);
+      return true;
+    }
+    if (!there) return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(pre.snap.page_sig), ok: false, failureClass: "page_left" } }).then(() => true);
+  } else if (st.reenter) {
+    // The page held still: the re-entry run is over (the count starts again, also after a halt, pause or cap + resume). The wait paid
+    // before it is applied only when the target is there at once; a real miss now (pre.missed) is what is recorded.
+    const w = st.reenter.stepId === step.id ? st.reenter.waited : undefined;
+    st.reenter = undefined;
+    if (w && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = w; }
+  }
   snap = pre.snap;
   const t0 = Date.now();
   const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));
@@ -897,6 +922,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
 
   if (r.ok) {
     await learnPostSafe(learnCtx(st), pre, step, { ok: true, targetId: r.act.target_id, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
+    if (st.reenter?.stepId === step.id) st.reenter = undefined;
     tick(st, step, "code");
     await tx(st, async (t) => {
       await rec(t, st, step.id, { ...base, ok: true, failureClass: null });
