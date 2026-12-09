@@ -93,5 +93,22 @@ export function assertActAllowed(run: { mode: RunMode }, act: Pick<Act, "op">) {
   }
 }
 
-/** D-free (8 Dec): true when any host (a `host:port` too) is a government portal. Free mode never auto-approves a Send / Submit / File there. */
+/** True when any host (a `host:port` too) is a government portal (gov.in / nic.in). */
 export const anyGovHost = (hosts: readonly string[]): boolean => hosts.some((h) => isGovHost(h.replace(/:\d+$/, "")));
+
+/** Payment / checkout hosts by host-name words (the one list: training's outside-page kind and free mode both read it). */
+const PAY_HOST = /(^|[.-])(pay|payment|payments|checkout|razorpay|paytm|stripe|billdesk|payu|ccavenue|juspay|cashfree|phonepe|paypal)([.-]|$)/;
+export const isPayHost = (host: string): boolean => PAY_HOST.test(host.trim().toLowerCase().replace(/:\d+$/, ""));
+
+/**
+ * D-free (8 Dec, "Pay stays mine"): may free mode approve a Send / Submit / File in code for a run on these hosts? Only with at
+ * the live page host known, every host a clean hostname, and none a government portal (R12) or a payment host. Fails closed.
+ */
+export function freeHostsOk(page: string | null | undefined, more: readonly (string | null | undefined)[] = []): boolean {
+  if (!page || page.trim() === "") return false; // the live page host is required: with none (even with known domains) it asks
+  const hs = [page, ...more].filter((h): h is string => !!h && h.trim() !== "");
+  return hs.every((h) => {
+    const b = bareHost(h.replace(/:\d+$/, ""));
+    return b !== null && !isGovHost(b) && !PAY_HOST.test(b);
+  });
+}

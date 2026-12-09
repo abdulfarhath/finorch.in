@@ -40,9 +40,9 @@ import {
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { later } from "../later";
-import { textHash, type Snapshot } from "@orchesh/snapshot";
+import { livePaymentOnPage, textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
-import { ActNotAllowedError, anyGovHost, assertActAllowed, runModeFor, setRunMode } from "../gov";
+import { ActNotAllowedError, assertActAllowed, freeHostsOk, runModeFor, setRunMode } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
 import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
@@ -442,6 +442,8 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
+  // Round 5c: a saved Submit / Send step whose LIVE page now says payment is a PAYMENT turn ("your turn: pay"), not "Click Submit?".
+  if (kind === G.SUBMIT && stepId && livePaymentOnPage(st.snap, approveTargetOf(st.recipe.steps.find((s) => s.id === stepId))?.label)) kind = G.PAYMENT;
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let covered: { gateId: string; used: number; free?: boolean } | undefined; // EXT: this Send is covered by the owner's one Yes for N; free = approved by code (D-free)
   const status = await tx(st, async (t) => {
@@ -467,8 +469,9 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     // D-free (8 Dec, "Pay stays mine"): free mode ON approves a Send / Submit / File in code, never a PAYMENT, and never on a government portal (R12).
-    const free = (await freeMode(t, st.userId)) && !anyGovHost([...st.recipe.domains, ...(st.host ? [st.host] : [])]);
+    const free = (await freeMode(t, st.userId)) && freeHostsOk(st.host, st.recipe.domains);
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
+    const livePay = !!approve && livePaymentOnPage(st.snap, approve.label); // MED-2: the live label says payment: code never approves
     // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
     const label = approve?.label?.replace(/\s+/g, " ").trim().slice(0, 40) || undefined;
     if (label !== st.approveLabel) { st.approveLabel = label; await saveState(t, st); }
@@ -476,7 +479,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // D-free: free mode ON approves the Send / Submit / File in code: no card, no panel button. Once per step per run
     // (a click that did not land is asked as usual, never clicked twice). The check, frame and audit row follow in coverClick.
     const freeKey = `${stepId}|${st.snap?.page_sig ?? ""}`;
-    if (prev?.kind !== kind && approve && free && !(st.freeTried ??= new Set()).has(freeKey)) {
+    if (prev?.kind !== kind && approve && free && !livePay && !(st.freeTried ??= new Set()).has(freeKey)) {
       st.freeTried.add(freeKey);
       covered = { gateId: gate.id, used: 0, free: true };
     } else if (prev?.kind !== kind && approve) {
@@ -486,7 +489,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
       const n = lp ? (st.recipe.steps.filter((s) => baseId(s.id) === lp.base).length) : 0;
       const names = lp && st.base ? coverNames(st.base.steps.filter((s) => loopStepOf(st.base!, s.id))) : [];
       const isSend = !!lp && st.base?.repeat && lp.base === loopIds(st.base).at(-1);
-      const taken = lp && isSend && lp.n > 1 ? await takeCover(t, st.runId, { stepId: lp.base, count: n, names }) : "none";
+      const taken = lp && isSend && lp.n > 1 && !livePay ? await takeCover(t, st.runId, { stepId: lp.base, count: n, names }) : "none";
       const words = lp && n > 1 && lp.n === 1 && st.base ? coverWords(st.base, st.fieldmap) : undefined;
       if (taken === "covered") covered = { gateId: gate.id, used: n }; // covered: no [Yes] card and no panel approve, its own audit row follows
       else {
@@ -1439,7 +1442,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   st.snap = snapshot;
   st.epoch = epoch;
   st.stale = false;
-  if (host) st.host = host;
+  st.host = host; // round 4: a snapshot without a host leaves the host unknown (free mode then asks), never an older one
   if (host && (await newSite(st, host))) {
     if (head?.result) settle(st, head, head.result, snapshot);
     return;

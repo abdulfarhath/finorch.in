@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SnapEl, Snapshot } from "./core.ts";
-import { gateOfControl, gateOfFacts, scanGates } from "./gates.ts";
+import { gateKindOfText, gateOfControl, gateOfFacts, livePaymentOnPage, scanGates } from "./gates.ts";
 
 const page = (els: Omit<SnapEl, "id">[]): Snapshot => ({ page_sig: "p", url_path: "/login", text_hashes: [], els: els.map((e, id) => ({ ...e, id })) });
 const user = (state: "empty" | "filled"): Omit<SnapEl, "id"> => ({ role: "textbox", label: "User name", state });
@@ -140,4 +140,106 @@ test("the strongest label wins over SUBMIT, whichever label holds it (never firs
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Pay now", "Send"] })?.kind, "PAYMENT", "order does not matter");
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Submit", "Sign with DSC"] })?.kind, "DSC", "aria Submit + text Sign with DSC");
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: [null, "Submit", "", "Send"] })?.kind, "SUBMIT", "SUBMIT alone stays SUBMIT");
+});
+
+// D-free (8 Dec, "Pay stays mine"): every money-moving label is a PAYMENT, above SUBMIT; a plain Send / Submit is not.
+const PAY_LABELS = ["Submit payment", "Submit order", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
+  "Make payment", "Make a payment", "Continue to payment", "Approve payment", "Authorise payment", "Pay", "Pay now", "Send money", "Transfer money", "Transfer funds",
+  "Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer",
+  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Submitting the order", "Placing the order",
+  "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now", "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay"];
+test("gates: every pay / purchase label is PAYMENT (one test per label)", () => {
+  for (const l of PAY_LABELS) {
+    assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+});
+
+test("gates: nav and content labels are NOT payments", () => {
+  for (const l of ["Check out this video", "Buy me a coffee", "Payments", "Payment history", "Payment settings", "View payments", "Transfer chat",
+    "Transfer ownership", "Paying", "Check out the new features", "🔒 Check out this video", "Checkout history", "Secure your account", "Upgrade available", "Subscribed", "Buy me a coffee ☕", "Book a demo", "Add to cart", "Confirm", "Approve", "Proceed", "Continue", "Submit", "Send", "Send message", "Submit feedback", "File return"]) {
+    assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
+    assert.notEqual(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+});
+
+test("gates: gateKindOfText keeps rule sentences about purchases as a payment", () => {
+  for (const t of ["ask before Purchase/Subscribe/Renew", "Always ask me before you click Pay", "ask me before you buy anything", "check with me before I upgrade"]) assert.equal(gateKindOfText(t), "PAYMENT", t);
+  assert.equal(gateKindOfText("ask before sending messages"), undefined);
+  assert.equal(gateKindOfText("always ask before you submit the form"), "SUBMIT");
+});
+
+// Round 5 (Opus review H1/M1/L1): money shape and anchored phrases, never a synonym list.
+const MONEY_LABELS = ["Send ₹500", "Send $50", "Send €5", "Submit transaction", "Confirm transfer", "Initiate payment", "Authorize the transaction", "Proceed to buy", "Confirm subscription",
+  "Buy now ₹ 499", "Buy now Rs 499", "Buy now INR 499", "Buy now $4.99/mo", "Buy now (₹499)", "Checkout (₹499)", "Subscribe for ₹199", "Subscribe ₹199/month", "Buy for ₹499",
+  "Buy Now →", "Checkout →", "Buy · ₹499", "Buy now\u200f", "Buy now with 1-Click", "Send Rs.500", "Transfer 500 ₹", "Pay\u200bnow", "\u2060Pay ₹499", "Buy\u00a0now", "Bu\u00ady now", "ＢＵＹ ＮＯＷ"];
+test("gates: a currency amount or an anchored money phrase in any control label is PAYMENT (H1, M1, L1, L2)", () => {
+  for (const l of MONEY_LABELS) {
+    assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+});
+test("gates: sends and submits without money stay ordinary (free mode clicks them)", () => {
+  for (const l of ["Send", "Send message", "Confirm and send", "Submit feedback", "Submit form", "Send 2 files", "Save 3 changes"]) assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
+});
+test("gates: soft purchase phrases guard their own control and open no page-wide payment gate (M2)", () => {
+  for (const l of ["Subscribe to newsletter", "Upgrade to Pro", "Book now and save"]) {
+    assert.deepEqual(gateOfControl("button", l), { kind: "PAYMENT", opens: false }, l);
+  }
+  const els = [{ id: 1, role: "button", label: "Upgrade to Pro" }, { id: 2, role: "button", label: "Next" }, { id: 3, role: "button", label: "Save" }] as never;
+  const s = scanGates({ els } as never);
+  assert.equal(s.gates.length, 0, "no gate opens");
+  assert.equal(s.controls.get(1), "PAYMENT", "the Upgrade control itself is guarded (asks)");
+  assert.equal(s.controls.has(2), false, "Next is ordinary");
+  assert.equal(s.controls.has(3), false, "Save is ordinary");
+  assert.deepEqual(gateOfControl("button", "Upgrade to Pro ₹499"), { kind: "PAYMENT", opens: true }, "with an amount it is a hard payment");
+});
+
+// Round 5b (Opus re-review): money in a long / nested / padded label is still a payment; never SUBMIT from the SEND fallback.
+test("gates: money in a long, nested or padded button label is PAYMENT (HIGH-1)", () => {
+  const long = "Send ₹500 to Rahul Sharma at the flat number 12 near the Bandra station in Mumbai for the dinner";
+  const cases: [string, boolean][] = [["Send ₹500 to Chinnu Kumar now", true], [long, false], ["Send ₹500" + "\u200c".repeat(90), false], ["Pay ₹500 to Rahul Sharma for dinner at the Bandra station in Mumbai last night", false]];
+  for (const [l, nested] of cases) {
+    assert.equal(gateOfFacts({ tag: "button", labels: [l], nested })?.kind, "PAYMENT", l.slice(0, 40));
+    assert.equal(gateOfControl("button", l, false, nested)?.kind, "PAYMENT", l.slice(0, 40));
+  }
+  assert.equal(gateOfControl("button", "Send ₹500", false, false)?.opens, true, "an own label opens");
+  assert.equal(gateOfControl("button", long)?.opens, false, "a long one guards its control only");
+  assert.equal(gateOfControl("button", "Send the report to Rahul Sharma about the flat number 12 near the Bandra station in Mumbai")?.kind, "SUBMIT", "no money: the send fallback as before");
+});
+test("gates: the amount may follow the number (LOW)", () => {
+  for (const l of ["Send 500 INR", "Send 500 Rs", "Send 500rs.", "Buy 2 inr"]) assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+  assert.notEqual(gateOfControl("button", "Send 2 files")?.kind, "PAYMENT");
+});
+test("gates: a soft PAYMENT checkbox is not a declaration; a money filter checkbox guards only itself (MED-1)", () => {
+  const els = [{ id: 1, role: "checkbox", label: "Subscribe to newsletter" }, { id: 2, role: "button", label: "Create account" }, { id: 3, role: "button", label: "Next" }] as never;
+  const s = scanGates({ els } as never);
+  assert.equal(s.gates.length, 0);
+  assert.equal(s.controls.has(2), false, "Create account is ordinary");
+  assert.equal(s.controls.has(3), false, "Next is ordinary");
+  const f = scanGates({ els: [{ id: 1, role: "checkbox", label: "Under ₹500" }, { id: 2, role: "button", label: "Next" }] } as never);
+  assert.equal(f.gates.length, 0, "a price filter opens no gate");
+  assert.equal(f.controls.get(1), "PAYMENT", "but the checkbox itself is guarded");
+  assert.equal(f.controls.has(2), false);
+  const d = scanGates({ els: [{ id: 1, role: "checkbox", label: "I hereby declare the details are true" }, { id: 2, role: "button", label: "Next" }] } as never);
+  assert.equal(d.controls.get(2), "SUBMIT", "a real declaration still guards the buttons");
+});
+
+test("gates: a long link that sends or pays an amount is PAYMENT (guard only); a product link is ordinary (round 5c)", () => {
+  for (const l of ["Send ₹500 to Chinnu", "Pay ₹500 to Chinnu Kumar", "Send ₹500 to Chinnu Kumar for the dinner at the Bandra station last night"]) {
+    assert.deepEqual(gateOfControl("link", l), { kind: "PAYMENT", opens: false }, l);
+    assert.equal(gateOfFacts({ tag: "a", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+  for (const l of ["iPhone 15 – ₹79,900", "Cheap phones under ₹500 this week", "Send feedback to the team about this page"]) assert.equal(gateOfControl("link", l), undefined, l);
+});
+test("gates: livePaymentOnPage (the live page says payment at a saved approve step)", () => {
+  const snap = (els: object[]) => ({ els } as never);
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500" }]), "Send"), true, "an own money button");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500 to Rahul Sharma at the flat number 12 near the Bandra station" }]), "Send"), true, "a long one holding the saved label");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send" }]), "Send"), false);
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Upgrade to Pro" }, { id: 2, role: "button", label: "Send" }]), "Send"), false, "a soft banner is not the target");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500", state: "disabled" }]), "Send"), false, "disabled controls do not count");
+  assert.equal(livePaymentOnPage(undefined, "Send"), false);
 });

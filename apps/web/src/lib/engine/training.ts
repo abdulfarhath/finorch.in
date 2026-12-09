@@ -36,7 +36,7 @@ import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, typ
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
-import { anyGovHost, isGovHost, modeForHosts } from "../gov";
+import { freeHostsOk, isGovHost, isPayHost, modeForHosts } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL } from "../policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -1546,7 +1546,10 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
   let freeGate = false; // D-free: coverGate was opened by free mode (approved by code, no card)
   // D-free (8 Dec, "Pay stays mine"): free mode approves a Send / Submit / File in code, never a PAYMENT, never on a government portal (R12).
-  const free = (await db(l, (t) => freeMode(t, l.userId))) && !anyGovHost([...(l.host ? [l.host] : []), ...(host ? [host] : [])]);
+  // M1: it needs a known, clean host that is not a gov or payment host (the tab, the page, the run's domains, the start URL); no host = it asks.
+  const cur0 = await current(l);
+  const free = (await db(l, (t) => freeMode(t, l.userId))) &&
+    freeHostsOk(l.host, [host, ...(cur0?.tr.domains ?? []), cur0?.tr.startUrl ? openHost(cur0.tr.startUrl) : null]);
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -2391,11 +2394,10 @@ export async function siteRuleDecided(tx: Tx, user: { id: string }, domain: stri
 
 // shortcut: sign-in / payment pages are told apart by host name words; any other outside page is not saved as a gate step (gate_kind has no generic kind; no migration here) — upgrade: a generic OUTSIDE gate kind (enum + migration) so replay expects every outside page
 const SIGN_IN_HOST = /(^|[.-])(accounts?|login|signin|sign-in|auth|sso|id|identity|oauth|passport)([.-]|$)/;
-const PAY_HOST = /(^|[.-])(pay|payment|payments|checkout|razorpay|paytm|stripe|billdesk|payu|ccavenue|juspay|cashfree|phonepe|paypal)([.-]|$)/;
 
 /** The gate an outside page is saved as: payment / sign-in host, or a sign-in control on the page it left. */
 function awayKind(host: string, before: Snapshot | undefined): "LOGIN" | "PAYMENT" | undefined {
-  if (PAY_HOST.test(host)) return "PAYMENT";
+  if (isPayHost(host)) return "PAYMENT";
   if (SIGN_IN_HOST.test(host)) return "LOGIN";
   if (before && (before.els.some((e) => e.secret) || scanGates(before).gates.some((g) => g.kind === "LOGIN"))) return "LOGIN";
   return undefined;
