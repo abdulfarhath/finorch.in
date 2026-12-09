@@ -8,6 +8,7 @@ Code or patterns adapted from other projects. Each row names what was taken, whe
 | [jsdom/jsdom](https://github.com/jsdom/jsdom) 29.1.1 | Dependency only (no code copied): the bench's pages; already a devDependency of apps/simulator (D-bench1) | `apps/web/src/bench/harness/browser.ts` | MIT |
 | [@wanasapps/zoho-auth](https://www.npmjs.com/package/@wanasapps/zoho-auth) 1.3.1 (`src/dc.js`) and [@wanasapps/zoho-api](https://www.npmjs.com/package/@wanasapps/zoho-api) 1.5.2 (`src/registry.js`), through the owner's vcfo-suite port | Zoho data-centre hosts (accounts, zohoapis, product domains) and the Books / Invoice / CRM / Payroll / People base URLs (D-172) | `apps/web/src/lib/connections/providers/zoho/dc.ts` (MIT header in the file) | MIT (below) |
 | [microsoft/presidio](https://github.com/microsoft/presidio) (presidio-analyzer, `InPanRecognizer`, `InAadhaarRecognizer`) | Context word lists for Indian PAN and Aadhaar (a failing check next to these words still counts as an id) | `packages/ai-proxy/src/scan.ts` (`PAN_CONTEXT`, `AADHAAR_CONTEXT`) | MIT (below) |
+| [browser-use/browser-use](https://github.com/browser-use/browser-use) | Ideas only, no code copied (FAST-LEARN): several acts per model call, "speed matters" short answers, mark new elements, send the visible part | `prompts/system/explorer.md`, `packages/snapshot/src/core.ts` (`toBudgetTable`) | MIT |
 
 ## MIT License (microsoft/presidio)
 

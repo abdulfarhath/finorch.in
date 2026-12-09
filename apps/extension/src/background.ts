@@ -1028,8 +1028,8 @@ function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
  * Never during a gate (FX7.1): callers check first.
  */
 async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | null> {
-  const tab = await waitLoaded(tabId);
-  const hosts = await loadAllowlist();
+  // FAST-LEARN C9: the allow-list is read while the page loads (two independent waits at once).
+  const [tab, hosts] = await Promise.all([waitLoaded(tabId), loadAllowlist()]);
   if (tab?.status !== "complete" || !isAllowedUrl(tab.url, hosts)) return null;
   const frames = await inject(tabId); // no-op in frames that already have it
   if (frames[0] !== 0) return null;

@@ -595,7 +595,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       const d = await declineSubmit(tx, runId, pii ? undefined : instead);
       if (!d) return ok("OK, I will not click it. Press it yourself in the tab when you want, or stop the run.");
       moved(d.run);
-      await auditAs(tx, who(user), "run.reject_click", runId);
+      await auditAs(tx, who(user), "run.reject_click", runId, d.gateId ?? undefined);
       out.after.push(() => sendToRun(d.run.id, { t: "gate_closed" }));
       return ok(declinedWords(d.steered));
     },

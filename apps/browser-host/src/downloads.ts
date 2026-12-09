@@ -21,8 +21,8 @@ import type { CdpEvent, CdpLike } from "./cdp.ts";
 import { event } from "./chrome-shim.ts";
 import { profileName } from "./chrome-launch.ts";
 
-/** Chrome's download ids: UUID-like. Anything else is never turned into a path. */
-export const GUID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
+export { GUID_RE } from "./guid.ts";
+import { GUID_RE } from "./guid.ts";
 /** How long a finished file's bytes wait in memory for the worker to take them. */
 export const MEMORY_TTL_MS = 120_000;
 /** The longest a download may stay on disk (running, or left behind by a crash of the worker). */
@@ -66,6 +66,17 @@ interface Entry {
   timer?: NodeJS.Timeout;
 }
 
+/** File access for a download directory the host process cannot open itself (launcher-backed). Every method is for ONE user's directory. */
+export interface DownloadFiles {
+  /** Empty the directory (create it when missing), owned by the user's Chrome uid, mode 0700. */
+  prepare(): Promise<void>;
+  /** The bytes of `<dir>/<guid>` (a regular file, no symlink, at most `max` bytes), else undefined. */
+  read(guid: string, max: number): Promise<Buffer | undefined>;
+  /** Remove `<dir>/<guid>` and its `.crdownload`. */
+  wipe(guid: string): Promise<void>;
+  list(): Promise<string[]>;
+}
+
 export interface DownloadsOptions {
   /** The user's own download directory (created 0700). */
   dir: string;
@@ -73,6 +84,8 @@ export interface DownloadsOptions {
   frameUrl?: (frameId: string) => string | undefined;
   /** true = refuse this URL (SSRF rules). A refused download is cancelled and never shown to the worker. */
   blocked?: (url: string) => Promise<boolean>;
+  /** The files live where the host's own uid cannot reach (Chrome runs as the user's own uid): the root launcher does the file work. */
+  files?: DownloadFiles;
   maxBytes?: number;
   /** Total bytes of finished files held in memory (default MAX_HELD_BYTES). */
   maxHeldBytes?: number;
@@ -108,9 +121,12 @@ export class ServerDownloads {
 
   /** Create the directory (empty, 0700), tell Chrome to save into it and report every download. */
   async start(): Promise<void> {
-    await rm(this.dir, { recursive: true, force: true }); // nothing from an earlier session stays
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    await chmod(this.dir, 0o700);
+    if (this.o.files) await this.o.files.prepare(); // the root launcher owns the directory (Chrome runs as another uid)
+    else {
+      await rm(this.dir, { recursive: true, force: true }); // nothing from an earlier session stays
+      await mkdir(this.dir, { recursive: true, mode: 0o700 });
+      await chmod(this.dir, 0o700);
+    }
     this.off = this.cdp.on((e) => this.handle(e));
     await this.cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: this.dir, eventsEnabled: true });
   }
@@ -125,7 +141,8 @@ export class ServerDownloads {
     }
     this.entries.clear();
     this.byGuid.clear();
-    await rm(this.dir, { recursive: true, force: true }).catch(() => undefined);
+    if (this.o.files) await this.o.files.prepare().catch(() => undefined); // empties the directory
+    else await rm(this.dir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   /** CDP events (browser level, no session). Handled one after the other, so a download's events keep their order. */
@@ -264,6 +281,7 @@ export class ServerDownloads {
   private async readFile(guid: string): Promise<Buffer | undefined> {
     const path = this.filePath(guid);
     if (!path) return undefined;
+    if (this.o.files) return this.o.files.read(guid, this.max).catch(() => undefined);
     let h;
     try {
       h = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); // a symlink is refused here (ELOOP)
@@ -281,6 +299,7 @@ export class ServerDownloads {
 
   /** Remove the finished file and Chrome's partial one. Never anything else. */
   private async wipe(guid: string): Promise<void> {
+    if (this.o.files) return void (await this.o.files.wipe(guid).catch(() => undefined));
     for (const s of ["", ".crdownload"]) {
       const p = this.filePath(guid, s);
       if (p) await rm(p, { force: true }).catch(() => undefined);
@@ -312,7 +331,7 @@ export class ServerDownloads {
 
   /** Files left in the directory (tests: "no file stays on the server disk"). */
   async leftOnDisk(): Promise<string[]> {
-    return readdir(this.dir).catch(() => []);
+    return this.o.files ? this.o.files.list().catch(() => []) : readdir(this.dir).catch(() => []);
   }
 }
 

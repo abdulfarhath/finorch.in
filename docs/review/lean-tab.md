@@ -14,14 +14,14 @@ Owner's live WhatsApp test (run 01a25c21): the tab crashed ("Aw, Snap!" error 5)
 
 ## R2 / R3 / gates
 
-- JPEG: the server cannot read JPEG pixels (no decoder in the tree). It checks the header (a real JPEG of the claimed size), the cap and the cover lists (every field, echo and dynamic-text element named covered, rectangles present). The extension decodes the very bytes it sends (after the last encode) and checks every box dark before they leave (`verifyBlack` lossy: 3 px in from the edge, value <= 48). A PNG still gets the server's exact pixel check. Logged: `D-lean-tab`, shortcut 381.
+- JPEG: the server cannot read JPEG pixels (no decoder in the tree). It checks the header (a real JPEG of the claimed size), the cap and the cover lists (every field, echo and dynamic-text element named covered, rectangles present). The extension decodes the very bytes it sends (after the last encode) and checks every box dark before they leave (`verifyBlack` lossy: 3 px in from the edge, value <= 48). A PNG still gets the server's exact pixel check. Logged: `D-lean-tab`, shortcut 387.
 - Gate pages are never photographed (unchanged: `isGatePage` before every ask and in `acceptShot`). The held DONE never skips a gate: the gate scan runs on the look that comes back.
 - The step check only reads; a failed one blocks, it never approves anything.
 
 ## Decisions the owner should know
 
-- Owner asked "no reload when the tab is on the start host". Done, with one more condition: the tab must show the same page the last reload showed. Without it, bench `recipes:teach-with-chat-already-open-full-recipe` (RC-4: a chat left open must not cut search and open out of the saved steps) fails. First run per server start still reloads once (in-memory memory; shortcut 383).
-- Owner asked "a failed check stops the run". Built as: the next act is not sent; the explorer is asked again on the page with the note (existing M1 rule: the step the check was about stays saved, never done twice; bench `step-check-no-keeps-the-page-changing-step` is unchanged). Not an immediate hand-off to the user (shortcut 382).
+- Owner asked "no reload when the tab is on the start host". Done, with one more condition: the tab must show the same page the last reload showed. Without it, bench `recipes:teach-with-chat-already-open-full-recipe` (RC-4: a chat left open must not cut search and open out of the saved steps) fails. First run per server start still reloads once (in-memory memory; shortcut 389).
+- Owner asked "a failed check stops the run". Built as: the next act is not sent; the explorer is asked again on the page with the note (existing M1 rule: the step the check was about stays saved, never done twice; bench `step-check-no-keeps-the-page-changing-step` is unchanged). Not an immediate hand-off to the user (shortcut 388).
 - Replay's per-step confirm shot (`loop.ts` `lookWithShot` in `confirmBefore`) is NOT changed: follow-up.
 - Rows `quality.bench.ts` and `quality-vision.bench.ts` test the mask pipeline and need a shot before explorer calls: they now run with `setLeanShots(false)` (same assertions). The lean policy has its own rows.
 

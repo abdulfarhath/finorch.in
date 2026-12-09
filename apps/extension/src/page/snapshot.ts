@@ -113,6 +113,14 @@ const rectOf = (e: Element) => {
   if (!r) { const b = e.getBoundingClientRect(); r = { left: b.left, right: b.right }; rectMemo.set(e, r); }
   return r;
 };
+/** FAST-LEARN C6: the box has area and lies wholly above or below the viewport (geometry only). A 0x0 box is not "off". */
+function isOff(n: DomLike): boolean {
+  if (!(n instanceof Element)) return false;
+  const r = n.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return false;
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  return r.bottom <= 0 || r.top >= vh;
+}
 function dirOf(n: DomLike): { dir?: "in" | "out"; reg: string } | undefined {
   if (!(n instanceof Element)) return undefined;
   const region = regionOf(n);
@@ -172,7 +180,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     regionMemo = new WeakMap();
     regionInfo = new Map();
     rectMemo = new WeakMap();
-    const res = snapshot(fromDom(document.body, isHidden, isPointer, dirOf), {
+    const res = snapshot(fromDom(document.body, isHidden, isPointer, dirOf, isOff), {
       url: location.href,
       staticSet: (sig) => (req.page_sig === undefined || req.page_sig === sig ? set : undefined),
     });

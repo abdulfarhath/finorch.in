@@ -28,6 +28,8 @@ export interface ModelRequest {
   msgs: string[];
   /** The model the request named (bench-small / bench-large). */
   model: string;
+  /** FAST-LEARN C7: the effort the request asked for (`output_config.effort`), if any. */
+  effort?: string;
   /** Q6: screenshots the request carried (count) and their size in image tokens (ceil(w/28) * ceil(h/28): 28px patches, as lib/ai/shot.ts and platform.claude.com/docs/en/build-with-claude/vision count them). */
   images: number;
   /** Q6: the base64 PNGs themselves (bench only), to look at their pixels. */
@@ -147,6 +149,7 @@ export class ScriptedModel {
     const req: ModelRequest = {
       images: imgs.length, imageTokens, imageData: imgs.map((b) => b.source.data),
       n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs[0] ?? "", msgs, model: params.model, retry, toolSchema: tool?.input_schema,
+      ...((params as { output_config?: { effort?: string } }).output_config?.effort ? { effort: (params as { output_config?: { effort?: string } }).output_config!.effort } : {}),
     };
     this.log.push(req);
     const p = this.policies.get(name);
