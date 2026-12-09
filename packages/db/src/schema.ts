@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { ExtractionMap, HandoverKind, RecipeStep } from "@orchesh/shared";
+import type { ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -452,7 +452,7 @@ export const workSessions = pgTable("work_sessions", {
    */
   kind: text("kind").$type<WorkSessionKind>().notNull().default("work"),
 }, (t) => [uniqueIndex("work_sessions_one_profile").on(t.userId).where(sql`kind = 'profile'`)]);
-export const WORK_SESSION_KINDS = ["work", "profile"] as const;
+export const WORK_SESSION_KINDS = ["work", "profile", "workflow"] as const;
 export type WorkSessionKind = (typeof WORK_SESSION_KINDS)[number];
 
 /** Ciphertext of every real value (R2, R3), keyed by work session. Decrypted only by readValueForTyping (FX1.3). */
@@ -1110,3 +1110,76 @@ export const connectorCalls = pgTable("connector_calls", {
   /** D-rev13 (0018): name -> the value's hash when the approve card was posted (never a value). */
   valueStamps: jsonb("value_stamps").$type<Record<string, string>>(),
 });
+
+// ── Workflows (#5, #14; 0035; D-wf1) ─────────────────────────────────────────
+// Saved skills chained into one workflow. Definitions hold value NAMES only (R2); versions are hashed and signed (R8).
+
+export const workflows = pgTable("workflows", {
+  ...owned(),
+  name: text("name").notNull(),
+  /** 5-field cron read in Asia/Kolkata; null = no schedule. */
+  schedule: text("schedule"),
+  /** When the schedule is next due (the jobs tick starts a run at or after it). */
+  nextDueAt: ts("next_due_at"),
+  archived: boolean("archived").notNull().default(false),
+}, (t) => [index("workflows_user_idx").on(t.userId)]);
+
+export const workflowVersions = pgTable("workflow_versions", {
+  ...owned(),
+  workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  definition: jsonb("definition").$type<WorkflowDefinition>().notNull(),
+  contentHash: text("content_hash").notNull(),
+  kmsSignature: text("kms_signature"),
+  status: text("status").$type<"draft" | "approved" | "retired">().notNull().default("draft"),
+  ...approval(),
+}, (t) => [unique("workflow_versions_unique").on(t.workflowId, t.version), index("workflow_versions_user_idx").on(t.userId)]);
+
+export const workflowRuns = pgTable("workflow_runs", {
+  ...owned(),
+  workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  versionId: uuid("version_id").notNull().references(() => workflowVersions.id),
+  /** The work session whose vault holds this run's values (by name). */
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id, { onDelete: "cascade" }),
+  chatId: uuid("chat_id"),
+  trigger: text("trigger").$type<WorkflowTrigger>().notNull(),
+  status: text("status").$type<WorkflowRunStatus>().notNull().default("running"),
+  /** Index of the block being run (or next to run). */
+  cursor: integer("cursor").notNull().default(0),
+  blocks: jsonb("blocks").$type<WorkflowBlockState[]>().notNull().default([]),
+  /** A wait block's end: the jobs tick wakes the run then. */
+  wakeAt: ts("wake_at"),
+  endedAt: ts("ended_at"),
+}, (t) => [index("workflow_runs_user_idx").on(t.userId, t.workflowId)]);
+
+/** #14: per workflow, a recipient / URL the owner answered once (salted hash, never the address). */
+export const workflowTargets = pgTable("workflow_targets", {
+  ...owned(),
+  workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<"email" | "http">().notNull(),
+  targetHash: text("target_hash").notNull(),
+  verdict: text("verdict").$type<"allow" | "deny">().notNull(),
+}, (t) => [unique("workflow_targets_unique").on(t.workflowId, t.kind, t.targetHash)]);
+
+/** #14: hosts an HTTP block of this user may call. */
+export const httpAllowlist = pgTable("http_allowlist", {
+  ...owned(),
+  host: text("host").notNull(),
+}, (t) => [unique("http_allowlist_unique").on(t.userId, t.host)]);
+
+/**
+ * #14 (0036): the owner's one question for a new recipient / URL of a workflow run. Hashes only (never the address);
+ * Yes -> workflow_targets allow, No -> deny. One per (run, block).
+ */
+export const workflowAsks = pgTable("workflow_asks", {
+  ...owned(),
+  workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  workflowRunId: uuid("workflow_run_id").notNull().references(() => workflowRuns.id, { onDelete: "cascade" }),
+  blockId: text("block_id").notNull(),
+  kind: text("kind").$type<"email" | "http">().notNull(),
+  targetHashes: text("target_hashes").array().notNull(),
+  status: text("status").$type<"pending" | "yes" | "no">().notNull().default("pending"),
+  answeredAt: ts("answered_at"),
+  /** MED-1: set on a run's ask that waits on another run's card (same workflow, same targets): no card of its own. */
+  viaAskId: uuid("via_ask_id").references((): AnyPgColumn => workflowAsks.id, { onDelete: "set null" }),
+}, (t) => [unique("workflow_asks_unique").on(t.workflowRunId, t.blockId)]);

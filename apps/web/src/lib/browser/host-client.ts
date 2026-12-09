@@ -16,17 +16,17 @@ export function hostConfig(env: NodeJS.ProcessEnv = process.env): { url: string;
 export function httpHostClient(cfg: { url: string; secret: string }, fetchImpl: typeof fetch = fetch): HostClient {
   const headers = { "content-type": "application/json", "x-host-secret": cfg.secret };
   const post = async (path: string, body: unknown): Promise<unknown> => {
-    const r = await fetchImpl(`${cfg.url}${path}`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(45_000) });
+    const r = await fetchImpl(`${cfg.url}/${path}`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(45_000) });
     if (!r.ok) throw new Error(`browser host ${path} ${r.status}`);
     return r.json();
   };
   return {
     start: async ({ userId, start, pairCode }) => {
-      const r = (await post("/sessions/start", { userId, start, ...(pairCode ? { pairCode } : {}) })) as { ok?: boolean; error?: string } | undefined;
+      const r = (await post("sessions/start", { userId, start, ...(pairCode ? { pairCode } : {}) })) as { ok?: boolean; error?: string } | undefined;
       return { ok: r?.ok === true, ...(r?.error ? { error: r.error } : {}) };
     },
-    takeover: async (o) => ((await post("/sessions/takeover", o)) as { ok?: boolean }).ok === true,
-    end: async (o) => void (await post("/sessions/end", o)),
+    takeover: async (o) => ((await post("sessions/takeover", o)) as { ok?: boolean }).ok === true,
+    end: async (o) => void (await post("sessions/end", o)),
     streamUrl: ({ userId, runId }) => `${cfg.url.replace(/^http/, "ws")}/stream?userId=${encodeURIComponent(userId)}&runId=${encodeURIComponent(runId)}`,
     headers: () => ({ "x-host-secret": cfg.secret }),
   };

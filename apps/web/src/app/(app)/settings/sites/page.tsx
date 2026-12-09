@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { SHELL_TERMS } from "@orchesh/shared";
+import { HttpAllowlistSection } from "../rules/HttpAllowlistSection";
 import { SitesSection } from "../rules/SitesSection";
 import { zCheckSiteForm } from "../rules/schema";
 
@@ -11,5 +12,10 @@ export const metadata: Metadata = { title: SHELL_TERMS.settings.sections.sites }
  */
 export default async function SettingsSitesPage({ searchParams }: { searchParams: Promise<{ domain?: string | string[] }> }) {
   const domain = zCheckSiteForm.shape.domain.safeParse((await searchParams).domain).data;
-  return <SitesSection domain={domain} />;
+  return (
+    <>
+      <SitesSection domain={domain} />
+      <HttpAllowlistSection />
+    </>
+  );
 }

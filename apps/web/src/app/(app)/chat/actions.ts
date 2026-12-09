@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -37,6 +37,8 @@ import { checkWaitPostcondition } from "@/lib/engine/wait-post";
 import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
+import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
+import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
@@ -57,6 +59,7 @@ import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { cancelList, controlList, nextRow, offerList, startList } from "@/lib/list/driver";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
+import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -834,6 +837,8 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   // is only offered ("I know this one": [run it] [learn again], D-rev20); it never runs unasked. A learning start goes
   // under the chat's agent (RN-2).
   const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
+  // #5: an order that is one of the owner's workflows (by meaning of its name and block labels) starts that workflow.
+  if (await tryWorkflowOrder(tx, user, chatId, text, (t2, words) => appendCard(t2, user.id, "assistant", textCard(words), { chatId }).then(() => undefined))) return { chatId, checking: [] as string[] };
   // D-rev27 (B): read even with no saved skill (needSite), so the order's action is kept with the run it starts.
   const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text, { needSite: true });
   noted.action = pick.action;
@@ -951,6 +956,7 @@ async function nextRunRouted(
   // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
   // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
+  if (await tryWorkflowOrder(tx, user, chatId, n.text, (t2, words) => appendCard(t2, user.id, "assistant", textCard(words), { chatId }).then(() => undefined))) return { chatId, checking: [] as string[] };
   const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, prev: await chatOrderAction(tx, chatId) });
   noted.action = pick.action;
   if (pick.ask) {
@@ -2191,6 +2197,29 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           intent: { intent: "new_order", order: r.offer.taskText },
           skill: { subagentId: run, order: r.offer.taskText, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}), ...("count" in r && r.count !== undefined && r.count > 1 ? { repeatCount: r.count } : {}) },
         }));
+      }
+
+      // ── #14 (D-wf1): a workflow's email / web-address block asked about a NEW recipient or URL ──
+      case "wf_ask_answer": {
+        // One transaction under RLS: the one-time ask id is taken, the answer is stored per workflow, and then the engine's
+        // `retryBlock` is called HERE (H1: not through a hook that another module copy might not have). Another user's ask,
+        // or a second press, finds nothing.
+        const out = await withRequestUser(async (tx, user) => {
+          const r = await answerOwnerAskLocked(tx, user.id, a.askId, a.yes);
+          if (!r) return null;
+          // MED-1: every run that waited on this question. Each in its own savepoint: an unexpected throw in one run rolls back
+          // only that run's step, never the answer or the other runs (the name of the error is logged, nothing else).
+          for (const x of [r, ...r.also]) {
+            try {
+              await tx.transaction((sp) => retryBlock(sp, x.workflowRunId, x.blockId));
+            } catch (e) {
+              console.error("workflows: a run could not be resumed after the answer:", e instanceof Error ? e.name : "error");
+            }
+          }
+          await auditAs(tx, who(user), a.yes ? "workflow.ask_yes" : "workflow.ask_no", a.askId);
+          return a.yes ? EMAIL_HTTP_TERMS.answeredYes : EMAIL_HTTP_TERMS.answeredNo;
+        });
+        return out ? paths({ status: out }) : { error: EMAIL_HTTP_TERMS.closed };
       }
 
       case "extend_start": {

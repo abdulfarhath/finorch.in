@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALL_CHATS_HREF, BOTTOM_LINKS, NAV, PROFILE_HREF, chatHref } from "./nav";
 
-test("D-165: the menu rows are home, chats, agents, connectors, activity (D-166: no library row)", () => {
-  assert.deepEqual(NAV.map((n) => n.id), ["home", "chats", "agents", "connectors", "runs"]);
+test("D-165: the menu rows are home, chats, agents, workflows, connectors, activity (D-166: no library row)", () => {
+  assert.deepEqual(NAV.map((n) => n.id), ["home", "chats", "agents", "workflows", "connectors", "runs"]);
   assert.equal(NAV.find((n) => n.id === "home")?.href, "/");
   assert.equal(NAV.find((n) => n.id === "runs")?.href, "/runs");
 });

@@ -22,6 +22,8 @@ export const ICONS = {
   help: <svg {...P}><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" /></svg>,
   // D-156 connectors: a plug (as lucide Plug)
   connectors: <svg {...P}><path d="M12 22v-5M9 8V2M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" /></svg>,
+  // #5 workflows: three linked steps (as lucide Workflow)
+  workflows: <svg {...P}><rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" /></svg>,
   library: <svg {...P}><path d="M4 5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.9-1 3 14.6-3.9 1z" /></svg>,
   // M6 E1 / U4: "new chat" (a square with a pen, as lucide SquarePen)
   newChat: <svg {...P}><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z" /></svg>,

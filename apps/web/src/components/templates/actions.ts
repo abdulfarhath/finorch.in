@@ -146,6 +146,9 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("approve_tool"), chatId: Id, callId: Id }),
   // No, do this instead: the call closes unrun; `words` (optional) go to the chat as the user's message.
   z.strictObject({ type: z.literal("reject_tool"), chatId: Id, callId: Id, words: z.string().trim().max(400).optional() }),
+  // ── #14 (D-wf1): a workflow's email / web-address block asks about a NEW recipient or URL (code-built buttons) ──
+  // Yes / No: the server takes the one-time ask id (pending -> answered) under RLS, stores the answer per workflow and resumes the run.
+  z.strictObject({ type: z.literal("wf_ask_answer"), askId: zUuid, yes: z.boolean() }),
 ] as const;
 
 export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);
