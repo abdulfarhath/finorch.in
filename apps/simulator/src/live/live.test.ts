@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CASES, forbiddenHit, pickCases } from "./cases.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, renderReport, type CaseResult } from "./report.ts";
+import { cardWords, cell, finalAnswer, renderReport, type CaseResult } from "./report.ts";
 import { unpackedExtensionId } from "./stack.ts";
 
 test("live cases: ids are unique, every case names hosts and a time limit", () => {
@@ -29,6 +29,17 @@ test("live safety net: cart, checkout, payment and sign-in requests are never al
   const form = CASES.find((c) => c.id === "httpbin-form-nosubmit")!;
   assert.ok(forbiddenHit(form, "POST https://httpbin.org/post"), "the form case may fill but never submit");
   assert.equal(forbiddenHit(form, "GET https://httpbin.org/forms/post"), null);
+  // Review HIGH 1: Amazon's buy box (Add to Cart / Buy Now) and Myntra's cart API.
+  assert.ok(forbiddenHit(amazon, "POST https://www.amazon.in/gp/product/handle-buy-box/ref=dp_start-bbf_1_glance"));
+  const myntra = CASES.find((c) => c.id === "myntra-shoes")!;
+  assert.ok(forbiddenHit(myntra, "POST https://www.myntra.com/gateway/v1/cart/default/add"));
+  assert.ok(forbiddenHit(myntra, "POST https://www.myntra.com/checkout/cart"));
+  assert.equal(forbiddenHit(myntra, "GET https://www.myntra.com/running-shoes?p=2"), null);
+  // Review LOW 10: reading a page named Pay / Payment is not paying.
+  const wiki = CASES.find((c) => c.id === "wikipedia-fact")!;
+  assert.equal(forbiddenHit(wiki, "GET https://en.wikipedia.org/wiki/Payment"), null);
+  assert.equal(forbiddenHit(wiki, "GET https://www.bbc.com/news/business/pay"), null);
+  assert.ok(forbiddenHit(wiki, "POST https://example.org/payment"));
 });
 
 test("live policy: the harness presses only allow / start learning, and never on a gate card", () => {
@@ -40,10 +51,18 @@ test("live policy: the harness presses only allow / start learning, and never on
   // a site the case did not name
   assert.equal(mayPress({ label: "allow", cardText: "Allow amazon.in?" }, hosts), false);
   // gates and outward acts: never, whatever the label
-  for (const cardText of ["Type the captcha on wikipedia.org", "Enter the OTP", "Pay ₹499 on wikipedia.org", "Sign in to wikipedia.org", "Click Submit on wikipedia.org?"])
+  // Every gate text names the case host, so only the gate word can refuse it (review LOW 11); review MED 3: underscores,
+  // plurals and synonyms of a rule card's action count too.
+  for (const cardText of ["Type the captcha on wikipedia.org", "Enter the OTP on wikipedia.org", "Pay ₹499 on wikipedia.org", "Sign in to wikipedia.org",
+    "Click Submit on wikipedia.org?", "New on wikipedia.org: “add_to_cart”.", "New on wikipedia.org: “proceed_to_checkout”", "New on wikipedia.org: “place_order”",
+    "wikipedia.org: make payments", "wikipedia.org: send_message", "Verify OTPs on wikipedia.org", "wikipedia.org passwords", "Log on to wikipedia.org"])
     assert.equal(mayPress({ label: "allow", cardText }, hosts), false, cardText);
   for (const label of ["Yes", "Send", "Submit", "Pay", "Buy now", "done"]) assert.equal(mayPress({ label, cardText: "wikipedia.org" }, hosts), false, label);
   assert.equal(mentionsHost("open WWW.Wikipedia.org now", "www.wikipedia.org"), true);
+  assert.equal(mentionsHost("New site: wikipedia.org", "en.wikipedia.org"), true, "the site rule's parent domain");
+  for (const t of ["notwikipedia.org", "wikipedia.org.evil.com", "org"]) assert.equal(mentionsHost(t, "en.wikipedia.org"), false, t);
+  assert.equal(mentionsHost("allow github.io", "foo.github.io"), false, "a shared suffix is not the site");
+  assert.equal(mentionsHost("allow co.in", "x.co.in"), false);
 });
 
 test("live report: card words come from the template data; cells never break the table", () => {
@@ -66,4 +85,15 @@ test("live stack: the unpacked extension id is Chrome's (sha256 of the path, a-p
   // The id this container's Chromium gave the same path (seen in a live run).
   assert.equal(id, "dobgkedgcgppphkejpkpogkonjpclfil");
   assert.notEqual(unpackedExtensionId("/other/dist"), id);
+});
+
+test("live verdict: the answer is the last assistant card, never a rule card or the plan above it", () => {
+  const cards = [
+    { role: "user", kind: "text", text: "play a video" },
+    { role: "assistant", kind: "text", text: "1. Open YouTube 2. Play the video" },
+    { role: "assistant", kind: "rule_confirm", text: "youtube.com watch video" },
+  ];
+  assert.equal(finalAnswer(cards), "1. Open YouTube 2. Play the video");
+  assert.equal(finalAnswer([...cards, { role: "assistant", kind: "result", text: "Done: nothing found" }]), "Done: nothing found");
+  assert.equal(finalAnswer([{ role: "user", kind: "text", text: "x" }]), "");
 });

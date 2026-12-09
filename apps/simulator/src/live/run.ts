@@ -12,7 +12,7 @@ import { chromium, type BrowserContext, type Page, type Route, type Request } fr
 import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, pickCases, type LiveCase } from "./cases.ts";
 import { mayPress } from "./policy.ts";
-import { cardWords, renderReport, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, finalAnswer, renderReport, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { EXT_DIR, REPO, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
 
 const STUCK_MS = Number(process.env.LIVE_STUCK_MS ?? 90_000);
@@ -47,6 +47,9 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
   const ctx = await chromium.launchPersistentContext(profile, {
     channel: "chromium", // full Chromium: MV3 extensions load in its new headless mode
     ...(executablePath ? { executablePath } : {}),
+    // A site's own service worker would answer requests that route() never sees (Playwright docs): block page SWs so
+    // the safety net sees every request. The extension's MV3 worker is not a page SW and still loads.
+    serviceWorkers: "block",
     headless: true,
     viewport: { width: 1280, height: 900 },
     args: [
@@ -131,18 +134,37 @@ async function preflight(ctx: BrowserContext, hosts: string[]): Promise<Prefligh
   return out;
 }
 
-/** Visible chat buttons with their card's words (the app tab). */
-function chatButtons(app: Page): Promise<{ i: number; label: string; cardText: string }[]> {
-  return app.evaluate(() => {
-    const out: { i: number; label: string; cardText: string }[] = [];
-    [...document.querySelectorAll("main button")].forEach((b, i) => {
+/** The words of a chat button and of the card it sits in (runs in the page). */
+const BUTTON_WORDS = (el: Element) => {
+  const card = el.closest("article, li, section, form, .card, .well") ?? el.parentElement;
+  return { label: (el.textContent ?? "").trim(), cardText: (card?.textContent ?? "").trim().slice(0, 600) };
+};
+
+/**
+ * Visible chat buttons with their card's words (the app tab). Each gets its own `data-live-id`, so the press goes to
+ * exactly the button that was checked, never to whatever button sits at the same index a moment later.
+ */
+function chatButtons(app: Page): Promise<{ id: string; label: string; cardText: string }[]> {
+  return app.evaluate((wordsSrc) => {
+    const words = new Function(`return (${wordsSrc})`)() as (el: Element) => { label: string; cardText: string };
+    const out: { id: string; label: string; cardText: string }[] = [];
+    for (const b of document.querySelectorAll("main button")) {
       const el = b as HTMLButtonElement;
-      if (el.disabled || !el.offsetParent) return;
-      const card = el.closest("article, li, section, form, .card, .well") ?? el.parentElement;
-      out.push({ i, label: (el.textContent ?? "").trim(), cardText: (card?.textContent ?? "").trim().slice(0, 600) });
-    });
+      if (el.disabled || !el.offsetParent) continue;
+      el.dataset.liveId ??= `b${Math.random().toString(36).slice(2)}`;
+      out.push({ id: el.dataset.liveId, ...words(el) });
+    }
     return out;
-  }).catch(() => []);
+  }, BUTTON_WORDS.toString()).catch(() => []);
+}
+
+/** Presses the button `id` only if its words still pass `ok` at the moment of the click (checked in the page). */
+async function pressChecked(app: Page, id: string, ok: (w: { label: string; cardText: string }) => boolean): Promise<boolean> {
+  const el = app.locator(`main button[data-live-id="${id}"]`);
+  const now = await el.evaluate((e, wordsSrc) => (new Function(`return (${wordsSrc})`)() as (x: Element) => unknown)(e), BUTTON_WORDS.toString()).catch(() => null) as { label: string; cardText: string } | null;
+  if (!now || !ok(now)) return false;
+  await el.click({ timeout: 5000 }).catch(() => undefined);
+  return true;
 }
 
 /** Side panel: press Allow on a case host if it is listed there with a button. */
@@ -212,9 +234,9 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
         const key = `${b.label}|${b.cardText.slice(0, 200)}`;
         if (pressed.has(key) || !mayPress(b, c.hosts)) continue;
         pressed.add(key);
+        if (!(await pressChecked(app, b.id, (now) => now.label === b.label && mayPress(now, c.hosts)))) continue;
         res.pressed.push(b.label);
         say(`  pressed "${b.label}" for the owner`);
-        await app.locator("main button").nth(b.i).click().catch(() => undefined);
         lastMove = Date.now();
         break;
       }
@@ -225,7 +247,8 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       if (last && ENDED.has(last.status)) {
         await sleep(3000); // the result card lands just after the status
         const all = await chatCards(userId, t0);
-        const words = all.filter((m) => m.role === "assistant").map((m) => m.text).join("\n");
+        // Judged on the answer only: the last assistant card after the run ended (not the plan, a rule card or the order).
+        const words = finalAnswer(all);
         res.cards = all.map((m) => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text }));
         if (last.status === "done" && c.expect.test(words)) { res.verdict = "pass"; res.reason = "Run done; the answer matches the allowed outcome."; }
         else if (last.status === "done") { res.verdict = "fail"; res.reason = `Run done but the answer does not match the allowed outcome (${c.expect}).`; }
@@ -237,7 +260,9 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       quietAnswer = answered && Date.now() - lastMove > 20_000 ? quietAnswer + 1 : 0;
       if (quietAnswer > 0) {
         const words = msgs.filter((m) => m.role === "assistant").map((m) => m.text).join(" / ");
-        res.verdict = c.expect.test(words) && usage.length > 0 ? "pass" : "fail";
+        // A pass needs a model answer (a usage row with output; a failed call writes a row too, R11) that matches.
+        const answer = finalAnswer(msgs);
+        res.verdict = c.expect.test(answer) && usage.some((u) => u.output_t > 0) ? "pass" : "fail";
         res.reason = `No run started; FINORCH answered in the chat: "${words.slice(0, 300)}"`;
         break;
       }
@@ -305,6 +330,13 @@ async function main(): Promise<void> {
     log(true, "Side panel open");
     if (!(await pair(b.app, b.panel, appUrl, userId))) throw new Error("pairing failed");
     await addKey(b.app, appUrl, userId);
+    // The safety net must see a page's own fetch: a cart request from a page is blocked and recorded.
+    current = { c: { id: "guard", order: "", hosts: [], outcome: "", expect: /$^/, forbidden: [], maxMs: 0 }, urls: [], hit: null };
+    await b.app.evaluate(() => fetch("/gp/cart/view.html").catch(() => undefined));
+    const guardHit = current.hit as string | null;
+    current = null;
+    log(!!guardHit, "Safety net blocks a forbidden request made by a page (cart)", guardHit ?? "not seen");
+    if (!guardHit) throw new Error("safety net not working");
 
     const hosts = [...new Set(cases.flatMap((c) => c.hosts))];
     report.preflight = await preflight(ctx, hosts);
