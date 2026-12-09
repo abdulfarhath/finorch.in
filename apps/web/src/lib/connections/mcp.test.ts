@@ -205,10 +205,11 @@ test("D-rev14: odd IP forms, private ranges and private DNS answers are refused 
   assert.equal(checkMcpUrl("https://TOOLS.Example.com./mcp").hostname, "tools.example.com", "lowercase, no trailing dot");
   for (const a of ["0.1.2.3", "10.1.1.1", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.255",
     "192.0.0.8", "192.168.0.1", "198.18.0.1", "198.19.255.255", "224.0.0.1", "239.1.1.1", "240.0.0.1", "255.255.255.255",
-    "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "::ffff:8.8.8.8", "::ffff:7f00:1", "64:ff9b::808:808", "not-an-ip"]) {
+    "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "::ffff:8.8.8.8", "::ffff:7f00:1", "64:ff9b::808:808", "not-an-ip",
+    "fec0::1", "2002:7f00:1::", "2001:db8::1", "ff02::1"] /* one range table (followups-lows): site-local, 6to4 loopback, documentation, multicast */) {
     assert.equal(privateAddress(a), true, a);
   }
-  for (const a of ["8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.1.1", "198.20.0.1", "93.184.216.34", "2606:4700::1111", "fec0::1"]) {
+  for (const a of ["8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.1.1", "198.20.0.1", "93.184.216.34", "2606:4700::1111"]) {
     assert.equal(privateAddress(a), false, a);
   }
   // DNS: every address must be public; a name that does not resolve is "no answer".
