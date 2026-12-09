@@ -45,7 +45,7 @@ async function smoke(useLauncher: boolean): Promise<void> {
   try {
     if (useLauncher) {
       const proxy = await host.egressProxy();
-      launcher = await LauncherClient.start({ profileRoot: join(work, "profiles"), chromeBin: CHROME, proxy: proxy.url, noSandbox: true, uidBase: 42000, uidCount: 10, hostUid: 42990, hostGid: 42990 });
+      launcher = await LauncherClient.start({ profileRoot: join(work, "profiles"), chromeBin: CHROME, proxy: proxy.url, noSandbox: true, devtools: "pipe", sockDir: join(work, "sock"), uidBase: 42000, uidCount: 10, hostUid: 42990, hostGid: 42990 });
       host.cfg.launcher = launcher;
     }
     await run(host, engine);

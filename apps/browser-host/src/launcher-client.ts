@@ -1,22 +1,19 @@
 // D-srv-harden: the host's side of the launcher: fork it (still as root), then talk to it over the IPC channel.
 import { type ChildProcess, fork } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { checkDevtoolsOwner } from "./devtools-owner.ts";
 import type { DownloadFiles } from "./downloads.ts";
 import type { LauncherConfig, LauncherReply } from "./launcher.ts";
 
-export interface ChromeEndpoint {
-  port: number;
-  path: string;
-  uid: number;
-}
+export type ChromeEndpoint = { uid: number } & ({ sock: string; port?: undefined; path?: undefined } | { port: number; path: string; sock?: undefined });
 
 type Pending = { resolve: (r: LauncherReply) => void; timer: NodeJS.Timeout };
 
 export class LauncherClient {
   private id = 0;
   private readonly pending = new Map<number, Pending>();
-  private constructor(private readonly child: ChildProcess) {
+  private constructor(private readonly child: ChildProcess, private readonly hostUid: number) {
     child.on("message", (m) => {
       const r = m as LauncherReply;
       const p = typeof r?.id === "number" ? this.pending.get(r.id) : undefined;
@@ -46,7 +43,7 @@ export class LauncherClient {
       child.once("message", (m) => ((m as { t?: string }).t === "ready" ? (clearTimeout(t), res()) : rej(new Error("bad launcher hello"))));
       child.once("exit", () => rej(new Error("the launcher exited at start")));
     });
-    return new LauncherClient(child);
+    return new LauncherClient(child, cfg.hostUid);
   }
 
   private call(m: Record<string, unknown>, ms = 60_000): Promise<LauncherReply> {
@@ -71,7 +68,14 @@ export class LauncherClient {
   /** Start the user's Chrome. The host does not trust the answer blindly: the DevTools socket must be owned by the uid the launcher says it used. */
   async launch(userId: string): Promise<ChromeEndpoint> {
     const r = await this.ok({ t: "launch", userId });
-    if (typeof r.port !== "number" || typeof r.path !== "string" || typeof r.uid !== "number" || r.uid < 1) throw new Error("bad launcher answer");
+    if (typeof r.uid !== "number" || r.uid < 1) throw new Error("bad launcher answer");
+    if (typeof r.sock === "string") {
+      // the socket must be a real socket file that belongs to the host's uid (the one this process becomes after the drop) (and nobody else could have put it there)
+      const st = lstatSync(r.sock);
+      if (!st.isSocket() || st.uid !== this.hostUid) throw new Error("devtools socket is not ours");
+      return { sock: r.sock, uid: r.uid };
+    }
+    if (typeof r.port !== "number" || typeof r.path !== "string") throw new Error("bad launcher answer");
     checkDevtoolsOwner(r.port, r.uid);
     return { port: r.port, path: r.path, uid: r.uid };
   }

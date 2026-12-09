@@ -105,7 +105,7 @@ test("privs: groups, then gid, then uid; proves it cannot go back; refuses root 
 
 // ── the launcher ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const cfgFor = (root: string, o: Partial<LauncherConfig> = {}): LauncherConfig => ({ profileRoot: root, chromeBin: "/bin/chrome", proxy: "http://127.0.0.1:4999", noSandbox: false, uidBase: 20000, uidCount: 100, hostUid: 1000, hostGid: 1000, ...o });
+const cfgFor = (root: string, o: Partial<LauncherConfig> = {}): LauncherConfig => ({ profileRoot: root, chromeBin: "/bin/chrome", devtools: "port", proxy: "http://127.0.0.1:4999", noSandbox: false, uidBase: 20000, uidCount: 100, hostUid: 1000, hostGid: 1000, ...o });
 interface Spawned {
   bin: string;
   args: string[];
@@ -312,4 +312,44 @@ test("host: with a launcher, the host never starts Chrome itself; it connects to
     await host.closeAll();
     wss.close();
   }
+});
+
+
+// launcher-pipe
+test("launcher (pipe mode, the default): Chrome gets --remote-debugging-pipe and NO port flag; a socket 0600 owned by the host uid relays the bytes, one client at a time", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { connect } = await import("node:net");
+  const root = mkdtempSync(join(tmpdir(), "finorch-pipe-"));
+  const sockDir = mkdtempSync(join(tmpdir(), "finorch-sock-"));
+  const chowned: [string, number, number][] = [];
+  const toChrome = new PassThrough();
+  const fromChrome = new PassThrough();
+  const seen: { args: string[]; stdio: unknown }[] = [];
+  const sp = ((_b: string, args: string[], o: { stdio: unknown }) => (seen.push({ args, stdio: o.stdio }), { exitCode: null, stdio: [null, null, null, toChrome, fromChrome], kill() { return true; }, once() { return this; } })) as never;
+  const l = new Launcher({ ...cfgFor(root), devtools: "pipe", sockDir, hostUid: 1000, hostGid: 1000, uidBase: 20000, uidCount: 10 }, { spawn: sp, chown: (p, u, g) => void chowned.push([p, u, g]) });
+  const r = await l.handle({ id: 1, t: "launch", userId: "u" });
+  assert.ok(r.ok && typeof r.sock === "string" && r.port === undefined && r.path === undefined, "a socket path, no port");
+  assert.ok(seen[0]!.args.includes("--remote-debugging-pipe"));
+  assert.ok(!seen[0]!.args.some((a) => a.startsWith("--remote-debugging-port") || a.startsWith("--remote-debugging-address")), "no TCP DevTools port");
+  assert.deepEqual(seen[0]!.stdio, ["ignore", "ignore", "ignore", "pipe", "pipe"]);
+  assert.equal(lstatSync(r.sock!).mode & 0o777, 0o600, "only the host's uid may connect");
+  assert.deepEqual(chowned.at(-1), [r.sock, 1000, 1000], "given to the host's uid");
+  assert.ok(lstatSync(r.sock!).isSocket());
+  // bytes go both ways, untouched
+  const c = connect(r.sock!);
+  await new Promise((res) => c.once("connect", res));
+  const got: string[] = [];
+  toChrome.on("data", (d) => got.push(String(d)));
+  c.write('{"id":1,"method":"Browser.getVersion"}\0');
+  const echoed = new Promise<string>((res) => c.once("data", (d) => res(String(d))));
+  fromChrome.write('{"id":1,"result":{}}\0');
+  assert.equal(await echoed, '{"id":1,"result":{}}\0');
+  await new Promise((res) => setTimeout(res, 30));
+  assert.equal(got.join(""), '{"id":1,"method":"Browser.getVersion"}\0');
+  // a second client while the first is connected is refused
+  const c2 = connect(r.sock!);
+  await new Promise<void>((res) => (c2.once("close", () => res()), c2.once("error", () => res())));
+  assert.equal(c.destroyed, false, "the first client is not disturbed");
+  c.destroy();
+  await l.handle({ id: 2, t: "kill", userId: "u" });
 });

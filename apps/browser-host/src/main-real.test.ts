@@ -43,8 +43,10 @@ test("main (real, as root): reads the root-only secret file, binds, forks the la
     assert.equal(me.groups, "", "no supplementary group of root's");
     // the one root child: the launcher
     const kids = readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => { try { return status(n).ppid === p.pid; } catch { return false; } });
-    assert.equal(kids.length, 1, "one child: the launcher");
-    assert.equal(status(kids[0]!).uid, 0, "the launcher is the only root process left");
+    const cmd = (k: string) => readFileSync(`/proc/${k}/cmdline`, "utf8").replace(/\0/g, " ");
+    const rootKids = kids.filter((k) => status(k).uid === 0);
+    assert.equal(rootKids.length, 1, `exactly one root child, the launcher (got ${rootKids.map((k) => cmd(k).slice(0, 100))})`);
+    assert.match(cmd(rootKids[0]!), /launcher-main/, "and it is the launcher");
     // the host answers; a wrong secret is refused (the secret it read as root before the drop is the one it checks)
     const h = await fetch("http://127.0.0.1:4518/health");
     assert.equal(h.status, 200);

@@ -98,7 +98,7 @@ export class BrowserHost {
             // The launcher (root) starts Chrome as this user's own uid; the client has already checked that the DevTools socket belongs to that uid.
             const e = await lc.launch(userId);
             try {
-              return { cdp: await Cdp.connect(`ws://127.0.0.1:${e.port}${e.path}`), kill: () => void lc.kill(userId) };
+              return { cdp: await (e.sock ? Cdp.connectPipe(e.sock) : Cdp.connect(`ws://127.0.0.1:${e.port}${e.path}`)), kill: () => void lc.kill(userId) };
             } catch (err) {
               void lc.kill(userId); // no Chrome stays behind when the host could not connect to it
               throw err;

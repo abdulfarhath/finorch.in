@@ -51,6 +51,8 @@ if (isRoot) {
     chromeBin: process.env.CHROME_BIN ?? "/usr/bin/chromium",
     proxy: proxy.url,
     noSandbox: process.env.CHROME_NO_SANDBOX === "1",
+    devtools: process.env.CHROME_DEVTOOLS === "port" ? "port" : "pipe", // pipe = no TCP port at all (default)
+    sockDir: process.env.CHROME_SOCK_DIR ?? "/run/finorch-cdp",
     uidBase: whole("CHROME_UID_BASE", 20000),
     uidCount: whole("CHROME_UID_COUNT", 10000),
     hostUid,

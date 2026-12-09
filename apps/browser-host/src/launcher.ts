@@ -5,6 +5,7 @@
 // Every user gets a uid of their own (uid-alloc.ts), so one compromised Chrome cannot read another user's profile, cookies or
 // DevToolsActivePort, and the host (an unprivileged uid) can read none of them either.
 import { type ChildProcess, spawn } from "node:child_process";
+import { type Server, type Socket, createServer } from "node:net";
 import { constants, lchownSync, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -19,6 +20,10 @@ export interface LauncherConfig {
   /** `http://127.0.0.1:PORT` of the egress proxy. Fixed when the launcher is forked; no message can change it. */
   proxy: string;
   noSandbox: boolean;
+  /** How the host talks DevTools to Chrome: `pipe` (default; a Unix socket the launcher relays, no TCP port) or `port` (loopback TCP, checked by owner uid). */
+  devtools?: "pipe" | "port";
+  /** pipe mode: where the per-user sockets live (a root-owned dir, mode 711); each socket is 0600 and owned by the host's uid. */
+  sockDir?: string;
   uidBase: number;
   uidCount: number;
   hostUid: number;
@@ -46,14 +51,14 @@ export const zLauncherMsg = z.discriminatedUnion("t", [
   z.strictObject({ id: z.int(), t: z.literal("dl-list"), userId }),
 ]);
 export type LauncherMsg = z.infer<typeof zLauncherMsg>;
-export type LauncherReply = { id: number; ok: true; port?: number; path?: string; uid?: number; bytes?: Buffer; names?: string[] } | { id: number; ok: false; error: string };
+export type LauncherReply = { id: number; ok: true; port?: number; path?: string; sock?: string; uid?: number; bytes?: Buffer; names?: string[] } | { id: number; ok: false; error: string };
 
 const PATH_RE = /^\/devtools\/browser\/[A-Za-z0-9-]{8,64}$/;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class Launcher {
   readonly alloc: UidAllocator;
-  private readonly procs = new Map<string, { proc: ChildProcess; uid: number }>();
+  private readonly procs = new Map<string, { proc: ChildProcess; uid: number; relay?: Server }>();
   private readonly sp: typeof spawn;
   private readonly chown: (p: string, u: number, g: number) => void;
   private readonly readTcp: () => string;
@@ -155,25 +160,29 @@ export class Launcher {
 
   // ── Chrome ────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async launch(profile: string): Promise<{ port: number; path: string; uid: number }> {
+  private async launch(profile: string): Promise<{ port?: number; path?: string; sock?: string; uid: number }> {
     const uid = this.alloc.uidFor(profile);
     await this.stop(profile); // one Chrome per user
     const dir = this.profileDir(profile);
     this.ensureDir(dir, uid);
+    const pipe = (this.cfg.devtools ?? "pipe") === "pipe";
     const file = join(dir, "DevToolsActivePort");
     rmSync(file, { force: true });
-    const proc = this.sp(this.cfg.chromeBin, chromeArgs(dir, { noSandbox: this.cfg.noSandbox, proxy: this.cfg.proxy }), {
-      stdio: "ignore",
+    const proc = this.sp(this.cfg.chromeBin, chromeArgs(dir, { noSandbox: this.cfg.noSandbox, proxy: this.cfg.proxy, pipe }), {
+      stdio: pipe ? ["ignore", "ignore", "ignore", "pipe", "pipe"] : "ignore",
       cwd: dir,
       env: chromeEnv(dir, { PATH: "/usr/local/bin:/usr/bin:/bin", TMPDIR: dir }),
       uid,
       gid: uid,
     });
-    this.procs.set(profile, { proc, uid });
+    const entry: { proc: ChildProcess; uid: number; relay?: Server } = { proc, uid };
+    this.procs.set(profile, entry);
     proc.once("exit", () => {
+      entry.relay?.close();
       if (this.procs.get(profile)?.proc === proc) this.procs.delete(profile);
     });
     try {
+      if (pipe) return { sock: await this.relay(profile, entry), uid };
       for (let i = 0; i < this.polls; i++) {
         if (proc.exitCode !== null) throw new Error("chrome exited at start");
         const r = this.readActivePort(file, this.fileUid(uid));
@@ -188,6 +197,39 @@ export class Launcher {
       await this.stop(profile);
       throw e;
     }
+  }
+
+  /**
+   * pipe mode: Chrome's fd 3 (it reads) and fd 4 (it writes) are joined to ONE Unix socket in the root-owned sock dir. The socket is
+   * 0600 and owned by the host's uid, so only the host can connect (no other user's Chrome can: not a TCP port, not a file they may open).
+   * The bytes are passed on untouched (NUL-framed JSON); the launcher never parses them. One client at a time.
+   */
+  private async relay(profile: string, entry: { proc: ChildProcess; relay?: Server }): Promise<string> {
+    const dir = this.cfg.sockDir;
+    if (!dir) throw new Error("no sock dir");
+    mkdirSync(dir, { recursive: true, mode: 0o711 });
+    const path = join(dir, `${profile}.sock`);
+    rmSync(path, { force: true });
+    const toChrome = entry.proc.stdio[3];
+    const fromChrome = entry.proc.stdio[4];
+    if (!toChrome || !fromChrome || !("write" in toChrome)) throw new Error("no devtools pipe");
+    let client: Socket | undefined;
+    const srv = createServer((s) => {
+      if (client) return void s.destroy();
+      client = s;
+      s.on("error", () => s.destroy());
+      s.on("data", (d) => void (toChrome as NodeJS.WritableStream).write(d));
+      s.on("close", () => (client = undefined));
+    });
+    fromChrome.on("data", (d) => client?.write(d));
+    fromChrome.on("close", () => client?.destroy()); // Chrome is gone: the host's side sees the close
+    fromChrome.on("error", () => undefined);
+    toChrome.on("error", () => undefined);
+    entry.relay = srv;
+    await new Promise<void>((res, rej) => (srv.once("error", rej), srv.listen(path, res)));
+    chmodSync(path, 0o600);
+    this.chown(path, this.cfg.hostUid, this.cfg.hostGid);
+    return path;
   }
 
   /** The file is written by the user's Chrome: read it as untrusted. No symlink, a regular file of that uid, small, a sane port and path. */
@@ -214,6 +256,7 @@ export class Launcher {
     const p = this.procs.get(profile);
     if (!p) return;
     this.procs.delete(profile);
+    p.relay?.close();
     if (p.proc.exitCode !== null) return;
     const gone = new Promise<void>((r) => p.proc.once("exit", () => r()));
     p.proc.kill("SIGTERM");
@@ -224,7 +267,7 @@ export class Launcher {
   }
 
   killAll(): void {
-    for (const { proc } of this.procs.values()) proc.kill("SIGKILL");
+    for (const { proc, relay } of this.procs.values()) (relay?.close(), proc.kill("SIGKILL"));
     this.procs.clear();
   }
 
