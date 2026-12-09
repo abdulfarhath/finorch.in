@@ -87,7 +87,7 @@ import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { actionableCount, CANT_READ, failedOnLoadingPage, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
+import { actionableCount, CANT_READ, failedOnLoadingPage, loadDecision, markRepair, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
@@ -527,8 +527,8 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // 9 Dec (fix-relearn2): the "page was still loading" marker belongs to THIS hand-over only: every hand-over that
     // sets needs_repair writes it fresh, so an old marker never hides a later real failure from the re-learn rule.
     if (repair) {
-      const why = opts.loading ? "page_loading" : undefined;
-      if (st.repairWhy !== why) { st.repairWhy = why; await saveState(t, st); }
+      markRepair(st, !!opts.loading, stepId);
+      await saveState(t, st);
     }
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // D-integ-review1 (H1): an owner-final gate (SUBMIT; a last DSC / EVC) opened on a government page: the owner's Submit is
@@ -909,7 +909,6 @@ async function steps(st: RunState): Promise<void> {
  * D-fixg: replay's loading wait, the same decision as training (loadDecision, LOAD_BACKOFF_MS). "go": act on this page.
  * "stop": a new look is asked after the next wait, or the user has the step (the wait is over and the page shows nothing).
  */
-
 async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise<"go" | "stop"> {
   const controls = actionableCount(snap);
   const n = st.loadWaits ?? 0;
@@ -920,6 +919,7 @@ async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise
   // still-loading page is the step's learned wait when that is longer, so a known slow page costs one look, not the ladder.
   if (d === "go" || d === "few_ok") {
     if (d === "few_ok") st.loadedSig = snap.page_sig;
+    else if (controls >= LOAD_MIN_CONTROLS) st.loadedSig = undefined; // a page that loaded: the few_ok look of an earlier page is stale
     // Kept over the loop's own re-polls (retakeWithSet, off-page polls): those come back here with n = 0. runStep takes it.
     if (n > 0 && st.loadWaitedMs) st.loadPaid = { stepId: step.id, ms: st.loadWaitedMs };
     st.loadWaits = st.loadWaitedMs = undefined;
@@ -1169,9 +1169,8 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
     return handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" } });
   }
   // No table like the saved one (or the page would not answer): the run needs repair; the owner does this step.
-  st.needsRepair = step.id;
   const loading = failedOnLoadingPage(st, snap);
-  st.repairWhy = loading ? "page_loading" : undefined;
+  markRepair(st, loading, step.id);
   await tx(st, (t) => saveState(t, st));
   await handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" }, repair: true, loading });
 }
@@ -1277,11 +1276,12 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
   const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
   // CORE2-3 (RC-8, RC-9): the step could not be done after the self-heal: the run needs repair (counted for a re-learn).
-  const loading = exec === undefined && failedOnLoadingPage(st, r.snapshot);
-  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; st.repairWhy = loading ? "page_loading" : undefined; await tx(st, (t) => saveState(t, st)); }
+  const repairs = exec === undefined && REPAIR.has(r.failure);
+  const loading = repairs && failedOnLoadingPage(st, r.snapshot);
+  if (repairs) { markRepair(st, loading, step.id); await tx(st, (t) => saveState(t, st)); }
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
-    repair: exec === undefined && REPAIR.has(r.failure),
+    repair: repairs,
     loading,
     why: r.detail,
   });

@@ -92,3 +92,14 @@ export const pageStillLoading = (s: Snapshot): boolean => actionableCount(s) < L
  */
 export const failedOnLoadingPage = (st: { loadedSig?: string }, failure: Snapshot | undefined): boolean =>
   !!failure && pageStillLoading(failure) && failure.page_sig !== st.loadedSig;
+
+/**
+ * One hand-over of this run that needs repair (it sets `needsRepair`). `repairWhy` says "loading" only while every such
+ * hand-over of the run was a loading one: an earlier hand-over that needed repair for a real reason (`needsRepair` set and
+ * no `repairWhy`) keeps the run counting toward a re-learn, whatever a later page showed.
+ */
+export function markRepair(st: { needsRepair?: string; repairWhy?: "page_loading" }, loading: boolean, stepId: string): void {
+  const realBefore = st.needsRepair !== undefined && st.repairWhy === undefined;
+  st.needsRepair = stepId;
+  st.repairWhy = loading && !realBefore ? "page_loading" : undefined;
+}

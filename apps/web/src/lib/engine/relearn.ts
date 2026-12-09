@@ -29,10 +29,19 @@ export const endedInRepair = (r: ReplayRow) =>
 /** A page that stays blank run after run is a real problem: this many loading failures in a row count after all. */
 export const LOADING_CAP = 3;
 
-/** RC-9 on the newest replays of a skill (newest first): the last RELEARN_AFTER all ended in repair. */
-export const relearnFrom = (newestFirst: readonly ReplayRow[]) =>
-  (newestFirst.length >= RELEARN_AFTER && newestFirst.slice(0, RELEARN_AFTER).every(endedInRepair))
-  || (newestFirst.length >= LOADING_CAP && newestFirst.slice(0, LOADING_CAP).every(onLoadingPage));
+/** Newest replays read for the rule: RELEARN_AFTER real ones, with room for loading ones between them. */
+export const RELEARN_WINDOW = 6;
+
+/**
+ * RC-9 on the newest replays of a skill (newest first): the last RELEARN_AFTER replays that were NOT stopped by a loading
+ * page all ended in repair (a loading replay is skipped, it says nothing either way); or the last LOADING_CAP replays all met
+ * a page that never loaded.
+ */
+export const relearnFrom = (newestFirst: readonly ReplayRow[]) => {
+  const real = newestFirst.filter((r) => !onLoadingPage(r)).slice(0, RELEARN_AFTER);
+  return (real.length >= RELEARN_AFTER && real.every(endedInRepair))
+    || (newestFirst.length >= LOADING_CAP && newestFirst.slice(0, LOADING_CAP).every(onLoadingPage));
+};
 
 /**
  * Is the skill (subagent) due for a re-learn? Reads the newest replay runs of its LIVE version (the newest approved,
@@ -63,7 +72,7 @@ export async function relearnState(tx: Tx, subagentId: string): Promise<RelearnS
     .orderBy(desc(skills.version)).limit(1);
   if (!live) return "none";
   const rows = await tx.select({ status: runs.status, loopState: runs.loopState, createdAt: runs.createdAt }).from(runs)
-    .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(LOADING_CAP);
+    .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(RELEARN_WINDOW);
   if (!relearnFrom(rows as ReplayRow[])) return "none";
   const relearns = await tx.select({ createdAt: runs.createdAt }).from(runs)
     .where(and(eq(runs.mode, "training"), sql`${runs.loopState}->'training'->>'relearnOf' = ${subagentId}`))

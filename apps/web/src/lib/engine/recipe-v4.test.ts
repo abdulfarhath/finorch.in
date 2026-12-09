@@ -8,7 +8,7 @@ import { kindOf, normaliseSteps, searchFirst, searchNameFrom, startOf, toFormat4
 import { healAct, healGoal, v4Check, v4Of } from "./replay-v4";
 import { endedInRepair, LOADING_CAP, relearnFrom, relearnGuide } from "./relearn";
 import { applyNotes } from "./repair-notes";
-import { failedOnLoadingPage, pageStillLoading } from "./guard";
+import { failedOnLoadingPage, markRepair, pageStillLoading } from "./guard";
 
 const snap = (els: Omit<SnapEl, "id">[], url_path = "/", page_sig = "aaaaaaaaaaaaaaaa"): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
@@ -194,4 +194,28 @@ test("fix-relearn2: only the failure snapshot marks loading, never the loaded er
   assert.equal(failedOnLoadingPage({ loadedSig: reload.page_sig }, reload), false, "few_ok: one control through the whole wait is an error page");
   assert.equal(failedOnLoadingPage({}, undefined), false);
   assert.equal(failedOnLoadingPage({}, snap([{ role: "button", label: "a" }, { role: "link", label: "b" }] as never)), false);
+});
+
+test("fix-relearn2 r3: loading replays are skipped between real ones; a stopped blank-page run still counts at the cap", () => {
+  const loading = { status: "stopped", loopState: { needsRepair: "s01", repairWhy: "page_loading" as const } };
+  const real = { status: "stopped", loopState: { needsRepair: "s01" } };
+  const done = { status: "done", loopState: null };
+  assert.ok(relearnFrom([loading, real, loading, real]), "real, loading, real, loading: the two real ones are two in a row");
+  assert.ok(!relearnFrom([loading, real, loading, done]), "a real success between them stops it");
+  assert.ok(!relearnFrom([loading, done, real, real]), "newest real replay was fine");
+  assert.ok(relearnFrom([loading, loading, loading]), "stopped blank-page runs: the cap fires");
+  assert.ok(!relearnFrom([loading, loading, done]));
+});
+
+test("fix-relearn2 r3: a real repair earlier in a run is never hidden by a later loading one", () => {
+  const a: { needsRepair?: string; repairWhy?: "page_loading" } = {};
+  markRepair(a, true, "s01");
+  assert.deepEqual(a, { needsRepair: "s01", repairWhy: "page_loading" }, "loading only: marked, and the run counts as a step it could not do");
+  markRepair(a, true, "s01");
+  assert.equal(a.repairWhy, "page_loading", "the same hand-over twice (runStep, then handToHuman) says the same");
+  markRepair(a, false, "s02");
+  assert.equal(a.repairWhy, undefined, "a real one clears it");
+  markRepair(a, true, "s03");
+  assert.equal(a.repairWhy, undefined, "real then loading: the real evidence stays");
+  assert.equal(a.needsRepair, "s03");
 });
