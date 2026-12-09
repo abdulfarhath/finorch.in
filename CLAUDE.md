@@ -86,7 +86,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 | R3 | The AI sees labels, roles, states and static page text only. |
 | R4 | Gates are the user's: captcha, OTP, Aadhaar, DSC/EVC signing, payment. The AI cannot pay or sign. |
 | D-cc1 | Login (changes R4 for the password only): code fills the user name and the saved password from the vault. The user types the captcha and presses Login. |
-| D-cc2 | Next / Continue / Save: the agent clicks. Submit / Send / File: the agent asks "Click Submit?" and clicks on Yes. Payment / OTP / captcha / DSC / EVC: always the user's. |
+| D-cc2 | Next / Continue / Save: the agent clicks. Submit / Send / File: in free mode (`lib/policy.ts` `freeMode`, ON by default, owner 8 Dec 2026) the agent clicks itself; with free mode OFF it asks "Click Submit?" and clicks on Yes. Always the user's, even in free mode: Pay, government-portal submits, OTP, captcha, card/PIN, DSC/EVC. |
 | R5 | New site action: AI proposes a rule, user confirms once. Unsure = human. |
 | R6 | Step order: replay (cache), label rules, AI, user. |
 | R7 | Code owns the loop. One AI call per turn returns a LIST of up to 8 safe acts (CLICK / TYPE / SELECT on the same page); code does each in order, checks and saves each as its own step, and stops the list at the first page change, gate, Send / Submit (D-cc2) or failed check. Max 3 model tries per step; a failure first goes down the code's retry ladder (look, other way, same label elsewhere, re-ask), then the user (D-core3-a2-6). |
@@ -116,7 +116,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 |---|---|
 | W1 | One worktree per lane (`git worktree add ../orchesh-<lane> -b lane/<lane>`). Do not work in another chat's tree. |
 | W2 | Other chats may work in the main tree (`orchesh-build-kit`, app on :3100). Check `git status` first; tell them before a merge. Never stash or move their files. |
-| W3 | Never push, deploy, publish or call a government portal. No paid model calls unless the owner asks. |
+| W3 | Push your own `lane/*` branch when its work is done (owner OK, 9 Dec 2026). Never force-push, never push to main. Never deploy, publish or call a government portal. Paid model calls are allowed for building, benches and evals (quality first, owner 8 Dec 2026: tokens are no concern until the product is built); every call still writes an `ai_usage` row. |
 | W4 | Major choice (architecture, data model, dependency, privacy, user-visible feature, partly done item): one row in `docs/log/DECISIONS_LOG.md`. |
 | W5 | Shortcut: `// shortcut: <what> — upgrade: <how>` and one row in `docs/log/SHORTCUTS.md`. |
 | W6 | Never cut: input validation at trust boundaries, R2/R3, gates, RLS, data-loss handling, accessibility. |

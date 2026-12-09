@@ -7,7 +7,7 @@
 - Track items in `loop/fix_plan.json` (the one plan). Commit message: `M11.1: <what>`.
 - Major choice: one row in `docs/log/DECISIONS_LOG.md` (and `loop/DECISIONS.md` for the loop). Shortcut: one row in
   `docs/log/SHORTCUTS.md`.
-- Items marked `owner_only` (for example J1, a live test with paid model calls) are not for a loop turn.
+- Items marked `owner_only` (for example J1, a live test on the owner's own accounts) are not for a loop turn. Paid model calls for benches and evals are fine (W3).
 
 ## Run
 - Install: `pnpm install --offline --frozen-lockfile`
