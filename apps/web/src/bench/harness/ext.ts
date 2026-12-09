@@ -99,6 +99,10 @@ export class FakeExtension {
   private pinOrigin: string | undefined;
   private lastLook: Look | undefined;
   gate: HandoverKind | null = null;
+  /** Bench only: a snapshot of a tab this returns true for is sent WITHOUT `host` (the host is unknown, as when the extension cannot read the tab's URL). */
+  omitHostWhen?: (tab: Tab) => boolean;
+  /** Bench only: the host the snapshot of a tab reports instead of the served one (a page that says it is on another host; undefined = the real one). */
+  hostOverride?: (tab: Tab) => string | undefined;
   /** D-rev24 (1): the last user press sent (its press id included), for `resendLastPress`. */
   private lastPress: Record<string, unknown> | null = null;
   /** D-core2-2d: the server's approve gate id (`gate` frame with `approve`): the panel's main button is [Yes]. */
@@ -444,7 +448,7 @@ export class FakeExtension {
 
   private afterSnapshot(tab: Tab, at: Look): void {
     this.lastLook = at;
-    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}) });
+    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, ...(this.omitHostWhen?.(tab) ? {} : { host: this.hostOverride?.(tab) ?? tab.host }), tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}) });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
     if (gates[0] && !this.gate && !at.scan.fillFirst) {
       this.gate = gates[0].kind;

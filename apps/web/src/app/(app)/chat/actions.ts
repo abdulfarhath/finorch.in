@@ -70,7 +70,7 @@ import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
 import { autoAllowSite, confirmRule, RuleError } from "@/lib/rules";
-import { freeMode, FREE_ACTOR, FREE_DETAIL } from "@/lib/policy";
+import { freeMode } from "@/lib/policy";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { saveCardResult, saveDraft, SaveRefused, updateFromDraft, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
@@ -371,12 +371,10 @@ function cardHands(tx: Tx, user: { id: string }, chatId: string, o: { sessionOf:
     },
     // C1 (D-conn1): a tool of a connected app. Its card (value-blind result, or "Send …?" for a send tool, D-cc2).
     useConnector: async (tool, input) => {
-      const free = await freeMode(tx, user.id); // D-free: a send tool runs at once, no "Send …?" card
-      const r = await useConnector({ ...connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), ...(free ? { free: true } : {}) }, { tool, input });
+      const r = await useConnector(connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), { tool, input });
       if (!r.ok) return { ok: false, note: r.note };
       await appendCard(tx, user.id, "assistant", r.card, { chatId, by: "code" });
-      if (r.auto) await auditAs(tx, { userId: user.id, actor: FREE_ACTOR }, "connector.approve", tool.slice(0, 200), FREE_DETAIL);
-      else await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
+      await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
       return { ok: true };
     },
   };

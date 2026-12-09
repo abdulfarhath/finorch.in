@@ -2,6 +2,7 @@
 import { and, eq, isNull, rules, type Tx } from "@orchesh/db";
 import type { RuleVerdict } from "@orchesh/shared";
 import { auditAs } from "./audit";
+import { isGovHost, isPayHost } from "./gov";
 import { FREE_ACTOR, FREE_DETAIL } from "./policy";
 
 export class RuleError extends Error {}
@@ -31,12 +32,13 @@ export async function confirmRule(tx: Tx, user: { id: string }, ruleId: string, 
 
 /**
  * D-free (R5): with free mode ON a new site's allow rule is confirmed by code: no terms read, no card, no question.
- * Never over the owner's own decision: a confirmed `stop` or `human` rule for the host stays as it is (false).
+ * Never for a government (gov.in / nic.in) or payment host (those stay a human R5 confirm), never over the owner's own decision: a confirmed `stop` or `human` rule for the host stays as it is (false).
  * An open proposal or a rule marked review-needed becomes the confirmed allow; with no row an `allow` row for action `*` is made.
  * Audited as actor "code", "auto (free mode)". True = the host now has a confirmed allow rule.
  */
 export async function autoAllowSite(tx: Tx, user: { id: string }, host: string): Promise<boolean> {
   const d = host.toLowerCase();
+  if (isGovHost(d) || isPayHost(d)) return false; // M4 (8 Dec, "Pay stays mine"): a government or payment host stays a human R5 confirm
   const rows = await tx.select({ id: rules.id, verdict: rules.verdict, approvedAt: rules.approvedAt, reviewNeeded: rules.reviewNeeded, action: rules.action })
     .from(rules).where(eq(rules.domain, d));
   if (rows.some((r) => r.approvedAt && !r.reviewNeeded && r.verdict !== "allow")) return false; // the owner's stop / human stands
