@@ -116,7 +116,7 @@ export async function apiRun(tx: Tx, runId: string, browser?: ApiRun["browser"])
  * run ended still owing the owner's government Submit is needs_owner (SUBMIT), never done. needs_owner names the open
  * gate of the current block's waiting skill run (else OWNER: a question of the workflow in the app).
  */
-// shortcut: the workflow engine counts a government skill run that ended owing the owner's Submit as a done block and goes on; only the API's word for the workflow stays needs_owner — upgrade: executors.ts finish maps an owed run to a waiting_owner block (SHORTCUTS 376)
+// The engine fails the block of an owed government run (executors.ts / loop.ts finish, SHORTCUTS 376 closed); the API keeps needs_owner for it.
 async function apiWorkflowRun(tx: Tx, w: WfRow, browser?: ApiRun["browser"]): Promise<ApiRun> {
   const ids = childRunIds(w);
   const kids = ids.length ? await tx.select().from(runs).where(inArray(runs.id, ids)) : [];

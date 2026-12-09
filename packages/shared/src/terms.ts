@@ -1046,6 +1046,8 @@ export const WORKFLOW_TERMS = {
   runStates: { running: "running", waiting_owner: "waiting for you", done: "done", failed: "failed", stopped: "stopped" },
   stop: "stop",
   queued: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser.",
+  /** D-integ-final-2: a government skill run ended before the owner's own Submit: the workflow does not go on by itself. */
+  submitOwed: "The government Submit is yours and was not done in the run. Submit it on the portal, then run the rest yourself.",
 } as const;
 
 /** D-integ-wf: notes of the loop and extract blocks on the run page (names, counts and column numbers only, never a value). */

@@ -40,9 +40,12 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
   },
 
   async finish(tx, ctx, block, scope, runIds) {
-    const rows = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(inArray(runs.id, runIds));
+    const rows = await tx.select({ id: runs.id, status: runs.status, owed: runs.govSubmitOwed, submitted: runs.ownerSubmitAt }).from(runs).where(inArray(runs.id, runIds));
     const outcome: WorkflowOutcome = rows.length > 0 && rows.every((r) => r.status === "done") ? "done" : rows.some((r) => r.status === "stopped") ? "stopped" : "failed";
     if (outcome !== "done") return { outcome, note: outcome === "stopped" ? "The run was stopped." : "The run did not finish." };
+    // R4 / R12 (integ review, closes shortcut 376): a government run that ended still owing the owner's own Submit is not a
+    // done block: the workflow never goes on past a filing the owner has not made (fail closed; the API says needs_owner too).
+    if (rows.some((r) => r.owed && !r.submitted)) return { outcome: "failed", note: WORKFLOW_TERMS.submitOwed };
     // The declared outputs: the run's own values (and its files, which live in the same work session) by name.
     const missing: string[] = [];
     for (const name of block.outputs) {

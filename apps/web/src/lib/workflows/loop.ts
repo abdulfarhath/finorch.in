@@ -16,7 +16,7 @@
  * gate (Pay, government submit, OTP, captcha, card / PIN, DSC / EVC) apply to it unchanged.
  */
 import { and, eq, inArray, listRows, listRuns, runs, sessionFile, sql, type Tx } from "@orchesh/db";
-import { WORKFLOW_BLOCK_TERMS as T, isSessionFileName, type WorkflowBlock } from "@orchesh/shared";
+import { WORKFLOW_BLOCK_TERMS as T, WORKFLOW_TERMS, isSessionFileName, type WorkflowBlock } from "@orchesh/shared";
 import { controlList, nextRow, offerList, startList, type MapColumns, type StartRow } from "../list/driver";
 import type { ColumnMap } from "../list/map";
 import type { ExtStart } from "../tell-extension";
@@ -132,9 +132,15 @@ export const loopExecutor: BlockExecutor<LoopBlock> = {
       .where(inArray(listRows.runId, runIds)).limit(1);
     if (!row) return { outcome: "failed", note: T.loopStopped };
     // The owner stopped a row's run (even one that never began): the list stops, as listloop does for a stopped run.
-    if ((await tx.select({ status: runs.status }).from(runs).where(inArray(runs.id, runIds))).some((r) => r.status === "stopped")) {
+    const ended = await tx.select({ status: runs.status, owed: runs.govSubmitOwed, submitted: runs.ownerSubmitAt }).from(runs).where(inArray(runs.id, runIds));
+    if (ended.some((r) => r.status === "stopped")) {
       await controlList(tx, { id: ctx.userId }, row.listId, "stop");
       return { outcome: "stopped", note: T.loopStopped };
+    }
+    // R4 / R12: a row's government run that ended owing the owner's own Submit stops the list; no next row starts (fail closed).
+    if (ended.some((r) => r.status === "done" && r.owed && !r.submitted)) {
+      await controlList(tx, { id: ctx.userId }, row.listId, "stop");
+      return { outcome: "failed", note: WORKFLOW_TERMS.submitOwed };
     }
     const constants = await constantsOf(tx, ctx, block, scope);
     if (!constants.ok) {

@@ -18,7 +18,8 @@ import { createWebhook, deliverDue, WebhookError } from "@/lib/api/webhooks";
 import { safePost } from "@/lib/net/ssrf";
 import { API_STATUS, apiStatusOf } from "@/lib/api/status";
 import "@/lib/workflows/listener";
-import { setRunStarter } from "@/lib/workflows/executors";
+import { setRunStarter, skillExecutor } from "@/lib/workflows/executors";
+import { WORKFLOW_TERMS } from "@orchesh/shared";
 import { workflowStore } from "@/lib/workflows/store";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
@@ -617,6 +618,9 @@ scenario("api-workflow-run", { invariants: { skip: ["I6"] }, world: NO_ROTATE },
     const owed = (await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).json.run as ApiView;
     assert.equal(owed.status, "needs_owner", "a workflow with an owed government Submit is needs_owner");
     assert.equal(owed.needs_owner?.kind, "SUBMIT");
+    // Integ review (closes shortcut 376): the workflow engine never counts such a run as a done block (fail closed: no next block).
+    const fin = await w.db.owner.transaction((t) => skillExecutor.finish!(t as never, {} as never, {} as never, {} as never, [kid]));
+    assert.deepEqual(fin, { outcome: "failed", note: WORKFLOW_TERMS.submitOwed }, "an owed government run is not a done block");
     await w.db.owner.update(runs).set({ ownerSubmitAt: new Date() }).where(eq(runs.id, kid));
     assert.equal(((await call(getRunRoute, k, { path: `/v1/runs/${run.id}`, params: { id: run.id } })).json.run as ApiView).status, "done", "done once the owner's Submit is recorded");
     // Idempotency: the same key + body replays the same workflow run; no second run.
