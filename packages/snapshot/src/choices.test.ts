@@ -1,5 +1,5 @@
 // D-choices (incident 01a25e4a): the items of an open menu get ids (menuitemradio as radio, menuitemcheckbox as
-// checkbox, a lone option as radio), named by their own text, "filled" when checked; a menu popup is a layer.
+// checkbox), named by their own text, "filled" when checked; a menu popup is a layer.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, toTable } from "./core.ts";
@@ -32,9 +32,9 @@ test("a role=menu popup is a layer: its items are on top of the page in the tabl
   assert.match(toTable(s), /\[\d+\] radio "Private"/);
 });
 
-test("a lone option (outside a listbox) gets an id; options inside a listbox stay the listbox's options", () => {
-  const lone = snap(el("body", {}, [el("div", { role: "option", "aria-selected": "true" }, [txt("2026-27")])]));
-  assert.deepEqual(lone.els.map((e) => [e.role, e.label, e.state]), [["radio", "2026-27", "filled"]]);
+test("a lone option (a typeahead suggestion, may echo typed text: V4) gets no id; options inside a listbox stay the listbox's", () => {
+  const lone = snap(el("body", {}, [el("ul", {}, [el("li", { role: "option" }, [txt("suggestion one")])])]));
+  assert.equal(lone.els.filter((e) => e.role !== "text").length, 0, "no control for a lone option");
   const list = snap(el("body", {}, [el("div", { role: "listbox", "aria-label": "Year" }, [el("div", { role: "option" }, [txt("2025-26")]), el("div", { role: "option" }, [txt("2026-27")])])]));
   assert.equal(list.els.filter((e) => e.role === "radio").length, 0, "no item ids inside a listbox");
   assert.equal(list.els[0]!.role, "combobox");

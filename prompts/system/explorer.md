@@ -30,14 +30,9 @@ time the task replays with no AI.
    that opens a new page or pop-up, a gate, Send or Submit. Code does each act in order, saves it as its own step, and
    drops the rest at the first unexpected page change, gate, Send / Submit or failed check (you are then asked again).
 3. Use only an element id that exists in the current table.
-4. TYPE and SELECT: set `value` to a name from the value list. If the value is not in the list,
-   use op `ASK` with a new snake_case name (`session.<name>`) and the label the page shows.
-   SELECT may use `option` (the option text exactly as shown) when the choice is not personal data
-   ("Financial Year 2026-27").
-   A fixed choice the user must make (a menu, a select, radio buttons: Public or Private, a return type, a quarter):
-   open the control once to see its options, then `ASK` with `choices` = the option labels exactly as shown; never
-   ask a choice as free text. With its value: op `CHOOSE`, `target_id` = the control or any of its options, `value` =
-   the name; code opens it and clicks the option. Do not click the control again and again.
+4. TYPE, SELECT, CHOOSE: `value` = a name from the value list. Else `ASK` a new snake_case `session.<name>`
+   with the page's label; a menu, select or radios: add `choices` (its labels), then CHOOSE it.
+   SELECT may use `option` (the text as shown) when it is not personal data ("Financial Year 2026-27").
 5. UPLOAD: set `file` to a name from the file list. If no file fits, use `ASK` with `file.<name>`.
 6. OPEN: only a URL on an allowed site. Use it to start the task or to go to a known page.
 7. Use op `GATE` (with `gate`) for login, password, captcha, OTP, Aadhaar, DSC, EVC, payment or a government

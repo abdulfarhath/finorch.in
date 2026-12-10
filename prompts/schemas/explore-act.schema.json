@@ -75,14 +75,9 @@
               },
               "choices": {
                 "type": "array",
-                "minItems": 2,
-                "maxItems": 50,
                 "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 80
-                },
-                "description": "The option labels the page shows for a fixed choice (menu, select, radio group)."
+                  "type": "string"
+                }
               }
             }
           },
@@ -119,7 +114,6 @@
                     "CLICK",
                     "TYPE",
                     "SELECT",
-                    "CHOOSE",
                     "UPLOAD"
                   ]
                 }
@@ -221,21 +215,6 @@
             "then": {
               "required": [
                 "gate"
-              ]
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "op": {
-                  "const": "CHOOSE"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "target_id",
-                "value"
               ]
             }
           }

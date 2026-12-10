@@ -212,8 +212,9 @@ const ARIA_ROLES: Record<string, Role> = {
   textbox: "textbox", searchbox: "textbox", combobox: "combobox", listbox: "combobox",
   checkbox: "checkbox", switch: "checkbox", radio: "radio", button: "button", menuitem: "button",
   // D-choices: the items of an open menu are choices like a radio group (GitHub's visibility menu, a portal's year
-  // menu). An `option` reached here is a lone one (an option inside a listbox is read as the listbox's options).
-  menuitemradio: "radio", menuitemcheckbox: "checkbox", option: "radio",
+  // menu). A lone `option` (outside a listbox) is NOT given an id: such lists are typeahead suggestions that echo what
+  // was typed (V4), and a real option list is a listbox (its options are read apart, static only).
+  menuitemradio: "radio", menuitemcheckbox: "checkbox",
   tab: "tab", link: "link", heading: "heading", alert: "error",
 };
 /**
@@ -265,11 +266,11 @@ const hasControl = (n: SnapNode<unknown>): boolean =>
   n.children.some((c) => !isHidden(c) && (CONTROL_ROLES.has(roleOf(c) as Role) || hasControl(c)));
 
 /**
- * D-choices: an ARIA choice item (menuitemradio, menuitemcheckbox, a lone option, a div with role radio / checkbox) is
+ * D-choices: an ARIA choice item (menuitemradio, menuitemcheckbox, a div with role radio / checkbox) is
  * named by its own text, like a menuitem button (page text: the item's label), and is "filled" when it is the one
  * checked / selected. A native input keeps its own label and state.
  */
-const ARIA_ITEMS = new Set(["menuitemradio", "menuitemcheckbox", "option", "radio", "checkbox", "switch"]);
+const ARIA_ITEMS = new Set(["menuitemradio", "menuitemcheckbox", "radio", "checkbox", "switch"]);
 const ariaItem = (n: SnapNode<unknown>) => !["input", "select", "textarea"].includes(n.tag) && ARIA_ITEMS.has((n.attrs.role ?? "").trim().split(/\s+/)[0] ?? "");
 
 function stateOf(n: SnapNode<unknown>): FieldState {
