@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import {
-  chats, currentChatId, defaultWorkSession, desc, eq, getWorkSession, messages, sql, workSessions, type Tx,
+  and, chats, currentChatId, defaultWorkSession, desc, eq, getWorkSession, isTerminal, messages, runs, sql, workSessions, type Tx,
 } from "@orchesh/db";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
@@ -79,6 +79,16 @@ export async function appendCard(
   const r = parseTemplate(card);
   if (!r.ok) throw new Error(`appendCard: invalid ${card.t} card: ${r.error.slice(0, 200)}`);
   const chatId = meta.chatId ?? (await ensureChat(tx, userId));
+  // Replay-lists C: one run_progress card per run, whoever writes it (chat start, run API, the loop's first load). A
+  // second write (the copy sheet shown again) moves the run's one card to the newest place instead of adding one.
+  const runId = role === "assistant" ? runIdOf(r.card) : undefined;
+  if (r.card.t === "run_progress" && runId) {
+    const had = await progressCardOf(tx, runId);
+    if (had) {
+      await tx.update(messages).set({ createdAt: sql`clock_timestamp()` }).where(eq(messages.id, had));
+      return;
+    }
+  }
   // D-choices R1: one open question per value in a chat. A need card never asks again what an open card asks: that
   // card is re-surfaced (and bound to the run that asks now); only the questions not open yet are posted.
   const fresh = role === "assistant" ? await withoutOpenQuestions(tx, chatId, r.card) : r.card;
@@ -94,6 +104,37 @@ export async function appendCard(
       ...(meta.order ? { [ORDER_MARK]: true } : {}),
     },
   }).onConflictDoNothing();
+  // Replay-lists D: the live progress card renders the run as it is NOW, so it must not sit above a later card of its own
+  // run that it depends on (an ask for the song): it moves to the newest place, below that card. The run's end cards
+  // (result, error) stay below it, as they always were.
+  if (runId && r.card.t !== "run_progress" && !PROGRESS_STAYS.has(r.card.t) && (await liveRun(tx, runId))) {
+    await tx.update(messages).set({ createdAt: sql`clock_timestamp()` })
+      .where(and(eq(messages.chatId, chatId), sql`${messages.card}->>'t' = 'run_progress' and ${messages.card}->'data'->>'runId' = ${runId}`));
+  }
+}
+
+// shortcut: the progress card "moves" by a new created_at (the thread is ordered by it); an open page sees the move at its next refresh (5 s while a run is live) — upgrade: a `position` column or a client-side pin of the live card to the run's newest card
+/** Replay-lists D: cards of a run that do not move its progress card below them (the run's end: it reads above them). */
+const PROGRESS_STAYS: ReadonlySet<string> = new Set(["result", "error"]);
+
+/** True while the run goes on (a card after its end, a save card of a draft version, leaves the progress card where it is). */
+async function liveRun(tx: Tx, runId: string): Promise<boolean> {
+  const [run] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return !!run && !isTerminal(run.status);
+}
+
+/** The run a code card belongs to (`data.runId`), if any. */
+const runIdOf = (card: TemplateCardValue): string | undefined => {
+  const id = (card.data as { runId?: unknown } | undefined)?.runId;
+  return typeof id === "string" && id ? id : undefined;
+};
+
+// shortcut: the run's progress card is found by a JSON scan of messages (card->data->runId), no index, under the user's RLS — upgrade: an expression index on (card->'data'->>'runId') or a run_id column on messages
+/** The run's run_progress card (any chat: the run has one), or undefined. */
+async function progressCardOf(tx: Tx, runId: string): Promise<string | undefined> {
+  const [m] = await tx.select({ id: messages.id }).from(messages)
+    .where(sql`${messages.card}->>'t' = 'run_progress' and ${messages.card}->'data'->>'runId' = ${runId}`).limit(1);
+  return m?.id;
 }
 
 /** Text card helper (code-made). */

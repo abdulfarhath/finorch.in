@@ -119,6 +119,13 @@ export interface SnapEl {
   dir?: "in" | "out";
   /** D-rev36: the list / log / scrolling region (a small number, in order of first use) this text item sits in. */
   reg?: string;
+  /**
+   * Replay-lists: a link or button inside one item of a repeated sibling list (result rows / cards / table rows): the
+   * list's markup descriptor (`listKey`: container and item shape from tag, role, class, id; never text) and the item's
+   * 0-based place among the items of that shape. Page markup only (value-guarded). Not in the page signature or AI tables.
+   */
+  list?: string;
+  item?: number;
 }
 
 export interface Snapshot {
@@ -304,14 +311,74 @@ interface Raw<R> {
   key?: string;
   dir?: "in" | "out";
   reg?: string;
+  /** Replay-lists: the list item this element sits in (`SnapEl.list` / `SnapEl.item`). */
+  at?: ListAt;
   ref?: R;
 }
 
-function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false): void {
+/** Replay-lists: the innermost repeated-sibling list item an element sits in. */
+type ListAt = { list: string; item: number };
+
+const LIST_TOKEN = /[^A-Za-z0-9_-]/g;
+/** Markup words of a node (tag, role, classes): its "shape". No text, no attribute value but these. */
+function shapeOf(n: SnapNode<unknown>): string {
+  const tok = (t: string) => t.replace(LIST_TOKEN, "_").slice(0, 32);
+  const role = (n.attrs.role ?? "").trim().split(/\s+/)[0] ?? "";
+  const cls = [...new Set((n.attrs.class ?? "").split(/\s+/).filter(Boolean).map(tok))].sort().slice(0, 6);
+  return `${tok(n.tag)}${role ? `[${tok(role)}]` : ""}${cls.length ? `.${cls.join(".")}` : ""}`;
+}
+/** A container's descriptor: its shape and a stable site id (none that holds a digit run or looks like a value). */
+function boxOf(n: SnapNode<unknown>): string {
+  const id = (n.attrs.id ?? "").trim();
+  return `${shapeOf(n)}${id && id.length <= 40 && !/\d{2,}/.test(id) && !looksLikeValue(id) ? `#${id.replace(LIST_TOKEN, "_")}` : ""}`;
+}
+/** Containers whose children are cells of one row, not items (a table row, an ARIA row): the list is the row's parent. */
+const CELL_HOLDERS = new Set(["tr", "select", "datalist", "optgroup"]);
+/** Containers that are a list by markup (their children are items even when only one is left). */
+const LIST_HOLDERS = new Set(["ul", "ol", "tbody"]);
+const LIST_ROLES = new Set(["list", "listbox", "grid", "feed", "rowgroup", "tree", "table"]);
+
+/** Per snapshot: each list container's key (a second container of the same descriptor gets `~2`, `~3` ...). */
+type ListKeys = { of: Map<object, string>; seen: Map<string, number> };
+
+// shortcut: an item's shape is its tag + role + class set, and the innermost list wins (an item with one extra class, e.g. "selected", counts as another list) — upgrade: the item shape shared by most siblings, plus a container path (2-3 levels) so a nested pair inside one card is not taken for the list
+/** The item context of each child of `n` (children of a shape that repeats 2+ times are items of one list). */
+function itemsOf<R>(n: SnapNode<R>, keys: ListKeys): (ListAt | undefined)[] {
+  const role = (n.attrs.role ?? "").trim().split(/\s+/)[0] ?? "";
+  if (CELL_HOLDERS.has(n.tag) || role === "row" || n.children.length === 0) return [];
+  const shapes = n.children.map((c) => (isHidden(c) ? "" : shapeOf(c)));
+  const count = new Map<string, number>();
+  for (const sh of shapes) if (sh) count.set(sh, (count.get(sh) ?? 0) + 1);
+  // A list by markup (ul / ol / tbody, an ARIA list role) holds items even when one hit is left; any other box only
+  // when a child shape repeats.
+  const min = LIST_HOLDERS.has(n.tag) || LIST_ROLES.has(role) ? 1 : 2;
+  if (![...count.values()].some((v) => v >= min)) return [];
+  let box = keys.of.get(n);
+  if (box === undefined) {
+    const base = boxOf(n);
+    const k = (keys.seen.get(base) ?? 0) + 1;
+    keys.seen.set(base, k);
+    box = k === 1 ? base : `${base}~${k}`;
+    keys.of.set(n, box);
+  }
+  const place = new Map<string, number>();
+  return shapes.map((sh) => {
+    if (!sh || (count.get(sh) ?? 0) < min) return undefined;
+    const list = `${box}>${sh}`.slice(0, 160);
+    if (looksLikeValue(list)) return undefined;
+    const item = place.get(sh) ?? 0;
+    place.set(sh, item + 1);
+    return { list, item };
+  });
+}
+
+function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false, at?: ListAt, keys: ListKeys = { of: new Map(), seen: new Map() }): void {
   if (isHidden(n)) return;
   const layer = inLayer || isLayer(n);
+  const items = itemsOf(n, keys);
+  const next = (i: number) => items[i] ?? at;
   if (n.hiddenSelf) {
-    for (const c of n.children) walk(c, out, quiet, layer);
+    n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
     return;
   }
   const role = roleOf(n);
@@ -327,9 +394,9 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ...(at && (role === "link" || role === "button") ? { at } : {}), ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
-    if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
+    if (role === "error" && n.attrs.role !== "alert") n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
     return;
   }
   if (n.tag === "label") {
@@ -338,11 +405,11 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
       out.push({ role: "text", name: deepText(n), isLabel: true, secret: false, layer, ref: n.ref });
       return;
     }
-    for (const c of n.children) walk(c, out, true, layer);
+    n.children.forEach((c, i) => walk(c, out, true, layer, next(i), keys));
     return;
   }
   if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ...(n.reg !== undefined ? { reg: n.reg } : {}), ref: n.ref });
-  for (const c of n.children) walk(c, out, quiet, layer);
+  n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
 }
 
 /** URL path pattern: no query, SPA hash route kept, id-like segments replaced by `:id`. */
@@ -389,6 +456,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (el.role === "text") { if (r.dir) el.dir = r.dir; if (r.reg !== undefined) el.reg = r.reg; }
     if (r.search) el.search = true;
     if (r.search && r.enter) el.enter = true;
+    if (r.at && !r.secret) { el.list = r.at.list; el.item = r.at.item; }
     if (r.search && r.action !== undefined) {
       try {
         // Same origin only (another origin: unknown), the path alone: no query, no fragment.

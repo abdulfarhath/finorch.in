@@ -343,10 +343,16 @@ interface StepFail extends Base {
   failure: Failure;
   gate: HandoverKind;
   detail: string;
+  /** Replay-lists B2: acts this step sent to the page before it failed (0 = nothing ran: a fresh try cannot act twice). */
+  sent?: number;
 }
 type StepResult = StepOk | StepFail;
 
 const MAX_AI_TURNS = 3; // R4
+/** Replay-lists B1: looks after a WAIT answer per step (the page settles: the extension's look waits for a quiet page). */
+export const WAIT_LOOKS = 2;
+/** Replay-lists B1: the wait before that look. */
+export const WAIT_SETTLE_MS = 1000;
 
 const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
 const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;
@@ -385,8 +391,9 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
 
 async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
   let aiTurns = 0;
+  let sent = 0;
   const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
-    ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
+    ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap, sent,
   });
   if (step.gate) return human("gate", `gate step ${step.gate}`, step.gate); // R1
   if (!step.op || !step.target) return human("no_match", "step has no op or target");
@@ -410,6 +417,7 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
       return { ok: true, fp };
     }
     try {
+      sent++;
       snap = await deps.execute(act);
     } catch (e) {
       return { ok: false, failure: "portal_down", detail: clip(`executor: ${e instanceof Error ? e.message : String(e)}`) };
@@ -470,7 +478,10 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
   // T3 AI, max 3 turns (R4)
   let lastFailure: Failure = "no_match";
   const maxTurns = Math.min(MAX_AI_TURNS, Math.max(0, deps.aiTurnsMax ?? MAX_AI_TURNS));
-  while (aiTurns < maxTurns) {
+  // Replay-lists B1: a WAIT answer ("the results are still loading") is no failed try: the page gets time to settle and
+  // the model looks again, up to WAIT_LOOKS times per step, but never past R7's 3 model calls per step in all.
+  let waits = 0;
+  while (aiTurns < Math.max(maxTurns, Math.min(MAX_AI_TURNS, maxTurns + waits))) { // R7: never more than 3 model calls per step
     aiTurns++;
     let raw: unknown;
     try {
@@ -482,6 +493,12 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
     if (!parsed.success) { lastFailure = "invalid_act"; last = "answer did not match the act schema"; continue; }
     const act = parsed.data;
     if (act.op === zActOp.enum.BLOCKED) return human("blocked", clip(act.reason));
+    if (act.op === zActOp.enum.WAIT) {
+      const next = waits < WAIT_LOOKS && deps.look ? await deps.look(WAIT_SETTLE_MS) : undefined;
+      if (next) { waits++; snap = next; last = "the page was given time to settle; this is the page now"; continue; }
+      lastFailure = "expect_failed"; last = "the page did not settle after waiting";
+      continue;
+    }
 
     if (act.op === zActOp.enum.DONE) {
       // The model says the expect is already true. Code checks it on the current table.

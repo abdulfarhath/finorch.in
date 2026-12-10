@@ -100,7 +100,7 @@ import { PM_USERNAME_NAME, hasPmSource, loginPassword, loginUsername, noteLoginT
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
-import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
+import { asPost, checkPost, listTargetOf, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
 import { strictMatch } from "@orchesh/resolver";
 import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
@@ -1757,6 +1757,10 @@ async function settleAct(l: Live, after: Snapshot) {
         expect: viaFile ? {} : expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
       if (inf.submit) step.submit = true; // CORE3-A2: the replay presses Enter after typing, as this run did
+      // Replay-lists A2: a click on an item of a result list keeps its place in the list (markup only); toFormat4 keeps it
+      // only for a value-dependent list (the results of a search this run typed), never for a row that IS the value.
+      const listAt = inf.op === "CLICK" && before ? listTargetOf(before, found) : undefined;
+      if (listAt && step.target) step.target.list = listAt;
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post && !viaFile) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");

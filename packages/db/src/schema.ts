@@ -336,7 +336,11 @@ export type RepairNote =
    * M5 D4: the AI repair found the step's target under a new label (same intent, the page changed its words): the
    * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
    */
-  | { kind: "target"; before: string; role: string; label: string }
+  | {
+    kind: "target"; before: string; role: string; label: string;
+    /** Replay-lists A3: the healed element's place in a value-dependent result list (markup key, item, k-th of its role). */
+    list?: { key: string; n: number; k?: number };
+  }
   /**
    * Feature #7: the extract step's saved map did not fit the page; the repaired map (labels and names only, no value)
    * replaces it in the next version. `by`: "code" = fitMap (same headers, any order; zero AI turns), "ai" = a labels-only

@@ -5,6 +5,8 @@
 //   /watch?v=<id>           the watch page: heading "Now playing <title>"
 // The search box reports what was typed to `window.__fixture.log("typed", ...)` when the host page defines it.
 
+import { createHash } from "node:crypto";
+
 export interface YtOptions {
   /** A "Sponsored" result row on top of the results (an ad whose title also holds the query words). */
   sponsored?: boolean;
@@ -37,33 +39,53 @@ export interface YtOptions {
   deadSearch?: 1 | 2;
   /** CORE3-A2: this many filler links before the page's end, so the trimmed table drops the last links. */
   crowd?: number;
+  /**
+   * Replay-lists: real result titles. Each query gets its own titles, in another case and wording than the query
+   * (`titles[q]` when seeded, else the query in CAPITALS with words around it), so a title need not hold the query at all.
+   * With `sponsored`, the ad rows sit in their own slot markup (like real sites: an ad renderer / ad class), two of them.
+   */
+  varied?: boolean;
+  /**
+   * Replay-lists: the results are a registry-style TABLE (a GST / MCA search): one row per hit, the name link in the
+   * first cell, a status cell, a "View" link in the last cell. The detail page shows `Now playing <name>` (the bench probe).
+   */
+  table?: boolean;
 }
 
 export interface YtState {
-  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number };
+  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number; varied: boolean; table: boolean };
   loads: number;
   /** Video id -> title of every result row shown so far (the watch page reads it). */
   readonly videos: Map<string, string>;
 }
 
 export function ytWorld(o: YtOptions = {}): YtState {
-  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0 }, loads: 0, videos: new Map() };
+  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0, varied: o.varied ?? false, table: o.table ?? false }, loads: 0, videos: new Map() };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const hashOf = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 18);
 const idOf = (title: string) => Buffer.from(title).toString("base64url").slice(0, 24);
 
 /** The result titles for a query, in page order (the Sponsored row first when on). */
 export function ytResults(s: YtState, q: string): { id: string; title: string; sponsored: boolean }[] {
   const query = q.trim();
+  if (s.opts.varied || s.opts.table) {
+    const up = query.toUpperCase();
+    const base = s.opts.titles[query.toLowerCase()] ?? [`${up} | Full Song (Official Video)`, `${up} - Lyrical`, `Unplugged: ${up}`, `${up} 1 Hour Loop`];
+    // Ids from a hash of the whole title (idOf keeps only the first 18 bytes: titles that start alike would share one).
+    const rows = base.map((title) => ({ id: idOf(hashOf(`${query}|${title}`)), title, sponsored: false }));
+    const ads = [`Top deals this week`, `Try premium free`].map((title) => ({ id: idOf(hashOf(`ad|${query}|${title}`)), title, sponsored: true }));
+    return s.opts.sponsored ? [...ads, ...rows] : rows;
+  }
   const base = s.opts.fixedTitles ?? s.opts.titles[query.toLowerCase()] ?? [`${query} (official video)`, `${query} lyrics`, `${query} live`, `Best of ${query}`];
   const rows = base.map((title) => ({ id: idOf(title), title, sponsored: false }));
   return s.opts.sponsored ? [{ id: idOf(`ad ${query}`), title: `${query} remix (ad)`, sponsored: true }, ...rows] : rows;
 }
 
-const shell = (title: string, main: string, suggest = false, enterIgnored = false, dead: 0 | 1 | 2 = 0, onClick = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
+const shell = (title: string, main: string, suggest = false, enterIgnored = false, dead: 0 | 1 | 2 = 0, onClick = false, query?: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>body{font:14px system-ui;margin:0}header{padding:8px;border-bottom:1px solid #ccc}main{padding:12px}li{margin:6px 0}</style></head><body>
-<header><form action="/results" method="get" role="search" id="f"><input type="text" name="search_query" aria-label="Search" autocomplete="off">
+<header><form action="/results" method="get" role="search" id="f"><input type="text" name="search_query" aria-label="Search" autocomplete="off"${query !== undefined ? ` value="${esc(query)}"` : ""}>
 <button type="submit"${dead ? ` class="dead"` : ""}>Search</button></form></header><main>${main}</main>
 <script>
 (() => {
@@ -105,6 +127,21 @@ export function ytPage(s: YtState, pathAndQuery: string): { html: string; status
     const card = (r: { id: string; title: string }) =>
       `<li class="result card"><a class="thumb" href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}" title="${esc(s.opts.linkTitle)}"` : ""}><img src="/thumb/${r.id}.jpg" alt="${esc(r.title)}" width="120" height="68"></a>` +
       `<div class="meta"><h3><a href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}"` : ""} title="${esc(s.opts.linkTitle ?? r.title)}">${esc(r.title)}</a></h3><span class="by">Some Channel - 1M views</span></div></li>`;
+    if (s.opts.table) {
+      // A registry search (GST / MCA): a table, one row per hit; ads (when on) are a separate promo row shape.
+      const tr = (r: { id: string; title: string; sponsored: boolean }) => r.sponsored
+        ? `<tr class="promo"><td colspan="3"><span>Sponsored</span> <a href="/watch?v=${r.id}">${esc(r.title)}</a></td></tr>`
+        : `<tr class="hit"><td><a href="/watch?v=${r.id}">${esc(r.title)}</a></td><td>Active</td><td><a href="/watch?v=${r.id}">View</a></td></tr>`;
+      // Like a real search page, the box still shows the query after the search.
+      return { html: shell(`${q} - Registry test`, `<h1>Search results</h1><table><thead><tr><th>Name</th><th>Status</th><th>Open</th></tr></thead><tbody>${found.map(tr).join("")}</tbody></table>`, false, false, 0, false, q), status: 200 };
+    }
+    if (s.opts.varied) {
+      // Real result lists: each hit is an item of one shape; an ad is its own slot shape (a real site's ad renderer).
+      const li = (r: { id: string; title: string; sponsored: boolean }) => r.sponsored
+        ? `<li class="ad-slot"><span>Sponsored</span> <a href="/watch?v=${r.id}" title="${esc(r.title)}">${esc(r.title)}</a></li>`
+        : `<li class="result"><a href="/watch?v=${r.id}" title="${esc(r.title)}">${esc(r.title)}</a> <span>Some Channel</span></li>`;
+      return { html: shell(`${q} - YouTube test`, `<h1>Results</h1><ul aria-label="Results">${found.map(li).join("")}</ul>`, false, false, 0, false, q), status: 200 };
+    }
     const rows = s.opts.rich ? found.map(card).join("") : found.map((r) =>
       `<li class="result">${r.sponsored ? `<span class="ad">Sponsored</span> ` : ""}<a href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}"` : ""} title="${esc(s.opts.linkTitle ?? r.title)}">${esc(r.title)}</a></li>`).join("");
     return { html: shell(`${q} - YouTube test`, `<h1>Results</h1><ul aria-label="Results">${rows}</ul>`), status: 200 };
