@@ -16,6 +16,7 @@ import { dirOfRects, gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, t
 import type { ApproveTarget, Check } from "@orchesh/shared";
 import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
 import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
+import { choose, isChoiceItem, isOpener } from "../../../../extension/src/page/choose";
 import type { Tab } from "./browser";
 
 export interface Look {
@@ -275,9 +276,31 @@ async function type(tab: Tab, el: Element, value: string | undefined, submit = f
   return { ok: true };
 }
 
-function select(tab: Tab, el: Element, value: string | undefined, option: string | undefined): ExecReply {
+/** jsdom has no layout: shown = not inside [hidden] / aria-hidden (the bench pages hide with those, as `look` reads them). */
+const shownIn = (el: Element) => !el.closest('[hidden],[aria-hidden="true"]');
+
+/**
+ * D-choices: SELECT by value on a menu opener, a radio group or a menu item = the extension's CHOOSE (the SAME
+ * apps/extension/src/page/choose.ts), with the bench's press and settle. A native select keeps the path below.
+ */
+async function chooseIn(tab: Tab, el: Element, value: string | undefined, option: string | undefined): Promise<ExecReply> {
+  const want = option ?? value;
+  if (want === undefined) return { ok: false, failure: "invalid_act" };
+  if (!isChoiceItem(el) && !isOpener(el)) return { ok: false, failure: "no_match" };
+  const r = await choose(el, want, {
+    shown: shownIn,
+    press: (e) => pressOn(tab, e),
+    settle: async (ok) => { await tab.settle(); return ok(); },
+    isGate: (e) => looksLikeGate(tab, e),
+  });
+  await tab.settle();
+  return r === "ok" ? { ok: true } : { ok: false, failure: r === "gate" ? "gate" : "no_match" };
+}
+
+async function select(tab: Tab, el: Element, value: string | undefined, option: string | undefined): Promise<ExecReply> {
   const w = tab.window;
-  if (!(el instanceof w.HTMLSelectElement) || el.disabled) return { ok: false, failure: "no_match" };
+  if (!(el instanceof w.HTMLSelectElement)) return chooseIn(tab, el, value, option);
+  if (el.disabled) return { ok: false, failure: "no_match" };
   const want = squash(option ?? value ?? "").toLowerCase();
   const i = Array.from(el.options).findIndex((o) => squash(o.text).toLowerCase() === want || o.value.toLowerCase() === want);
   if (i < 0) return { ok: false, failure: "no_match" };
@@ -324,7 +347,7 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
     return { reply: await click(tab, el), el };
   }
   if (act.op === "TYPE") return { reply: await type(tab, el, value, act.submit === true), el };
-  if (act.op === "SELECT") return { reply: select(tab, el, value, act.option), el };
+  if (act.op === "SELECT") return { reply: await select(tab, el, value, act.option), el };
   if (act.op === "UPLOAD") return { reply: upload(tab, el, file), el };
   return { reply: { ok: false, failure: "invalid_act" }, el };
 }

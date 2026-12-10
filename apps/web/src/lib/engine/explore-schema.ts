@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { ENUMS, zExtractFormat } from "@orchesh/shared";
 
-const targetOps = ["CLICK", "TYPE", "SELECT", "UPLOAD"] as const;
+const targetOps = ["CLICK", "TYPE", "SELECT", "CHOOSE", "UPLOAD"] as const;
 
 export const zExploreAct = z
   .strictObject({
@@ -16,7 +16,14 @@ export const zExploreAct = z
     option: z.string().max(120).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
     url: z.string().max(500).optional(),
-    ask: z.strictObject({ name: z.string().regex(/^(session|file)\.[a-z0-9_]+$/), label: z.string().max(80) }).optional(),
+    /**
+     * D-choices: `choices` = the option labels the page shows for a fixed choice (a menu, a select, a radio group): the
+     * owner gets one button per option. Page text the AI already sees (R3), never a value.
+     */
+    ask: z.strictObject({
+      name: z.string().regex(/^(session|file)\.[a-z0-9_]+$/), label: z.string().max(80),
+      choices: z.array(z.string().min(1).max(80)).min(2).max(50).optional(),
+    }).optional(),
     gate: z.enum(ENUMS.gateKind).optional(),
     /**
      * EXTRACT only (feature #7): the file format, if named. Not in the explorer's tool schema (kept short: core3-b2 cost
@@ -31,6 +38,7 @@ export const zExploreAct = z
     if ((targetOps as readonly string[]).includes(a.op)) need(a.target_id !== undefined, "target_id", `${a.op} needs target_id`);
     if (a.op === "TYPE") need(a.value !== undefined, "value", "TYPE needs value");
     if (a.op === "SELECT") need(a.value !== undefined || a.option !== undefined, "value", "SELECT needs value or option");
+    if (a.op === "CHOOSE") need(a.value !== undefined, "value", "CHOOSE needs value");
     if (a.op === "UPLOAD") need(a.file !== undefined, "file", "UPLOAD needs file");
     if (a.op === "OPEN") need(a.url !== undefined, "url", "OPEN needs url");
     if (a.op === "ASK") need(a.ask !== undefined, "ask", "ASK needs ask");
@@ -38,6 +46,18 @@ export const zExploreAct = z
     // EXTRACT without `format` is xlsx (training.ts): the default keeps the prompt short (core3-b2 cost row).
   });
 export type ExploreAct = z.infer<typeof zExploreAct>;
+
+/**
+ * D-choices: CHOOSE = pick the option whose label is the value of `value` in a menu, a select or a radio group. It goes
+ * to the extension (and into the saved recipe) as a SELECT by value name: the executor opens the control and clicks the
+ * matching item by code (apps/extension/src/page/choose.ts); the AI never sees the value (R2).
+ */
+export function chooseAsSelect(a: ExploreAct): ExploreAct {
+  if (a.op !== "CHOOSE") return a;
+  const { option: _drop, ...rest } = a;
+  void _drop;
+  return { ...rest, op: "SELECT" };
+}
 
 /** The most acts the explorer may send in one call (CORE3-A2, owner decision: batched safe acts; R7). */
 export const MAX_BATCH = 8;

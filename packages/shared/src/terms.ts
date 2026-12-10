@@ -1707,3 +1707,30 @@ export const API_TERMS = {
   docs: "API reference (OpenAPI)",
   failed: "Something went wrong. Try again.",
 } as const;
+
+/**
+ * D-choices (incident 01a25e4a): the words of a page choice (a menu, a select, a radio group). A choice card's buttons are
+ * the page's own option labels; code clicks the one the owner picks (the AI never sees the answer, R2). Simple English.
+ */
+export const CHOICE_TERMS = {
+  /** missing_data footer of a choice: what happens with the pick. */
+  footerChoice: "Pick one. FINORCH clicks it on the page for you.",
+  /** missing_data footer of a secret or personal value (unchanged words). */
+  footerPrivate: "Only you see it. The AI never does.",
+  /** The honest stop: a click opened the options but none could be picked. */
+  menuNotPicked: "I opened the menu but could not pick an option.",
+  /** The line under that stop: the buttons, or the owner's own hand. */
+  pickOrDo: "Press the option you want and I click it. Or pick it yourself in the site tab, then press done.",
+  /** The hint an option button gives the run (the label is the page's own option text). */
+  chooseHint: (label: string) => `Choose the option "${label}" in the menu (open it, then click that option).`,
+  /** A typed reply to a choice card that is none of its options. */
+  notAnOption: (options: readonly string[]) => `That is not one of the options. Press one of: ${options.join(", ")}.`.slice(0, 300),
+  /** A steer that could not be used: one plain line, why and what to do (never silent). */
+  steerRefused: {
+    secret: "I did not use that: it looks like a password or code. Say it again without it; I type secrets from your saved values.",
+    secretPage: "I did not use that: this page has a password box, so a few words may be the password. Say what to do in a full sentence.",
+    empty: "I did not get any words I could use. Say what I should do next.",
+    notLive: "That task is not running now, so I could not use your words. Give the order again to start it.",
+    value: "I did not use that: it holds a saved value I could not name safely. Say it again without the value.",
+  },
+} as const;

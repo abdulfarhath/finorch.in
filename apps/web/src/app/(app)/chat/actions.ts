@@ -16,11 +16,11 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
+  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, runValueRows, sql, type Tx,
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS
+  SKILL_MSG_TERMS, CHOICE_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
@@ -30,7 +30,7 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
 import { correctedWords, hintHasSecret, steerWords, stillWorkingWords } from "@/lib/engine/hints";
-import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
+import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRefusedWords, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
@@ -58,11 +58,11 @@ import { repeatCountOf } from "@/lib/engine/repeat";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { cancelList, controlList, nextRow, offerList, startList } from "@/lib/list/driver";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskAtWait, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { errorCard, route } from "@/lib/orchestrator";
-import { waitingAsk } from "@/lib/chat-answer";
+import { optionOf, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
 import { brainOn, brainTurn, modelThink, replyWithTools } from "@/lib/brain/brain";
 import { parkRun } from "@/lib/brain/park";
@@ -251,6 +251,19 @@ async function controlChat(
 }
 
 /** A controller reply button as the card action it sends back (the same path again: runAction -> the controller). */
+/**
+ * D-choices R1: the chat's task run while it is live (not ended) AND it asks for one of `keys` (it holds that value
+ * name, asked and empty or given), or null: an answer for another order of the chat still waits in the chat.
+ */
+async function liveRunOfChat(tx: Tx, chatId: string, keys: readonly string[]): Promise<string | null> {
+  const runId = (await chatTaskStateOf(tx, chatId))?.runId;
+  if (!runId) return null;
+  const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r || ["done", "failed", "stopped"].includes(r.status)) return null;
+  const names = new Set((await runValueRows(tx, runId)).filter((v) => v.scope === "run").map((v) => v.name));
+  return keys.some((k) => names.has(k)) ? runId : null;
+}
+
 function replyAction(b: ReplyButton, runId: string | null): BrainButton | null {
   if (!runId) return null;
   // D-rev28: [for this task] / [new task]: the user's words again, with the choice (task_words: the controller again).
@@ -279,7 +292,9 @@ function liveDeps(out: ControlOut): HandleDeps {
           const facts = await loadControllerFacts(tx, chatId, { startAsk: startAsk(user.id, chatId) });
           // D-rev22 (6): the brain's card tools, in this locked transaction (the run and session read here).
           const sessionOf = async () => (await loadBrainFacts(tx, chatId)).sessionId ?? (await userSession(tx, user.id)).id;
-          const openRun = () => (facts.run && !["done", "failed", "stopped"].includes(facts.run.status) ? facts.run.id : null);
+          // D-choices R1: an ask in the order's own transaction is the run's that this order just made (facts were read
+          // before the start), else the chat's open run.
+          const openRun = () => out.start?.run_id ?? out.site?.start?.run_id ?? (facts.run && !["done", "failed", "stopped"].includes(facts.run.status) ? facts.run.id : null);
           const cardTools = (calls: readonly unknown[], reply: string) =>
             replyWithTools(reply, calls as BrainCall[], cardHands(tx, user, chatId, { sessionOf, openRun }));
           return fn({ facts, claim: claimVia(claimEvent, tx, chatId), effects: liveEffects(tx, user, chatId, out), cardTools });
@@ -345,7 +360,8 @@ function liveDeps(out: ControlOut): HandleDeps {
       const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
       // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
       const v = sameTaskOf(prev, now);
-      return sameTaskRemembered(v, prev, now, await runSameTaskOk(tx, chatId));
+      // D-choices R4: at an owner wait, words naming no other site (site "none" / "same") and no task of their own are the run's.
+      return sameTaskAtWait(sameTaskRemembered(v, prev, now, await runSameTaskOk(tx, chatId)), now, { waiting: said.waiting === true, siteNamed: site !== "none" && site !== "same" });
     }),
     runName: (chatId) => withRequestUser(async (tx) => {
       const runId = (await chatTaskStateOf(tx, chatId))?.runId;
@@ -370,7 +386,8 @@ function cardHands(tx: Tx, user: { id: string }, chatId: string, o: { sessionOf:
       // CORE2-1: an ask of the open run is that run's value; with no run open the answer goes to the profile.
       if (runId) await addAskedValue(tx, user, { runId, name: v.name, label: v.label.slice(0, 120) });
       const label = `${v.label}${v.why ? `: ${v.why}` : ""}`.slice(0, 120);
-      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId });
+      // D-choices R1: by "ai": the brain's own ask (open-question.ts matches the explorer's later ask for it by its words).
+      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId, by: "ai" });
       return { ok: true };
     },
     // M12 J8 (D-cc5): the question with one `say` button per checked option (built by code: choiceCard).
@@ -564,8 +581,10 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       if (repeatCount !== undefined) {
         try { await tx.transaction((sp) => setRepeatCount(sp, runId, repeatCount)); } catch (e) { if (e instanceof RunError) refused = e.message; else throw e; }
       }
-      const t = await turnTraining(tx, runId, words, userWords ? { userWords } : {});
-      if (!t) return fail();
+      // D-choices R4: a steer that was not used says why and what to do, in one plain line (never silent).
+      let why: string | undefined;
+      const t = await turnTraining(tx, runId, words, { ...(userWords ? { userWords } : {}), refused: (s) => { why = steerRefusedWords(s); } });
+      if (!t) return fail(why ?? CHOICE_TERMS.steerRefused.notLive);
       if (t.resumed) moved({ id: t.resumed.id, status: t.resumed.status });
       // Owner 2026-12-06: the run waits for the user (or is paused): the hands do nothing now. Code says so.
       // Owner 9 Dec: what code changed in the run's order values is said by code (it overrides the brain's words), so the
@@ -786,8 +805,11 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
 /** M10: a value typed as the answer to the open ask: the card's "save and continue" path, no cards (the controller replies). */
 async function answerValue(tx: Tx, user: { id: string }, w: NonNullable<Awaited<ReturnType<typeof waitingAsk>>>, text: string): Promise<{ saved: string[]; status: string }> {
   const one = w.items.length === 1 ? w.items[0]! : null;
-  if (!one || one.type === "file" || one.type === "choice") return { saved: [], status: `Run ${w.runName} waits for more than one value. Fill the card above.` };
-  const r = await submitMissingData(tx, user, { sessionId: w.sessionId, runId: w.runId, values: [{ key: one.key, value: text }], fileKeys: [] });
+  if (!one || one.type === "file") return { saved: [], status: `Run ${w.runName} waits for more than one value. Fill the card above.` };
+  // D-choices R2: a typed reply to a choice card is mapped to one of its options by code (exact label, any case).
+  const pick = one.type === "choice" ? optionOf(text, one.choices ?? []) : text;
+  if (pick === null) return { saved: [], status: CHOICE_TERMS.notAnOption(one.choices ?? []) };
+  const r = await submitMissingData(tx, user, { sessionId: w.sessionId, runId: w.runId, values: [{ key: one.key, value: pick }], fileKeys: [] });
   if (r.filled.length) return { saved: r.filled, status: `Saved as ${w.label}. The run goes on.` };
   return { saved: [], status: `Not saved as ${w.label}: ${r.errors[0]?.error ?? "The value could not be saved."} Type it again, or fill the card above.` };
 }
@@ -2105,9 +2127,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           return controlChat({ ...where, chatId: c }, () => ({ via: "button", id: pressId(where.messageId, "site"), intent: bare("answer"), text: siteAnswer.slice(0, 300) }));
         }
         const r = await inChat(async (tx, user, c) => {
-          const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
+          // D-choices R1: a card with no run (asked before the run existed) answered while the chat's run is live: the
+          // value is that run's (it asks for it), never a chat value the run does not read.
+          const liveId = a.runId ?? (await liveRunOfChat(tx, c, a.values.map((v) => v.key))) ?? undefined;
+          const [run] = liveId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, liveId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
-          const runId = run ? a.runId : undefined;
+          const runId = run ? liveId : undefined;
           // M12 J4 (D-rev12): a password is checked BEFORE it is saved: only for a live training run that asked for it
           // (refused ones are not saved); kept only when "save for next time" is ticked, else cleared at the run end.
           const refusedSecrets = await secretsGiven(tx, runId, a.values.map((v) => v.key), a.keep === true);

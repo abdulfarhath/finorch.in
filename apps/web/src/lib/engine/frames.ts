@@ -29,6 +29,8 @@ const zEl = z.strictObject({
    * every WhatsApp snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
    */
   row: z.literal(true).optional(),
+  /** D-choices: the options that are static page text (@orchesh/snapshot `SnapEl.shownOptions`); a subset of `options`. */
+  shownOptions: z.array(z.string().max(200)).max(500).optional(),
   /** FAST-LEARN C6: wholly outside the viewport (@orchesh/snapshot `SnapEl.off`). */
   off: z.literal(true).optional(),
   /** CORE3-A2: a search box / search-form button by markup (@orchesh/snapshot `SnapEl.search`). Missing here = snapshots dropped (M3 C3). */
@@ -52,6 +54,8 @@ const zEl = z.strictObject({
   if (el.list !== undefined && looksLikeValue(el.list)) { delete el.list; delete el.item; }
   if ((el.list === undefined) !== (el.item === undefined)) { delete el.list; delete el.item; }
   if (el.options) el.options = el.options.filter((o) => !looksLikeValue(o));
+  // D-choices: an option is listed by label only when it is one of the element's own (checked) options.
+  if (el.shownOptions) { const own = new Set(el.options ?? []); el.shownOptions = el.shownOptions.filter((o) => own.has(o) && !looksLikeValue(o)); if (!el.shownOptions.length) delete el.shownOptions; }
   return el;
 });
 

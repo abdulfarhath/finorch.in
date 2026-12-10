@@ -362,8 +362,13 @@ scenario("values:brain-one-call-per-reply", { invariants: false }, async (w) => 
 scenario("values:same-task-answer-remembered", { invariants: false }, async (w) => {
   // The YouTube run stays live (the explorer keeps saying STUCK), so every later message meets a LIVE run (CORE3 A3b).
   const { yt } = await liveYt(w);
+  // D-choices R4: while the run waits for the owner (its stuck step) words naming no other task are the run's with no
+  // question (choices.bench.ts steer:at-stuck-no-which-task). The owner pauses it here: a paused run is live but does not
+  // wait for the owner's words, so the unclear words are still asked about, and the answer is remembered.
+  await w.ext.control("pause");
+  await w.idle();
   const asks = async () => (await w.human.cards()).filter((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? ""))).length;
-  const live = async () => ["waiting_human", "running"].includes((await w.allRuns()).find((r) => r.id === yt.id)!.status);
+  const live = async () => ["waiting_human", "running", "paused"].includes((await w.allRuns()).find((r) => r.id === yt.id)!.status);
   // An unclear action ("other") is asked about once.
   w.model.use({ brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }, { task_action: "other" }) });
   await w.human.say("do it like this");
@@ -378,7 +383,9 @@ scenario("values:same-task-answer-remembered", { invariants: false }, async (w) 
   await w.human.say("and keep it short");
   assert.equal(await asks(), n, "not asked again for this run");
   assert.ok(await live(), "the run is still live");
-  // Another task action is still a new order, never a steer of the run (D-rev28).
+  // Another task action is still a new order, never a steer of the run (D-rev28), also while it waits for the owner.
+  await w.ext.control("resume");
+  await w.idle();
   w.model.use({ brain_reply: (req) => intentReply(req, { intent: "steer", hint: "email ravi" }, { task_action: "send_email" }) });
   const hints = await hintsOf(w, yt.id);
   await w.human.say("send an email to ravi");

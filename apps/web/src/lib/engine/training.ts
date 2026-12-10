@@ -30,7 +30,7 @@ import {
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, factVersion
+  SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
 import { diffSnapshots, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -71,7 +71,8 @@ import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
-import { MAX_BATCH } from "./explore-schema";
+import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
+import { openQuestion } from "../open-question";
 import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { setOrderAction } from "../order-action";
@@ -79,7 +80,7 @@ import { withExtract } from "../extract/goal";
 import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
-  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
+  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, hintWithNames, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
   type SteerState, type SteerWay,
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
@@ -111,7 +112,7 @@ import { approveTargetOf } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe, type ExtractionMap } from "@orchesh/shared";
-import { loadVerifiedSkill, notePmValue } from "@orchesh/db";
+import { bindHash, chatOfRun, loadVerifiedSkill, notePmValue, runValueTags } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
 import { trailOfStep, writeTrail } from "./trail-hook"; // lane rules #11
@@ -585,7 +586,7 @@ async function advance(l: Live): Promise<void> {
       await failTry(l, `The AI answer could not be used (${res.code}).`);
       continue;
     }
-    const first = await planBatch(l, snap, res.acts);
+    const first = await planBatch(l, snap, res.acts.map(chooseAsSelect)); // D-choices: CHOOSE goes as a SELECT by value name
     l.ownAct = true; // CORE3-B5 (7): send() may turn the explorer's own search into the site's direct address
     let decided: Awaited<ReturnType<typeof decide>>;
     try { decided = await decide(l, snap, first); } finally { l.ownAct = undefined; }
@@ -930,7 +931,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: code fills it at the gate
       // Filled from the order: the explorer looks again and now sees the name as filled.
       const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it
-      return (await askFor(l, [{ name, label: asked }], intent)) ? "done" : "again";
+      // D-choices R2: a fixed choice of the page is asked as a choice (one button per option the page shows).
+      const choices = name.startsWith("session.") ? pageChoices(a.choices, snap) : undefined;
+      return (await askFor(l, [{ name, label: asked, ...(choices ? { choices } : {}) }], intent)) ? "done" : "again";
     }
     case "OPEN": {
       // B2: never an OPEN of the page the tab is already on, or of the start page once the tab is on its host: that
@@ -1048,14 +1051,17 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
   const cur = await current(l);
   if (!cur) return "done";
   const key = actKey(act, el as Parameters<typeof actKey>[1]);
-  const same = (cur.tr.recent ?? []).filter((r) => r.key === key && !r.moved);
+  // D-choices R5: an act that made new elements appear (it opened a menu) is progress, not a repeat.
+  const same = (cur.tr.recent ?? []).filter((r) => r.key === key && !r.moved && !r.grew);
   const last = cur.tr.recent?.at(-1);
-  if (!(same.length >= 2 || (last?.key === key && !last.moved))) return "go";
+  if (!(same.length >= 2 || (last?.key === key && !last.moved && !last.grew))) return "go";
+  const opened = cur.tr.opened?.key === key ? cur.tr.opened : undefined;
   const warned = cur.tr.repeatWarnedAt !== undefined && cur.tr.acts - cur.tr.repeatWarnedAt <= RECENT_KEEP;
   if (!warned) {
     const d = snap && l.changedFrom ? diffSnapshots(l.changedFrom, snap) : undefined;
     // M3 C5: an act that changed the page is reported as WORKED (run …cc9d went STUCK after "it was NOT done again").
-    const note = repeatNote(intent, same.length, d ? { fresh: d.fresh.size, newPage: d.newPage } : undefined);
+    // D-choices R5: an act that opened a choice says so: pick an option, do not press the control again.
+    const note = opened ? { text: menuNote(intent, opened.options), worked: false } : repeatNote(intent, same.length, d ? { fresh: d.fresh.size, newPage: d.newPage } : undefined);
     await db(l, (t) => updateTraining(t, l.runId, (tr) => {
       tr.repeatWarnedAt = tr.acts;
       tr.repeatWorkedAt = note.worked ? tr.acts : undefined;
@@ -1067,11 +1073,28 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
     tr.steps = collapseRepeats(tr.steps, protectOf(tr));
     tr.recent = [];
     tr.repeatWarnedAt = undefined;
-    tr.lastError = `"${intent.slice(0, 80)}" was repeated with no progress.`;
+    tr.opened = undefined;
+    tr.lastError = opened ? `"${intent.slice(0, 80)}" opened the options but none was picked.` : `"${intent.slice(0, 80)}" was repeated with no progress.`;
   }));
+  if (opened) {
+    // D-choices R5: the honest stop: the real reason, one button per option (it tells the run to pick it), or the owner's hand.
+    await humanStep(l, CHOICE_TERMS.menuNotPicked);
+    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, {
+      t: "text", v: 1,
+      data: {
+        markdown: CHOICE_TERMS.pickOrDo,
+        buttons: opened.options.map((o) => ({ label: o.slice(0, 40), action: { type: "task_words" as const, runId: l.runId, as: "steer" as const, text: CHOICE_TERMS.chooseHint(o) } })),
+      },
+    }, l.runId));
+    return "done";
+  }
   await humanStep(l, `the step after "${intent.slice(0, 50)}" (the AI kept repeating it with no progress)`);
   return "done";
 }
+
+/** D-choices R5: the explorer's note when it presses a control that already opened its options. */
+const menuNote = (intent: string, options: readonly string[]) =>
+  `"${intent.slice(0, 60)}" already OPENED the options (${options.map((o) => `"${o}"`).join(", ").slice(0, 120)}). Pressing it again only opens or closes them. Pick one: CHOOSE with the value, or ASK the user with choices.`.slice(0, 300);
 
 /** B2: does an OPEN of `url` only reload what the tab shows (same path, or the run's start page on this host)? */
 async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
@@ -1694,7 +1717,16 @@ async function settleAct(l: Live, after: Snapshot) {
         // that: a reload of the same page or a back-and-forth between two pages is still a repeat.
         const back = tr.recent?.at(-1)?.from;
         const moved = !!r?.check?.url_changed && !!before && after.url_path !== before.url_path && after.url_path !== back;
-        tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
+        // D-choices R5: an act after which new elements appeared on the same page (a menu opened) made progress.
+        const fresh = before && !moved ? diffSnapshots(before, after) : undefined;
+        // Only new CHOICE items count (a toast or a changing label that appears each time is no progress: the guard stays).
+        const items = fresh && !fresh.newPage ? after.els.filter((e) => fresh.fresh.has(e.id) && (e.role === "radio" || e.role === "checkbox")) : [];
+        const grew = items.length >= 2;
+        if (grew) {
+          const options = items.filter((e) => e.label && !/^\[.*\]$/.test(e.label)).map((e) => e.label!.slice(0, 80));
+          if (options.length >= 2) tr.opened = { key, options: [...new Set(options)].slice(0, 8) };
+        }
+        tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(grew ? { grew: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
       // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
@@ -1823,7 +1855,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
  * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
  * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
  */
-async function fromOrder(l: Live, items: { name: string; label: string }[], why?: string) {
+async function fromOrder<T extends { name: string; label: string }>(l: Live, items: T[], why?: string): Promise<T[]> {
   const tried = (l.orderTried ??= new Set());
   const todo = items.filter((i) => i.name.startsWith("session.") && !isSecretName(i.name) && !tried.has(i.name)); // J4: a password never goes to the extraction model
   if (!todo.length || !l.goal.trim()) return items;
@@ -1843,25 +1875,55 @@ const askLabel = (label: string, name: string) => {
   return `${l.charAt(0).toUpperCase()}${l.slice(1)}. The AI needs this to go on. Saved in this session only.`.slice(0, 120);
 };
 
+/**
+ * D-choices R2: the options of a choice question, as the page shows them. Only labels of THIS page's choice items and
+ * field options (page text the AI already saw, R3); a masked value tag or an unknown text is dropped. Fewer than two
+ * left: not a choice (the card asks for text).
+ */
+function pageChoices(asked: readonly string[] | undefined, snap: Snapshot | undefined): string[] | undefined {
+  if (!asked?.length || !snap) return undefined;
+  const shown = new Set<string>();
+  for (const e of snap.els) {
+    // Only choice items (radio / checkbox, menu items) and a field's own options: never a button or a link label
+    // (an "Actions" menu's Submit is an act, not a choice).
+    if ((e.role === "radio" || e.role === "checkbox") && e.label && !/^\[.*\]$/.test(e.label)) shown.add(e.label.trim());
+    for (const o of e.options ?? []) shown.add(o.trim());
+  }
+  const out = [...new Set(asked.map((c) => c.trim()).filter((c) => shown.has(c)))].slice(0, 50);
+  return out.length >= 2 ? out : undefined;
+}
+
 /** ASK: values from the order first; the rest on a missing_data card (the run waits). True = the run waits. */
-async function askFor(l: Live, all: { name: string; label: string }[], intent: string): Promise<boolean> {
+async function askFor(l: Live, all: { name: string; label: string; choices?: string[] }[], intent: string): Promise<boolean> {
   const items = await fromOrder(l, all, intent);
   if (!items.length) return false;
+  let adopted: string[] = [];
   await db(l, async (t) => {
+    // D-choices R1: a question this chat already asks (the brain's order-time ask, an earlier card) is not asked again:
+    // its name is used (the run waits for THAT answer) and appendCard re-surfaces its card.
+    const chatId = await chatOfRun(t, l.runId);
+    if (chatId) {
+      for (const it of items) {
+        const q = await openQuestion(t, chatId, { name: it.name, label: it.label, runId: l.runId });
+        if (q && q.key !== it.name) { adopted.push(q.key); it.name = q.key; }
+      }
+    }
+    adopted = [...new Set(adopted)];
     // R2: an AI label that holds a value the run has is replaced by the name's own words (it goes to the field map).
     for (const it of items) if (it.name.startsWith("session.")) it.label = await cleanLabel(t, l.runId, it.name, it.label);
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: it.name, label: it.label });
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.phase = "ask";
       dropBatch(tr);
-      tr.ask = items.map((i) => i.name);
-      tr.lastError = undefined;
+      tr.ask = [...new Set(items.map((i) => i.name))];
+      // D-choices R1: the explorer is told which name holds the answer it asked for (asked once, under that name).
+      tr.lastError = adopted.length ? `The value you asked for is ${adopted.join(", ")} (already asked once). Use that name.` : undefined;
       ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), ...items.filter((i) => i.name.startsWith("session.")).map((i) => i.name)])].slice(0, 200);
     });
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, {
       t: "missing_data", v: 1,
-      data: { runId: l.runId, items: items.map((i) => ({ key: i.name, label: askLabel(i.label, i.name), type: missingType(i.name) })) },
+      data: { runId: l.runId, items: items.map((i) => ({ key: i.name, label: askLabel(i.label, i.name), ...(i.choices ? { type: "choice", choices: i.choices } : { type: missingType(i.name) }) })) },
     });
   });
   await notify(l);
@@ -2652,11 +2714,14 @@ export type ChangedValues = { name: string; label: string; quote: string }[];
 export type Corrected = { changed: ChangedValues; same: ChangedValues; redone: string[] };
 const NOT_CORRECTED: Corrected = { changed: [], same: [], redone: [] };
 
+/** D-choices R4: why a steer was refused (each has one plain line: CHOICE_TERMS.steerRefused). */
+export type SteerRefusal = "empty" | "secret" | "secret_page" | "value";
+
 type SteerResult =
   | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>>; corrected: Corrected }
   | { took: "reopened"; run: Awaited<ReturnType<typeof transition>>; corrected: Corrected }
   | { took: "kept"; state: SteerState; corrected: Corrected }
-  | { took: "no"; why: "not_live" | "refused" };
+  | { took: "no"; why: "not_live" | "refused"; /** D-choices R4: why it was refused, for the one plain line the owner reads. */ reason?: SteerRefusal };
 
 /**
  * M3 C1 + M10 I3: chat words while a training run of the chat is live steer that run, in every live state (steerWay):
@@ -2666,8 +2731,10 @@ type SteerResult =
  * words. The brain's `steer` tool calls this (or turnTraining).
  */
 export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; redo?: boolean; userWords?: string } = {}): Promise<SteerResult> {
-  const hint = cleanHint(words);
-  if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
+  const clean = cleanHint(words);
+  if (!clean) return { took: "no", why: "refused", reason: "empty" };
+  if (hintHasSecret(clean)) return { took: "no", why: "refused", reason: "secret" };
+  let hint = clean;
   const [r] = await tx.select({ userId: runs.userId, mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
@@ -2675,11 +2742,16 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   const openGate = open?.kind ?? null;
   const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
   if (way === "no" || (o.resumeOnly && way !== "resume" && way !== "reopen")) return { took: "no", why: "not_live" };
-  if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
-  await endCover(tx, runId); // EXT / D-cc2: a steer changes what the run does: the one-Yes cover ends, the next Send asks again
+  if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused", reason: "secret_page" };
   // CORE2-1: a value of this run, another run, the profile or an old session (bind hash, hashes only).
   const isValue = await anyValueCheck(tx, r.userId);
-  if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused" };
+  if (hintHasValue(hint, isValue, r.goal)) {
+    // D-choices R4: the value is replaced by its name (this run's or the profile's), never refused; the AI sees the name.
+    const tags = await runValueTags(tx, runId);
+    hint = hintWithNames(hint, isValue, (w) => tags.prefix.hashes.get(bindHash(tags.prefix.salt, w)), r.goal);
+    if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused", reason: "value" }; // backstop: never a value to the AI
+  }
+  await endCover(tx, runId); // EXT / D-cc2: a steer changes what the run does: the one-Yes cover ends, the next Send asks again
   // Owner 9 Dec: the user's OWN words may correct a value the order gave ("search for chinnu, not hi"; the brain's `hint`
   // holds no values). The AI call runs here, BEFORE the run row is locked (updateTraining); code writes the values and says so.
   const found = await correctOrderValues(tx, runId, r, o.userWords);
@@ -2755,11 +2827,21 @@ async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; se
  * (kept; M10 I3: in every live state, `state` says where it waits), null: not taken. `took` (optional) names the case.
  * steerRun gives the reason for a null too.
  */
-export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; userWords?: string } = {}) {
-  const s = await steerRun(tx, runId, words, o);
+export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; userWords?: string; /** D-choices R4: told why when the words were not used. */ refused?: (s: Extract<SteerResult, { took: "no" }>) => void } = {}) {
+  const s = await steerRun(tx, runId, words, { ...(o.resumeOnly ? { resumeOnly: true } : {}), ...(o.userWords ? { userWords: o.userWords } : {}) });
   if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took, corrected: s.corrected };
   if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state, corrected: s.corrected };
+  if (o.refused) o.refused(s);
   return null;
+}
+
+/** D-choices R4: the one plain line for a steer that was not used (why, and what to do). Never silent. */
+export function steerRefusedWords(s: { why: "not_live" | "refused"; reason?: SteerRefusal }): string {
+  if (s.why === "not_live") return CHOICE_TERMS.steerRefused.notLive;
+  if (s.reason === "secret_page") return CHOICE_TERMS.steerRefused.secretPage;
+  if (s.reason === "empty") return CHOICE_TERMS.steerRefused.empty;
+  if (s.reason === "value") return CHOICE_TERMS.steerRefused.value;
+  return CHOICE_TERMS.steerRefused.secret;
 }
 
 /**

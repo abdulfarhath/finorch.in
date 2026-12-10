@@ -13,6 +13,7 @@ import {
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
 import { fromLastOrder, ORDER_MARK } from "./thread-window";
+import { withoutOpenQuestions } from "./open-question";
 
 type ChatRole = "user" | "assistant";
 /** Who made a card: the 0-token router, the AI (`show_card`), or server code. */
@@ -88,7 +89,11 @@ export async function appendCard(
       return;
     }
   }
-  const stored = role === "assistant" ? await enrichCard(tx, r.card) : r.card;
+  // D-choices R1: one open question per value in a chat. A need card never asks again what an open card asks: that
+  // card is re-surfaced (and bound to the run that asks now); only the questions not open yet are posted.
+  const fresh = role === "assistant" ? await withoutOpenQuestions(tx, chatId, r.card) : r.card;
+  if (!fresh) return;
+  const stored = role === "assistant" ? await enrichCard(tx, fresh) : fresh;
   // clock_timestamp, not now(): a user message and its reply share one tx, and now() is the tx start time.
   // D-rev22 (5): `id` = the client's message id (one order box submit): sent twice, it is stored once.
   await tx.insert(messages).values({

@@ -25,6 +25,7 @@
               "CLICK",
               "TYPE",
               "SELECT",
+              "CHOOSE",
               "UPLOAD",
               "SCROLL",
               "WAIT",
@@ -71,6 +72,12 @@
               "label": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },

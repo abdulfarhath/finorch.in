@@ -183,7 +183,7 @@ export interface HandleDeps {
    * (another task or another site: a new order), `same_task` (the words go to the run), `unknown` (no stored action, no
    * action from the brain: ask). Absent (tests of other rows): same_task.
    */
-  sameTask?(chatId: string, said: { action?: string; site?: string }): Promise<"order" | "same_task" | "unknown">;
+  sameTask?(chatId: string, said: { action?: string; site?: string; waiting?: boolean }): Promise<"order" | "same_task" | "unknown">;
   /** D-rev28: the live run's short name for the question ("Is this for the running <name> task …?"). */
   runName?(chatId: string): Promise<string | null>;
   /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
@@ -493,6 +493,8 @@ function oldCard(ev: UserEvent, intent: Intent, s: ControllerState): boolean {
  * checks the page after (training afterGate / gateChecked, replay gatePost), reopening it with a reply if not done.
  */
 const LOOKABLE_WAITS: ReadonlySet<string> = new Set(["review"]);
+/** D-choices R4: the waits where the run waits for the owner's words or hand (a stuck step, a question, their turn). */
+const OWNER_WAITS: ReadonlySet<string> = new Set(["stuck", "answer", "manual"]);
 
 /** The run, gate and row the words were picked for. */
 const sameView = (a: ControllerState, b: ControllerState) => stateKey(a) === stateKey(b) && a.runId === b.runId && a.gateId === b.gateId && a.mode === b.mode;
@@ -505,8 +507,11 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   const view = deriveState(await deps.facts(chatId));
   const allowed = allowedIntents(view);
   const words = event.via === "words";
+  // D-choices R4: a press that carries the owner's words ([for this task], an option button) and did not work says why in
+  // the chat too (a button's status line alone was easy to miss: the incident's steer failed with nothing in the chat).
+  const pressedWords = event.via === "button" && typeof event.text === "string" && event.text.trim().length > 0;
   const done = async (state: ControllerState, h: Omit<Handled, "state">): Promise<Handled> => {
-    if (words && h.reply) await deps.reply(chatId, h.reply, h.buttons);
+    if ((words || (pressedWords && !h.ok)) && h.reply) await deps.reply(chatId, h.reply, h.buttons);
     return { state, ...h };
   };
 
@@ -520,7 +525,9 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   // held start) is the card's, not words for a run: wait is null there.
   const forRun = words && !!view.runId && (picked.intent.intent === "steer" || (picked.intent.intent === "answer" && view.wait === "answer"));
   if (forRun && deps.sameTask) {
-    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}) });
+    // D-choices R4: the run waits for the owner (stuck, a question, their turn): words that name no other task are its.
+    const waiting = view.wait !== null && OWNER_WAITS.has(view.wait);
+    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}), ...(waiting ? { waiting } : {}) });
     if (v === "unknown") {
       return done(view, { intent: null, action: null, ok: false, ...(await whichTask(chatId, event.text, picked.intent.intent === "answer" ? "answer" : "steer", deps)) });
     }
