@@ -1,0 +1,241 @@
+TAP version 13
+# later: extend end cards catch-up failed: Error
+# Subtest: ask:one-card-per-value (fails before)
+not ok 1 - ask:one-card-per-value (fails before)
+  ---
+  duration_ms: 1980.439165
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    one card for the repository name, not 2: [{"t":"missing_data","v":1,"by":"code","tok":0,"data":{"facts":{"runLabel":null},"items":[{"key":"session.repo_name","type":"text","label":"Repository name: to name it"}]},"enriched_at":"2026-12-10T05:20:40.905Z"},{"t":"missing_data","v":1,"by":"code","tok":0,"data":{"facts":{"runLabel":"run “create a repository on repo.test”"},"items":[{"key":"session.repository_name","type":"text","label":"Repository name. The AI needs this to go on. Saved in this session only."}],"runId":"01a25e65-8378-71e8-b204-0a9ed68847ef"},"enriched_at":"2026-12-10T05:20:41.583Z"}]
+    
+    2 !== 1
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 1
+  actual: 2
+  operator: 'strictEqual'
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:166:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: ask:order-time-ask-binds-to-run (fails before)
+not ok 2 - ask:order-time-ask-binds-to-run (fails before)
+  ---
+  duration_ms: 447.794183
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    the order-time ask is bound to the run made in the same order
+    + actual - expected
+    
+    + undefined
+    - '01a25e65-870a-798b-bb4c-ab67b661ee86'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: '01a25e65-870a-798b-bb4c-ab67b661ee86'
+  operator: 'strictEqual'
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:183:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: choice:menu-visibility (fails before)
+not ok 3 - choice:menu-visibility (fails before)
+  ---
+  duration_ms: 1087.921093
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + 'session.repo_name'
+    - 'session.visibility'
+               ^
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'session.visibility'
+  actual: 'session.repo_name'
+  operator: 'strictEqual'
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:199:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# ai-proxy: explorer try 1 failed its schema: acts.0.ask:unrecognized_keys
+# ai-proxy: explorer try 2 failed its schema: acts.0.ask:unrecognized_keys
+# ai-proxy: explorer try 1 failed its schema: acts.0.ask:unrecognized_keys
+# ai-proxy: explorer try 2 failed its schema: acts.0.ask:unrecognized_keys
+# ai-proxy: explorer try 1 failed its schema: acts.0.ask:unrecognized_keys
+# ai-proxy: explorer try 2 failed its schema: acts.0.ask:unrecognized_keys
+# Subtest: choice:native-select-and-radio (fails before)
+not ok 4 - choice:native-select-and-radio (fails before)
+  ---
+  duration_ms: 516.465951
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: "Cannot read properties of undefined (reading 'data')"
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:230:27)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: choice:typed-answer-maps-to-option (fails before)
+not ok 5 - choice:typed-answer-maps-to-option (fails before)
+  ---
+  duration_ms: 818.246343
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    the typed reply was mapped to the option Private by code
+    + actual - expected
+    
+    + undefined
+    - {
+    -   name: 'delta-repo',
+    -   visibility: 'Private'
+    - }
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    name: 'delta-repo'
+    visibility: 'Private'
+  operator: 'deepStrictEqual'
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:248:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: steer:at-stuck-no-which-task (fails before)
+not ok 6 - steer:at-stuck-no-which-task (fails before)
+  ---
+  duration_ms: 734.170818
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: 'no which-task question while the run waits for the owner'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:290:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: steer:hint-with-saved-value-resumes (fails before)
+not ok 7 - steer:hint-with-saved-value-resumes (fails before)
+  ---
+  duration_ms: 617.971857
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: 'the value is named, not refused: []'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:301:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: steer:refused-says-why (fails before)
+not ok 8 - steer:refused-says-why (fails before)
+  ---
+  duration_ms: 806.917755
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: 'one plain line says why and what to do: [{"t":"text","v":1,"by":"code","tok":0,"data":{"markdown":"(Message not kept: it looked like a password or a code.)"},"enriched_at":"2026-12-10T05:20:46.616Z"},{"t":"text","v":1,"by":"ai","tok":3589,"data":{"facts":{},"markdown":"I am on your task. Here is where it is."},"enriched_at":"2026-12-10T05:20:46.656Z"}]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:313:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: guard:menu-open-is-progress (fails before)
+not ok 9 - guard:menu-open-is-progress (fails before)
+  ---
+  duration_ms: 573.040651
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: 'a click that opened the menu is progress: the next click was sent (1 sent, 3 asked)'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:334:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 0
+# fail 9
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 10920.92844
+TAP version 13
+# later: extend end cards catch-up failed: Error
+# Subtest: steer:refused-says-why (fails before)
+not ok 1 - steer:refused-says-why (fails before)
+  ---
+  duration_ms: 1691.820663
+  type: 'test'
+  location: '/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:46:3'
+  failureType: 'testCodeFailure'
+  error: 'not the which-task question'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    <anonymous> (/home/user/agents_prototype/apps/web/src/bench/scenarios/choices.bench.ts:323:10)
+    async TestContext.<anonymous> (/home/user/agents_prototype/apps/web/src/bench/harness/scenario.ts:57:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4221.217025

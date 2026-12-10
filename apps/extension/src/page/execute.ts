@@ -10,6 +10,7 @@ import { armSettle, markAct, noteChange, pageIdle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
+import { choose, isChoiceItem, isOpener } from "./choose.ts";
 import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, boxText, typedOk, typeSteps, type PressEvent } from "./user-events.ts";
 
@@ -600,8 +601,8 @@ function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest
   return OK;
 }
 
-function select(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
-  if (!(el instanceof HTMLSelectElement)) return ARIA_LIST.has(roleOf(el)) ? ariaSelect(el, req) : fail("no_match");
+export function select(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
+  if (!(el instanceof HTMLSelectElement)) return ARIA_LIST.has(roleOf(el)) ? ariaSelect(el, req) : chooseItem(el, req);
   if (el.disabled) return fail("no_match");
   const byOption = req.act.option !== undefined;
   const v = wanted(req);
@@ -663,6 +664,23 @@ function widgetText(el: Element): string {
   const copy = el.cloneNode(true) as Element;
   for (const p of Array.from(copy.querySelectorAll("[role=listbox],[role=option]"))) p.remove();
   return squash(copy.textContent ?? "");
+}
+
+/**
+ * D-choices: the server's CHOOSE (a SELECT by value name on anything that is not a native select or an ARIA listbox): a
+ * menu opener (button + role=menu), a radio group, a menu item (choose.ts). The value is used here once and dropped.
+ */
+async function chooseItem(el: Element, req: ExecRequest): Promise<ExecReply> {
+  if (!isChoiceItem(el) && !isOpener(el)) return fail("no_match");
+  const v = wanted(req);
+  if ("failure" in v) return fail(v.failure);
+  let want = v.value;
+  v.value = "";
+  try {
+    return (await choose(el, want, { shown, press, settle: until })) === "ok" ? OK : fail("no_match");
+  } finally {
+    want = "";
+  }
 }
 
 async function ariaSelect(el: Element, req: ExecRequest): Promise<ExecReply> {

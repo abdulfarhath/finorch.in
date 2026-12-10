@@ -7,7 +7,7 @@
  * in the chat (the user turn is a neutral "(answer saved for: <label>)") and never logged; audit rows carry names only.
  */
 import { and, chatTaskState, desc, eq, gateEvents, inArray, isNull, messages, runs, sql, type Tx } from "@orchesh/db";
-import { labelOfName } from "@orchesh/shared";
+import { CHOICE_TERMS, labelOfName } from "@orchesh/shared";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { runName } from "./list-format";
 import { appendCard, textCard } from "./orchestrator-chat";
@@ -57,6 +57,13 @@ export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | n
   return null;
 }
 
+/** D-choices: the option a typed reply names (exact label, case and spaces do not count), or null. */
+export function optionOf(text: string, choices: readonly string[]): string | null {
+  const norm = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim().toLowerCase();
+  const want = norm(text);
+  return choices.find((c) => norm(c) === want) ?? null;
+}
+
 /**
  * Answers `w` with the reply text: one typed value -> saved like the card (then the caller resumes the run after
  * commit); more values or a file -> no guess, the card again at the bottom. Returns what the caller needs.
@@ -69,7 +76,20 @@ export async function answerWaiting(
   text: string,
 ): Promise<{ saved: string[]; status: string }> {
   const one = w.items.length === 1 ? w.items[0]! : null;
-  if (!one || one.type === "file" || one.type === "choice") {
+  // D-choices R2: a typed reply to a choice card is one of its options, matched by code (exact label; case and spaces do
+  // not count). The option's own label is what is saved: the page's text, so code can click it.
+  if (one?.type === "choice") {
+    const pick = optionOf(text, one.choices ?? []);
+    if (pick === null) {
+      await appendCard(tx, user.id, "user", textCard(`(Reply not kept: it is not one of the options for ${w.label}.)`), { chatId });
+      const msg = CHOICE_TERMS.notAnOption(one.choices ?? []);
+      await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { runId: w.runId, items: w.items } }, { chatId });
+      return { saved: [], status: msg };
+    }
+    text = pick;
+  }
+  if (!one || one.type === "file") {
     const n = w.items.length;
     await appendCard(tx, user.id, "user", textCard(`(Reply not kept: run ${w.runName} waits for ${n === 1 ? "a file or a choice" : `${n} values`}.)`), { chatId });
     const msg = `Run ${w.runName} waits for ${n} ${n === 1 ? "value" : "values"}. Fill the card below.`;

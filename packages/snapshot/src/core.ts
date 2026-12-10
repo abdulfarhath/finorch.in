@@ -211,8 +211,16 @@ const CONTROL_ROLES = new Set<Role>([...FIELD_ROLES, "button", "tab"]);
 const ARIA_ROLES: Record<string, Role> = {
   textbox: "textbox", searchbox: "textbox", combobox: "combobox", listbox: "combobox",
   checkbox: "checkbox", switch: "checkbox", radio: "radio", button: "button", menuitem: "button",
+  // D-choices: the items of an open menu are choices like a radio group (GitHub's visibility menu, a portal's year
+  // menu). An `option` reached here is a lone one (an option inside a listbox is read as the listbox's options).
+  menuitemradio: "radio", menuitemcheckbox: "checkbox", option: "radio",
   tab: "tab", link: "link", heading: "heading", alert: "error",
 };
+/**
+ * D-choices: a popup of choices is a layer, like a dialog: a menu, and a listbox shown apart from its field (no label of
+ * its own; a labelled listbox is an ordinary field of the form).
+ */
+const popupLayer = (n: SnapNode<unknown>, role: string | undefined) => role === "menu" || (role === "listbox" && !n.label);
 const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|is-invalid|has-error)(\s|$)/i;
 const SECRET = /password|passcode|otp|one-time|captcha/i;
 
@@ -250,15 +258,24 @@ function deepText(n: SnapNode<unknown>): string {
 /** An open dialog / top layer starts at this node. */
 const isLayer = (n: SnapNode<unknown>) => {
   const role = (n.attrs.role ?? "").trim().split(/\s+/)[0];
-  return n.layer === true || role === "dialog" || role === "alertdialog" || n.attrs["aria-modal"] === "true";
+  return n.layer === true || role === "dialog" || role === "alertdialog" || n.attrs["aria-modal"] === "true" || popupLayer(n, role);
 };
 
 const hasControl = (n: SnapNode<unknown>): boolean =>
   n.children.some((c) => !isHidden(c) && (CONTROL_ROLES.has(roleOf(c) as Role) || hasControl(c)));
 
+/**
+ * D-choices: an ARIA choice item (menuitemradio, menuitemcheckbox, a lone option, a div with role radio / checkbox) is
+ * named by its own text, like a menuitem button (page text: the item's label), and is "filled" when it is the one
+ * checked / selected. A native input keeps its own label and state.
+ */
+const ARIA_ITEMS = new Set(["menuitemradio", "menuitemcheckbox", "option", "radio", "checkbox", "switch"]);
+const ariaItem = (n: SnapNode<unknown>) => !["input", "select", "textarea"].includes(n.tag) && ARIA_ITEMS.has((n.attrs.role ?? "").trim().split(/\s+/)[0] ?? "");
+
 function stateOf(n: SnapNode<unknown>): FieldState {
   const cls = n.attrs.class ?? "";
   if (n.disabled || n.attrs["aria-disabled"] === "true") return "disabled";
+  if (ariaItem(n)) return n.attrs["aria-checked"] === "true" || n.attrs["aria-selected"] === "true" ? "filled" : "empty";
   if (n.attrs["aria-invalid"] === "true" || ERROR_CLASS.test(cls) || (/ng-invalid/.test(cls) && /ng-dirty|ng-touched/.test(cls))) return "error";
   return n.filled ? "filled" : "empty";
 }
@@ -297,7 +314,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
   const role = roleOf(n);
   if (role) {
     const field = FIELD_ROLES.has(role);
-    const name = field ? n.label ?? ""
+    const name = field ? (ariaItem(n) ? n.label || deepText(n) : n.label ?? "")
       : role === "error" && n.attrs.role !== "alert" ? n.text
       : n.label || deepText(n);
     const secret = role === "textbox" &&
@@ -410,6 +427,10 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
 export const escapeTags = (t: string) => t.replace(/</g, "\u2039").replace(/>/g, "\u203a");
 const q = (t: string) => JSON.stringify(escapeTags(t));
 
+/** D-choices: the most options (and their characters) a table line lists by label. */
+const OPTIONS_SHOWN = 12;
+const OPTIONS_CHARS = 240;
+
 /** The `{{snapshot}}` table for prompts (docs/03 §1). Never includes text_hashes. */
 export function toTable(s: Snapshot): string {
   const lines = [tableHead(s)];
@@ -419,6 +440,9 @@ export function toTable(s: Snapshot): string {
     else if (el.shape) line += ` <${el.role === "text" ? "para" : "text"} len=${el.shape.len} digits=${el.shape.digits ? "yes" : "no"}>`;
     if (el.secret) line += " secret";
     if (el.opts !== undefined) line += ` opts:${el.opts}`;
+    // D-choices: a short option list is shown (page markup; masked values are already out), so the AI can ask the
+    // owner to pick one of them by its label. A long list keeps the count only.
+    if (el.options?.length && el.options.length <= OPTIONS_SHOWN && el.options.join("").length <= OPTIONS_CHARS) line += ` options=[${el.options.map(q).join(",")}]`;
     if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
     lines.push(line);

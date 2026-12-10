@@ -144,6 +144,44 @@ export function hintHasValue(hint: string, isValue: (words: string) => boolean, 
   return false;
 }
 
+/**
+ * D-choices R4 (incident 01a25e4a: "click on private" was refused because "private" was the saved answer, and nothing
+ * was said): a hint that holds a saved value is used with the value's NAME in its place ("click on session.visibility"),
+ * never refused. The longest run of words that is a value (any of the three ways `hintHasValue` tries) is replaced by
+ * `nameOf(run)` (the value's `session.` name) or, for a value with no name of this run, by "[a saved value]". A run that
+ * is also words of the order stays (the explorer already sees the order). R2: the result holds no value.
+ */
+export function hintWithNames(hint: string, isValue: (words: string) => boolean, nameOf: (words: string) => string | undefined, order?: string | null): string {
+  const words = hint.split(/\s+/).filter(Boolean);
+  const cut = words.map(cutEdges);
+  const inOrder = ` ${orderWords(order ?? "").join(" ")} `;
+  const seen = (run: string[]) => {
+    const w = orderWords(run.join(" "));
+    return w.length > 0 && inOrder.includes(` ${w.join(" ")} `);
+  };
+  const out: string[] = [];
+  for (let i = 0; i < words.length;) {
+    let hit: { j: number; as: string } | undefined;
+    for (let j = words.length; j > i && !hit; j--) {
+      const run = words.slice(i, j);
+      if (seen(run)) continue;
+      const joined = run.join(" ");
+      for (const t of [joined, cutEdges(joined), cut.slice(i, j).filter(Boolean).join(" ")]) {
+        if (!t || !isValue(t)) continue;
+        const name = nameOf(t);
+        const tag = name && /^session\.[a-z0-9_]+$/.test(name) ? name : "[a saved value]";
+        // Edge punctuation of the run stays ("private," -> "session.visibility,").
+        const lead = /^[^\p{L}\p{N}]*/u.exec(joined)?.[0] ?? "";
+        const tail = /[^\p{L}\p{N}]*$/u.exec(joined)?.[0] ?? "";
+        hit = { j, as: `${lead}${tag}${tail}` };
+        break;
+      }
+    }
+    if (hit) { out.push(hit.as); i = hit.j; } else { out.push(words[i]!); i += 1; }
+  }
+  return out.join(" ");
+}
+
 /** Words that name a secret: a token right after one of them is a secret ("pin 4321", "password: hunter"). */
 const SECRET_WORD = /^(password|passwd|pwd|passcode|pin|mpin|tpin|upi ?pin|otp|secret)$/;
 /** Words after "password is" that describe the field, not a secret ("the password is wrong"). */

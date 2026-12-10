@@ -34,6 +34,10 @@ time the task replays with no AI.
    use op `ASK` with a new snake_case name (`session.<name>`) and the label the page shows.
    SELECT may use `option` (the option text exactly as shown) when the choice is not personal data
    ("Financial Year 2026-27").
+   A fixed choice the user must make (a menu, a select, radio buttons: Public or Private, a return type, a quarter):
+   open the control once to see its options, then `ASK` with `choices` = the option labels exactly as shown; never
+   ask a choice as free text. With its value: op `CHOOSE`, `target_id` = the control or any of its options, `value` =
+   the name; code opens it and clicks the option. Do not click the control again and again.
 5. UPLOAD: set `file` to a name from the file list. If no file fits, use `ASK` with `file.<name>`.
 6. OPEN: only a URL on an allowed site. Use it to start the task or to go to a known page.
 7. Use op `GATE` (with `gate`) for login, password, captcha, OTP, Aadhaar, DSC, EVC, payment or a government

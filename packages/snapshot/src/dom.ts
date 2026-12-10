@@ -34,7 +34,7 @@ const ELEMENT = 1;
 const TEXT = 3;
 const ATTRS = [
   "role", "type", "class", "id", "name", "for", "href", "hidden", "aria-hidden", "aria-invalid",
-  "aria-disabled", "autocomplete", "contenteditable", "aria-modal",
+  "aria-disabled", "autocomplete", "contenteditable", "aria-modal", "aria-checked", "aria-selected",
 ] as const;
 /** Nodes whose children or text are the field value. */
 export const VALUE_TAGS = new Set(["input", "textarea", "select"]);

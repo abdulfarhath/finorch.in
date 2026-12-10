@@ -230,7 +230,12 @@ export interface TrainingLoopState {
    * NAME). `moved` = the act led to another URL path (paging: a repeat is then not a loop); B4: a path that is the
    * page it came from, or the page before that (a reload, a back-and-forth), is not "moved". `from` = the path it ran on.
    */
-  recent?: { key: string; moved?: boolean; from?: string }[];
+  recent?: { key: string; moved?: boolean; from?: string; /** D-choices R5: new elements appeared after it (it opened a menu, a panel): progress, not a loop. */ grew?: boolean }[];
+  /**
+   * D-choices R5: the last act that OPENED a choice (new radio / checkbox items appeared, a menu): its loop-guard key and
+   * the option labels it showed (page text). The guard's note and its honest stop name them; never a value.
+   */
+  opened?: { key: string; options: string[] };
   /**
    * B3 progress cap: explorer calls in a row on the same page (`sig`) with the same saved-step count (`saved`). At
    * MAX_IDLE_CALLS the AI is not called again: a human step with plain words.

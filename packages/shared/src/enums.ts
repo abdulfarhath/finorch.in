@@ -13,7 +13,7 @@ export const ENUMS = {
   ruleVerdict: ["allow", "human", "stop"] as const,
   gateKind: ["LOGIN", "CAPTCHA", "OTP", "AADHAAR", "GSK", "DSC", "EVC", "PAYMENT", "SUBMIT"] as const,
   /** Explorer ops (training). */
-  exploreOp: ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "OPEN", "ASK", "GATE", "DONE", "STUCK", "EXTRACT"] as const,
+  exploreOp: ["CLICK", "TYPE", "SELECT", "CHOOSE", "UPLOAD", "SCROLL", "WAIT", "OPEN", "ASK", "GATE", "DONE", "STUCK", "EXTRACT"] as const,
   /** Resolver ops (replay/repair). */
   actOp: ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "DONE", "BLOCKED"] as const,
   fieldState: ["filled", "empty", "error", "disabled"] as const,

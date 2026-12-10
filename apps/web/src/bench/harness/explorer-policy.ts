@@ -27,7 +27,7 @@ export interface ExplorerView {
 
 export type ExploreAnswer = {
   op: string; reason: string; target_id?: number; value?: string; option?: string; url?: string;
-  ask?: { name: string; label: string }; gate?: string; plan_step?: number; format?: "csv" | "xlsx";
+  ask?: { name: string; label: string; choices?: string[] }; gate?: string; plan_step?: number; format?: "csv" | "xlsx";
 };
 export type ExplorerScript = (v: ExplorerView) => ExploreAnswer;
 

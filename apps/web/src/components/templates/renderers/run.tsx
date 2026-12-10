@@ -12,6 +12,7 @@ import type {
 import { pickableFiles, pickLabel, slotOfKey, type KeptFile } from "../file-pick";
 import { handoffWords, workingWord } from "../handoff";
 import { collapseLines, fieldName, maskValue, resultWords, reviewWords, stepLines } from "../say";
+import { missingFooter } from "../missing-footer";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDuration, methodWord, Pending, RUN_STATE, Say, VERDICT, type RendererProps,
@@ -694,7 +695,7 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
             Some values need a fix.
           </p>
         )}
-        {!one && (
+        {!one && formItems.length > 0 && (
           <div className="btns">
             <Btn primary={!pick} type="submit">{pick ? "use this site" : "save"}</Btn>
           </div>
@@ -704,7 +705,7 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
             <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> save for next time
           </label>
         )}
-        {!pick && <p className="tpl-fine">Only you see it. The AI never does.</p>}
+        {(!pick || data.items.every((i) => i.type === "choice")) && <p className="tpl-fine">{missingFooter(data.items)}</p>}
       </form>
       )}
     </Say>

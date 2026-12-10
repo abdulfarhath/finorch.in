@@ -126,6 +126,17 @@ export function sameTaskRemembered(v: "same_task" | "order" | "unknown", prev: R
   return "same_task";
 }
 
+/**
+ * D-choices R4 (incident 01a25e4a: "click on private" while the run waited got the which-task question, then nothing):
+ * while the run WAITS FOR THE OWNER (a stuck step, a question, their turn), words that name no other site and no task
+ * of their own are for that run. Only `unknown` changes; another site or another task (`order`) never does, and a clear
+ * task of its own with nothing to compare it to stays asked about.
+ */
+export function sameTaskAtWait(v: "same_task" | "order" | "unknown", now: RouteAction | null, o: { waiting: boolean; siteNamed: boolean }): "same_task" | "order" | "unknown" {
+  if (v !== "unknown" || !o.waiting || o.siteNamed) return v;
+  return !now || now === "other" ? "same_task" : v;
+}
+
 /** The words of a host a user may say: its labels without "www", "web", "m" and the last one (youtube, music, whatsapp). */
 const hostWords = (h: string) => h.split(".").slice(0, -1).filter((l) => !["www", "web", "m"].includes(l));
 const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
