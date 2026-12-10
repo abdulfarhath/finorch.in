@@ -122,16 +122,32 @@ const LONE_PARAM = /^\{[a-z][a-z0-9_]{0,39}\}$/;
  * holds a param: the name first, the place second. Kept with a literal name (the learned order's result title): the
  * place alone (`<role> <n>`, no name): a title of the old order's results is not saved.
  */
-// shortcut: "value-dependent" = an earlier step typed or chose a value of the order, or the item's name holds one; a click on a filter chip of a results page after a search is then saved by its place too — upgrade: the item's list must be one the search changed (its items new since the search step's page)
-function listTarget(t: NonNullable<RecipeStep["target"]>, s: RecipeStep, before: readonly RecipeStep[]): NonNullable<RecipeStep["target"]> {
+// shortcut: "value-dependent" = an earlier step typed a value into a search box, or the item's name holds one; a click on a filter chip of a results page after a search is then saved by its place too — upgrade: the item's list must be one the search changed (its items new since the search step's page)
+function listTarget(t: NonNullable<RecipeStep["target"]>, s: RecipeStep, before: readonly RecipeStep[], after: readonly RecipeStep[], tagOf: TagOf): NonNullable<RecipeStep["target"]> {
   const { list, ...rest } = t;
   if (!list) return t;
   const name = t.name ?? t.label[0] ?? "";
-  const dependent = before.some((b) => (b.op === "TYPE" || b.op === "SELECT") && !!b.value && b.value.startsWith("session.")) || paramsIn(name).length > 0;
-  if (s.gate || s.op !== "CLICK" || !dependent || LONE_PARAM.test(name.trim())) return rest;
+  if (!listPlaceAllowed(s, name, list.key, before, after, tagOf)) return rest;
   if (paramsIn(name).length) return { ...rest, name, list };
   const { name: _old, within, ...bare } = rest;
   return { ...bare, label: [`${t.role} ${list.n + 1}`], ...(within ? { within } : {}), list };
+}
+
+/**
+ * Replay-lists A2/A3 (review fixes): may a click on a list item be saved by its place? Only on a RESULT list of the
+ * order's own search: an earlier step typed a non-secret value into a search box (a login name or any other field does
+ * not make a portal menu "value-dependent"), or the item's name holds a value; never when the item's whole name is the
+ * value; never when a later step sends or submits (the item is then a recipient or the thing submitted: a wrong place
+ * must not reach a Send); never when the list's markup key holds a value of the run (R2).
+ */
+export function listPlaceAllowed(s: RecipeStep, name: string, key: string, before: readonly RecipeStep[], after: readonly RecipeStep[], tagOf?: TagOf): boolean {
+  if (s.gate || s.op !== "CLICK" || LONE_PARAM.test(name.trim())) return false;
+  const searched = before.some((b) => b.op === "TYPE" && !!b.value && b.value.startsWith("session.") && !isSecretName(b.value)
+    && (b.submit === true || b.kind === "search" || isSearchBox(b.target?.role ?? "", b.target?.name ?? b.target?.label[0])));
+  if (!searched && !paramsIn(name).length) return false;
+  if (after.some((a) => a.gate === "SUBMIT" || a.kind === "send" || a.kind === "submit")) return false;
+  if (tagOf) { const k = templateOf(key, tagOf); if (k.params.length || k.blocked) return false; }
+  return true;
 }
 
 /** The recipe's start (RC-4): the learning run's start page, reloaded in the same tab before every run. */
@@ -197,10 +213,10 @@ export function toFormat4(i: {
     pages[id] = { url_pattern: start.url_pattern, landmarks: [] };
     return id;
   };
-  const steps = normalised.map((s0, i): RecipeStep => {
+  const steps = normalised.map((s0, at): RecipeStep => {
     const page = idForSig(s0.page) ?? fallback();
     const s: RecipeStep = { ...s0, page };
-    if (s.target?.list) s.target = listTarget(s.target, s, normalised.slice(0, i));
+    if (s.target?.list) s.target = listTarget(s.target, s, normalised.slice(0, at), normalised.slice(at + 1), i.tagOf);
     if (s.target && !s.gate && !(s.target.list && s.target.name === undefined)) {
       const first = s.target.label[0]!;
       if (!MADE(s.target.role, first)) s.target = { ...s.target, name: s.target.name ?? first };

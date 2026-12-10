@@ -143,3 +143,14 @@ test("identity rows stay exact: a target whose whole name is the value never mat
   assert.equal(strictMatch(row, page, values({ contact: "ravi" })).el, undefined, "no case-free identity match (not by name, not by selector)");
   assert.equal(strictMatch(row, page, values({ contact: "chinnu" })).el?.label, "chinnu");
 });
+
+test("review fix: a place never overrides the name: two rows read as the name and the place is neither -> ambiguous", () => {
+  const t = { role: "link", label: ["{contact} (You)"], name: "{contact} (You)", list: { key: RES, n: 0 } };
+  const page = results(["Other (You)", "Ravi (You)", "RAVI (You)"]);
+  const m = strictMatch(open(t), page, values({ contact: "ravi" }));
+  assert.equal(m.el, undefined, "never 'Other (You)', a row the name does not fit");
+  assert.equal(!m.el && m.failure, "ambiguous");
+  // The place IS one of the rows the name fits: it decides.
+  const twice = results(["Ravi (You)", "RAVI (You)"]);
+  assert.equal(strictMatch(open(t), twice, values({ contact: "ravi" })).el?.label, "Ravi (You)");
+});

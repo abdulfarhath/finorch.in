@@ -127,6 +127,7 @@ scenario("heal:wait-looks-again", { world: { yt: { varied: true, titles: { kesar
   } });
   const run = await runSkill(w, sub.id, "play kesariya on youtube");
   assert.equal(waits, 1, "the self-heal answered WAIT once");
+  assert.equal(explores(w).filter((r) => /another way/i.test(viewOf(r).goal)).length, 0, "the heal itself looked again: no fallback was needed");
   assert.equal(run?.status, "done", `WAIT is not BLOCKED: the heal looked again (${run?.status})`);
   assert.equal(await handOffs(w, run!.id), 0, "no hand-off");
   assert.equal(watching(w), `Now playing ${KESARIYA[0]}`);

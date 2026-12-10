@@ -114,7 +114,8 @@ const LOST = new Set(["no_page", "snapshot_failed", "timeout"]);
 const REPAIR = new Set<Failure>(["no_match", "ambiguous", "expect_failed", "field_error", "page_left", "stale_target", "bad_bind", "invalid_act", "blocked"]);
 /**
  * Replay-lists B2: the self-heal DECLINED the step (STUCK, an answer that is no step act, the incident's WAIT before B1):
- * the explorer then tries the step itself before the owner gets it. A heal that tried acts and failed went to its own
+ * the explorer then tries the step itself before the owner gets it, only when NOTHING was sent to the page for this step
+ * (no act can run twice). A heal that tried acts and failed went to its own
  * limit (RC-8 / Q5) and goes to the owner as before. Every model try of the step counts: R7's 3 per step, never more.
  */
 const FALLBACK_ON = new Set<Failure>(["blocked"]);
@@ -1266,7 +1267,7 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // Replay-lists B2: the self-heal ran out on a step a fresh try may still do (no gate, no field error, nothing ran
   // wrong in the tab, no AI cap): before the owner gets it, the explorer works this one step on the page as it is now.
   let fellBack: string | undefined;
-  if (r && !r.ok && st.v4 && !st.ruleHit && st.execFailure === undefined && !st.aiError && FALLBACK_ON.has(r.failure) && r.aiTurns < STEP_TRIES) {
+  if (r && !r.ok && st.v4 && !st.ruleHit && st.execFailure === undefined && !st.aiError && FALLBACK_ON.has(r.failure) && r.aiTurns < STEP_TRIES && !r.sent) {
     fellBack = r.detail;
     // The explorer tier only: the saved act is never sent again (no cache, no strict target: a click or a typing that
     // already ran once must not run twice, e.g. "Add item"); every act still passes the gate / bind checks and the step check.

@@ -124,6 +124,7 @@ const runIdOf = (card: TemplateCardValue): string | undefined => {
   return typeof id === "string" && id ? id : undefined;
 };
 
+// shortcut: the run's progress card is found by a JSON scan of messages (card->data->runId), no index, under the user's RLS — upgrade: an expression index on (card->'data'->>'runId') or a run_id column on messages
 /** The run's run_progress card (any chat: the run has one), or undefined. */
 async function progressCardOf(tx: Tx, runId: string): Promise<string | undefined> {
   const [m] = await tx.select({ id: messages.id }).from(messages)

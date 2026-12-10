@@ -23,7 +23,7 @@ import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { actionableCount, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { explore } from "./explorer";
 import { qualityFirst } from "../policy";
-import { savedLabel, tagsOfRun } from "./learn-v4";
+import { listPlaceAllowed, savedLabel, tagsOfRun } from "./learn-v4";
 import { appDb } from "../db";
 import { fileArrived } from "./step-file";
 
@@ -277,12 +277,11 @@ export async function healNote(t: Tx, runId: string, step: RecipeStep, snap: Sna
   // value) is saved as its list place, so the next replay takes the same place with no model call. Never for an item
   // whose whole name is the value (a chat row), never for a secret field.
   const list = step.op === "CLICK" && el && !el.secret && el.role === step.target.role ? listTargetOf(snap, el) : undefined;
-  const earlier = recipe?.steps.slice(0, Math.max(0, recipe.steps.findIndex((s) => s.id === step.id)));
-  const dependent = !!earlier?.some((s) => (s.op === "TYPE" || s.op === "SELECT") && !!s.value?.startsWith("session."));
-  if (list && dependent) {
-    const label = el?.label ? savedLabel(el.label.trim(), await tagsOfRun(t, runId)) : undefined;
-    const lone = !!label && /^\{[a-z][a-z0-9_]{0,39}\}$/.test(label);
-    if (!lone) return { kind: "target", before: step.id, role: el!.role, label: label && /\{[a-z]/.test(label) ? label.slice(0, 120) : `${el!.role} ${list.n + 1}`, list };
+  const at = recipe ? recipe.steps.findIndex((s) => s.id === step.id) : -1;
+  if (list && recipe && at >= 0) {
+    const tags = await tagsOfRun(t, runId);
+    const label = el?.label ? savedLabel(el.label.trim(), tags) : undefined;
+    if (listPlaceAllowed(step, label ?? "", list.key, recipe.steps.slice(0, at), recipe.steps.slice(at + 1), tags)) return { kind: "target", before: step.id, role: el!.role, label: label && /\{[a-z]/.test(label) ? label.slice(0, 120) : `${el!.role} ${list.n + 1}`, list };
   }
   if (!el?.label || el.secret || el.row) return undefined;
   const label = savedLabel(el.label.trim(), await tagsOfRun(t, runId));

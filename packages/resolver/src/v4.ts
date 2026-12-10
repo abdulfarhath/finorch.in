@@ -121,10 +121,11 @@ export function strictMatch(step: RecipeStep, snap: Snapshot, hashes: ParamHashe
   const by = LONE_PARAM.test(squash(name)) ? exact : hashes;
   const hits = byName ? snap.els.filter((e) => !e.secret && e.role === t.role && nameMatches(name, e.label, by)) : [];
   if (hits.length === 1) return { el: hits[0]!, match: "exact" };
-  // Replay-lists A2: the name is the learned order's (a title that held its value): on a new value's results the item
-  // at the learned place is the step's target (the first result stays the first result), never "the first of many".
+  // Replay-lists A2: no element reads as the name (a new value's titles need not hold it): the item at the learned place
+  // is the step's target (the first result stays the first result). Two or more read as the name: the place decides only
+  // when it is one of them; else the miss stays "ambiguous" (RC-6: never an item the name does not fit).
   const atPlace = listMatch(t, snap);
-  if (atPlace) return { el: atPlace, match: "exact" };
+  if (atPlace && (hits.length === 0 || hits.includes(atPlace))) return { el: atPlace, match: "exact" };
   if (hits.length > 1) return { failure: "ambiguous", detail: `${hits.length} elements are a ${t.role} named "${name}"` };
   for (const alts of step.selectors ?? []) {
     for (const sel of alts) {

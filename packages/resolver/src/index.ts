@@ -343,6 +343,8 @@ interface StepFail extends Base {
   failure: Failure;
   gate: HandoverKind;
   detail: string;
+  /** Replay-lists B2: acts this step sent to the page before it failed (0 = nothing ran: a fresh try cannot act twice). */
+  sent?: number;
 }
 type StepResult = StepOk | StepFail;
 
@@ -389,8 +391,9 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
 
 async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
   let aiTurns = 0;
+  let sent = 0;
   const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
-    ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
+    ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap, sent,
   });
   if (step.gate) return human("gate", `gate step ${step.gate}`, step.gate); // R1
   if (!step.op || !step.target) return human("no_match", "step has no op or target");
@@ -414,6 +417,7 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
       return { ok: true, fp };
     }
     try {
+      sent++;
       snap = await deps.execute(act);
     } catch (e) {
       return { ok: false, failure: "portal_down", detail: clip(`executor: ${e instanceof Error ? e.message : String(e)}`) };
@@ -475,9 +479,9 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
   let lastFailure: Failure = "no_match";
   const maxTurns = Math.min(MAX_AI_TURNS, Math.max(0, deps.aiTurnsMax ?? MAX_AI_TURNS));
   // Replay-lists B1: a WAIT answer ("the results are still loading") is no failed try: the page gets time to settle and
-  // the model looks again, up to WAIT_LOOKS times per step (each WAIT is still a counted model call).
+  // the model looks again, up to WAIT_LOOKS times per step, but never past R7's 3 model calls per step in all.
   let waits = 0;
-  while (aiTurns < maxTurns + waits) {
+  while (aiTurns < Math.max(maxTurns, Math.min(MAX_AI_TURNS, maxTurns + waits))) { // R7: never more than 3 model calls per step
     aiTurns++;
     let raw: unknown;
     try {

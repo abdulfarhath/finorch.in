@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { RepairNote } from "@orchesh/db";
 import { zRecipe, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
-import { kindOf, normaliseSteps, toFormat4 } from "./learn-v4";
+import { kindOf, listPlaceAllowed, normaliseSteps, toFormat4 } from "./learn-v4";
 import { fallbackGoal, FALLBACK_TURNS, healAct, healGoal } from "./replay-v4";
 import { applyNotes } from "./repair-notes";
 
@@ -84,4 +84,17 @@ test("B1/B2: WAIT is a wait, DONE is checked by code; the fallback has its own g
   assert.match(fallbackGoal({ name: "play a song", stepNo: 2 }, st), /another way to do only this step/);
   assert.notEqual(fallbackGoal({ name: "x", stepNo: 2 }, st), healGoal({ name: "x", stepNo: 2 }, st));
   assert.ok(FALLBACK_TURNS >= 1 && FALLBACK_TURNS <= 3, "R7: a small, fixed number of tries");
+});
+
+test("review fix: a login name typed earlier does not make a portal menu a result list; a later Send or a valued key drops the place", () => {
+  const login = step({ id: "s01", intent: "type the user name", page: SIG_HOME, op: "TYPE", target: { role: "textbox", label: ["Username"] }, value: "session.username", expect: { state: "filled", no_field_error: true } });
+  const menu = v4([login, click("Returns", { post: { kind: "click" } })], none).steps[1]!.target!;
+  assert.deepEqual([menu.name, menu.list], ["Returns", undefined], "a menu link keeps its name, no place");
+  const pick = click("husn song (official video)");
+  const send = { id: "s03", intent: "approve: click Send", page: SIG_WATCH, target: { role: "button", label: ["Send"] }, gate: "SUBMIT", by: "gate" } as RecipeStep;
+  const withSend = v4([search, pick, send], songTag).steps[1]!.target!;
+  assert.equal(withSend.list, undefined, "an item picked before a Send is a recipient: never by place");
+  assert.equal(listPlaceAllowed(pick, "link 1", "ul>li.husn", [search], [], (h) => songTag(h)), true, "a word that is no whole value span stays");
+  const keyTag = Object.assign((h: string) => songTag(h), { fold: (x: string) => (x.toLowerCase().replace(/-/g, " ") === "husn song" ? "session.song" : undefined) });
+  assert.equal(listPlaceAllowed(pick, "link 1", "ul>li.result-husn-song", [search], [], keyTag), false, "a list key that holds the value is never saved (R2)");
 });
