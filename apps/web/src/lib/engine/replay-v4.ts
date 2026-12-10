@@ -13,9 +13,9 @@
  * |      | names), then the step's check. `healNote`: the healed label (as a template) for the next version. |
  */
 import { AiError } from "@orchesh/ai-proxy";
-import { runValueTags, withUser, type RepairNote, type Tx } from "@orchesh/db";
+import { bindHash, runValueTags, withUser, type RepairNote, type Tx } from "@orchesh/db";
 import {
-  asPost, checkExpect, checkPost, nameMatches, pageMatches, pagesOf, stepCacheKey, strictMatch, targetHasParam, urlMatches,
+  asPost, checkExpect, checkPost, foldForms, listTargetOf, nameMatches, pageMatches, pagesOf, stepCacheKey, strictMatch, targetHasParam, urlMatches,
   type Check, type ParamHashes, type Post, type ResolveDeps,
 } from "@orchesh/resolver";
 import { zActOp, type Act, type Recipe, type RecipePage, type RecipeParam, type RecipeStart, type RecipeStep } from "@orchesh/shared";
@@ -53,14 +53,27 @@ export const v4Pages = (v4: V4, host: string | undefined, snap: Snapshot) => pag
  * the recipe default). Hashes only, read per step (a value saved on a missing_data card counts at once).
  */
 export async function paramHashes(tx: Tx, runId: string, params: readonly RecipeParam[]): Promise<ParamHashes> {
-  const { exact } = await runValueTags(tx, runId);
+  const { exact, prefix } = await runValueTags(tx, runId);
   const by = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, p: string, h: string) => (m.get(p) ?? m.set(p, new Set()).get(p)!).add(h);
   for (const [h, tag] of exact) {
     const m = /^session\.([a-z0-9_]+)$/.exec(tag);
-    if (m) (by.get(m[1]!) ?? by.set(m[1]!, new Set()).get(m[1]!)!).add(h);
+    if (m) add(by, m[1]!, h);
   }
-  for (const p of params) if (p.default !== undefined) (by.get(p.name) ?? by.set(p.name, new Set()).get(p.name)!).add(textHash(p.default));
-  return (p) => by.get(p);
+  for (const p of params) if (p.default !== undefined) add(by, p.name, textHash(p.default));
+  // Replay-lists A1: the case-free hashes (bind_hash, the user's salt) of the same values: "HUSNA" is the value "husna".
+  const folded = new Map<string, Set<string>>();
+  for (const [b, tag] of prefix.hashes) {
+    const m = /^session\.([a-z0-9_]+)$/.exec(tag);
+    if (m) add(folded, m[1]!, b);
+  }
+  for (const p of params) if (p.default !== undefined) add(folded, p.name, bindHash(prefix.salt, p.default));
+  const hashes: ParamHashes = (p) => by.get(p);
+  hashes.fold = (p, text) => {
+    const set = folded.get(p);
+    return !!set?.size && foldForms(text).some((f) => set.has(bindHash(prefix.salt, f)));
+  };
+  return hashes;
 }
 
 export interface HealContext {
@@ -83,12 +96,22 @@ export interface HealContext {
   look?(waitMs: number): Promise<Snapshot | undefined>;
   /** Q5/Q6: a fresh look that carries the extension's masked screenshot frame (unchecked: explore() verifies it). */
   lookShot?(snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined>;
+  /**
+   * Replay-lists B2: "heal" (default) = the self-heal look; "explore" = the fallback after the self-heal ran out: the
+   * explorer works this one step as in a learning run (its own page role, the full table, FALLBACK_TURNS turns), under
+   * the same guards (the resolver's gate and bind checks, the extension's act guard, the step's check).
+   */
+  mode?: "heal" | "explore";
+  /** Replay-lists A3: the page the heal's act was chosen on (ids of its answer refer to it). */
+  acted?(snap: Snapshot): void;
 }
 
 /** RC-8: AI re-inferences per step miss in a format 4 replay: one look, then the user. */
 export const HEAL_TURNS = 1;
 /** Q5: in quality mode a step miss gets up to 3 Opus looks (full table, screenshot, the saved steps so far), then the user. */
 export const QUALITY_HEAL_TURNS = 3;
+/** Replay-lists B2: the explorer's turns on one step after the self-heal ran out (the retry ladder's "other way" rung), then the user. */
+export const FALLBACK_TURNS = 2;
 
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
 
@@ -147,9 +170,20 @@ export function gateStepPost(step: RecipeStep): Post | undefined {
 export const healGoal = (c: Pick<HealContext, "name" | "stepNo">, step: RecipeStep) =>
   `Saved skill "${c.name}", step ${c.stepNo}: ${step.intent}. Do only this step, on the page as it is now.`;
 
-/** An explorer answer as a resolver act (a step act only; anything else is BLOCKED: the step goes to repair). */
+/** Replay-lists B2: the fallback explorer's goal: the same step, any working way (intent template only, never a value). */
+export const fallbackGoal = (c: Pick<HealContext, "name" | "stepNo">, step: RecipeStep) =>
+  `Task "${c.name}", step ${c.stepNo}: ${step.intent}. The saved way of doing this step did not work on this page: find another way to do only this step now (wait for the page if it is still loading).`;
+
+/**
+ * An explorer answer as a resolver act (a step act only; anything else is BLOCKED: the step goes to repair).
+ * Replay-lists B1: WAIT stays WAIT ("the results are still loading"): the resolver waits for the page to settle and
+ * looks again (resolve(): T3), it never ends the step.
+ */
 export function healAct(a: { op: string; target_id?: number; value?: string; file?: string; reason: string }): Act {
   const reason = a.reason.slice(0, 120) || "self-heal";
+  if (a.op === zActOp.enum.WAIT) return { op: zActOp.enum.WAIT, reason };
+  // Replay-lists B2: the fallback explorer may say the step is already done: code checks it (resolver DONE).
+  if (a.op === zActOp.enum.DONE) return { op: zActOp.enum.DONE, reason };
   if (a.op === zActOp.enum.CLICK && a.target_id !== undefined) return { op: zActOp.enum.CLICK, target_id: a.target_id, reason };
   if ((a.op === zActOp.enum.TYPE || a.op === zActOp.enum.SELECT) && a.target_id !== undefined && a.value && /^session\.[a-z0-9_]+$/.test(a.value)) {
     return { op: a.op, target_id: a.target_id, bind: a.value, reason };
@@ -177,7 +211,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     // C1: a param step leaves role + page only (no label: it would be the value), so the next replay can skip its confirm.
     ...(targetHasParam(step) ? { sigOnly: { page: step.page, key: stepCacheKey(step) } } : {}),
     check: file ? fileStepCheck(pageCheck, file) : pageCheck,
-    aiTurnsMax: qualityFirst() ? QUALITY_HEAL_TURNS : HEAL_TURNS, // Q5: up to 3 Opus looks, then the user
+    aiTurnsMax: c.mode === "explore" ? FALLBACK_TURNS : qualityFirst() ? QUALITY_HEAL_TURNS : HEAL_TURNS, // Q5: up to 3 Opus looks, then the user
     ...(file ? { execute: async (act: Act) => { file.arrived = false; const snap = await base.execute(act); await probe(); return snap; } } : {}),
     ...(c.look ? { look: file ? async (ms: number) => { const snap = await c.look!(ms); await probe(); return snap; } : c.look } : {}),
     aiResolve: async (input) => {
@@ -203,9 +237,11 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
       }
       const out = await withUser(appDb(), c.userId, async (t) => {
         try {
+          const fallback = c.mode === "explore";
           return await explore(t, {
-            runId: c.runId, userId: c.userId, sessionId, goal: healGoal(c, input.step), done: c.done,
-            lastError: input.last_failure, snap, site: c.site, role: "heal", ...(shot ? { shot, ...(shotEpoch !== undefined ? { shotEpoch } : {}) } : {}),
+            runId: c.runId, userId: c.userId, sessionId, goal: fallback ? fallbackGoal(c, input.step) : healGoal(c, input.step), done: c.done,
+            lastError: input.last_failure, snap, site: c.site, role: fallback ? "page" : "heal", ...(fallback ? { full: true } : {}),
+            ...(shot ? { shot, ...(shotEpoch !== undefined ? { shotEpoch } : {}) } : {}),
           });
         } catch (e) {
           if (e instanceof AiError) return e;
@@ -215,6 +251,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
       if (out instanceof AiError) { c.aiError(out); throw out; }
       c.turns(out.turns);
       const act = healAct(out.acts[0]!); // CORE3-A2: a self-heal takes the first act of the list only
+      c.acted?.(snap);
       // RC-6: the explorer's table cuts repeated rows, so it may see one of two equal rows: a self-heal never picks
       // one of the elements the strict match found ambiguous (the user picks).
       const el = act.target_id === undefined ? undefined : snap.els.find((e) => e.id === act.target_id);
@@ -233,9 +270,20 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
  * not the step's name, a `target` note puts it in the next version. None for a secret field, a list row, an empty
  * label or a label that holds another value (R2).
  */
-export async function healNote(t: Tx, runId: string, step: RecipeStep, snap: Snapshot, targetId: number | undefined): Promise<RepairNote | undefined> {
+export async function healNote(t: Tx, runId: string, step: RecipeStep, snap: Snapshot, targetId: number | undefined, recipe?: Pick<Recipe, "steps">): Promise<RepairNote | undefined> {
   if (targetId === undefined || !step.target) return undefined;
   const el = snap.els.find((e) => e.id === targetId);
+  // Replay-lists A3: a healed click on an item of a VALUE-DEPENDENT result list (an earlier step types the order's
+  // value) is saved as its list place, so the next replay takes the same place with no model call. Never for an item
+  // whose whole name is the value (a chat row), never for a secret field.
+  const list = step.op === "CLICK" && el && !el.secret && el.role === step.target.role ? listTargetOf(snap, el) : undefined;
+  const earlier = recipe?.steps.slice(0, Math.max(0, recipe.steps.findIndex((s) => s.id === step.id)));
+  const dependent = !!earlier?.some((s) => (s.op === "TYPE" || s.op === "SELECT") && !!s.value?.startsWith("session."));
+  if (list && dependent) {
+    const label = el?.label ? savedLabel(el.label.trim(), await tagsOfRun(t, runId)) : undefined;
+    const lone = !!label && /^\{[a-z][a-z0-9_]{0,39}\}$/.test(label);
+    if (!lone) return { kind: "target", before: step.id, role: el!.role, label: label && /\{[a-z]/.test(label) ? label.slice(0, 120) : `${el!.role} ${list.n + 1}`, list };
+  }
   if (!el?.label || el.secret || el.row) return undefined;
   const label = savedLabel(el.label.trim(), await tagsOfRun(t, runId));
   if (!label) return undefined;

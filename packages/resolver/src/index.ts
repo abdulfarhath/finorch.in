@@ -347,6 +347,10 @@ interface StepFail extends Base {
 type StepResult = StepOk | StepFail;
 
 const MAX_AI_TURNS = 3; // R4
+/** Replay-lists B1: looks after a WAIT answer per step (the page settles: the extension's look waits for a quiet page). */
+export const WAIT_LOOKS = 2;
+/** Replay-lists B1: the wait before that look. */
+export const WAIT_SETTLE_MS = 1000;
 
 const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
 const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;
@@ -470,7 +474,10 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
   // T3 AI, max 3 turns (R4)
   let lastFailure: Failure = "no_match";
   const maxTurns = Math.min(MAX_AI_TURNS, Math.max(0, deps.aiTurnsMax ?? MAX_AI_TURNS));
-  while (aiTurns < maxTurns) {
+  // Replay-lists B1: a WAIT answer ("the results are still loading") is no failed try: the page gets time to settle and
+  // the model looks again, up to WAIT_LOOKS times per step (each WAIT is still a counted model call).
+  let waits = 0;
+  while (aiTurns < maxTurns + waits) {
     aiTurns++;
     let raw: unknown;
     try {
@@ -482,6 +489,12 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
     if (!parsed.success) { lastFailure = "invalid_act"; last = "answer did not match the act schema"; continue; }
     const act = parsed.data;
     if (act.op === zActOp.enum.BLOCKED) return human("blocked", clip(act.reason));
+    if (act.op === zActOp.enum.WAIT) {
+      const next = waits < WAIT_LOOKS && deps.look ? await deps.look(WAIT_SETTLE_MS) : undefined;
+      if (next) { waits++; snap = next; last = "the page was given time to settle; this is the page now"; continue; }
+      lastFailure = "expect_failed"; last = "the page did not settle after waiting";
+      continue;
+    }
 
     if (act.op === zActOp.enum.DONE) {
       // The model says the expect is already true. Code checks it on the current table.

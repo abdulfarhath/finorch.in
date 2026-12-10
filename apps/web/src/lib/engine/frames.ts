@@ -3,7 +3,7 @@
  * zClientFrame keeps `snapshot` as an open record and `failure` as any short string; these narrow both.
  */
 import { z } from "zod";
-import { zFieldState, zShot, zTraceRole } from "@orchesh/shared";
+import { zFieldState, zListKey, zShot, zTraceRole } from "@orchesh/shared";
 import { looksLikeValue, type Snapshot } from "@orchesh/snapshot";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
@@ -39,6 +39,9 @@ const zEl = z.strictObject({
   action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
   /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  /** Replay-lists: the list (markup descriptor) and item place of a link / button in a repeated list (`SnapEl.list` / `item`). */
+  list: zListKey.optional(),
+  item: z.int().min(0).max(10_000).optional(),
 }).transform((el) => {
   // Value guard again on the server (docs/03 V8): the snapshotter drops value-looking text, but the frame comes
   // from outside. Such text is stripped here, so it never reaches the resolver, the AI table or a log.
@@ -46,6 +49,8 @@ const zEl = z.strictObject({
   if (el.selected !== undefined && looksLikeValue(el.selected)) delete el.selected;
   if (el.key !== undefined && looksLikeValue(el.key)) delete el.key;
   if (el.action !== undefined && looksLikeValue(el.action)) delete el.action;
+  if (el.list !== undefined && looksLikeValue(el.list)) { delete el.list; delete el.item; }
+  if ((el.list === undefined) !== (el.item === undefined)) { delete el.list; delete el.item; }
   if (el.options) el.options = el.options.filter((o) => !looksLikeValue(o));
   return el;
 });

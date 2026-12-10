@@ -112,6 +112,8 @@ const EXT_GATE_ROWS_MAX = 5;
 const LOST = new Set(["no_page", "snapshot_failed", "timeout"]);
 /** Resolver failures that mean the skill needed a human fix (repair). */
 const REPAIR = new Set<Failure>(["no_match", "ambiguous", "expect_failed", "field_error", "page_left", "stale_target", "bad_bind", "invalid_act", "blocked"]);
+/** Replay-lists B2: failures after which the explorer tries the step once more before the owner (not a field error, a gate or a page left). */
+const FALLBACK_ON = new Set<Failure>(["no_match", "ambiguous", "expect_failed", "stale_target", "invalid_act", "blocked"]);
 
 type ExecResult = { ok: boolean; failure?: string };
 interface Waiter {
@@ -1251,8 +1253,24 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   }
   const t0 = Date.now();
   st.ruleHit = undefined;
-  const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step))
+  let healSnap: Snapshot | undefined; // replay-lists A3: the page the heal's answer was given on (its ids refer to it)
+  const heal = (mode: "heal" | "explore") => ({ ...healContext(st, pre.step), mode, acted: (s: Snapshot) => { healSnap = s; } });
+  let r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), heal("heal"), pre.step) : deps(st, pre.step))
     .catch((e: unknown) => { if (st.ruleHit) return undefined; throw e; });
+  // Replay-lists B2: the self-heal ran out on a step a fresh try may still do (no gate, no field error, nothing ran
+  // wrong in the tab, no AI cap): before the owner gets it, the explorer works this one step on the page as it is now.
+  let fellBack: string | undefined;
+  if (r && !r.ok && st.v4 && !st.ruleHit && st.execFailure === undefined && !st.aiError && FALLBACK_ON.has(r.failure)) {
+    fellBack = r.detail;
+    // The explorer tier only: the saved act is never sent again (no cache, no strict target: a click or a typing that
+    // already ran once must not run twice, e.g. "Add item"); every act still passes the gate / bind checks and the step check.
+    const fb = await v4Deps(st.v4, deps(st, pre.step), heal("explore"), pre.step);
+    const miss = r.detail;
+    const { sigOnly: _s, cacheKey: _k, ...explorerOnly } = fb;
+    const f = await resolve(pre.step, r.snapshot, { ...explorerOnly, strict: () => ({ failure: "no_match", detail: miss }) })
+      .catch((e: unknown) => { if (st.ruleHit) return undefined; throw e; });
+    if (f) r = f.ok ? f : { ...f, aiTurns: r.aiTurns + f.aiTurns };
+  }
   // Lane rules #9: the page after the act matched a failure rule (execute / look set it): the run ends by it, no repair path starts.
   if (st.ruleHit) { await endIfRule(st, st.ruleHit, step); return true; }
   if (!r) throw new Error("resolve");
@@ -1275,7 +1293,8 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
     // CORE2-3 (RC-8): a format 4 self-heal: the healed target (its label as a template) is the next skill version.
     // L2: a swap for a remembered element (the saved one was not on the page) is a repair too: the skill gets a draft.
     if (method === zStepMethod.enum.repair || pre.swapped) {
-      await noteChange(st, st.v4 ? await tx(st, (t) => healNote(t, st.runId, step, snap, r.act.target_id)) : targetNote(step, snap, r.act.target_id, st.valueHashes));
+      const ok = r;
+      await noteChange(st, st.v4 ? await tx(st, (t) => healNote(t, st.runId, step, healSnap ?? snap, ok.act.target_id, st.base ?? st.recipe)) : targetNote(step, snap, ok.act.target_id, st.valueHashes));
     }
     return false;
   }
@@ -1338,7 +1357,8 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: repairs,
     loading,
-    why: r.detail,
+    // Replay-lists B2: honest words when the fresh try failed too.
+    why: fellBack !== undefined && r.detail !== fellBack ? `the saved way failed (${fellBack.slice(0, 80)}), and a fresh try failed too: ${r.detail}` : r.detail,
   });
   return true;
 }

@@ -9,11 +9,28 @@
  * - Page identity (RC-5): URL pattern + a partial match of the page's 2-3 landmarks; the full label hash is not used.
  * - Cache key (RC-7): hash(intent template, page id, param names). Values are never in the key.
  */
-import { paramsIn, type Landmark, type RecipePage, type RecipeStep } from "@orchesh/shared";
+import { paramsIn, type Landmark, type ListTarget, type RecipePage, type RecipeStep } from "@orchesh/shared";
 import { looksLikeValue, textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
-/** Text hashes a param's value can have (the run value, the recipe default, the profile value). */
-export type ParamHashes = (param: string) => ReadonlySet<string> | undefined;
+/**
+ * Text hashes a param's value can have (the run value, the recipe default, the profile value). `fold` (replay-lists A1):
+ * the same test without case, with Unicode compatibility forms and punctuation folded (the caller holds the
+ * case-free hashes it stored at write time: `run_values.bind_hash`). Hashes only, never a value.
+ */
+export type ParamHashes = ((param: string) => ReadonlySet<string> | undefined) & { fold?: (param: string, text: string) => boolean };
+
+/**
+ * Replay-lists A1: the spellings of a page text that a value can be compared with: as shown, NFKC, and with punctuation
+ * read as spaces ("Jo-Tum", "JO TUM!" -> "jo tum"). Case and space runs are folded by the case-free hash itself.
+ */
+export function foldForms(text: string): string[] {
+  const nfkc = text.normalize("NFKC");
+  const bare = nfkc.replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return [...new Set([text, nfkc, bare].filter((t) => t.trim() !== ""))];
+}
+
+/** A folded match starts and ends on a letter or digit: it never swallows the page's own marks ("HUSNA |"). */
+const WORD_EDGES = /^[\p{L}\p{N}](?:.*[\p{L}\p{N}])?$/su;
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const lower = (s: string) => squash(s).toLowerCase();
@@ -35,9 +52,10 @@ export function nameMatches(template: string, label: string | undefined, hashes:
       return head.toLowerCase() === lit && walk(i + 1, rest.slice(lit.length));
     }
     const set = hashes(p[1]!);
-    if (!set?.size) return false;
+    if (!set?.size && !hashes.fold) return false;
     for (let k = rest.length; k >= 1; k--) {
-      if (set.has(textHash(rest.slice(0, k))) && walk(i + 1, rest.slice(k))) return true;
+      const span = rest.slice(0, k);
+      if ((set?.has(textHash(span)) || (WORD_EDGES.test(span) && !!hashes.fold?.(p[1]!, span))) && walk(i + 1, rest.slice(k))) return true;
     }
     return false;
   };
@@ -45,6 +63,36 @@ export function nameMatches(template: string, label: string | undefined, hashes:
 }
 
 export type StrictMatch = { el: SnapEl; match: "exact" } | { el?: undefined; failure: "no_match" | "ambiguous"; detail: string };
+
+/**
+ * Replay-lists A2: the element a list target names on this page: item `n` of list `key`, the `k`-th element of the
+ * role in that item. The item places come from the snapshot (items of the learned item's shape only, so an ad slot of
+ * another markup is never counted, as the learning run never counted it).
+ */
+export function listMatch(t: { role: string; list?: ListTarget }, snap: Snapshot): SnapEl | undefined {
+  if (!t.list) return undefined;
+  const inItem = snap.els.filter((e) => !e.secret && e.role === t.role && e.list === t.list!.key && e.item === t.list!.n);
+  return inItem[t.list.k ?? 0];
+}
+
+/**
+ * Replay-lists A2: the list target of a clicked element, or undefined when it is no item of a RESULT list: the element
+ * sits in a repeated sibling list and at least one other item of that list holds an element of the same role (rows of
+ * links, cards, table rows). A lone button in a form's field wrappers is no result list.
+ */
+export function listTargetOf(snap: Snapshot, el: Pick<SnapEl, "id" | "role" | "list" | "item"> | undefined): ListTarget | undefined {
+  if (!el || el.list === undefined || el.item === undefined) return undefined;
+  const same = snap.els.filter((e) => !e.secret && e.role === el.role && e.list === el.list);
+  if (new Set(same.map((e) => e.item)).size < 2) return undefined;
+  const k = same.filter((e) => e.item === el.item).findIndex((e) => e.id === el.id);
+  if (k < 0) return undefined;
+  return { key: el.list, n: el.item, ...(k > 0 ? { k } : {}) };
+}
+
+/** A name that is one `{param}` and nothing else. */
+const LONE_PARAM = /^\{[a-z][a-z0-9_]{0,39}\}$/;
+/** A made label ("link 2", "#key"): no name to match by. */
+const MADE_NAME = /^(#|(textbox|combobox|checkbox|radio|file|button|tab|link) \d+$)/;
 
 const CLICKABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
 
@@ -65,19 +113,29 @@ export function strictMatch(step: RecipeStep, snap: Snapshot, hashes: ParamHashe
   if (!t) return { failure: "no_match", detail: "step has no target" };
   if (t.within && !hasLandmark(snap, t.within)) return { failure: "no_match", detail: `"${t.within.name}" is not on the page` };
   const name = t.name ?? t.label[0]!;
-  const hits = snap.els.filter((e) => !e.secret && e.role === t.role && nameMatches(name, e.label, hashes));
+  // Replay-lists A2: a list step with no name of its own is found by its place in the list only.
+  const byName = !(t.list && t.name === undefined && MADE_NAME.test(name.trim()));
+  // Replay-lists A1: case-free only inside a longer name (a result title). A target whose WHOLE name is the value (a chat
+  // row, a contact, a company) is the identity of who or what the step acts on: it must read exactly as the value.
+  const exact: ParamHashes = (p) => hashes(p);
+  const by = LONE_PARAM.test(squash(name)) ? exact : hashes;
+  const hits = byName ? snap.els.filter((e) => !e.secret && e.role === t.role && nameMatches(name, e.label, by)) : [];
   if (hits.length === 1) return { el: hits[0]!, match: "exact" };
+  // Replay-lists A2: the name is the learned order's (a title that held its value): on a new value's results the item
+  // at the learned place is the step's target (the first result stays the first result), never "the first of many".
+  const atPlace = listMatch(t, snap);
+  if (atPlace) return { el: atPlace, match: "exact" };
   if (hits.length > 1) return { failure: "ambiguous", detail: `${hits.length} elements are a ${t.role} named "${name}"` };
   for (const alts of step.selectors ?? []) {
     for (const sel of alts) {
       const m = /^(aria|text)\/(.+)$/.exec(sel);
       if (!m) continue;
-      const found = snap.els.filter((e) => !e.secret && (m[1] === "text" || CLICKABLE.has(e.role)) && nameMatches(m[2]!, e.label, hashes));
+      const found = snap.els.filter((e) => !e.secret && (m[1] === "text" || CLICKABLE.has(e.role)) && nameMatches(m[2]!, e.label, LONE_PARAM.test(squash(m[2]!)) ? exact : hashes));
       if (found.length === 1) return { el: found[0]!, match: "exact" };
       if (found.length > 1) return { failure: "ambiguous", detail: `${found.length} elements match ${m[1]}/"${m[2]}"` };
     }
   }
-  return { failure: "no_match", detail: `no ${t.role} named "${name}"` };
+  return { failure: "no_match", detail: t.list && !byName ? `no item ${t.list.n + 1} in the list` : `no ${t.role} named "${name}"` };
 }
 
 // ── Page identity (RC-5) ───────────────────────────────────────────────────────────────────────────────────
@@ -118,8 +176,11 @@ export function pagesOf(pages: Readonly<Record<string, RecipePage>>, host: strin
 
 // ── Learning: templates and landmarks (RC-3, RC-5, RC-10) ─────────────────────────────────────────────────
 
-/** What a text hash is to the run: a value name of this run ("session.contact"), another value, or nothing. */
-export type TagOf = (hash: string) => string | undefined;
+/**
+ * What a text hash is to the run: a value name of this run ("session.contact"), another value, or nothing. `fold`
+ * (replay-lists A1): the tag of a TEXT compared without case, Unicode form or punctuation (the caller's case-free hashes).
+ */
+export type TagOf = ((hash: string) => string | undefined) & { fold?: (text: string) => string | undefined };
 
 const START = /[\s(["'“‘/-]/;
 const END = /[\s)\]"'”’,.!?:;/-]/;
@@ -143,7 +204,7 @@ export function templateOf(text: string, tagOf: TagOf): { text: string; params: 
         if (j < s.length && !END.test(s[j]!)) continue;
         const span = s.slice(i, j);
         if (!span.trim() || span !== span.trimEnd()) continue;
-        const tag = tagOf(textHash(span));
+        const tag = tagOf(textHash(span)) ?? (WORD_EDGES.test(span) ? tagOf.fold?.(span) : undefined);
         if (tag) { hit = { end: j, tag }; break; }
       }
     }
