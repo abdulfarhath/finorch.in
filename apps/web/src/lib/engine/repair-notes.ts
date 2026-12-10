@@ -6,7 +6,7 @@
 import { fileSlotFromLabel, type ValueCheck } from "../file-slot-name";
 import type { MemoryRow, RepairNote, SkillContent } from "@orchesh/db";
 import { rulesBlock } from "../memory/memory";
-import { ENUMS, SESSION_VALUE_RE, zActOp, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { ENUMS, paramsIn, SESSION_VALUE_RE, zActOp, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { diffSnapshots, escapeTags, textHash, type Snapshot } from "@orchesh/snapshot";
 
 const FIELD_ROLES = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file"]);
@@ -96,6 +96,19 @@ export function applyNotes(before: SkillContent, notes: RepairNote[], check: Val
     }
     if (n.kind === "target") {
       const s = recipe.steps.find((x) => x.id === n.before);
+      if (s?.target && n.list) {
+        // Replay-lists A3: the healed list step: its place in the list (a name only when it is a template of the value).
+        const named = paramsIn(n.label).length > 0;
+        s.target = { role: n.role, label: [n.label], ...(named ? { name: n.label } : {}), ...(s.target.within ? { within: s.target.within } : {}), list: n.list };
+        s.kind = "open_item";
+        if (named) s.selectors = [[`aria/${n.label}`], [`text/${n.label}`]];
+        else delete s.selectors;
+        if (s.post) {
+          const { header: _h, title: _t, ...post } = s.post as Record<string, unknown>;
+          s.post = { ...post, kind: "open_item" } as NonNullable<RecipeStep["post"]>;
+        }
+        continue;
+      }
       if (s?.target) {
         const old = s.target;
         s.target = { role: n.role, label: [n.label, ...old.label.filter((l) => norm(l) !== norm(n.label))].slice(0, 3) };

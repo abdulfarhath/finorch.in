@@ -89,6 +89,19 @@ export type RecipeStart = z.infer<typeof zRecipeStart>;
 export const zStepKind = z.enum(["open_url", "search", "open_item", "type", "select", "click", "send", "submit", "play", "gate", "extract"]);
 export type StepKind = z.infer<typeof zStepKind>;
 
+/**
+ * Replay-lists: a list descriptor (@orchesh/snapshot `SnapEl.list`): container and item markup (tag, role, class, id),
+ * e.g. `ul#results>li.result`, `tbody>tr.hit`, `div.shelf~2>div.card`. Markup only, never text.
+ */
+export const zListKey = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.#~>[\]-]+$/);
+/**
+ * Replay-lists: a step target that is "item `n` of list `key`" (`k`: the k-th element of the target's role inside that
+ * item, 0 = first). Saved only for a click on a value-dependent result list (results of a search the run typed); the
+ * replay resolves it on the list as it is then. No text, no value.
+ */
+export const zListTarget = z.strictObject({ key: zListKey, n: z.int().min(0).max(1000), k: z.int().min(0).max(20).optional() });
+export type ListTarget = z.infer<typeof zListTarget>;
+
 export const zRecipeStep = z
   .strictObject({
     id: z.string().regex(/^[a-zA-Z0-9_.-]+$/),
@@ -100,6 +113,8 @@ export const zRecipeStep = z
       // Format 4 (RC-6): the strict accessible name, a template ("{contact}"), and the landmark it must sit inside.
       name: z.string().min(1).max(200).optional(),
       within: zLandmark.optional(),
+      /** Replay-lists: the item of a value-dependent result list (tried after `name`; alone when the step has no name). */
+      list: zListTarget.optional(),
     }).optional(),
     op: zActOp.exclude([zActOp.enum.DONE, zActOp.enum.BLOCKED]).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
@@ -270,6 +285,9 @@ const zTraceSnapshot = z.strictObject({
         enter: z.literal(true).optional(),
         /** CORE3-B5: on a search box: the path its form sends to (`SnapEl.action`). */
         action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
+        /** Replay-lists: list markup descriptor and item place (`SnapEl.list` / `SnapEl.item`). */
+        list: zListKey.optional(),
+        item: z.int().min(0).max(10_000).optional(),
       }),
     )
     .max(5000),

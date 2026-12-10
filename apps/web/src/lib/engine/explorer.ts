@@ -19,7 +19,7 @@ import { sayRulesUsed } from "../brain/rule-use-post";
 import { aiUsage, and, anyValueCheck, audit, onRunEnd, eq, isNotNull, rules, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { createHash } from "node:crypto";
-import { diffSnapshots, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, startsWithTags, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { runValueNames } from "../sessions";
 import { fileSlotNames } from "../file-slots";
@@ -325,6 +325,9 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table
   // (@orchesh/ai-proxy explorerTable, shared with the simulator's explorer evals; SPEC-3 M11.3).
   const tags = await sessionValueTags(tx, input.runId);
+  // Replay-lists (R2 backstop): the last error names a saved target; an old skill's saved name may hold an earlier order's
+  // value (a literal title saved before templates were case-free). It is masked like page text, by the run's hashes.
+  if (input.lastError) input = { ...input, lastError: startsWithTags(input.lastError, tags.prefix) };
   const quality = qualityFirst();
   const table = input.snap ? (quality
     ? explorerTable(input.snap, tags, delta, QUALITY_TABLE_CHARS, true) // Q3: every element, ranked, cut only at the context limit

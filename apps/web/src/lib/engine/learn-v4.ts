@@ -11,12 +11,12 @@
  * | RC-6  | `toFormat4`: `target.name` (strict name) and Recorder-style `selectors` for a click on a param. |
  * | RC-10 | nothing here holds a value: hashes in, templates and names out. |
  */
-import { landmarksOf, pagePattern, templateOf, type Post, type TagOf } from "@orchesh/resolver";
+import { foldForms, landmarksOf, pagePattern, templateOf, type Post, type TagOf } from "@orchesh/resolver";
 import {
   isSecretName, paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind, type Trace, type TraceEvent,
 } from "@orchesh/shared";
 import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
-import { eq, profileValues, sessionNameOf, type Tx } from "@orchesh/db";
+import { bindHash, eq, profileValues, sessionNameOf, type Tx } from "@orchesh/db";
 import { sessionValueTags } from "./explorer";
 
 /** What a page signature looked like while learning: its URL pattern and landmark candidates (re-checked at the end). */
@@ -27,10 +27,30 @@ const CANDIDATES = 6;
 /** Pages remembered per learning run. */
 export const PAGES_MAX = 40;
 
-/** textHash -> tag of every value the run can see (its own names, the profile's, "a value of an earlier order"). */
+/**
+ * Replay-lists A1: the tag of a text compared without case, Unicode form or punctuation: the case-free hashes the run
+ * stored at write time (`bind_hash` with the user's salt; the R2 backstop's starts-with map). Hashes only.
+ */
+// shortcut: the value side of the case-free match is the stored bind_hash (lower case, one space): a value typed with punctuation ("jo-tum") does not match a title without it — upgrade: a folded hash (NFKC, no punctuation) stored at write time next to bind_hash
+export function foldTagOf(prefix: { salt: string; hashes: ReadonlyMap<string, string> }): (text: string) => string | undefined {
+  return (text) => {
+    for (const f of foldForms(text)) {
+      const tag = prefix.hashes.get(bindHash(prefix.salt, f));
+      if (tag) return tag;
+    }
+    return undefined;
+  };
+}
+
+/**
+ * textHash -> tag of every value the run can see (its own names, the profile's, "a value of an earlier order"); `fold`:
+ * the same without case / punctuation (replay-lists A1: "jo tum mere ho" inside "JO TUM MERE HO (Official)").
+ */
 export async function tagsOfRun(tx: Tx, runId: string): Promise<TagOf> {
-  const { exact } = await sessionValueTags(tx, runId);
-  return (h) => exact.get(h);
+  const { exact, prefix } = await sessionValueTags(tx, runId);
+  const tagOf: TagOf = (h) => exact.get(h);
+  tagOf.fold = foldTagOf(prefix);
+  return tagOf;
 }
 
 /**
@@ -93,6 +113,43 @@ export function normaliseSteps(steps: readonly RecipeStep[], tagOf: TagOf): Reci
   });
 }
 
+const LONE_PARAM = /^\{[a-z][a-z0-9_]{0,39}\}$/;
+
+/**
+ * Replay-lists A2: what a click on a list item keeps. The list position is kept only for a VALUE-DEPENDENT list (an
+ * earlier step typed or chose a value of the order, or the item's name holds one) and never when the item's whole name
+ * is the value (a chat row named `{contact}`: that row is the target, never "the first row"). Kept with a name that
+ * holds a param: the name first, the place second. Kept with a literal name (the learned order's result title): the
+ * place alone (`<role> <n>`, no name): a title of the old order's results is not saved.
+ */
+// shortcut: "value-dependent" = an earlier step typed a value into a search box, or the item's name holds one; a click on a filter chip of a results page after a search is then saved by its place too — upgrade: the item's list must be one the search changed (its items new since the search step's page)
+function listTarget(t: NonNullable<RecipeStep["target"]>, s: RecipeStep, before: readonly RecipeStep[], after: readonly RecipeStep[], tagOf: TagOf): NonNullable<RecipeStep["target"]> {
+  const { list, ...rest } = t;
+  if (!list) return t;
+  const name = t.name ?? t.label[0] ?? "";
+  if (!listPlaceAllowed(s, name, list.key, before, after, tagOf)) return rest;
+  if (paramsIn(name).length) return { ...rest, name, list };
+  const { name: _old, within, ...bare } = rest;
+  return { ...bare, label: [`${t.role} ${list.n + 1}`], ...(within ? { within } : {}), list };
+}
+
+/**
+ * Replay-lists A2/A3 (review fixes): may a click on a list item be saved by its place? Only on a RESULT list of the
+ * order's own search: an earlier step typed a non-secret value into a search box (a login name or any other field does
+ * not make a portal menu "value-dependent"), or the item's name holds a value; never when the item's whole name is the
+ * value; never when a later step sends or submits (the item is then a recipient or the thing submitted: a wrong place
+ * must not reach a Send); never when the list's markup key holds a value of the run (R2).
+ */
+export function listPlaceAllowed(s: RecipeStep, name: string, key: string, before: readonly RecipeStep[], after: readonly RecipeStep[], tagOf?: TagOf): boolean {
+  if (s.gate || s.op !== "CLICK" || LONE_PARAM.test(name.trim())) return false;
+  const searched = before.some((b) => b.op === "TYPE" && !!b.value && b.value.startsWith("session.") && !isSecretName(b.value)
+    && (b.submit === true || b.kind === "search" || isSearchBox(b.target?.role ?? "", b.target?.name ?? b.target?.label[0])));
+  if (!searched && !paramsIn(name).length) return false;
+  if (after.some((a) => a.gate === "SUBMIT" || a.kind === "send" || a.kind === "submit")) return false;
+  if (tagOf) { const k = templateOf(key, tagOf); if (k.params.length || k.blocked) return false; }
+  return true;
+}
+
 /** The recipe's start (RC-4): the learning run's start page, reloaded in the same tab before every run. */
 export function startOf(startUrl: string | undefined, host: string | undefined): Recipe["start"] | undefined {
   const url = startUrl && URL.canParse(startUrl) ? startUrl : host ? `https://${host}/` : undefined;
@@ -114,6 +171,7 @@ export function kindOf(s: RecipeStep): StepKind {
   const name = s.target?.name ?? s.target?.label[0];
   if (s.op === "TYPE") return isSearchBox(s.target?.role ?? "", name) ? "search" : "type";
   if (s.op === "SELECT") return "select";
+  if (s.op === "CLICK" && s.target?.list) return "open_item"; // replay-lists A2: an item of a result list
   if (s.op === "CLICK" && paramsIn(name).length) return s.target?.role === "link" ? "play" : "open_item";
   return "click";
 }
@@ -155,10 +213,11 @@ export function toFormat4(i: {
     pages[id] = { url_pattern: start.url_pattern, landmarks: [] };
     return id;
   };
-  const steps = normalised.map((s0): RecipeStep => {
+  const steps = normalised.map((s0, at): RecipeStep => {
     const page = idForSig(s0.page) ?? fallback();
     const s: RecipeStep = { ...s0, page };
-    if (s.target && !s.gate) {
+    if (s.target?.list) s.target = listTarget(s.target, s, normalised.slice(0, at), normalised.slice(at + 1), i.tagOf);
+    if (s.target && !s.gate && !(s.target.list && s.target.name === undefined)) {
       const first = s.target.label[0]!;
       if (!MADE(s.target.role, first)) s.target = { ...s.target, name: s.target.name ?? first };
     }
@@ -176,7 +235,8 @@ export function toFormat4(i: {
     const { checks: _c, page: _p, kind: _k, ...learnt } = (s0.post ?? {}) as Post;
     const post: Post = { ...learnt, kind };
     if (kind === "search" && s.value) post.query = `{${s.value.replace(/^session\./, "")}}`;
-    if (kind === "open_item" && name) post.header = name;
+    if (s.target?.list) { delete post.header; delete post.title; } // a list item of a new value's results need not show the value
+    else if (kind === "open_item" && name) post.header = name;
     if (nextId) post.page = nextId;
     s.post = post as NonNullable<RecipeStep["post"]>;
     if (!s.gate && s.op === "CLICK" && name && paramsIn(name).length) s.selectors = [[`aria/${name}`], [`text/${name}`]];
