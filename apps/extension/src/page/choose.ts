@@ -7,6 +7,8 @@
 // here only; nothing of either leaves the page (R2). DOM-generic (no instanceof on page globals): the bench runs the
 // same code on jsdom with its own `shown` and `press`.
 
+import { gateOfControl } from "@orchesh/snapshot";
+
 export interface ChooseDeps {
   /** Is the element shown (laid out, not hidden)? */
   shown(el: Element): boolean;
@@ -14,9 +16,11 @@ export interface ChooseDeps {
   press(el: Element): void;
   /** Wait until the page reacted (a popup opened, a pick took). */
   settle(ok: () => boolean, ms: number): Promise<boolean>;
+  /** Is this item a gate control (Submit, Pay, File with DSC ...)? Such an item is the owner's, never clicked here (R4). */
+  isGate(el: Element): boolean;
 }
 
-export type ChooseResult = "ok" | "no_match";
+export type ChooseResult = "ok" | "no_match" | "gate";
 
 const OPEN_MS = 1500;
 const PICK_MS = 1000;
@@ -25,8 +29,9 @@ const roleOf = (el: Element) => (el.getAttribute("role") ?? "").trim().split(/\s
 const tag = (el: Element) => el.tagName.toLowerCase();
 const isNativeRadio = (el: Element) => tag(el) === "input" && ["radio", "checkbox"].includes((el.getAttribute("type") ?? "").toLowerCase());
 
-const ITEM_ROLES = new Set(["menuitemradio", "menuitemcheckbox", "menuitem", "option", "radio", "checkbox", "switch"]);
-const ITEM_SEL = "[role=menuitemradio],[role=menuitemcheckbox],[role=menuitem],[role=option],[role=radio],[role=checkbox],[role=switch]";
+// A plain `menuitem` is an ACTION (an "Actions" menu: Preview, Submit, File), not a choice: never picked by CHOOSE.
+const ITEM_ROLES = new Set(["menuitemradio", "menuitemcheckbox", "option", "radio", "checkbox", "switch"]);
+const ITEM_SEL = "[role=menuitemradio],[role=menuitemcheckbox],[role=option],[role=radio],[role=checkbox],[role=switch]";
 const GROUP_SEL = "[role=menu],[role=menubar],[role=listbox],[role=radiogroup],[role=group],fieldset";
 /** A choice item: an ARIA item role or a native radio / checkbox. */
 export const isChoiceItem = (el: Element) => ITEM_ROLES.has(roleOf(el)) || isNativeRadio(el);
@@ -41,6 +46,15 @@ export function itemLabel(el: Element): string {
     return squash(t || el.closest("label")?.textContent || "");
   }
   return squash(el.textContent ?? "");
+}
+
+/**
+ * R4: an item whose own label names a gate (Submit, Pay, File, Sign ...) is judged like a button, whatever its role: a
+ * menu item or radio "Submit" is never clicked by CHOOSE. The caller's own control rule is applied too (`ChooseDeps`).
+ */
+export function itemIsGate(el: Element, rule: (e: Element) => boolean): boolean {
+  const own = (el.getAttribute("aria-label") || (isNativeRadio(el) ? itemLabel(el) : el.textContent) || "").trim().slice(0, 200);
+  return rule(el) || gateOfControl("button", own, false, true) !== undefined;
 }
 
 const checked = (el: Element) => (isNativeRadio(el) ? (el as HTMLInputElement).checked === true
@@ -70,9 +84,11 @@ export function groupItems(el: Element, shown: (e: Element) => boolean): Element
     const group = el.parentElement?.closest(GROUP_SEL) ?? el.parentElement;
     return group ? Array.from(group.querySelectorAll(ITEM_SEL)) : [el];
   }
-  // An opener: the items of the popup it names, else the one popup of choices shown on the page.
-  const own = named(el).flatMap((n) => Array.from(n.querySelectorAll(ITEM_SEL)));
-  if (own.length) return own.filter(shown);
+  // An opener: the items of the popup it names; with no popup named, the one popup of choices shown on the page, and
+  // only while this opener says it is open (an unrelated menu shown elsewhere is never used).
+  const pops = named(el);
+  if (pops.length) return pops.flatMap((n) => Array.from(n.querySelectorAll(ITEM_SEL))).filter(shown);
+  if (el.getAttribute("aria-expanded") !== "true") return [];
   const open = Array.from(el.ownerDocument.querySelectorAll("[role=menu],[role=listbox]")).filter(shown);
   return open.length === 1 ? Array.from(open[0]!.querySelectorAll(ITEM_SEL)).filter(shown) : [];
 }
@@ -97,6 +113,10 @@ export async function choose(el: Element, want: string, d: ChooseDeps): Promise<
   if (!pick || pick.getAttribute("aria-disabled") === "true" || (pick as HTMLInputElement).disabled === true) {
     if (opener && items.length) opener.dispatchEvent(new (el.ownerDocument.defaultView!.KeyboardEvent)("keydown", { key: "Escape", code: "Escape", bubbles: true }));
     return "no_match";
+  }
+  if (itemIsGate(pick, d.isGate)) {
+    if (opener) opener.dispatchEvent(new (el.ownerDocument.defaultView!.KeyboardEvent)("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+    return "gate"; // R4: a Submit / Pay / sign item stays the owner's
   }
   if (checked(pick) && (!opener || !d.shown(pick))) return "ok"; // already the one picked
   const label = itemLabel(pick);

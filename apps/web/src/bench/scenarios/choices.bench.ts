@@ -15,12 +15,14 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { eq, rules, withUser, workSessions, putTaskState } from "@orchesh/db";
+import { eq, rules, runValueRows, withUser, workSessions, putTaskState } from "@orchesh/db";
 import { CHOICE_TERMS } from "@orchesh/shared";
+import { textHash } from "@orchesh/snapshot";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { lastRun, runById } from "../harness/flows";
+import { leave } from "../harness/states";
 import { viewOf, type ExplorerView, type ExploreAnswer } from "../harness/explorer-policy";
 import { intentReply } from "../harness/brain-policy";
 import { tagOf } from "../harness/model";
@@ -179,16 +181,17 @@ scenario("ask:one-card-per-value (fails before)", { ...ROW, world: orderWorld() 
 scenario("ask:order-time-ask-binds-to-run (fails before)", { ...ROW, world: orderWorld() }, async (w) => {
   serve(w);
   await allowHost(w);
-  w.model.use({ explore_act: (req) => repoScript()(viewOf(req)) });
+  // An explorer that never asks (it waits for the name): only the order-time binding can make the card the run's.
+  w.model.use({ explore_act: (req) => { const v = viewOf(req); return v.noPage ? { op: "OPEN", url: `https://${HOST}/new`, reason: "open new repository" } : { op: "WAIT", reason: "wait for the name" }; } });
   await w.human.say(ORDER);
   const run = (await lastRun(w))!;
   const first = (await missingCards(w))[0];
   assert.ok(first, "the brain asked for the name");
   assert.equal(first!.data.runId, run.id, "the order-time ask is bound to the run made in the same order");
   await w.human.answer({ "session.repo_name": "beta-repo" });
-  assert.equal(w.ext.tab?.document.querySelector<HTMLInputElement>("#repo")?.value, "beta-repo", "the run used the answer");
-  const r = (await runById(w, run.id))!;
-  assert.notEqual(r.status, "failed", "the run went on");
+  const rows = await w.as(() => withUser(appDb(), w.user.id, (tx) => runValueRows(tx, run.id)));
+  assert.ok(rows.some((v) => v.name === "session.repo_name" && v.scope === "run" && v.filled), "the answer is the run's value, not a chat value");
+  await leave(w, (await runById(w, run.id))!);
 });
 
 // ── R2 + R3: choice questions, and code clicks the picked option ───────────────────────────────────────────────
@@ -229,6 +232,8 @@ scenario("choice:native-select-and-radio (fails before)", ROW, async (w) => {
       return { op: "CLICK", target_id: rowOf(v, "button", /^Continue$/)!.id, reason: "continue" };
     },
   });
+  // The select's options are static page text (seen on every load): only static options are listed to the AI (R3).
+  w.ext.statics = new Set(["Select", "GSTR-1", "GSTR-3B"].map(textHash));
   const id = await startRaw(w, "open the gst return on repo.test", "/return");
   const asked = (await missingCards(w)).at(-1)!;
   assert.deepEqual((asked.data.items as { type: string; choices?: string[] }[])[0], { key: "session.return_type", label: (asked.data.items as { label: string }[])[0]!.label, type: "choice", choices: ["GSTR-1", "GSTR-3B"] });

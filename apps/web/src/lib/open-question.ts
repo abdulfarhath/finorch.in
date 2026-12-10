@@ -21,9 +21,9 @@ const ENDED = new Set(["done", "failed", "stopped"]);
 export const questionWords = (label: string): string => (label.split(/[.:]/)[0] ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 type Item = { key: string; label: string; type: string; choices?: string[] };
-type CardRow = { id: string; role: string; card: { t?: string; data?: { runId?: string; items?: Item[] } } & Record<string, unknown> };
+type CardRow = { id: string; role: string; card: { t?: string; by?: string; data?: { runId?: string; items?: Item[] } } & Record<string, unknown> };
 
-export type OpenQuestion = { messageId: string; key: string; runId?: string };
+export type OpenQuestion = { messageId: string; key: string; runId?: string; type: string };
 
 /** Is the asked `key` of a card still unanswered? A card of an ended run is closed. */
 async function unanswered(tx: Tx, chatId: string, key: string, cardRun: string | undefined, askRun: string | undefined): Promise<boolean> {
@@ -58,8 +58,10 @@ export async function openQuestion(tx: Tx, chatId: string, o: { name: string; la
     if (cardRun && o.runId && cardRun !== o.runId) continue;
     for (const it of m.card.data?.items ?? []) {
       if (!it.key.startsWith("session.")) continue;
-      const same = it.key === o.name || (!!words && questionWords(it.label) === words);
-      if (same && (await unanswered(tx, chatId, it.key, cardRun, o.runId))) return { messageId: m.id, key: it.key, ...(cardRun ? { runId: cardRun } : {}) };
+      // Another NAME is the same question only against the brain's own ask (by "ai": its order-time ask names the value
+      // before the explorer sees the page); two names of the explorer or of code are two values ("from date", "to date").
+      const same = it.key === o.name || (m.card.by === "ai" && !!words && questionWords(it.label) === words);
+      if (same && (await unanswered(tx, chatId, it.key, cardRun, o.runId))) return { messageId: m.id, key: it.key, type: it.type, ...(cardRun ? { runId: cardRun } : {}) };
     }
   }
   return null;
@@ -74,6 +76,15 @@ export async function resurface(tx: Tx, q: OpenQuestion, runId?: string): Promis
   await tx.execute(sql`update messages set created_at = clock_timestamp()${bind} where id = ${q.messageId}`);
 }
 
+/** The open card's item for `q.key` becomes a choice with these options (the page's own labels). */
+async function upgradeToChoice(tx: Tx, q: OpenQuestion, choices: string[]): Promise<void> {
+  const [m] = await tx.select({ card: messages.card }).from(messages).where(eq(messages.id, q.messageId)).limit(1);
+  const card = m?.card as CardRow["card"] | undefined;
+  if (!card?.data?.items) return;
+  const items = card.data.items.map((i) => (i.key === q.key ? { ...i, type: "choice", choices: choices.slice(0, 50) } : i));
+  await tx.update(messages).set({ card: { ...card, data: { ...card.data, items } } }).where(eq(messages.id, q.messageId));
+}
+
 /**
  * For `appendCard`: a need card without the questions that are open already (each of those is re-surfaced). null =
  * every question of the card is open: nothing new is posted.
@@ -86,6 +97,8 @@ export async function withoutOpenQuestions<C extends { t: string; data: unknown 
   for (const it of data.items) {
     const q = await openQuestion(tx, chatId, { name: it.key, label: it.label, ...(data.runId ? { runId: data.runId } : {}) });
     if (!q) { keep.push(it); continue; }
+    // A choice asked again for a value an open TEXT card asks: that card becomes the choice card (it keeps its buttons).
+    if (it.type === "choice" && q.type !== "choice" && it.choices?.length) await upgradeToChoice(tx, q, it.choices);
     if (!moved.has(q.messageId)) { moved.add(q.messageId); await resurface(tx, q, data.runId); }
   }
   if (!keep.length) return null;

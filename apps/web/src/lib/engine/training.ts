@@ -1719,9 +1719,11 @@ async function settleAct(l: Live, after: Snapshot) {
         const moved = !!r?.check?.url_changed && !!before && after.url_path !== before.url_path && after.url_path !== back;
         // D-choices R5: an act after which new elements appeared on the same page (a menu opened) made progress.
         const fresh = before && !moved ? diffSnapshots(before, after) : undefined;
-        const grew = !!fresh && !fresh.newPage && fresh.fresh.size > 0;
+        // Only new CHOICE items count (a toast or a changing label that appears each time is no progress: the guard stays).
+        const items = fresh && !fresh.newPage ? after.els.filter((e) => fresh.fresh.has(e.id) && (e.role === "radio" || e.role === "checkbox")) : [];
+        const grew = items.length >= 2;
         if (grew) {
-          const options = after.els.filter((e) => fresh!.fresh.has(e.id) && (e.role === "radio" || e.role === "checkbox") && e.label && !/^\[.*\]$/.test(e.label)).map((e) => e.label!.slice(0, 80));
+          const options = items.filter((e) => e.label && !/^\[.*\]$/.test(e.label)).map((e) => e.label!.slice(0, 80));
           if (options.length >= 2) tr.opened = { key, options: [...new Set(options)].slice(0, 8) };
         }
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(grew ? { grew: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
@@ -1870,15 +1872,17 @@ const askLabel = (label: string, name: string) => {
 };
 
 /**
- * D-choices R2: the options of a choice question, as the page shows them. Only labels of THIS page's own elements and
- * select options (page text the AI already saw, R3); a masked value tag or an unknown text is dropped. Fewer than two
+ * D-choices R2: the options of a choice question, as the page shows them. Only labels of THIS page's choice items and
+ * field options (page text the AI already saw, R3); a masked value tag or an unknown text is dropped. Fewer than two
  * left: not a choice (the card asks for text).
  */
 function pageChoices(asked: readonly string[] | undefined, snap: Snapshot | undefined): string[] | undefined {
   if (!asked?.length || !snap) return undefined;
   const shown = new Set<string>();
   for (const e of snap.els) {
-    if (e.label && !/^\[.*\]$/.test(e.label)) shown.add(e.label.trim());
+    // Only choice items (radio / checkbox, menu items) and a field's own options: never a button or a link label
+    // (an "Actions" menu's Submit is an act, not a choice).
+    if ((e.role === "radio" || e.role === "checkbox") && e.label && !/^\[.*\]$/.test(e.label)) shown.add(e.label.trim());
     for (const o of e.options ?? []) shown.add(o.trim());
   }
   const out = [...new Set(asked.map((c) => c.trim()).filter((c) => shown.has(c)))].slice(0, 50);
@@ -2832,7 +2836,8 @@ export function steerRefusedWords(s: { why: "not_live" | "refused"; reason?: Ste
   if (s.why === "not_live") return CHOICE_TERMS.steerRefused.notLive;
   if (s.reason === "secret_page") return CHOICE_TERMS.steerRefused.secretPage;
   if (s.reason === "empty") return CHOICE_TERMS.steerRefused.empty;
-  return CHOICE_TERMS.steerRefused.secret; // a secret, or (backstop) a value code could not name
+  if (s.reason === "value") return CHOICE_TERMS.steerRefused.value;
+  return CHOICE_TERMS.steerRefused.secret;
 }
 
 /**

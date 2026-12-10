@@ -171,6 +171,8 @@ export class FakeExtension {
    * refresh): once the list is loaded it is never dropped. BENCH_EXT_STALE=1 sets it for a whole run (mutation proof).
    */
   stale = process.env.BENCH_EXT_STALE === "1";
+  /** Bench only: the page's static text set (text hashes) the snapshot uses, as the real extension gets it from the server (unset: none). */
+  statics?: ReadonlySet<string>;
 
   constructor(
     private readonly browser: Browser,
@@ -578,7 +580,7 @@ export class FakeExtension {
       }
     }
     if (!tab) return this.send({ t: "result", ok: false, failure: "no_page" });
-    const after = look(tab);
+    const after = look(tab, this.statics);
     const check = expectCheck(before, after, acted, act.target_id);
     this.patchCheck?.(check, acted);
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
@@ -668,7 +670,7 @@ export class FakeExtension {
       return this.send({ t: "result", ok: false, failure: this.runId && this.runTabs.has(this.runId) ? "tab_gone" : "no_page" });
     }
     await tab.settle();
-    await this.afterSnapshot(tab, look(tab));
+    await this.afterSnapshot(tab, look(tab, this.statics));
   }
 
   private async continueGate(afterClick = false): Promise<void> {

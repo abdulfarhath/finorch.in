@@ -677,7 +677,8 @@ async function chooseItem(el: Element, req: ExecRequest): Promise<ExecReply> {
   let want = v.value;
   v.value = "";
   try {
-    return (await choose(el, want, { shown, press, settle: until })) === "ok" ? OK : fail("no_match");
+    const r = await choose(el, want, { shown, press, settle: until, isGate: looksLikeGate });
+    return r === "ok" ? OK : fail(r === "gate" ? "gate" : "no_match");
   } finally {
     want = "";
   }

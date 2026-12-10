@@ -16,7 +16,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
+  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, runValueRows, sql, type Tx,
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
@@ -251,12 +251,17 @@ async function controlChat(
 }
 
 /** A controller reply button as the card action it sends back (the same path again: runAction -> the controller). */
-/** D-choices R1: the chat's task run while it is live (not ended), or null. */
-async function liveRunOfChat(tx: Tx, chatId: string): Promise<string | null> {
+/**
+ * D-choices R1: the chat's task run while it is live (not ended) AND it asks for one of `keys` (it holds that value
+ * name, asked and empty or given), or null: an answer for another order of the chat still waits in the chat.
+ */
+async function liveRunOfChat(tx: Tx, chatId: string, keys: readonly string[]): Promise<string | null> {
   const runId = (await chatTaskStateOf(tx, chatId))?.runId;
   if (!runId) return null;
   const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
-  return r && !["done", "failed", "stopped"].includes(r.status) ? runId : null;
+  if (!r || ["done", "failed", "stopped"].includes(r.status)) return null;
+  const names = new Set((await runValueRows(tx, runId)).filter((v) => v.scope === "run").map((v) => v.name));
+  return keys.some((k) => names.has(k)) ? runId : null;
 }
 
 function replyAction(b: ReplyButton, runId: string | null): BrainButton | null {
@@ -381,7 +386,8 @@ function cardHands(tx: Tx, user: { id: string }, chatId: string, o: { sessionOf:
       // CORE2-1: an ask of the open run is that run's value; with no run open the answer goes to the profile.
       if (runId) await addAskedValue(tx, user, { runId, name: v.name, label: v.label.slice(0, 120) });
       const label = `${v.label}${v.why ? `: ${v.why}` : ""}`.slice(0, 120);
-      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId });
+      // D-choices R1: by "ai": the brain's own ask (open-question.ts matches the explorer's later ask for it by its words).
+      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId, by: "ai" });
       return { ok: true };
     },
     // M12 J8 (D-cc5): the question with one `say` button per checked option (built by code: choiceCard).
@@ -2123,7 +2129,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const r = await inChat(async (tx, user, c) => {
           // D-choices R1: a card with no run (asked before the run existed) answered while the chat's run is live: the
           // value is that run's (it asks for it), never a chat value the run does not read.
-          const liveId = a.runId ?? (await liveRunOfChat(tx, c)) ?? undefined;
+          const liveId = a.runId ?? (await liveRunOfChat(tx, c, a.values.map((v) => v.key))) ?? undefined;
           const [run] = liveId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, liveId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
           const runId = run ? liveId : undefined;

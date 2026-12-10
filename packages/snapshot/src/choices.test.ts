@@ -2,7 +2,7 @@
 // checkbox), named by their own text, "filled" when checked; a menu popup is a layer.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { snapshot, toTable } from "./core.ts";
+import { snapshot, textHash, toTable } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -51,4 +51,16 @@ test("a native radio keeps its own label and state (unchanged)", () => {
   const r = el("input", { type: "radio", "aria-label": "Q1" });
   const s = snap(el("body", {}, [r]));
   assert.deepEqual(s.els.map((e) => [e.role, e.label]), [["radio", "Q1"]]);
+});
+
+test("R3: a select's option labels reach the AI table only when they are static page text", () => {
+  const sel = el("select", { "aria-label": "Client" }) as DomLike & { options: { text: string; value: string }[]; selectedIndex: number };
+  sel.options = [{ text: "Acme Traders", value: "1" }, { text: "Ravi Stores", value: "2" }];
+  sel.selectedIndex = -1;
+  const root = el("body", {}, [sel]);
+  const dyn = snapshot(fromDom(root), { url: "https://p.test/" }).snapshot;
+  assert.doesNotMatch(toTable(dyn), /Acme|Ravi/, "dynamic options stay a count");
+  assert.match(toTable(dyn), /opts:2/);
+  const fixed = snapshot(fromDom(root), { url: "https://p.test/", staticSet: () => new Set([textHash("Acme Traders")]) }).snapshot;
+  assert.match(toTable(fixed), /options=\["Acme Traders"\]/);
 });

@@ -84,6 +84,7 @@ export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, st
       if (el.label !== undefined) el.label = tag(el.label);
       if (el.selected !== undefined) el.selected = tag(el.selected);
       if (el.options) el.options = el.options.filter((o) => !names.has(textHash(o)) && startsWithTags(o, prefix) === o);
+      if (el.shownOptions) el.shownOptions = el.shownOptions.filter((o) => !names.has(textHash(o)) && startsWithTags(o, prefix) === o);
       return el;
     }),
   };

@@ -291,9 +291,10 @@ async function chooseIn(tab: Tab, el: Element, value: string | undefined, option
     shown: shownIn,
     press: (e) => pressOn(tab, e),
     settle: async (ok) => { await tab.settle(); return ok(); },
+    isGate: (e) => looksLikeGate(tab, e),
   });
   await tab.settle();
-  return r === "ok" ? { ok: true } : { ok: false, failure: "no_match" };
+  return r === "ok" ? { ok: true } : { ok: false, failure: r === "gate" ? "gate" : "no_match" };
 }
 
 async function select(tab: Tab, el: Element, value: string | undefined, option: string | undefined): Promise<ExecReply> {

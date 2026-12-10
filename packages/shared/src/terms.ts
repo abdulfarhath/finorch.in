@@ -1731,5 +1731,6 @@ export const CHOICE_TERMS = {
     secretPage: "I did not use that: this page has a password box, so a few words may be the password. Say what to do in a full sentence.",
     empty: "I did not get any words I could use. Say what I should do next.",
     notLive: "That task is not running now, so I could not use your words. Give the order again to start it.",
+    value: "I did not use that: it holds a saved value I could not name safely. Say it again without the value.",
   },
 } as const;

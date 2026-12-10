@@ -73,6 +73,8 @@ export interface SnapEl {
   /** Password / OTP / captcha input: role + label only (V6). */
   secret?: true;
   opts?: number;
+  /** D-choices: the options that are static page text (the AI table lists these by label; R3). */
+  shownOptions?: string[];
   options?: string[];
   selected?: string;
   /** Inside an open dialog / top layer (role=dialog, alertdialog, aria-modal, `<dialog open>`): first in the explorer's table. */
@@ -403,6 +405,10 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
       // A native <select> lists page markup. An ARIA popup is filled by script and can echo what the user typed or
       // saved (typeahead): keep an option only when it is static text, else only its hash leaves (R3, docs/03 V4).
       el.options = (r.ariaOptions ? safe.filter((o) => { const h = fnv64(o); if (statics?.has(h)) return true; hashes.add(h); return false; }) : safe).map(clip);
+      // D-choices (R3): the AI table lists an option by label only when it is static page text (a native select can
+      // list client names, directors, contacts: those stay a count).
+      const fixed = el.options.filter((o) => statics?.has(fnv64(norm(o))) === true);
+      if (fixed.length) el.shownOptions = fixed;
     }
     const sel = r.selected === undefined ? "" : norm(r.selected);
     if (sel && !looksLikeValue(sel)) {
@@ -441,9 +447,9 @@ export function toTable(s: Snapshot): string {
     else if (el.shape) line += ` <${el.role === "text" ? "para" : "text"} len=${el.shape.len} digits=${el.shape.digits ? "yes" : "no"}>`;
     if (el.secret) line += " secret";
     if (el.opts !== undefined) line += ` opts:${el.opts}`;
-    // D-choices: a short option list is shown (page markup; masked values are already out), so the AI can ask the
-    // owner to pick one of them by its label. A long list keeps the count only.
-    if (el.options?.length && el.options.length <= OPTIONS_SHOWN && el.options.join("").length <= OPTIONS_CHARS) line += ` options=[${el.options.map(q).join(",")}]`;
+    // D-choices: a short list of STATIC options is shown (`shownOptions`), so the AI can ask the owner to pick one by
+    // its label. A long list, or one with no static option, keeps the count only.
+    if (el.shownOptions?.length && el.shownOptions.length <= OPTIONS_SHOWN && el.shownOptions.join("").length <= OPTIONS_CHARS) line += ` options=[${el.shownOptions.map(q).join(",")}]`;
     if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
     lines.push(line);

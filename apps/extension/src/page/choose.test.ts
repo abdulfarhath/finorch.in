@@ -53,7 +53,7 @@ test("menu: an answer that is no option is no_match, and nothing is picked", asy
 test("radio group: any radio of the group finds the one labelled like the answer", async () => {
   document.body.innerHTML = `<form><label><input type="radio" name="q" value="1"> Q1</label><label><input type="radio" name="q" value="3"> Q3</label></form>`;
   const first = document.querySelector("input")!;
-  assert.deepEqual(await choose(first, "Q3", { shown: () => true, press: (e) => (e as HTMLElement).click(), settle: async (ok) => ok() }), "ok");
+  assert.deepEqual(await choose(first, "Q3", { shown: () => true, press: (e) => (e as HTMLElement).click(), settle: async (ok) => ok(), isGate: () => false }), "ok");
   assert.equal(document.querySelector<HTMLInputElement>("input:checked")!.value, "3");
 });
 
@@ -67,4 +67,33 @@ test("native select keeps its own path: the option by its text", async () => {
 test("a plain button that opens nothing is no_match (CHOOSE is never a blind click)", async () => {
   document.body.innerHTML = `<button id="b">Continue</button>`;
   assert.deepEqual(await select(document.getElementById("b")!, req("Continue")), { ok: false, failure: "no_match" });
+});
+
+test("radio group through the executor's select(): the radio labelled like the answer", async () => {
+  document.body.innerHTML = `<form><label><input type="radio" name="q" value="1"> Q1</label><label><input type="radio" name="q" value="3"> Q3</label></form>`;
+  const first = document.querySelector("input")!;
+  at = first;
+  assert.deepEqual(await select(first, req("q3")), { ok: true });
+  assert.equal(document.querySelector<HTMLInputElement>("input:checked")!.value, "3");
+});
+
+test("R4: an item that names a gate (Submit) is never clicked by CHOOSE; a plain action menu is not a choice", async () => {
+  document.body.innerHTML = `<button id="a" aria-haspopup="menu" aria-controls="am">Mode</button>
+<div role="menu" id="am"><div role="menuitemradio" aria-checked="false">Draft</div><div role="menuitemradio" aria-checked="false">Submit</div></div>`;
+  let clicked = "";
+  for (const it of Array.from(document.querySelectorAll("[role=menuitemradio]"))) it.addEventListener("click", () => { clicked = it.textContent ?? ""; });
+  assert.deepEqual(await select(document.getElementById("a")!, req("Submit")), { ok: false, failure: "gate" });
+  assert.equal(clicked, "", "nothing clicked");
+  document.body.innerHTML = `<button id="b" aria-haspopup="menu" aria-controls="bm">Actions</button><div role="menu" id="bm"><div role="menuitem">Preview</div></div>`;
+  assert.deepEqual(await select(document.getElementById("b")!, req("Preview")), { ok: false, failure: "no_match" }, "a plain menuitem is an action");
+});
+
+test("an opener with no popup of its own never picks from an unrelated menu that is shown", async () => {
+  document.body.innerHTML = `<div role="menu"><div role="menuitemradio" aria-checked="false">Private</div></div><button id="o" aria-haspopup="true">Visibility</button>`;
+  let clicked = false;
+  document.querySelector("[role=menuitemradio]")!.addEventListener("click", () => { clicked = true; });
+  const o = document.getElementById("o")!;
+  const r = await choose(o, "Private", { shown: () => true, press: () => undefined, settle: async (ok) => ok(), isGate: () => false });
+  assert.equal(r, "no_match");
+  assert.equal(clicked, false);
 });
