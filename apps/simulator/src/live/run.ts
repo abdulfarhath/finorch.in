@@ -361,6 +361,7 @@ async function main(): Promise<void> {
     if (b.errors.length) log(true, "Browser page errors (for reading, not a check)", b.errors.slice(0, 5).join(" || "));
   } catch (e) {
     log(false, "Harness stopped", String((e as Error)?.message ?? e).split("\n")[0]!);
+    process.exitCode = 1;
   } finally {
     report.ownerTodo = ownerTodo(report.preflight);
     const md = renderReport(report);
@@ -369,6 +370,8 @@ async function main(): Promise<void> {
     fs.writeFileSync(file, md);
     fs.writeFileSync(path.join(OUT, "report.json"), JSON.stringify(report, (k, v) => (v instanceof RegExp ? String(v) : v), 1));
     say(`report: ${path.relative(REPO, file)} (raw: ${path.relative(REPO, OUT)})`);
+    // A CI run must not show green when a case failed or the stack never came up ("blocked" = a site or key outside FINORCH).
+    if (report.cases.some((c) => c.verdict !== "pass" && c.verdict !== "blocked") || plumbing.some((p) => !p.ok && p.what === "Harness stopped")) process.exitCode = 1;
     await ctx?.close().catch(() => undefined);
     await appProc?.stop();
     await db.end();
