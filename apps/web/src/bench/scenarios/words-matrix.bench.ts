@@ -87,7 +87,7 @@ async function retryStep(w: World, word: string): Promise<string[]> {
       const again = w.typed().slice(typedBefore).filter((t) => t.box === "message");
       if (!again.length) bad.push(`${where}: the message was not typed again`);
       if (page?.composerText !== "hi") bad.push(`${where}: the box holds "${String(page?.composerText)}", not the text once`);
-      if (!cards.some((c) => c.t === "field_review" || (c.data.buttons as { label: string }[] | undefined)?.some((b) => b.label === "Yes"))) bad.push(`${where}: Send is not asked again`);
+      if (!cards.some((c) => c.t === "field_review" || (c.data.buttons as { label: string; action: { type: string } }[] | undefined)?.some((b) => b.label === "Yes" || b.action.type === "approve_click" || b.action.type === "draft_send"))) bad.push(`${where}: Send is not asked again`);
       // D-rev22: a redo never counts as the send: nothing is sent and the run does not end.
       if (w.sent().length !== sentBefore) bad.push(`${where}: something was sent`);
       if (now && isTerminal(now.status)) bad.push(`${where}: the run ended (${now.status}) though nothing was sent`);

@@ -105,10 +105,39 @@ export class Human {
     return this.after(`action ${String(action.type)}`, r);
   }
 
-  /** [Yes] on the newest "Click Send?" card. */
-  yes(o: { chatId?: string } = {}) {
+  /**
+   * The go-ahead on the newest stop card: panel spec 3 + 4, the open approval card's own button ("Submit form", "Send", "File it")
+   * or the draft card's Send (its words as shown); else [Yes] on the newest "Click Send?" card (a loop's [Yes, N] card).
+   */
+  async yes(o: { chatId?: string } = {}): Promise<ChatResult> {
     this.goAheads.push(tick());
+    const card = await this.gateCard(o.chatId);
+    if (card) return this.action(card.press, o.chatId ?? this.chatId, card.messageId);
     return this.click("Yes", o);
+  }
+
+  /**
+   * Is a go-ahead asked? Panel spec 3 + 4: the open approval / draft card's primary button; else a [Yes] / [Yes, N] button (a loop's
+   * card, a run's other questions). Undefined: nothing to press.
+   */
+  async approveAsk(chatId = this.chatId): Promise<Button | undefined> {
+    const card = await this.gateCard(chatId);
+    if (card) return ((card.data.buttons ?? []) as Button[]).find((b) => b.action === card.press);
+    return this.button(/^Yes/, chatId);
+  }
+
+  /** The newest OPEN approval or draft card (panel spec 3 + 4) and what its primary button sends; undefined: none open. */
+  async gateCard(chatId = this.chatId): Promise<{ messageId: string; kind: "approval" | "draft"; press: Record<string, unknown>; data: Record<string, unknown> } | undefined> {
+    const msgs = chatId ? await this.w.chatMessages(chatId) : [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const d = msgs[i]!.card.data as Record<string, unknown> & { approval?: { state: string }; draft?: { state: string } };
+      const part = d.approval ?? d.draft;
+      if (!part) continue;
+      if (part.state !== "open") return undefined;
+      const b = ((d.buttons ?? []) as Button[]).find((x) => x.action.type === "approve_click" || x.action.type === "draft_send");
+      return b ? { messageId: msgs[i]!.id, kind: d.draft ? "draft" : "approval", press: b.action, data: d } : undefined;
+    }
+    return undefined;
   }
 
   /** The newest missing_data card's values (save and continue). */

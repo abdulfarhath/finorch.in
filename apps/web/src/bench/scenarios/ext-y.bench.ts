@@ -191,7 +191,7 @@ scenario("gov-loop-send-asks-each-time", {}, async (w) => {
   await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,domains}', (loop_state -> 'training' -> 'domains') || '["msg.gov.in"]'::jsonb) where id = ${id}`);
   await reviewYes(w);
   assert.equal(await w.human.button(/^Yes, \d+/), undefined, "no [Yes, N] card on a government portal");
-  const yes = await w.human.button("Yes");
+  const yes = await w.human.approveAsk();
   assert.ok(yes, "the first send is asked on its own");
   const forged = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, id, String(yes.action.gateId), { cover: true })));
   assert.equal(forged.ok, true, "a forged [Yes, N] is only the plain Yes for this gate");
@@ -235,7 +235,7 @@ scenario("changed-value-reasks", {}, async (w) => {
   const run = await runOf(w, id);
   assert.equal(run.status, "waiting_human", "the run asks again");
   assert.equal(run.loopState.cover, undefined, "the cover is gone");
-  assert.ok(await w.human.button("Yes"), "the second send is asked on its own");
+  assert.ok(await w.human.approveAsk(), "the second send is asked on its own");
   await w.human.yes();
   await w.human.yes();
   assert.equal(sentCount(w) - sent0, 3, "each remaining send needed its own Yes");
@@ -251,7 +251,7 @@ scenario("one-at-a-time-asks-each", {}, async (w) => {
   assert.equal(sentCount(w) - sent0, 1, "the first send went on its own Yes");
   assert.equal((await runOf(w, id)).status, "waiting_human");
   assert.equal((await runOf(w, id)).loopState.cover, undefined, "no cover was granted");
-  assert.ok(await w.human.button("Yes"));
+  assert.ok(await w.human.approveAsk());
   await w.human.yes();
   assert.equal(sentCount(w) - sent0, 2, "the second needed its own Yes");
   assert.equal((await runOf(w, id)).status, "waiting_human");
@@ -625,7 +625,8 @@ scenario("a-different-submit-control-in-the-loop-asks-and-ends-the-cover", {}, a
   const run = await runOf(w, id);
   assert.equal(run.status, "waiting_human", "the other control asks on its own");
   assert.equal(run.loopState.cover, undefined, "the cover ended when it opened");
-  const last = (await w.human.cards()).filter((c) => c.t === "text" && String(c.data.markdown).includes("Submit report")).at(-1);
+  // Panel spec 3: the approval card names the control among its facts ("Button: “Submit report”").
+  const last = (await w.human.cards()).filter((c) => c.t === "text" && JSON.stringify(c.data).includes("Submit report")).at(-1);
   assert.ok(last, "a card asks about the other control");
   assert.ok(!/times\?/.test(String(last!.data.markdown)), "and it offers no cover");
 });

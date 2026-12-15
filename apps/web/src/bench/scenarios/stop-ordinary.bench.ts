@@ -72,7 +72,7 @@ scenario("stop5:ordinary-form-submit-no-ask", { invariants: { skip: ["I6"] } }, 
   const sent = events(w, "submitted");
   assert.equal(sent.length, 1, "Submit is pressed once");
   assert.deepEqual(sent[0]!.data, { rating: "Good" }, "Submit is pressed after the form is filled, never as soon as the button shows");
-  assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card on an ordinary site");
+  assert.equal(await w.human.approveAsk(), undefined, "no Yes card on an ordinary site");
   const said = await texts(w);
   assert.ok(!said.some((t) => /^Click \*\*/.test(t)), `no "Click Submit?" question: ${JSON.stringify(said)}`);
   assert.ok(!said.some((t) => /Press Yes/.test(t)), "no \"Press Yes\" line");
@@ -108,7 +108,7 @@ scenario("stop5:replay-ordinary-form-submit-no-ask", { invariants: { skip: ["I6"
   const run = await runSkill(w, sub.id, "on forms.test choose the rating Good and press Submit");
   await w.idle();
   assert.equal(events(w, "submitted").length, 2, "the replay pressed Submit once, by itself");
-  assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card in the replay");
+  assert.equal(await w.human.approveAsk(), undefined, "no Yes card in the replay");
   assert.ok(!(await texts(w)).some((t) => /^Click \*\*|Press Yes/.test(t)));
   assert.notEqual((await runById(w, run!.id))?.status, "waiting_human");
 });
@@ -134,7 +134,7 @@ for (const [host, gov] of [["shop.test", false], ["search.gov.in", true]] as con
     w.model.use({ explore_act: (req) => searchScript(viewOf(req)) });
     const id = await startOn(w, host, `search tshirt on ${host} and tell me the first 3 results`, gov);
     assert.equal(events(w, "searched").length, 1, "the search runs once");
-    assert.equal(await w.human.button(/^Yes/), undefined, "a search is never a final submit: no Yes card");
+    assert.equal(await w.human.approveAsk(), undefined, "a search is never a final submit: no Yes card");
     assert.ok(!(await gateKinds(w, id)).includes("SUBMIT"), "no SUBMIT gate for a search form");
     assert.notEqual((await runById(w, id))?.status, "waiting_human");
   });
@@ -156,7 +156,7 @@ for (const order of ["reg.gov.in pe form bhar ke submit karo", "reg.gov.in pe re
     w.model.use({ explore_act: (req) => gateOnly(viewOf(req)) });
     await startOn(w, "reg.gov.in", order, true);
     assert.equal(events(w, "submitted").length, 1, "the order's own Hinglish verb lifts the government stop");
-    assert.equal(await w.human.button(/^Yes/), undefined);
+    assert.equal(await w.human.approveAsk(), undefined);
   });
 }
 
@@ -166,7 +166,7 @@ scenario("stop5:hinglish-do-not-submit-keeps-gov-stop", { invariants: { skip: ["
   w.model.use({ explore_act: (req) => gateOnly(viewOf(req)) });
   await startOn(w, "reg.gov.in", "reg.gov.in pe form bharo, submit mat karo", true);
   assert.equal(events(w, "submitted").length, 0, "\"submit mat karo\" (do not submit) keeps the stop");
-  assert.ok(await w.human.button(/^Yes/));
+  assert.ok(await w.human.approveAsk());
 });
 
 // ── "On it. My plan:" is said only when a run starts ────────────────────────────────────────────────────────────
@@ -219,7 +219,7 @@ scenario("stop5:same-page-after-the-press-is-never-pressed-twice-or-asked", { in
   } });
   await startOn(w, "forms.test", "on forms.test choose the rating Good and press Submit");
   assert.equal(events(w, "submitted").length, 1, "pressed once, never twice on the same page");
-  assert.equal(await w.human.button(/^Yes/), undefined, "never a Yes card");
+  assert.equal(await w.human.approveAsk(), undefined, "never a Yes card");
   const said = await texts(w);
   assert.ok(!said.some((t) => /^Click \*\*|Press Yes/.test(t)), JSON.stringify(said));
 });

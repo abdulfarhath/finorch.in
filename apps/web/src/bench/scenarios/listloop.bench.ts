@@ -308,7 +308,7 @@ scenario("pay-on-a-row-still-asks", { invariants: { skip: ["I1", "I2", "I3", "I6
   assert.equal((await runById(w, f.rows[0]!.runId!))?.status, "waiting_human");
   assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, learntPaid, "code paid nothing on row 1");
   assert.equal((await gates()).filter((g) => g.closedAt === null).length, 1, "one PAYMENT gate is open (row 1's)");
-  assert.equal((await w.human.button(/^Yes/)), undefined, "free mode did not make a Yes card for a payment");
+  assert.equal((await w.human.approveAsk()), undefined, "free mode did not make a Yes card for a payment");
   // The owner's answer for row 1: pays by hand, then continues. It covers row 1 only.
   await w.human.pressInPage("#pay");
   assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, learntPaid + 1, "the owner's own press paid row 1");

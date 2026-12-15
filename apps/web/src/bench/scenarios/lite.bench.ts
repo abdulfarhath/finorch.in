@@ -60,7 +60,7 @@ scenario("lite:login-fill-captcha-submit-yes", { world: { values: VALUES }, inva
   const now = (await w.allRuns()).find((r) => r.id === replay.id)!;
   if (now.status === "ready_to_submit") await w.human.action({ type: "field_review_confirm", runId: replay.id });
   assert.ok(!w.ext.tab!.url.includes("/lite/result"), "the replay does not submit before Yes");
-  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Submit?\" [Yes]");
+  assert.ok(await w.human.approveAsk(), "the replay asks \"Click Submit?\" [Yes]");
   // The declaration box is the user's (it was ticked by hand while learning, so it is not a saved step).
   await w.human.tick('input[name="confirm"]');
   await w.human.yes();

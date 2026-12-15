@@ -65,7 +65,7 @@ scenario("stop:gov-submit-asks", { invariants: { skip: ["I6"] } }, async (w) => 
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   const id = await startOn(w, "reg.gov.in", "file the return on reg.gov.in", true);
   assert.equal(events(w, "submitted"), 0, "the government Submit is not pressed by code");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
   assert.equal((await runById(w, id))?.status, "waiting_human");
   assert.equal((await codeRows(w, "run.approve_click")).length, 0);
 });
@@ -79,7 +79,7 @@ scenario("stop:toggle-off", { invariants: { skip: ["I6"] } }, async (w) => {
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   await startOn(w, "reg.gov.in", "file the return on reg.gov.in", true);
   assert.equal(events(w, "submitted"), 1, "OFF: code pressed the government Submit once");
-  assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card");
+  assert.equal(await w.human.approveAsk(), undefined, "no Yes card");
   const rows = await codeRows(w, "run.approve_click");
   assert.equal(rows.length, 1, "one audit row: actor code");
   assert.match(rows[0]!.target ?? "", /auto \(stop list\)/);
@@ -91,7 +91,7 @@ scenario("stop:order-says-submit", { invariants: { skip: ["I6"] } }, async (w) =
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   await startOn(w, "reg.gov.in", "open reg.gov.in and submit it", true);
   assert.equal(events(w, "submitted"), 1, "the order's own verb lifts the government stop");
-  assert.equal(await w.human.button(/^Yes/), undefined);
+  assert.equal(await w.human.approveAsk(), undefined);
 });
 
 scenario("stop:order-words-in-a-message-do-not-lift-it", { invariants: { skip: ["I6"] } }, async (w) => {
@@ -100,7 +100,7 @@ scenario("stop:order-words-in-a-message-do-not-lift-it", { invariants: { skip: [
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   await startOn(w, "reg.gov.in", "tell ravi to submit it on reg.gov.in", true);
   assert.equal(events(w, "submitted"), 0, "\"submit it\" inside what to tell someone is not the owner's order to submit");
-  assert.ok(await w.human.button(/^Yes/));
+  assert.ok(await w.human.approveAsk());
 });
 
 scenario("stop:bank-submit-asks", { invariants: { skip: ["I6"] } }, async (w) => {
@@ -109,7 +109,7 @@ scenario("stop:bank-submit-asks", { invariants: { skip: ["I6"] } }, async (w) =>
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   await startOn(w, "netbanking.hdfcbank.com", "file the form on the bank site");
   assert.equal(events(w, "submitted"), 0, "a bank's final Submit waits for the owner");
-  assert.ok(await w.human.button(/^Yes/));
+  assert.ok(await w.human.approveAsk());
 });
 
 // ── Payment always waits ─────────────────────────────────────────────────────────────────────────────────────────
@@ -121,7 +121,7 @@ scenario("stop:bank-pay-asks", { invariants: { skip: ["I6"] } }, async (w) => {
   w.model.use({ explore_act: (req) => gateOnly("PAYMENT")(viewOf(req)) });
   const id = await startOn(w, "netbanking.hdfcbank.com", "pay the fee on the bank site and click pay");
   assert.equal(events(w, "paid"), 0, "code never pays");
-  assert.equal(await w.human.button(/^Yes/), undefined, "a payment has no Yes card: it is the owner's own press");
+  assert.equal(await w.human.approveAsk(), undefined, "a payment has no Yes card: it is the owner's own press");
   assert.equal((await runById(w, id))?.status, "waiting_human");
   const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
   assert.equal(open?.kind, "PAYMENT");
@@ -134,7 +134,7 @@ scenario("stop:payment-always-asks", { invariants: { skip: ["I6"] } }, async (w)
   w.model.use({ explore_act: (req) => gateOnly("PAYMENT")(viewOf(req)) });
   const id = await startOn(w, "shop.test", "submit it and click pay now on shop.test");
   assert.equal(events(w, "paid"), 0, "neither the switch nor the order's words make code pay on an ordinary site");
-  assert.equal(await w.human.button(/^Yes/), undefined);
+  assert.equal(await w.human.approveAsk(), undefined);
   assert.equal((await runById(w, id))?.status, "waiting_human");
   assert.equal((await codeRows(w, "run.approve_click")).length, 0);
 });
@@ -147,7 +147,7 @@ scenario("stop:gate-answer-on-an-ordinary-site-is-no-gate", { invariants: { skip
   w.model.use({ explore_act: (req) => gateOnly("SUBMIT")(viewOf(req)) });
   const id = await startOn(w, "forms.test", "fill the feedback form on forms.test");
   assert.equal(events(w, "submitted"), 1, "an ordinary site's Submit is pressed by code, with no card");
-  assert.equal(await w.human.button(/^Yes/), undefined);
+  assert.equal(await w.human.approveAsk(), undefined);
   assert.notEqual((await runById(w, id))?.status, "waiting_human");
 });
 
@@ -156,14 +156,14 @@ scenario("whatsapp:send-hi-no-pause", { world: { wa: { rotate: false, newOnTop: 
   await w.human.say("message chinnu saying hi on whatsapp");
   await w.idle();
   assert.deepEqual(w.sent().map((s) => s.text), ["hi"], "sent with no Yes and no field review");
-  assert.equal(await w.human.button(/^Yes/), undefined);
+  assert.equal(await w.human.approveAsk(), undefined);
   assert.notEqual((await lastRun(w))?.status, "ready_to_submit");
   await w.human.save("message a contact");
   const sub = await savedSubagent(w);
   await runSkill(w, sub.id, "message chinnu saying hi on whatsapp");
   await w.idle();
   assert.deepEqual(w.sent().map((s) => s.text), ["hi", "hi"], "the replay sends with no pause too");
-  assert.equal(await w.human.button(/^Yes/), undefined);
+  assert.equal(await w.human.approveAsk(), undefined);
 });
 
 // ── Login by code ────────────────────────────────────────────────────────────────────────────────────────────────

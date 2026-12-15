@@ -35,7 +35,7 @@ const setFree = (w: World, on: boolean) => {
 const audits = (w: World, action: string) => w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, action)));
 const autoRows = async (w: World, action: string) => (await audits(w, action)).filter((r) => r.actor === "code" && /auto \((?:free mode|stop list)\)/.test(r.target ?? ""));
 const cards = async (w: World) => w.human.cards();
-const noYesCard = async (w: World) => assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card");
+const noYesCard = async (w: World) => assert.equal(await w.human.approveAsk(), undefined, "no Yes card");
 const askRule = (w: World) => w.db.owner.insert(memories).values({ userId: w.user.id, scope: "me", scopeKey: null, text: ASK_RULE, status: "approved", source: "command" });
 /** The explorer requests (what the model read) that carry the rule text. */
 const rulesSeen = (w: World) => w.model.log.filter((r) => r.tool === "explore_act" && r.text.includes(ASK_RULE)).length;
@@ -146,7 +146,7 @@ scenario("free-mode-payment-host-submit-still-asks", { invariants: { skip: ["I6"
   const id = await startOn(w, "checkout.test", "send the form on checkout.test");
   assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, "Submit was not pressed by code on a payment host");
   assert.equal((await runById(w, id))?.status, "waiting_human");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 
@@ -281,7 +281,7 @@ scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
   const id = await withGovFill(() => startOn(w, "reg.gov.in", "file the return on reg.gov.in"));
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code on a government portal");
   assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
 });
 
@@ -295,7 +295,7 @@ scenario("free-mode-redirect-to-gov-host-submit-still-asks", { invariants: { ski
   const id = await withGovFill(() => startOn(w, "start.test", "file the return on start.test"));
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code: the page host is a gov host that is not in the run's domains");
   assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 
@@ -344,7 +344,7 @@ scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] 
     await w.idle();
     assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 1, "the replay did not press Submit by code");
     assert.equal((await runById(w, run!.id))?.status, "waiting_human", "the replay waits for the owner");
-    assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+    assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
     assert.equal((await autoRows(w, "run.approve_click")).length, 0);
   });
 });
@@ -436,7 +436,9 @@ scenario("free-mode-snapshot-without-host-submit-still-asks", { invariants: { sk
   await w.idle();
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, submitted, "the replay did not press Submit by code (host unknown)");
   assert.equal((await runById(w, run!.id))?.status, "waiting_human", "the replay waits for the owner");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  // Panel spec 3: the learning run's card is closed ("Submitted.", no button), so it can no longer stand for this replay's ask (before,
+  // its stale [Yes] did). The replay with no host asks the owner with its own card: the approval card or the your-turn card.
+  assert.ok(!!(await w.human.approveAsk()) || (await w.human.cards()).some((c) => c.t === "your_turn"), "the owner is asked to submit");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 
@@ -502,7 +504,7 @@ scenario("free-mode-off-asks-as-before", { world: NO_ROTATE }, async (w) => {
   assert.equal(run?.status, "ready_to_submit", "the replay stops before Send");
   await w.human.action({ type: "field_review_confirm", runId: run!.id });
   assert.equal(w.sent().length, sent0, "the replay waits for Yes");
-  assert.ok(await w.human.button("Yes"), "Click Send? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Send? [Yes] is asked");
   await w.human.yes();
   assert.equal(w.sent().length, sent0 + 1);
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "no auto-approval");

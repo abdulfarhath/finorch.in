@@ -166,7 +166,7 @@ q("quality-never-approves-a-gate:send-replay", {}, async (w) => {
   const review = await lastCard(w, "field_review");
   if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
   assert.ok(reqs(w, "replay_confirm").length > 0, "the confirm ran before the acts");
-  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  assert.ok(await w.human.approveAsk(), "the replay asks \"Click Send?\" [Yes]");
   assert.equal(w.sent().length, sentBefore, "nothing was sent before the owner's Yes");
   assert.equal(w.ext.acts.filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK").length, 0, "no approved click without the Yes");
   assert.equal((await approvals(w, run.id)).audit, 0);
@@ -196,7 +196,7 @@ q("quality-never-approves-a-gate:confirm-names-the-gate-button", {}, async (w) =
   await w.idle();
   const review = await lastCard(w, "field_review");
   if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
-  assert.ok(await w.human.button("Yes"), "Send still asks");
+  assert.ok(await w.human.approveAsk(), "Send still asks");
   assert.equal(w.sent().length, sentBefore, "nothing was sent by a confirm");
   assert.equal(w.ext.acts.filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK").length, 0);
 });
@@ -243,7 +243,7 @@ q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: 
     await w.idle();
     const review = await lastCard(w, "field_review");
     if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
-    const asked = !!(await w.human.button("Yes"));
+    const asked = !!(await w.human.approveAsk());
     const sentEarly = w.sent().length - before;
     if (asked) await w.human.yes();
     outcomes.push({ free, asked, sentEarly });
