@@ -73,8 +73,8 @@ export function siteTab<P extends { url(): string }>(pages: readonly P[], hosts:
   return findCaseTab(pages, hosts) ?? [...pages].reverse().find((p) => p !== app && /^https?:/.test(p.url()) && !p.url().startsWith(appUrl)) ?? null;
 }
 
-/** Words of a bot check or a sign-in wall in the page's own text. */
-const WALL_WORDS = /sign in to confirm you(?:'|’)?re not a bot|confirm you(?:'|’)?re not a bot|sign in to confirm|verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are human|are you a robot|checking (?:if the site connection is secure|your browser)|unusual traffic from your computer|press (?:&|and) hold|complete the security check|attention required!? \| cloudflare|enter the characters you see below|type the characters you see in (this|the) image/i;
+/** Words of a bot check, a sign-in wall or (live run 5, Wikipedia from a cloud address) a site edit block in the page's own text. */
+const WALL_WORDS = /sign in to confirm you(?:'|’)?re not a bot|confirm you(?:'|’)?re not a bot|sign in to confirm|verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are human|are you a robot|checking (?:if the site connection is secure|your browser)|unusual traffic from your computer|press (?:&|and) hold|complete the security check|attention required!? \| cloudflare|enter the characters you see below|type the characters you see in (this|the) image|you do not have permission to edit this page|ip address(?: range)? has been (?:globally )?blocked/i;
 /** Challenge frames (Cloudflare Turnstile / challenge, hCaptcha, reCAPTCHA, Arkose, DataDome) shown at a real size. */
 export const WALL_FRAME = /challenges\.cloudflare\.com|hcaptcha\.com|google\.com\/recaptcha|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com|geo\.captcha/i;
 

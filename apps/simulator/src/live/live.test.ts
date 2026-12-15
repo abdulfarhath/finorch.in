@@ -176,6 +176,9 @@ test("live tabs: bot checks and sign-in walls are recognised; an ordinary page i
   assert.match(wallReason({ ...s, frames: ["https://newassets.hcaptcha.com/captcha/v1/x"] }) ?? "", /captcha/);
   assert.match(wallReason({ ...s, url: "https://www.google.com/sorry/index?continue=x" }) ?? "", /unusual-traffic/);
   assert.equal(wallReason({ ...s, text: "Jai Ho · A. R. Rahman · 300M views" }), null);
+  // Live run 5: Wikipedia refuses edits from the CI machine's address: the site's block, labelled blocked (not stuck).
+  assert.match(wallReason({ ...s, text: "View source for Wikipedia:Sandbox\nYou do not have permission to edit this page, for the following reason:\nThis IP address range has been globally blocked." }) ?? "", /permission to edit/i);
+  assert.equal(wallReason({ ...s, text: "Editing Wikipedia:Sandbox\nPublish changes" }), null);
 });
 
 test("live tabs: readOnly reads through page.evaluate only, with a time cap; runTabCheck adds the wall", async () => {
