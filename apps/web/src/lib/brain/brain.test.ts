@@ -406,6 +406,32 @@ test("live run 7: a done sentence names the page the run ended on (prompt fact, 
   assert.equal(s!.text, "I am stuck.");
 });
 
+// D-pop7e (live run 7, ae-search-l4 "tshirt dhundo automation exercise": "I searched for the product, and the results are in the
+// site tab."): the end address's query value that is the order's own word is named in code's line ("for “tshirt”"); the model
+// never sees it, and a query value the order does not name (a site's own id, a stored value) is never shown.
+test("D-pop7e: a done search names what the page open now is for, in the order's own words; never a value the order does not name", async () => {
+  const aeDone: BrainRun = { status: "done", mode: "training", done: ["type the search term", "run the search"], endPage: { host: "automationexercise.com", heading: "Searched Products", query: ["tshirt"] } };
+  const goal = { goal: "tshirt dhundo automation exercise", site: "automationexercise.com" };
+  const tshirt = (w: string) => w.trim().toLowerCase() === "tshirt" || isValue(w); // the search term is a stored value of the order
+  const log = newLog();
+  let s = await brainSentence(facts(aeDone, { ...goal, event: "done" }), tshirt, fakeThink(log, { reply: "I searched for the product, and the results are in the site tab.", tools: [] }));
+  assert.equal(s!.text, "I searched for the product, and the results are in the site tab. The page open now is “Searched Products” (automationexercise.com), for “tshirt”.");
+  assert.doesNotMatch(JSON.stringify(log.prompts[0]), /tshirt"|“tshirt|search=tshirt/i, "the query never reaches the model");
+  assertBlind(log.prompts[0]!);
+  assert.equal(cardLine({ t: "text", data: { markdown: s!.text } }, tshirt), "I searched for the product, and the results are in the site tab. The page open now is the one the task asked for (automationexercise.com).");
+  // The sentence names the heading already: the query alone.
+  s = await brainSentence(facts(aeDone, { ...goal, event: "done" }), tshirt, fakeThink(newLog(), { reply: "I searched on Automation Exercise; Searched Products is open.", tools: [] }));
+  assert.equal(s!.text, "I searched on Automation Exercise; Searched Products is open. The page open now is the one for “tshirt” (automationexercise.com).");
+  // It names both: nothing added.
+  s = await brainSentence(facts(aeDone, { ...goal, event: "done" }), tshirt, fakeThink(newLog(), { reply: "I searched tshirt; Searched Products is open.", tools: [] }));
+  assert.equal(s!.text, "I searched tshirt; Searched Products is open.");
+  // A query value the order does not name (a stored value, a site id, an OTP) is never shown.
+  for (const query of [[STORED], ["ref_nb_sb"], ["otp 1234"], [PAN]]) {
+    s = await brainSentence(facts({ ...aeDone, endPage: { host: "shop.test", query } }, { ...goal, event: "done" }), isValue, fakeThink(newLog(), { reply: "The task ended.", tools: [] }));
+    assert.equal(s!.text, "The task ended.", String(query));
+  }
+});
+
 test("text card `buttons`: code may store up to 4 template actions (M12 J8); an AI card with buttons fails its check", async () => {
   const { parseTemplate } = await import("../../components/templates/parse");
   const run = "0190a000-0000-7000-8000-000000000001";

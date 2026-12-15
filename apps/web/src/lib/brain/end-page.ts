@@ -10,7 +10,28 @@
  */
 import type { Snapshot } from "@orchesh/snapshot";
 
-export type EndPage = { host: string; heading?: string };
+/**
+ * `query`: D-pop7e (live run 7, ae-search-l4 "tshirt dhundo": "I searched for the product, and the results are in the
+ * site tab."): the values of the end address's query ("/products?search=tshirt" -> "tshirt"). Never sent to the brain:
+ * code names one in the user's line only when it is the order's own words (context.ts endPageLine).
+ */
+export type EndPage = { host: string; heading?: string; query?: string[] };
+
+const QUERY_MAX = 60;
+/** The non-empty values of an address's query, decoded (`+` = space), at most 3 of at most QUERY_MAX characters. Pure. */
+function queryOf(urlPath: string): string[] {
+  const q = urlPath.split("#")[0]!.split("?")[1];
+  if (!q) return [];
+  const out: string[] = [];
+  for (const part of q.split("&")) {
+    let v = part.split("=").slice(1).join("=");
+    try { v = decodeURIComponent(v.replace(/\+/g, " ")); } catch { continue; }
+    v = v.replace(/\s+/g, " ").trim();
+    if (v && v.length <= QUERY_MAX && !out.includes(v)) out.push(v);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
 
 const HEADING_MAX = 120;
 const KEEP = 300;
@@ -34,7 +55,8 @@ export function endPageOf(snap: Pick<Snapshot, "url_path" | "els"> | undefined, 
   const byPath = last ? heads.find((e) => words(e.label!) === last) : undefined;
   const pick = byPath ?? heads.find((e) => !e.off) ?? heads[0];
   const heading = pick?.label?.replace(/\s+/g, " ").trim().slice(0, HEADING_MAX);
-  return { host, ...(heading ? { heading } : {}) };
+  const query = queryOf(snap?.url_path ?? "");
+  return { host, ...(heading ? { heading } : {}), ...(query.length ? { query } : {}) };
 }
 
 /** The run loop: the page the run ended on (null: nothing known). */

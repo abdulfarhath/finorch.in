@@ -28,3 +28,11 @@ test("noteEndPage / endPageFor: kept per run in this process; null notes nothing
   assert.deepEqual(endPageFor("run-a"), { host: "en.wikipedia.org", heading: "Charminar" });
   assert.equal(endPageFor("run-b"), undefined);
 });
+
+test("D-pop7e: endPageOf keeps the end address's query values (decoded, at most 3, none too long)", () => {
+  const ae = { url_path: "/products?search=tshirt", els: [el(1, "heading", "Category"), el(2, "heading", "Brands"), el(3, "heading", "Searched Products")] };
+  assert.deepEqual(endPageOf(ae, "automationexercise.com"), { host: "automationexercise.com", heading: "Category", query: ["tshirt"] });
+  assert.deepEqual(endPageOf({ url_path: "/s?k=running+shoes&ref=nb_sb_noss&x=", els: [] }, "www.amazon.in")?.query, ["running shoes", "nb_sb_noss"]);
+  assert.deepEqual(endPageOf({ url_path: "/results?search_query=jai%20ho#t", els: [] }, "www.youtube.com")?.query, ["jai ho"]);
+  assert.equal(endPageOf({ url_path: `/q?x=${"a".repeat(61)}&y=%E0%A4`, els: [] }, "x.test")?.query, undefined, "too long or a bad escape: none");
+});

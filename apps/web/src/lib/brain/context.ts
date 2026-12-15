@@ -45,7 +45,7 @@ export type BrainRun = {
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
   refused?: "bot_wall" | "edit_blocked";
   /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
-  endPage?: { host: string; heading?: string };
+  endPage?: { host: string; heading?: string; query?: string[] };
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -488,21 +488,44 @@ const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").tr
  * heading and host pass `blind` (a value-like or secret-like heading gives no line). null: nothing to add.
  */
 /** Code's end-page line as the brain reads it later in <chat>: the page heading (page text, maybe a value) never goes back. */
-const withoutEndHeading = (text: string) => text.replace(/The page open now is “[^”]*” \(([^)]*)\)\./g, "The page open now is the one the task asked for ($1).");
+const withoutEndHeading = (text: string) => text
+  .replace(/The page open now is “[^”]*” \(([^)]*)\)(?:, for “[^”]*”)?\./g, "The page open now is the one the task asked for ($1).")
+  .replace(/The page open now is the one for “[^”]*” \(([^)]*)\)\./g, "The page open now is the one the task asked for ($1).");
+
+/** Page text that asks for or names a secret ("Enter your OTP") is never repeated to the user by code. */
+const secretWords = (t: string) => asksForSecret(t) || hintHasSecret(t) || /\b(?:otp|password|passcode|pin|cvv|captcha|card number)\b/i.test(t);
+const clean = (t: string) => t.replace(/[<>{}`"“”[\]]/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * D-pop7e (live run 7, ae-search-l4): the end address's query value that is the order's own words ("tshirt" in "tshirt
+ * dhundo"), for the user's line: what the page open now is for. Every word of it must be a word of the order (the user typed
+ * it; the model never sees it); `blind` with the order's words allowed must leave it as is; no secret word. undefined: none.
+ */
+function orderQuery(p: { query?: string[] }, goal: string | null | undefined, isValue: IsValue | undefined): string | undefined {
+  if (!goal) return undefined;
+  const inOrder = ` ${words(goal)} `;
+  for (const raw of p.query ?? []) {
+    const v = clean(raw).slice(0, 60);
+    const w = words(v);
+    if (!w || !w.split(" ").every((x) => inOrder.includes(` ${x} `))) continue;
+    if (blind(v, isValue, 200) !== v || secretWords(v)) continue;
+    return v;
+  }
+  return undefined;
+}
 
 export function endPageLine(r: BrainRun | null | undefined, reply: string, valueCheck?: IsValue, goal?: string | null): string | null {
   const isValue = exceptOrder(valueCheck, goal); // the order's own words ("charminar") are the task, as in brainVars
   const p = r?.status === "done" ? r.endPage : undefined;
-  const heading = p?.heading?.replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!p || !heading) return null;
-  // Any change `blind` makes (a PII shape, a digit run, a secret word, a stored value) means: no line at all.
-  if (blind(heading, isValue, 200) !== heading || blind(p.host, isValue, 200) !== p.host) return null;
-  const h = heading.replace(/[<>{}`"“”[\]]/g, " ").replace(/\s+/g, " ").trim();
-  if (!h || words(reply).includes(words(h))) return null; // nothing left, or the sentence names it already
-  // Page text that asks for or names a secret ("Enter your OTP") is never repeated to the user by code.
-  if (asksForSecret(h) || hintHasSecret(h) || /\b(?:otp|password|passcode|pin|cvv|captcha|card number)\b/i.test(h)) return null;
-  const line = `The page open now is “${h}” (${p.host}).`;
-  return asksForSecret(line) ? null : line;
+  if (!p || blind(p.host, isValue, 200) !== p.host) return null;
+  const q = orderQuery(p, goal, isValue);
+  const forQ = q && !words(reply).includes(words(q)) ? q : undefined; // the sentence names it already: not again
+  const heading = p.heading?.replace(/\s+/g, " ").trim().slice(0, 80);
+  // Any change `blind` makes (a PII shape, a digit run, a secret word, a stored value) means: no heading in the line.
+  const h = heading && blind(heading, isValue, 200) === heading ? clean(heading) : "";
+  const named = !h || words(reply).includes(words(h)) || secretWords(h) ? "" : h; // nothing left, or the sentence names it already
+  const line = named ? `The page open now is “${named}” (${p.host})${forQ ? `, for “${forQ}”` : ""}.` : forQ ? `The page open now is the one for “${forQ}” (${p.host}).` : null;
+  return !line || asksForSecret(line) ? null : line;
 }
 
 /** User lines that were never kept or were masked: never sent again (their place in the chat is dropped). */
