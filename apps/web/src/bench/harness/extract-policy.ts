@@ -97,6 +97,16 @@ export const extractMapPolicy: Policy = (req) => {
     // A careful model: when the order names a table by its caption (outside the page block), that is the table.
     const ask = req.user.split(/\nFormat: /)[0]!.split("\n").at(-1)!.toLowerCase(); // the explorer's reason: the last line of the goal block
     const named = p.sources.find((s) => s.caption && ask.includes(s.caption.toLowerCase()));
+    // Run 3 (prompt rule 2): a one-row fields source holds single facts; when the goal names one of them ("how many stars"),
+    // the map reads that fact alone.
+    const want = tokens(`${p.goal} ${ask}`);
+    const fact = !named ? p.sources.filter((s) => s.kind === "fields" && s.rows === 1).flatMap((s) => s.headers.filter((h) => [...tokens(h.h)].some((t) => want.has(t))).map((h) => ({ s, h }))).at(0) : undefined;
+    if (fact) {
+      return {
+        v: 1, source: { kind: fact.s.kind, headers: fact.s.headers.map((h) => h.h), ...(fact.s.caption ? { caption: fact.s.caption } : {}), index: fact.s.index },
+        columns: [{ header: fact.h.h, field: snake(fact.h.h), type: typeOf(fact.h) }], format: p.format,
+      };
+    }
     const src = named ?? sorted[0]!;
     // The pager belongs to the biggest table; a small table beside it does not page.
     const next = src === sorted[0] ? nextControl(p.controls) : undefined;

@@ -13,8 +13,10 @@
  * The fake extension answers `extract` frames through the REAL relay and the real content-script logic (ext.ts).
  */
 import "../harness/env";
+import { setQualityFirst } from "@/lib/policy";
 import assert from "node:assert/strict";
 import { invoices, type InvoiceOptions } from "../../../../simulator/src/invoices";
+import { REPO_STARS } from "../../../../simulator/src/repo";
 import { assertNoValues } from "@/lib/extract/leak";
 import { q } from "../harness/checks";
 import { csvRecords, filesOf, skillVersions, unzip, aiRows } from "../harness/extract-helpers";
@@ -414,4 +416,35 @@ scenario("download-order-that-copied-a-table-is-an-extract-task", { world: csvWo
   const [file] = await filesOf(w, run.id);
   assert.ok(file, "the table was copied into a file");
   assert.equal((run.loopState as { orderAction?: string }).orderAction, "extract", "the run's stored action follows what it did");
+});
+
+// ── Run 3 (15 Dec, live): "githb react repo how many stars" ─────────────────────────────────────────────────────────
+// Trace: the repo page showed "Star 251k" and "251k stars", but no table held the count, the final check could not see the
+// masked number, and the run ended "I tried 3 times but I could not read the star count". Now the count is a fact of the
+// page (a one-row fields source): code reads it, the card shows it to the owner, and no model request ever holds it.
+
+scenario("extract:tell-a-count-from-a-repo-page", { invariants: { secrets: [REPO_STARS] } }, async (w) => {
+  await w.human.say("githb react repo how many stars on the books site");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done", `the run ends done (status ${run.status})`);
+  const told = (await w.human.cards()).filter((c) => c.t === "text").map((c) => c.data as { markdown?: string; extract?: { answer?: { label: string; value: string }[] } }).find((d) => d.extract?.answer);
+  assert.deepEqual(told?.extract?.answer, [{ label: "stars", value: REPO_STARS }], "the card tells the owner the star count");
+  assert.ok(!told!.markdown!.includes(REPO_STARS), "the value is not in the card's text the brain reads");
+  const asks = w.model.byTool("explore_act");
+  assert.ok(asks.length > 0 && asks.every((r) => /tell the user a fact the page shows/.test(r.user)), "the order read as extract: its goal carries the EXTRACT rule");
+  assert.ok(asks.every((r) => !/EXTRACT`/.test(r.system)), "the explorer's system prompt stays without it (D-ext8)");
+  const req = w.model.byTool("extraction_map")[0]!;
+  assert.match(req.user, /Source \d+: fields, 1 row/, "the map model sees the page's facts as a one-row fields source");
+  assert.ok(req.user.includes(`header "stars"`), "by name");
+  assert.deepEqual(assertNoValues(requestTexts(w), [REPO_STARS, "51.9k", "6.6k", "251234"]), [], "no count reaches any model request");
+});
+
+scenario("extract:told-count-ends-done-in-quality-mode", { invariants: { secrets: [REPO_STARS] }, before: () => setQualityFirst(true) }, async (w) => {
+  // The final "does the page show the task's result?" check cannot see a masked count, so it says no (3 tries, then a human
+  // step, as in Run 3). A DONE right after an EXTRACT that told the owner the fact skips that check: the card is the result.
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "no", reason: "the count is masked" } : { happened: "yes", reason: "ok" }) });
+  await w.human.say("githb react repo how many stars on the books site");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done", `the run ends done (status ${run.status})`);
+  assert.equal(w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text)).length, 0, "no final check after the told answer");
 });
