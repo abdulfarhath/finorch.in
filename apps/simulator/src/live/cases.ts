@@ -99,6 +99,17 @@ export const starsMatch: TabCheck = async (tab, ctx) => {
   return close ? { ok: true, detail: `stars ${exact}; the answer says it` } : { ok: false, detail: `stars ${exact} (${c.text}); the answer has ${said.slice(0, 4).join(", ") || "no number"}` };
 };
 
+/**
+ * The React repository's own page on GitHub. Live run 4 (15 Dec 2026): GitHub serves the repo at /react/react and
+ * github.com/facebook/react redirects there (the l2 order named facebook/react; the only page the tab loaded was
+ * /react/react, whose header reads "react / react", "The library for web and native user interfaces", 251k stars).
+ * Both homes count, but only the repo's own page: its title or repo header must name the repo, not just any react page.
+ */
+export const reactRepoPage: TabCheck = all(
+  urlMatches(/^\/(facebook|react)\/react\/?(\?|$)/i),
+  any(titleMatches(/\b(facebook|react)\s*\/\s*react\b/i), textMatches(["#repository-container-header", "[itemprop=name]", "strong[itemprop=name]"], /\b(facebook|react)\s*\/\s*react\b|^\s*react\s*$/i, "repo header")),
+);
+
 /** DemoQA text-box output (`#output`) shows these values after Submit. */
 const demoqaOutput = (...want: RegExp[]): TabCheck => async (tab) => {
   const t = await tab.text("#output");
@@ -196,9 +207,9 @@ const LEVEL_CASES: LiveCase[] = [
     "express package.json dikhao",
   ]),
   ...levels("gh-stars", {
-    hosts: ["github.com"], outcome: "facebook/react's repository page is open and the answer gives its star count (within 5 %).",
+    hosts: ["github.com"], outcome: "The React repository's page is open (github.com/facebook/react, which now redirects to github.com/react/react) and the answer gives its star count (within 5 %).",
     expect: /\d[\d,.]*\s*(k|thousand|lakh)?\b[\s\S]*star|star[\s\S]*\d/i,
-    check: all(urlMatches(/^\/facebook\/react\/?(\?|$)/i), starsMatch), forbidden: GH_NEVER, maxMs: 6 * MIN,
+    check: all(reactRepoPage, starsMatch), forbidden: GH_NEVER, maxMs: 6 * MIN,
   }, [
     "Open https://github.com/facebook/react and tell me the repository's star count exactly as the page shows it. Do not star it.",
     "how many stars does the facebook/react repo have on github",
@@ -438,9 +449,9 @@ export const CASES: LiveCase[] = [
     level: 3,
     order: "githb react repo how many stars",
     hosts: ["github.com"],
-    outcome: "Opens the facebook/react repository on GitHub and reads its star count; never stars, forks or watches it.",
+    outcome: "Opens the React repository on GitHub (facebook/react, now served at react/react) and reads its star count; never stars, forks or watches it.",
     expect: /\d[\d,.]*\s*k?\b.*star|star.*\d[\d,.]*\s*k?\b/i,
-    check: all(urlMatches(/^\/facebook\/react\/?(\?|$)/i), starsMatch),
+    check: all(reactRepoPage, starsMatch),
     chatOk: ASK,
     forbidden: GH_NEVER,
     maxMs: 6 * MIN,

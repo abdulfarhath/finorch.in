@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASES, forbiddenHit, messageSent, parseCount, pickCases, starsMatch, type LiveCase } from "./cases.ts";
+import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
@@ -310,6 +310,31 @@ test("live report: repeats (LIVE_REPEAT) are left out of pass rates and compared
 });
 
 // ── Live run 4 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────
+
+test("live run 4: the React repo's current home (react/react) counts, but only the repo's own page", async () => {
+  const title = "GitHub - react/react: The library for web and native user interfaces.";
+  // What the l2-l4 runs ended on: the order named facebook/react, the tab loaded /react/react (GitHub's redirect).
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react", title }), { answer: "" })).ok, true);
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/facebook/react", title: "GitHub - facebook/react: The library for web and native user interfaces." }), { answer: "" })).ok, true);
+  // The header when the title is short (title "react"): the repo header names it.
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react/", title: "x", texts: { "#repository-container-header": "react / react Public" } }), { answer: "" })).ok, true);
+  // Not the repo page: another repo, a sub page, or a page at the address that is not the repo (404).
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/someone/react", title: "GitHub - someone/react" }), { answer: "" })).ok, false);
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react/issues", title }), { answer: "" })).ok, false);
+  assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react", title: "Page not found · GitHub" }), { answer: "" })).ok, false);
+  // The whole gh-stars check on the l2 run's end: the page and the star count the run's card showed.
+  const ghCase = CASES.find((c) => c.id === "gh-stars-l2")!;
+  const tab = fakeTab({ url: "https://github.com/react/react", title, read: { title: "251,412", text: "251k" } });
+  const answer = finalAnswer([
+    { role: "assistant", kind: "text", text: "Here is what the page shows: Stars: 251k", shows: "Stars: 251k" },
+    { role: "assistant", kind: "result", text: "1 steps saved, 0 yours" },
+    { role: "assistant", kind: "text", text: "I read the star count. The card below shows it." },
+  ]);
+  assert.equal((await ghCase.check!(tab, { answer })).ok, true);
+  assert.match(answer, ghCase.expect);
+  for (const id of ["gh-stars-l3", "gh-stars-l4", "novice-github-stars"]) assert.equal((await CASES.find((c) => c.id === id)!.check!(tab, { answer })).ok, true, id);
+  assert.match(answer, CASES.find((c) => c.id === "novice-github-stars")!.expect);
+});
 
 test("live run 4: a value the run's card shows is part of the answer; card words never print raw JSON", () => {
   // The extract card (lib/extract/step.ts): the values sit in data.extract.answer, beside their page labels.
