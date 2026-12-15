@@ -1,6 +1,6 @@
 ---
 id: recipe-writer
-version: 1.0.0
+version: 1.1.0
 model_class: large
 extended_thinking: true
 schema: prompts/schemas/recipe.schema.json
@@ -26,8 +26,10 @@ Code will check, dry-run and show your recipe to a human before anyone uses it.
 4. `target` = role + 1–3 label variants taken from the snapshot. Never CSS, XPath or ids.
 5. TYPE/SELECT steps need a `bind`. If the trace says UNBOUND, set `bind: "UNBOUND"` and add the
    step id to `questions` so the human names the field.
-6. Mark gates. Login, captcha, OTP, Aadhaar, GSK, DSC, EVC, payment and final submit are ALWAYS
-   `gate` steps with no op. Never automate them.
+6. Mark gates. Login, captcha, OTP, Aadhaar, GSK, DSC, EVC, payment and the final Send / Submit are ALWAYS
+   `gate` steps with no op. Code decides from a fixed list what happens there: it fills a saved login, presses
+   Send / Submit on ordinary sites, and waits for the user at captcha, OTP, Aadhaar, signing, payment and a
+   government or bank final filing.
 7. Every non-gate step has an `expect` that code can check from a snapshot
    (state, no_field_error, next page signature, element visible).
 8. Mark steps `idempotent: true` when re-running them is safe.

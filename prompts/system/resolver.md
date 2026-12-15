@@ -1,6 +1,6 @@
 ---
 id: resolver
-version: 1.1.0
+version: 1.2.0
 model_class: small
 schema: prompts/schemas/act.schema.json
 eval_set: evals/resolve
@@ -28,7 +28,8 @@ matches the current step, and which operation to do on it.
 7. If a modal or pop-up covers the form and it is NOT a gate, act on the modal's close/OK button
    first only if its label is clearly safe ("Close", "OK", "Continue" on an info message).
 8. Return BLOCKED when:
-   a. the page asks for a password, OTP, captcha, Aadhaar, DSC, EVC, payment or final submit;
+   a. the page asks for a password (code fills a saved login), OTP, captcha, Aadhaar, DSC, EVC, payment or a
+      government or bank portal's final filing submit;
    b. no element matches with confidence;
    c. two or more elements match equally;
    d. the page shows an error you cannot fix with this step.

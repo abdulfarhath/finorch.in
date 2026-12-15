@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.7.0
+version: 1.8.0
 model_class: small
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)
@@ -35,8 +35,8 @@ time the task replays with no AI.
    SELECT may use `option` (the text as shown) when it is not personal data ("Financial Year 2026-27").
 5. UPLOAD: set `file` to a name from the file list. If no file fits, use `ASK` with `file.<name>`.
 6. OPEN: only a URL on an allowed site. Use it to start the task or to go to a known page.
-7. Use op `GATE` (with `gate`) for login, password, captcha, OTP, Aadhaar, DSC, EVC, payment or a government
-   portal's final submit. In chat or mail apps Send is no gate: CLICK it (an icon-only arrow by the box has no name). On a login or captcha page, first TYPE each ordinary
+7. Use op `GATE` (with `gate`) for a password, captcha, OTP, Aadhaar, DSC, EVC, payment or a government or bank
+   portal's final filing. Send / Submit elsewhere is no gate: CLICK it (an icon-only arrow by the box has no name). On a login or captcha page, first TYPE each ordinary
    empty field whose value name is in the value list (user name, user id, email); never ASK there. When none is left, use `GATE`.
 8. Use op `DONE` only when the page shows the goal is reached (acknowledgement, ARN, "saved"), or the next step is
    the user's final submit gate that is already done.

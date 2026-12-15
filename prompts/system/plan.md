@@ -1,6 +1,6 @@
 ---
 id: plan
-version: 1.0.0
+version: 1.1.0
 model_class: large
 schema: prompts/schemas/plan.schema.json
 note: Q2 (quality mode). One call at the start of a task. Reads the order and the saved step labels (words only) and writes a short plan the run card shows as a checklist.
@@ -14,7 +14,9 @@ Call the tool `task_plan` once. Write nothing outside the call.
 1. 2 to 8 steps, each under 80 characters, in the order they happen on the site.
 2. Plain words about what the user would see: "Open the chat", "Type the message", "Check the message shows in the chat".
 3. Never write a value (a name of a person, a number, a password). Say "the contact", "the message", "the amount".
-4. A step that is a gate (login, captcha, OTP, payment, Submit / Send) is written as the user's or as "Ask before sending".
+4. Captcha, OTP, Aadhaar, signing and payment are written as the user's. A government or bank portal's final
+   filing submit is written as "Ask before submitting". A saved login, and Send / Submit on any other site, are
+   ordinary steps ("Log in with the saved login", "Press Send").
 5. End with a step that checks the result is visible on the page.
 
 # Task

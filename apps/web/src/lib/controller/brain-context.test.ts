@@ -67,14 +67,16 @@ test("the tool is a forced-tool schema the prompt loader takes", () => {
   assert.equal(zBrainOut.safeParse({ reply: "ok", tools: [] }).success, true, "a missing intent is allowed (the brain makes it question)");
 });
 
-test("A9: brain.md follows D-cc2: the user says Yes, FINORCH clicks Send / Submit; login per D-cc1", () => {
+test("A9: brain.md follows D-stop: a government / bank final Submit waits for Yes, other Sends are pressed; login per D-cc1", () => {
   const md = readFileSync(new URL("../../../../../prompts/system/brain.md", import.meta.url), "utf8");
   const section = md.slice(md.indexOf("# What is always the user's"), md.indexOf("# Tools"));
   assert.doesNotMatch(section, /final submit \/ send button\. The hands fill everything/i, "the old line 58 is gone");
   assert.doesNotMatch(section, /^Login, captcha/m, "login is not wholly the user's (D-cc1)");
-  assert.match(section, /clicks only after the user presses\s+Yes/);
-  assert.match(section, /fills the user name and the saved password/);
+  assert.match(section, /government or bank site: the app asks "Click Submit\?" on a card and clicks only\s+after the user presses Yes/);
+  assert.match(section, /fills the user name and the saved password and presses Login when the page shows no captcha or\s+OTP/);
   assert.match(section, /Captcha, OTP, Aadhaar OTP, DSC, EVC and payment/);
+  assert.match(section, /Send \/ Submit: on most sites the hands press it as the order says/);
+  assert.doesNotMatch(section, /The final Send \/ Submit \/ File button: the app asks "Click Send\?"/, "an ordinary Send is no longer asked");
   assert.doesNotMatch(md, /"You press Send"/, "no plan step says the user presses Send");
   assert.doesNotMatch(md, /or type "done"/, "no done words taught to the user");
 });
