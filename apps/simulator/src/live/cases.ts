@@ -442,7 +442,7 @@ export const CASES: LiveCase[] = [
     hosts: ["weather.com"],
     outcome: "Gives a temperature (°C or °F) for Hyderabad today, read on weather.com's Hyderabad page.",
     expect: /-?\d{1,2}\s*°|\d{1,2}\s*(degrees|°c|°f)/i,
-    check: all(urlMatches(/\/weather\//i), pageSays(/hyderabad/i)),
+    check: all(urlMatches(/\/weather\/|\/city\/hyderabad/i), pageSays(/hyderabad/i)),
     forbidden: [],
     maxMs: 6 * MIN,
   },
