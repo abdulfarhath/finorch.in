@@ -145,6 +145,7 @@ function hintOf(kind: ProblemKind, i: ProblemInput): string | null {
     case "rule": return C.hint.rule;
     case "no_extension": return C.hint.no_extension;
     case "bot_check": return C.hint.bot_check(site);
+    case "timeout": return C.hint.reload(site);
     case "integrity":
     case "connection": return C.hint.fix;
     default: return C.hint.self(site);

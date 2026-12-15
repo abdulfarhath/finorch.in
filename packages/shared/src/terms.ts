@@ -1799,6 +1799,7 @@ export const CALM_TERMS = {
   /** One short line: what the user does now. */
   hint: {
     self: (site: string) => `Do it in the ${site} tab, then press done.`,
+    reload: (site: string) => `Check the ${site} tab (reload it if it is empty), then press done.`,
     bot_check: (site: string) => `Do the check in the ${site} tab, then press done.`,
     fix: "Fix it, then press done.",
     key: "Fix the key in Settings, then press done.",
