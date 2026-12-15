@@ -44,6 +44,8 @@ export type BrainRun = {
   secretField?: boolean;
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
   refused?: "bot_wall" | "edit_blocked";
+  /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
+  endPage?: { host: string; heading?: string };
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -112,6 +114,11 @@ export function hiddenValueNames(text: string): string[] {
   return Object.keys(PII_LABEL).filter((k) => text.includes(`[hidden ${PII_LABEL[k]}]`) && PII_NAME[k]).map((k) => PII_NAME[k]!);
 }
 
+/** D-order7: the PII value names an order holds as kept tags ("email [session.email]"). Names only. */
+export function orderTaggedNames(text: string): string[] {
+  return Object.values(PII_NAME).filter((n) => text.includes(`[${n}]`));
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
@@ -155,7 +162,30 @@ export function claimsValue(before: string, kind: string): boolean {
   return new RegExp(`\\b${CLAIM_LEAD}\\s+(?:${words})\\b[^.!?;,\\n]{0,20}$`, "i").test(tail);
 }
 
-type TypedValue = { name: string; value: string; label: string };
+/**
+ * D-order7 (amends D-rev10): the field words that, written right before a value in an order, name the field it goes in
+ * ("email test.user@example.com", "email: x", "phone 98…"). Email and mobile only: a PAN, Aadhaar, GSTIN, IFSC, card or
+ * bank number keeps D-rev10's rules (claim words or an open ask), and a password / OTP is never typed in chat at all.
+ * Bare "mail" / "whatsapp" / "number" are not field words: "mail ca@firm.in the bill" and "whatsapp 98… hi" stay masked.
+ */
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  email: "e-?mail(?:\\s+(?:id|address))?|mail\\s+id",
+  mobile: "(?:mobile|phone|cell|contact)(?:\\s+(?:number|no))?",
+};
+
+/**
+ * D-order7: true when the words just before a typed value end with a field name for its kind ("fill name Test User,
+ * email ", "email: ", "phone number - "). Such a value is claimed for THIS order's run only (`runOnly`): never the
+ * profile, never shown in clear. Only email and mobile (FIELD_WORDS).
+ */
+export function namesField(before: string, kind: string): boolean {
+  const words = FIELD_WORDS[kind];
+  if (!words) return false;
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words})\\s*(?:[:=\\-–]|\\bis\\b)?\\s*$`, "iu").test(before);
+}
+
+/** `runOnly` (D-order7): the order named the field right before the value; kept for this order's run only. */
+type TypedValue = { name: string; value: string; label: string; runOnly?: true };
 
 /**
  * I4: values typed in plain chat ("my PAN is ABCDE1234F"). `found` = the values to keep (name + value, for the vault
@@ -174,18 +204,23 @@ export function typedValues(raw: string, o: { asked?: ReadonlySet<string>; fille
   let from = 0;
   for (const h of hits) {
     const name = PII_NAME[h.kind];
-    const claimed = claimsValue(raw.slice(from, h.index), h.kind);
+    const before = raw.slice(from, h.index);
+    const claimed = claimsValue(before, h.kind);
     from = h.index + h.match.length;
     if (!name || found.some((f) => f.name === name)) continue;
     const asked = !!o.asked?.has(name) && !o.filled?.has(name); // never overwrite a filled value without the claim words
     if (claimed || asked) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value" });
+    // D-order7: "email test.user@example.com" in an order: this run's value only (the caller never saves it to the profile).
+    else if (namesField(before, h.kind)) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value", runOnly: true });
   }
   const render = (saved: readonly string[]) => {
     const kept = new Set(saved.filter((n) => found.some((f) => f.name === n)));
     const isKept = (k: string) => !!PII_NAME[k] && kept.has(PII_NAME[k]!);
+    // D-order7: a run-only value stays "••••" in the thread exactly as before (no "saved as": it is not saved for the user).
+    const runOnly = (k: string) => !!PII_NAME[k] && found.some((f) => f.name === PII_NAME[k] && f.runOnly);
     return {
       forBrain: maskPii(raw, (k) => (isKept(k) ? `[${PII_NAME[k]}]` : `[hidden ${PII_LABEL[k] ?? "value"}]`)),
-      forChat: maskPii(raw, (k) => (isKept(k) ? `•••• (saved as ${PII_LABEL[k] ?? "a value"})` : "••••")),
+      forChat: maskPii(raw, (k) => (isKept(k) && !runOnly(k) ? `•••• (saved as ${PII_LABEL[k] ?? "a value"})` : "••••")),
     };
   };
   return { found, render };
@@ -253,7 +288,7 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
       const buttons = Array.isArray(d.buttons) ? (d.buttons as { action?: { type?: unknown } }[]) : [];
       // #14: a workflow's "send to a new address?" card lists the address on its second line (for the owner only).
       if (buttons.some((b) => b?.action?.type === "approve_tool" || b?.action?.type === "wf_ask_answer")) return `[approve card: ${blind(str("markdown").split("\n")[0] ?? "", isValue, 120)} Yes / No]`;
-      return blind(str("markdown"), isValue);
+      return blind(withoutEndHeading(str("markdown")), isValue);
     }
     case "run_progress": return "[the task card: live steps]";
     case "your_turn": return `[your-turn card: ${blind(String(d.kind ?? "a step"), isValue, 40)}]`;
@@ -387,16 +422,49 @@ const pageItem = (s: string, isValue: IsValue | undefined, max: number) => `"${b
  * in hand, the last error, the stuck step), in one capped block the prompt marks as untrusted data, never
  * instructions. "(none)" when there is nothing.
  */
-function pageData(f: BrainFacts, isValue?: IsValue): string {
+function pageData(f: BrainFacts, isValue?: IsValue, strict?: IsValue): string {
   const r = f.run;
   if (!r) return "(none)";
   const lines: string[] = [];
+  // Live run 7: the page a done run ended on, first (the cap never cuts it): the done sentence names it. The heading is
+  // checked against EVERY stored value (`strict`, not the order-words exception): a heading that is a value (the order's
+  // search term, a contact's chat) is never sent; the brain names it with the order's own words.
+  if (r.status === "done" && r.endPage) {
+    const h = r.endPage.heading?.replace(/\s+/g, " ").trim();
+    const named = !h ? "" : blind(h, strict, 200) === h ? `${pageItem(h, isValue, 100)} on ` : "a page whose heading is a value of the order (say it with the order's own words) on ";
+    lines.push(`page open at the end: ${named}${pageItem(r.endPage.host, isValue, 80)}`);
+  }
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
   if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (action and value label by code; element name from the page): ${pageItem(r.lastStep, isValue, 120)}`);
   if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(stepWords(r.waitingFor.intent), isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;
+}
+
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Live run 7 (wiki-open-l2: "The task ended. Check your Wikipedia tab for the article."): the line code adds to a done
+ * sentence that does not name the page the run ended on: "The page open now is “Charminar” (en.wikipedia.org)." The
+ * heading and host pass `blind` (a value-like or secret-like heading gives no line). null: nothing to add.
+ */
+/** Code's end-page line as the brain reads it later in <chat>: the page heading (page text, maybe a value) never goes back. */
+const withoutEndHeading = (text: string) => text.replace(/The page open now is “[^”]*” \(([^)]*)\)\./g, "The page open now is the one the task asked for ($1).");
+
+export function endPageLine(r: BrainRun | null | undefined, reply: string, valueCheck?: IsValue, goal?: string | null): string | null {
+  const isValue = exceptOrder(valueCheck, goal); // the order's own words ("charminar") are the task, as in brainVars
+  const p = r?.status === "done" ? r.endPage : undefined;
+  const heading = p?.heading?.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!p || !heading) return null;
+  // Any change `blind` makes (a PII shape, a digit run, a secret word, a stored value) means: no line at all.
+  if (blind(heading, isValue, 200) !== heading || blind(p.host, isValue, 200) !== p.host) return null;
+  const h = heading.replace(/[<>{}`"“”[\]]/g, " ").replace(/\s+/g, " ").trim();
+  if (!h || words(reply).includes(words(h))) return null; // nothing left, or the sentence names it already
+  // Page text that asks for or names a secret ("Enter your OTP") is never repeated to the user by code.
+  if (asksForSecret(h) || hintHasSecret(h) || /\b(?:otp|password|passcode|pin|cvv|captcha|card number)\b/i.test(h)) return null;
+  const line = `The page open now is “${h}” (${p.host}).`;
+  return asksForSecret(line) ? null : line;
 }
 
 /** User lines that were never kept or were masked: never sent again (their place in the chat is dropped). */
@@ -459,7 +527,7 @@ export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue):
     // M12 J9: the older turns, folded by summary.ts; scrubbed like the history (each sentence passes `blind`).
     summary: f.summary ? f.summary.split(/(?<=[.!?])\s+|\n+/).map((x) => blind(x, isValue, 600)).filter((x) => x && x !== HIDDEN_SECRET && x !== HIDDEN_VALUE).join(" ").slice(0, 700) || "(none)" : "(none)",
     state: stateText(f, isValue),
-    page: pageData(f, isValue),
+    page: pageData(f, isValue, valueCheck),
     rules: f.rules.map((r) => `- ${blind(r, isValue, 200)}`).join("\n") || "(none)",
     event: f.event ?? "(none)",
     connectors: connectorsText(f.connectors, isValue),

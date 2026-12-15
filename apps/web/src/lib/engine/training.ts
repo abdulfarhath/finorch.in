@@ -93,6 +93,7 @@ import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
+import { endPageOf, noteEndPage } from "../brain/end-page";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
@@ -3680,6 +3681,7 @@ async function finish(l: Live, note?: string) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }
+  noteEndPage(l.runId, endPageOf(l.snap, l.host)); // live run 7: the done sentence names the page the tab shows
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
   brainEventLater(l.userId, l.runId, "done"); // M10 I8
@@ -3736,6 +3738,7 @@ async function finishExtendRun(l: Live, tr: TrainingLoopState, note?: string) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }
+  noteEndPage(l.runId, endPageOf(l.snap, l.host)); // live run 7: the done sentence names the page the tab shows
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done);
   brainEventLater(l.userId, l.runId, "done");

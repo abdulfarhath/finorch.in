@@ -13,7 +13,7 @@ import { deriveState } from "../controller/state";
 import { allowedIntents } from "../controller/table";
 import { brainSentence, brainTurn, replyWithTools, SECRET_NOT_KEPT, THINK_FAILED_START, type BrainPick, type Think, type TurnDeps } from "./brain";
 import {
-  asksForSecret, blind, brainVars, cardLine, claimsValue, HIDDEN_SECRET, looksLikeSecretReply, PAGE_DATA_MAX, runIsOpen, secretWaitOpen, stateText, typedValues,
+  asksForSecret, blind, brainVars, cardLine, claimsValue, HIDDEN_SECRET, looksLikeSecretReply, namesField, PAGE_DATA_MAX, runIsOpen, secretWaitOpen, stateText, typedValues,
   type BrainFacts, type BrainRun,
 } from "./context";
 import { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
@@ -362,6 +362,50 @@ test("I8 event: one sentence from the brain, value-blind; an AI error gives null
   assert.equal(await brainSentence(facts(review, { event: "done" }), isValue, fakeThink(log, new AiError("api", "x"))), null);
 });
 
+// Live run 7 (wiki-open-l2): "The task ended. Check your Wikipedia tab for the article." named no page. A done run's last page
+// (host + main heading, end-page.ts) is in <page_data>, brain.md 2.8.3 says to name it, and code adds one line when the
+// sentence does not.
+const wikiDone: BrainRun = { status: "done", mode: "training", done: ["search charminar", "open the article"], endPage: { host: "en.wikipedia.org", heading: "Charminar" } };
+
+test("live run 7: a done sentence names the page the run ended on (prompt fact, and code's line when the model leaves it out)", async () => {
+  const goal = { goal: "search charminar on wikipedia and open the article", site: "www.wikipedia.org" };
+  let log = newLog();
+  let s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "The task ended. Check your Wikipedia tab for the article.", tools: [] }));
+  assert.equal(s!.text, "The task ended. Check your Wikipedia tab for the article. The page open now is “Charminar” (en.wikipedia.org).");
+  assert.match(log.prompts[0]!.page!, /page open at the end: "Charminar" on "en\.wikipedia\.org"/);
+  assert.match(promptText(log.prompts[0]!), /When the event is done, say what I did and name the page or item/);
+  assertBlind(log.prompts[0]!);
+  // The heading is a stored value that the order itself names ("charminar" as the search term): the model never gets it
+  // (bench I9: no value in a brain request), it is told to use the order's words; the user's line names it (their own word),
+  // and the brain's later view of that line drops the heading again.
+  const charminar = (w: string) => w.trim().toLowerCase() === "charminar" || isValue(w);
+  log = newLog();
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), charminar, fakeThink(log, { reply: "The task ended.", tools: [] }));
+  assert.equal(s!.text, "The task ended. The page open now is “Charminar” (en.wikipedia.org).");
+  assert.match(log.prompts[0]!.page!, /page open at the end: a page whose heading is a value of the order \(say it with the order's own words\) on "en\.wikipedia\.org"/);
+  assert.doesNotMatch(log.prompts[0]!.page!, /Charminar/);
+  assert.equal(cardLine({ t: "text", data: { markdown: s!.text } }, charminar), "The task ended. The page open now is the one the task asked for (en.wikipedia.org).");
+  // The model named it: nothing added.
+  log = newLog();
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "I opened the Charminar article on Wikipedia.", tools: [] }));
+  assert.equal(s!.text, "I opened the Charminar article on Wikipedia.");
+  // Not done, no heading, or a heading that holds a value / PII / a digit run / a secret word: no line, no page fact.
+  const cases: BrainRun[] = [
+    { ...wikiDone, status: "failed" }, { ...wikiDone, endPage: { host: "en.wikipedia.org" } }, { ...wikiDone, endPage: undefined },
+    { ...wikiDone, endPage: { host: "crm.test", heading: `Hello ${STORED}` } }, { ...wikiDone, endPage: { host: "crm.test", heading: `PAN ${PAN}` } },
+    { ...wikiDone, endPage: { host: "bank.test", heading: "Order 123456789 placed" } }, { ...wikiDone, endPage: { host: "x.test", heading: "Enter your OTP" } },
+  ];
+  for (const run of cases) {
+    log = newLog();
+    s = await brainSentence(facts(run, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "The task ended.", tools: [] }));
+    assert.equal(s!.text, "The task ended.", JSON.stringify(run.endPage ?? run.status));
+    assertBlind(log.prompts[0]!);
+  }
+  // Another event never gets the line.
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "stuck" }), isValue, fakeThink(newLog(), { reply: "I am stuck.", tools: [] }));
+  assert.equal(s!.text, "I am stuck.");
+});
+
 test("text card `buttons`: code may store up to 4 template actions (M12 J8); an AI card with buttons fails its check", async () => {
   const { parseTemplate } = await import("../../components/templates/parse");
   const run = "0190a000-0000-7000-8000-000000000001";
@@ -477,6 +521,51 @@ test("bug 2: claim words or an open ask save; a filled value is not replaced wit
   assert.equal(x.log.users[0]!.text, "my PAN is ••••");
   assert.match(x.log.prompts[0]!.message!, /\[hidden PAN\]/);
   assert.doesNotMatch(x.log.prompts[0]!.state!, /just gave/);
+  assertBlind(x.log.prompts[0]!);
+});
+
+// D-order7 (live run 7: demoqa-text-l2, msg-send-l2, ae-contact-l2 stopped on "Give your email on the card" although the
+// order named it). A field word right before an email / mobile in the order claims it for THIS order's run only.
+const DEMOQA = "on demoqa text box fill name Test User, email test.user@example.com, both addresses Hyderabad, and submit";
+
+test("D-order7: namesField: a field word right before an email or mobile; never for PAN, Aadhaar, bank, card or a verb", () => {
+  const yes: [string, string][] = [["fill name Test User, email ", "email"], ["email: ", "email"], ["Email = ", "email"], ["e-mail id - ", "email"],
+    ["email address ", "email"], ["mail id ", "email"], ["phone ", "mobile"], ["mobile no ", "mobile"], ["contact number: ", "mobile"], ["(phone ", "mobile"]];
+  const no: [string, string][] = [["mail ", "email"], ["mail the invoice to ", "email"], ["to Asha Rao (", "email"], ["whatsapp ", "mobile"],
+    ["msg ", "mobile"], ["number ", "mobile"], ["email the file and then ", "email"], ["pan ", "pan"], ["aadhaar ", "aadhaar"],
+    ["account ", "account"], ["ifsc ", "ifsc"], ["gstin ", "gstin"], ["email ", "pan"], ["phone ", "email"], ["myemail ", "email"]];
+  for (const [w, k] of yes) assert.equal(namesField(w, k), true, `field: "${w}" ${k}`);
+  for (const [w, k] of no) assert.equal(namesField(w, k), false, `no field: "${w}" ${k}`);
+});
+
+test("D-order7: the demoqa order's email is this run's only: masked in the thread, a tag for the brain, never a clear value", () => {
+  const t = typedValues(DEMOQA);
+  assert.deepEqual(t.found.map((f) => [f.name, f.runOnly]), [["session.email", true]]);
+  const r = t.render(["session.email"]);
+  assert.equal(r.forChat, "on demoqa text box fill name Test User, email ••••, both addresses Hyderabad, and submit", "masked exactly as before: no 'saved as'");
+  assert.equal(r.forBrain, "on demoqa text box fill name Test User, email [session.email], both addresses Hyderabad, and submit");
+  // Refused by the vault (checkValue): the kind only, as before.
+  assert.match(t.render([]).forBrain, /email \[hidden email\]/);
+  // A bare value with no field word, and the kinds D-order7 does not cover, keep D-rev10: nothing kept.
+  for (const words of ["demoqa textbox Test User test.user@example.com submit", `fill pan ${PAN} on the form`, "aadhaar 2345 6789 0123 on the form",
+    "account 123456789012 ifsc HDFC0001234", "mail ca@firm.in the bill", "whatsapp 9876543210 hi"]) {
+    assert.deepEqual(typedValues(words).found, [], words);
+  }
+  // A claim ("my email") is still D-rev10's own claim (not run-only); "phone 98…" is run-only.
+  assert.equal(typedValues("my email is a.user@example.com").found[0]!.runOnly, undefined);
+  assert.equal(typedValues("on demoqa fill phone 9876543210").found[0]!.runOnly, true);
+});
+
+test("D-order7: the order turn hands the email to saveValues as run-only; thread and prompt never hold it", async () => {
+  const x = deps(null, { reply: "On it.", intent: { intent: "new_order", order: "x" }, tools: [] }, { first: true });
+  let got: { name: string; runOnly?: true }[] = [];
+  const save = x.d.saveValues;
+  x.d.saveValues = async (found) => { got = found.map((f) => ({ name: f.name, ...(f.runOnly ? { runOnly: f.runOnly } : {}) })); return save(found); };
+  const r = picked(await turn(DEMOQA, x.d));
+  assert.deepEqual(got, [{ name: "session.email", runOnly: true }]);
+  assert.equal(x.log.users[0]!.text, "on demoqa text box fill name Test User, email ••••, both addresses Hyderabad, and submit");
+  assert.equal((r.intent as { order?: string }).order, "on demoqa text box fill name Test User, email [session.email], both addresses Hyderabad, and submit", "the run's goal names the value, never holds it");
+  assert.ok(!JSON.stringify(x.log.prompts).includes("test.user@example.com"), "the model never sees the value");
   assertBlind(x.log.prompts[0]!);
 });
 

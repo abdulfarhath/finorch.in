@@ -18,7 +18,7 @@ import { REPEAT_COUNT_NAME } from "./engine/extend-types";
 import { FROM_ORDER, checkValue } from "./sessions";
 import { modelOpt } from "./ai/models";
 import { oneCallSteps } from "./policy";
-import { hiddenValueNames } from "./brain/context";
+import { hiddenValueNames, orderTaggedNames } from "./brain/context";
 
 export { FROM_ORDER };
 const QUOTE_MAX = 200;
@@ -401,5 +401,9 @@ const kindOf = (name: string) => validatorOfName(name) ?? name.replace(/^session
  */
 export function orderHidKind(goal: string, name: string): boolean {
   const want = kindOf(name);
-  return !!want && hiddenValueNames(goal).some((h) => kindOf(h) === want);
+  if (!want) return false;
+  if (hiddenValueNames(goal).some((h) => kindOf(h) === want)) return true;
+  // D-order7: a value the order kept by its tag ("email [session.email]") is that name's; ANOTHER name of the same kind
+  // (`session.contact_email`) is asked, never filled from the profile. The tag's own name is the value the user gave.
+  return orderTaggedNames(goal).some((h) => h !== name && kindOf(h) === want);
 }

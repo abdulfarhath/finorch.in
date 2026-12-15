@@ -5,6 +5,7 @@
  * (qualityRunFacts) calls runRepeatCount, which DECRYPTS the run's repeat value inside the server to turn it into a number;
  * only that number is kept. It runs in a savepoint, so a SQL error there cannot abort the chat's transaction.
  */
+import { endPageFor } from "./end-page";
 import { freeModeHere } from "../policy";
 import { asksBeforeSend } from "../memory/memory";
 import { and, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, subagents, type Tx } from "@orchesh/db";
@@ -56,6 +57,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
   else if (tr?.phase === "rule" && tr.rule && ruleWaits(tr.rule, await allowedHosts(tx))) waitingFor = { kind: "rule", host: tr.rule };
   const current = tr?.inFlight?.reason;
   const secretField = pageHasSecret(liveSnap(runId));
+  const endPage = r.status === "done" ? endPageFor(runId) : undefined; // live run 7: the page a done run ended on
   return {
     status: r.status, mode: r.mode, sessionId: r.sessionId,
     ...(tr?.phase ? { phase: tr.phase } : {}),
@@ -68,6 +70,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
     ...(tr?.hints?.length ? { hints: tr.hints } : {}),
     ...(secretField ? { secretField } : {}),
     ...(tr?.refused ? { refused: tr.refused } : {}),
+    ...(endPage ? { endPage } : {}),
   };
 }
 

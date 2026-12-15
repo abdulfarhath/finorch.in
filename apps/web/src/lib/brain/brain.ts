@@ -13,7 +13,7 @@ import { cleanChips, zAiPurpose } from "@orchesh/shared";
 import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
-import { asksForSecret, brainVars, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
+import { asksForSecret, brainVars, endPageLine, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
 import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainCall, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars and the allowed intents in, the checked `brain_reply` out (+ tokens for `tok`). */
@@ -48,8 +48,12 @@ export interface TurnDeps {
    * `filled`: value NAMES the session already holds (a typed value never replaces one without claim words).
    */
   facts(): Promise<{ facts: BrainFacts; isValue?: IsValue; first: boolean; filled?: ReadonlySet<string> }>;
-  /** I4: keep typed values in the session vault (the missing_data path). Returns the names really saved (`filled`). */
-  saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
+  /**
+   * I4: keep typed values in the session vault (the missing_data path). Returns the names really saved (`filled`).
+   * D-order7: `runOnly` = the order named the field right before the value: the open run's, else waiting in this chat for
+   * the run this order starts; never the profile.
+   */
+  saveValues(found: { name: string; value: string; label: string; runOnly?: true }[]): Promise<string[]>;
   appendUser(text: string, o: { order: boolean }): Promise<void>;
   think: Think;
   /** CORE3 A3: the AiError code of a failed call, so the controller can say the reason in plain words. */
@@ -154,7 +158,9 @@ export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefi
   try {
     const { out, tok } = await think(vars, ["question"]);
     if (asksForSecret(out.reply)) return null; // D-rev10: dropped, the card alone says what to do
-    return { text: out.reply.slice(0, 400) + planOf(out), tok, vars };
+    // Live run 7: a done sentence that does not name the page the run ended on gets code's one line naming it.
+    const page = facts.event === "done" ? endPageLine(facts.run, out.reply, isValue, facts.goal) : null;
+    return { text: out.reply.slice(0, 400) + (page ? ` ${page}` : "") + planOf(out), tok, vars };
   } catch (e) {
     if (e instanceof AiError) return null;
     throw e;

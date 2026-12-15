@@ -109,3 +109,14 @@ test("an email the order named but the chat hid is never replaced by the profile
   assert.equal(orderHidKind(mine.render(mine.found.map((f) => f.name)).forBrain, "session.email"), false);
   assert.equal(orderHidKind("demoqa textbox Test User submit", "session.email"), false, "no email in the order: the profile's may be used");
 });
+
+// D-order7: "email test.user@example.com" in the order is kept for its run as [session.email]; that name is the run's own value,
+// and ANOTHER name of the email kind is still asked, never filled from the profile.
+test("D-order7: an email the order kept for its run: its own name is the run's value; another email name never takes the profile's", () => {
+  const t = typedValues("on demoqa text box fill name Test User, email test.user@example.com, and submit");
+  const goal = t.render(t.found.map((f) => f.name)).forBrain;
+  assert.match(goal, /email \[session\.email\]/);
+  assert.equal(orderHidKind(goal, "session.email"), false, "the tag's own name: the run's value");
+  assert.equal(orderHidKind(goal, "session.contact_email"), true, "another email name: asked, never the profile's");
+  assert.equal(orderHidKind(goal, "session.mobile"), false, "another kind keeps the profile fallback");
+});
