@@ -260,6 +260,13 @@
       "when": 1798200000000,
       "tag": "0041_api_owner_submit",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0042_ai_providers",
+      "breakpoints": true
     }
   ]
 }
