@@ -83,10 +83,10 @@ test("a model that breaks the enum and picks approve for chip words runs nothing
   assert.equal(h.ok, false);
 });
 
-test("the same words typed: the owner's D-stop rule is unchanged (typed \"submit it\" at the approve card is the Yes)", async () => {
+test("the same words typed: panel spec 3 (only the card's own button approves), typed \"submit it\" clicks nothing", async () => {
   const w = world(APPROVE, () => ({ intent: "question" }));
   await handleUserEvent("chat-1", typed("submit it"), w.deps);
-  assert.deepEqual(w.calls, [["approveClick", "run-1", "g-submit"]]);
+  assert.ok(!w.calls.some((c) => c[0] === "approveClick"), "typed words never approve");
 });
 
 test("payment, DSC and EVC: no words approve them, typed or chip; a chip does not even close the wait", async () => {
