@@ -215,16 +215,17 @@ const searchBox = (e: SnapEl) => (e.role === "textbox" || e.role === "combobox")
 /**
  * D-stop5 (live run 4: "Click the submit button on automationexercise.com?" for a product search): the button of a search or
  * filter form is never a Send / final Submit, on any site. A search button by markup (`search`), by its own label or site key
- * ("Search", "submit_search"), or the button right after a search / filter box (only static text or other buttons between,
- * within SEND_NEAR rows). SUBMIT only: a payment, OTP, login or signing control keeps its kind.
+ * ("Search", "submit_search"), or the button right after a search / filter box (only static text between, within SEND_NEAR
+ * rows). SUBMIT only: a payment, OTP, login or signing control keeps its kind.
  */
 export function isSearchControl(els: readonly SnapEl[], el: SnapEl): boolean {
   if (el.role !== "button" && el.role !== "link") return false;
   if (el.search === true || (!!el.key && SEARCH_KEY.test(el.key)) || SEARCH_LABEL.test(normLabel(el.label ?? ""))) return true;
   const i = els.indexOf(el);
+  // Only static text between: a list of rows (WhatsApp's chats, buttons) between the search box and a header arrow parts them.
   for (let j = i - 1; j >= 0 && j >= i - SEND_NEAR; j--) {
     const p = els[j]!;
-    if (CONTEXT.has(p.role) || p.role === "button") continue;
+    if (CONTEXT.has(p.role)) continue;
     return searchBox(p);
   }
   return false;
