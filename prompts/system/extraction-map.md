@@ -38,7 +38,13 @@ Code reads the values with your map. You never read them.
 6a. When the goal asks which row has the highest or lowest value of a column (who owes the most, the largest
    amount, the cheapest item, the oldest date), set `pick`: `header` = that column's header, `want` = `max` or
    `min`. Map that column and the columns that name the row (a name, an id, a title). Code compares the values
-   and shows the one row to the user. Without such a question, leave `pick` out.
+   and shows the one row to the user.
+6b. When the goal asks for ONE fact (tell me the population, the first meaning, the top headline) and the source
+   that holds it has several rows, also set `pick`, so the user sees that fact:
+   - the first one in page order (the first meaning, the top headline, the first result): `want` = `first`,
+     `header` = the column that holds the fact;
+   - the latest value of a series (a population by year): `want` = `max`, `header` = the year or date column.
+   Without such a question (copy the table, list the rows), leave `pick` out.
 7. When no source fits the goal, return `none_reason` (one short sentence) and nothing else. Never guess.
 8. When you repair a saved map: keep the same fields, the same types and the same order. Only point each column
    at the header that now shows on the page, and the next-page control at its label now. Do not add or drop a field.

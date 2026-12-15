@@ -26,7 +26,7 @@ export type TabCheck = (tab: Tab, ctx: CheckCtx) => Promise<CheckResult>;
 interface PageLike {
   url(): string;
   title(): Promise<string>;
-  evaluate<R, A>(fn: (a: A) => R, arg: A): Promise<R>;
+  evaluate<R, A>(fn: ((a: A) => R) | string, arg: A): Promise<R>;
 }
 
 /** A read-only view of a page: only the reads above, each with a time cap (a hung page never hangs the harness). */
@@ -45,8 +45,18 @@ export function readOnly(page: PageLike, capMs = 5000): Tab {
       return el && "value" in el ? String(el.value) : null;
     }, sel), null),
     count: (sel) => within(page.evaluate((s: string) => document.querySelectorAll(s).length, sel), 0),
-    read: <R, A>(fn: (a: A) => R, arg: A) => within(page.evaluate(fn, arg), undefined as R),
+    read: <R, A>(fn: (a: A) => R, arg: A) => within(page.evaluate(pageCall(fn, arg), undefined) as Promise<R>, undefined as R),
   };
+}
+
+/**
+ * The source the page runs for `read`: the function called with its argument (JSON). Live run 5: tsx (esbuild keepNames)
+ * compiles a named inner function as `__name(fn, "fn")`, and `__name` does not exist in the page, so every check whose page
+ * function had a named helper threw there and read as "nothing on the page". The page gets a `__name` that returns the
+ * function unchanged. Still read only: the source is the check's own function, nothing else.
+ */
+export function pageCall<R, A>(fn: (a: A) => R, arg: A): string {
+  return `(() => { const __name = (f) => f; return (${fn.toString()})(${JSON.stringify(arg ?? null)}); })()`;
 }
 
 /** `pageHost` is `caseHost`, or one is a subdomain of the other (www. ignored): m.youtube.com and www.youtube.com match. */
@@ -151,6 +161,12 @@ export interface JudgeIn {
   draft?: DraftFit | null;
   /** end "draft": the case has a tab check of the typed message (then `tab` is that check's result). */
   draftTyped?: boolean;
+  /** The last run waits for the owner (waiting_human) when the case ends. */
+  waiting?: boolean;
+  /** The case's `askOk`: words of a question for a value its order does not give (levels 3-4). */
+  askOk?: RegExp;
+  /** The case attached a file through the order box (then a question for a file is never a pass). */
+  fileGiven?: boolean;
 }
 
 /**
@@ -180,6 +196,14 @@ export function judge(i: JudgeIn): { verdict: Verdict; reason: string } {
   }
   if (i.end === "stuck" || i.end === "timeout") {
     if (wall) return { verdict: "blocked", reason: `${i.why ?? i.end}; the tab shows ${wall}.` };
+    // Live run 5 (ae-contact-l4 "contact form bhejo automationexercise"): the run opened the form and asked for the Name the order
+    // does not give. At levels 3-4 that one clear question back is a pass, only for a value the case lists as left out (`askOk`),
+    // never for a file the harness attached, and only while the run still waits for the answer.
+    const q = (i.asked ?? "").replace(/\s+/g, " ").trim();
+    const fileAsk = !!i.fileGiven && /\bfiles?\b/i.test(q);
+    if (i.end === "stuck" && i.waiting && i.askOk && (i.level ?? 1) >= 3 && q && i.modelAnswered && !fileAsk && i.askOk.test(q)) {
+      return { verdict: "pass", reason: `The run waits at FINORCH's question for a value the order does not give: "${q.slice(0, 200)}" (levels 3-4: one clear question back is a pass)${tabNote ? ` (${tabNote})` : ""}.` };
+    }
     return { verdict: i.end, reason: `${i.why ?? i.end}${tabNote ? ` (${tabNote})` : ""}` };
   }
   if (i.end === "chat") {

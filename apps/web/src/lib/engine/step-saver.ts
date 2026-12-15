@@ -118,6 +118,14 @@ export function clickEffect(before: Snapshot | undefined, after: Snapshot, check
  */
 export const isSearchSubmit = (e: Pick<SnapEl, "role" | "search"> | undefined): boolean => e?.search === true && e.role === "button";
 
+/**
+ * Live run 6 (httpbin-form-nosubmit): a radio or checkbox is a choice on the same page. A click on one whose label is a
+ * value of this run ("Medium" for the Size the order gave) opens no item, so it gets no open_item postcondition: the
+ * click's own check (the box's state changed) decides. Before, every such click "failed" its open_item check, was never
+ * saved, and the run ended with only the typed name in its steps although the page showed both choices made.
+ */
+export const isChoiceControl = (role: string | undefined): boolean => role === "radio" || role === "checkbox";
+
 /** CORE3-A2: two or more new links or list rows = a results region appeared (structure, no words). */
 function resultsAppeared(after: Snapshot, fresh: ReadonlySet<number>): boolean {
   return after.els.filter((e) => fresh.has(e.id) && (e.role === "link" || e.row === true)).length >= 2;

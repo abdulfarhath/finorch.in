@@ -13,7 +13,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  approveAndSign, extensionSessions, insertStoredFile, putRunValue, rules, runs, softDeleteStoredFile, storedFiles, subagents, transition, users, uuidv7, withUser, writeSkillVersion,
+  approveAndSign, extensionSessions, insertStoredFile, putRunValue, putTaskState, rules, runs, softDeleteStoredFile, storedFiles, subagents, transition, users, uuidv7, withUser, workSessions, writeSkillVersion,
 } from "@orchesh/db";
 import type { Recipe, RecipeStep } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
@@ -23,6 +23,8 @@ import { POST as pickRoute } from "@/app/api/runs/[id]/pick-file/route";
 import { appDb } from "@/lib/db";
 import { sha256Hex } from "@/lib/device";
 import { userSession } from "@/lib/orchestrator-chat";
+import { startTrainingRun } from "@/lib/engine/api";
+import { did, viewOf } from "../harness/explorer-policy";
 import { lastRun, runSkill } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -446,4 +448,77 @@ scenario("downloads-up:picked-slot-listing-is-bounded", { invariants: false }, a
   assert.ok(!listed.includes("file.a_b_c_d_e_f_g_h_i_j"), "a long picked slot is not listed");
   assert.ok(listed.includes("file.download_gstr_2b"), "the download slot is still listed (cheap check)");
   assert.ok(calls < 20000, `the listing stays bounded: ${calls} checks`);
+});
+
+// ── Live run 5 (demoqa-upload-l4 "ye file upload karo demoqa", ti-upload-l4): the owner attached a file in the chat, the explorer
+// ASKed for a new file slot ("File to upload") and the run waited for a file it already had. Code sends that ASK back once with
+// the attached file's name (the explorer's own list); the model then UPLOADs it. A second ASK, or no attached file, asks the owner.
+const ATTACHED = "file.finorch_test_upload";
+const UP_HOST = "upload.test";
+const UP_PAGE = `<!doctype html><html><head><title>Upload</title></head><body><h1>Upload a file</h1>
+<label for="f">Select a file</label><input type="file" id="f" name="up">
+<script>document.getElementById('f').addEventListener('change',function(e){__fixture.log('uploaded',{n:e.target.files.length});});</script>
+</body></html>`;
+
+async function uploadRun(w: World, o: { attach: boolean; askAlways?: boolean }): Promise<{ runId: string; asks: number }> {
+  w.browser.serve(UP_HOST, () => ({ html: UP_PAGE }));
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: UP_HOST, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
+  await wireExtension(w);
+  let asks = 0;
+  w.model.use({
+    explore_act: (req) => {
+      const v = viewOf(req);
+      if (v.noPage) return { op: "OPEN", url: `https://${UP_HOST}/`, reason: "open the upload page" };
+      if (did(v, /upload/i)) return { op: "DONE", reason: "the file is uploaded" };
+      const box = v.rows.find((r) => r.role === "file");
+      if (box && !o.askAlways && v.lastError.includes(`attached ${ATTACHED}`)) return { op: "UPLOAD", target_id: box.id, file: ATTACHED, reason: "upload the attached file" };
+      asks += 1; // the run-5 model: "you choose the file in the file window"
+      return { op: "ASK", ask: { name: "file.file_to_upload", label: "File to upload" }, reason: "the user chooses the file" };
+    },
+  });
+  await w.human.newChat();
+  const chatId = w.human.chatId!;
+  const runId = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const session = await userSession(tx, w.user.id);
+    if (session.chatId !== chatId) await tx.update(workSessions).set({ chatId }).where(eq(workSessions.id, session.id));
+    if (o.attach) {
+      const { putSessionBytes } = await import("@/lib/sessions-api");
+      await putSessionBytes(tx, { id: w.user.id }, { sessionId: session.id, name: ATTACHED, fileName: "finorch-test-upload.pdf", mime: "application/pdf", bytes: NEW });
+    }
+    const goal = "Upload the attached file on upload.test";
+    const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal, startUrl: `https://${UP_HOST}/` });
+    await putTaskState(tx, { userId: w.user.id, chatId, runId, goal, site: UP_HOST, status: "open" });
+    return runId;
+  }));
+  await w.ext.start({ run_id: runId, mode: "training", title: "upload", start_url: `https://${UP_HOST}/` } as never);
+  await w.idle();
+  return { runId, asks };
+}
+
+const fileAsks = async (w: World) => (await w.human.cards()).filter((c) => c.t === "missing_data")
+  .flatMap((c) => ((c.data as { items?: { key: string }[] }).items ?? []).map((i) => i.key)).filter((k) => k.startsWith("file."));
+
+scenario("downloads-up:attached-file-is-uploaded-not-asked-again", { invariants: false }, async (w) => {
+  const { asks } = await uploadRun(w, { attach: true });
+  assert.equal(asks, 1, "the explorer asked once and was sent back with the attached file's name");
+  assert.deepEqual(await fileAsks(w), [], "no file question to the owner: the file was attached");
+  assert.equal(w.ext.uploads.length, 1, "the page received the attached file");
+  assert.equal(w.ext.uploads[0]!.sha256, sha(NEW));
+  assert.ok(w.browser.events.some((e) => e.kind === "uploaded"));
+  assert.ok(!everyRequest(w).includes("NEW-FILE-CONTENT"), "no model request holds the bytes");
+});
+
+scenario("downloads-up:a-second-file-ask-or-no-attached-file-asks-the-owner", { invariants: false }, async (w) => {
+  // The model asks again after the reminder: the owner is asked (code never picks the file for the model).
+  const again = await uploadRun(w, { attach: true, askAlways: true });
+  assert.equal(again.asks, 2, "sent back once, then the ask goes through");
+  assert.deepEqual(await fileAsks(w), ["file.file_to_upload"]);
+  assert.equal(w.ext.uploads.length, 0);
+});
+
+scenario("downloads-up:no-attached-file-asks-the-owner-at-once", { invariants: false }, async (w) => {
+  const none = await uploadRun(w, { attach: false });
+  assert.equal(none.asks, 1);
+  assert.deepEqual(await fileAsks(w), ["file.file_to_upload"], "nothing attached: the owner is asked straight away");
+  assert.equal(w.ext.uploads.length, 0);
 });

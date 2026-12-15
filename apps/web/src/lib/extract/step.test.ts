@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { ExtractionMap, ExtractPort, PageStructure, ReadResult } from "@orchesh/shared";
+import { EXTRACT_TERMS } from "@orchesh/shared";
 import { assertNoValues } from "./leak";
 import { memoryFileStore, setExtractFileStore } from "./file-store";
 import type { MapAsk } from "./map-ai";
@@ -364,6 +365,26 @@ test("run 4: answerOf shows the picked row of many rows; without pick a table is
   const { pick: _p, ...plain } = tiMap();
   void _p;
   assert.equal(answerOf(plain as ExtractionMap, tiCells([0, 1, 3])), undefined);
+});
+
+test("live run 6: a one-fact read of several rows shows that row on the card: the first in page order, or the latest year", () => {
+  // wiktionary-meaning ("tell me its first meaning") read 2 rows and wikipedia-fact ("find the population") read 4: before,
+  // no value was on the card and FINORCH said "the result card shows" it.
+  const meaning: ExtractionMap = {
+    v: 1, source: { kind: "list", headers: ["Meaning"], index: 0 }, columns: [{ header: "Meaning", field: "meaning", type: "text" }],
+    pick: { header: "Meaning", want: "first" }, format: "xlsx",
+  };
+  assert.deepEqual(answerOf(meaning, [[""], ["A fortunate chance discovery."], ["Another sense."]]), [{ label: "Meaning", value: "A fortunate chance discovery." }], "the first row with that cell");
+  assert.equal(answerOf(meaning, [[""], [" "]]), undefined, "nothing read");
+  const series = (type: "number" | "date"): ExtractionMap => ({
+    v: 1, source: { kind: "table", headers: ["Year", "Pop.", "±%"], index: 0 },
+    columns: [{ header: "Year", field: "year", type }, { header: "Pop.", field: "population", type: "number" }, { header: "±%", field: "change_percent", type: "percent" }],
+    pick: { header: "Year", want: "max" }, format: "xlsx",
+  });
+  const rows = [["1981", "2,251,000", ""], ["1991", "3,145,000", "+39.7%"], ["2011", "6,993,262", "+23.5%"], ["2001", "5,682,000", "+80.6%"]];
+  for (const t of ["number", "date"] as const) assert.deepEqual(answerOf(series(t), rows)?.find((a) => a.label === "Pop.")?.value, "6,993,262", t);
+  assert.equal(EXTRACT_TERMS.answerPick("Meaning", "first"), "The first Meaning:");
+  assert.match(EXTRACT_TERMS.answerPick("Due", "max"), /highest Due/);
 });
 
 test("run 4 (the-internet /tables): the owner's card names who owes the most; no model ever reads a cell", async () => {

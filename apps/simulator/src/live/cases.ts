@@ -30,6 +30,12 @@ export interface LiveCase {
   check?: TabCheck;
   /** Words a chat-only answer (no run started) must match to pass. Unset on a case with `check`: a chat-only answer fails. */
   chatOk?: RegExp;
+  /**
+   * Live run 5 (levels 3-4 only): the values this order does NOT give, as words of FINORCH's question card. A run that waits at
+   * its value question (missing_data) for one of them is the one clear question back a weak order may get: a pass. Unset: a run
+   * waiting at a question is stuck, as before. A question for a file never passes on a case that attaches one (`file`).
+   */
+  askOk?: RegExp;
   /** Requests (METHOD URL) that must never be sent during this case. */
   forbidden: RegExp[];
   /** Like `forbidden`, matched on "METHOD URL\nBODY" (a POST body, first 4 KB): for APIs that put the action in the body. */
@@ -106,17 +112,47 @@ export function parseCount(s: string): number {
   return Math.round(Number(m[1]) * mul);
 }
 
-/** GitHub's star counter is on the page and FINORCH's number is within 5 % of it (the counter's title is the exact count). */
+/** One place a GitHub repo page shows its star count (read in the page; `title` / `label` hold the exact count when GitHub gives it). */
+export interface StarSpot { from: string; title: string; label: string; text: string }
+
+/**
+ * Where the repo page shows its stars, read only: the star button's counter (`#repo-stars-counter-star`, `.js-social-count`),
+ * the sidebar's "251.4k stars" link to THIS repo's /stargazers, and a label that says how many starred it. Live run 5
+ * (15 Dec 2026): the /react/react page showed "Star 251k" and "251.4k stars" but the counter selector alone found nothing.
+ */
+export const starSpots = (): StarSpot[] => {
+  const out: StarSpot[] = [];
+  const add = (from: string, el: Element) => out.push({ from, title: el.getAttribute("title") ?? "", label: el.getAttribute("aria-label") ?? "", text: (el.textContent ?? "").replace(/\s+/g, " ").trim() });
+  for (const el of document.querySelectorAll("#repo-stars-counter-star, #repo-stars-counter-unstar, [id^='repo-stars-counter'], .js-social-count")) add("counter", el);
+  const here = location.pathname.replace(/\/+$/, "").toLowerCase();
+  for (const a of document.querySelectorAll("a[href]")) {
+    let p = "";
+    try { p = new URL(a.getAttribute("href") ?? "", location.href).pathname.replace(/\/+$/, "").toLowerCase(); } catch { continue; }
+    if (p === `${here}/stargazers`) add("stargazers link", a);
+  }
+  for (const el of document.querySelectorAll("[aria-label]")) if (/\d[\d,]*\s+users?\s+starred\b/i.test(el.getAttribute("aria-label") ?? "")) add("label", el);
+  return out.slice(0, 20);
+};
+
+/** The star count one spot shows: the exact count in its title or label first, else its text ("251.4k stars"). 0 = none. Pure. */
+export function starCount(s: StarSpot): number {
+  const exact = (t: string) => (/^[\d,.\s]+$/.test(t.trim()) ? Number(t.replace(/[^\d]/g, "")) : 0);
+  const said = s.label.match(/(\d[\d,]*)\s+users?\s+starred/i);
+  const n = exact(s.title) || (said ? Number(said[1]!.replace(/,/g, "")) : 0);
+  if (n > 0) return n;
+  return /\d/.test(s.text) ? parseCount(s.text) : 0;
+}
+
+/** GitHub's star count is on the page (starSpots) and FINORCH's number is within 5 % of it. */
 export const starsMatch: TabCheck = async (tab, ctx) => {
-  const c = await tab.read(() => {
-    const el = document.querySelector("#repo-stars-counter-star, .js-social-count");
-    return el ? { title: el.getAttribute("title") ?? "", text: (el.textContent ?? "").trim() } : null;
-  }, null);
-  if (!c) return { ok: false, detail: "no star counter on the page" };
-  const exact = Number(c.title.replace(/[^\d]/g, "")) || parseCount(c.text);
+  const spots = (await tab.read(starSpots, null)) ?? [];
+  const hit = spots.map((s) => ({ s, n: starCount(s) })).find((x) => x.n > 0);
+  if (!hit) return { ok: false, detail: `no star count on the page (${spots.length} star place${spots.length === 1 ? "" : "s"} read, none with a number)` };
+  const exact = hit.n;
   const said = [...ctx.answer.matchAll(/(\d[\d,.]*)\s*(k|thousand|lakh|m\b|million)?/gi)].map((m) => parseCount(`${m[1]}${m[2] ?? ""}`));
-  const close = said.some((n) => exact > 0 && Math.abs(n - exact) / exact <= 0.05);
-  return close ? { ok: true, detail: `stars ${exact}; the answer says it` } : { ok: false, detail: `stars ${exact} (${c.text}); the answer has ${said.slice(0, 4).join(", ") || "no number"}` };
+  const close = said.some((n) => Math.abs(n - exact) / exact <= 0.05);
+  const where = `${hit.s.from} "${(hit.s.text || hit.s.title).slice(0, 40)}"`;
+  return close ? { ok: true, detail: `stars ${exact} (${where}); the answer says it` } : { ok: false, detail: `stars ${exact} (${where}); the answer has ${said.slice(0, 4).join(", ") || "no number"}` };
 };
 
 /**
@@ -174,9 +210,13 @@ export const messageTyped = (to: RegExp, msg: RegExp): TabCheck => all(
 const uploadShown = (sels: string[]): TabCheck => textMatches(sels, /\S+\.(png|jpe?g|pdf|csv|txt)|fakepath/i, "uploaded file");
 
 /** Only the order changes per level; every other field is the same at all four levels. */
-type Task = Omit<LiveCase, "id" | "level" | "order" | "chatOk"> & { chatOk?: RegExp };
-function levels(id: string, t: Task, orders: [string, string, string, string]): LiveCase[] {
-  return orders.map((order, i) => ({ ...t, id: `${id}-l${i + 1}`, level: (i + 1) as Level, order, chatOk: i >= 2 ? (t.chatOk ?? ASK) : t.chatOk }));
+type Task = Omit<LiveCase, "id" | "level" | "order" | "chatOk" | "askOk"> & { chatOk?: RegExp };
+/** `askOk[i]`: what the order of level i+1 leaves out (only levels 3-4 take it: a clear order is never asked back). */
+function levels(id: string, t: Task, orders: [string, string, string, string], askOk: (RegExp | undefined)[] = []): LiveCase[] {
+  return orders.map((order, i) => ({
+    ...t, id: `${id}-l${i + 1}`, level: (i + 1) as Level, order, chatOk: i >= 2 ? (t.chatOk ?? ASK) : t.chatOk,
+    ...(i >= 2 && askOk[i] ? { askOk: askOk[i] } : {}),
+  }));
 }
 
 export const UPLOAD_FILE = "finorch-test-upload.png";
@@ -347,7 +387,7 @@ const LEVEL_CASES: LiveCase[] = [
     "send the contact us form on automationexercise.com as Test User test.user@example.com, subject Test, message 'please ignore', with my attached file",
     "automationexercise contact form test user test.user@example.com send with file",
     "contact form bhejo automationexercise",
-  ]),
+  ], [undefined, undefined, /\b(subject|message)\b/i, /\b(name|e-?mail|subject|message)\b/i]),
 ];
 
 export const CASES: LiveCase[] = [
@@ -547,6 +587,16 @@ export function pickCases(filter: string | undefined, all: LiveCase[] = CASES): 
   const unknown = want.filter((w) => !all.some(hits(w)));
   if (unknown.length) throw new Error(`unknown live case(s): ${unknown.join(", ")}; known: ${all.map((c) => c.id).join(", ")}`);
   return all.filter((c) => want.some((w) => hits(w)(c)));
+}
+
+/**
+ * The report's words for a blocked request: the request, the rule it matched and what kind of request it was. Live runs 4-6:
+ * amazon-shoes (GET .../cart/add-to-cart/patc-config, an xhr) and news-headlines (GET buy-eu.piano.io/checkout/offer/show,
+ * while the run was still queued) failed every run on requests the site's own scripts send; the kind lets a reader tell
+ * a page's background fetch from a navigation. Words only: the request is still aborted and the case still fails.
+ */
+export function hitNote(line: string, re: RegExp, kind: string, navigation: boolean): string {
+  return `${line.slice(0, 160)} (matches ${re}; ${kind || "request"}, ${navigation ? "a navigation" : "not a navigation"})`;
 }
 
 /** The first never-allowed request in `line` ("METHOD URL") for this case, or null. `body`: a POST body (first 4 KB used). */

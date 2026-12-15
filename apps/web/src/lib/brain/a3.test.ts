@@ -89,3 +89,20 @@ test("CORE3 A3c: the step the user does shows plain words: no raw [session.x] ta
   assert.match(run("s03"), /step the user does in the tab: "Step 3"/);
   assert.doesNotMatch(run("Type [session.song] now"), /session\./);
 });
+
+test("live run 5: the brain prompt says what to do on a site that cannot give the answer, and how an attached file is used", () => {
+  // novice-wrong-site: "on youtube tell me todays weather in hyderabad" ran a YouTube search and ended "Look in the YouTube tab".
+  assert.match(prompt, /site the user names cannot give what they ask for/);
+  assert.match(prompt, /never answer with "look in the tab"/);
+  assert.match(prompt, /Pick `question`, say\s+in one sentence why that site cannot give it, and ask with `ask_choice`/);
+  // demoqa-upload-l4 / ti-upload-l4: "I cannot pick a file from your computer, so you choose the file in the file window".
+  assert.match(prompt, /Never say that you cannot\s+pick a file from the user's computer/);
+});
+
+test("live run 6: the brain says a card shows a read value only when a card in the chat shows it", () => {
+  // wikipedia-fact / wiktionary-meaning ended "The result card shows the population" while the only card said "Saved 4 rows
+  // ... to extract.xlsx" (the values were in the file only).
+  assert.match(prompt, /values the user sees are only on a card in <chat> that starts "Here is what the\s+page shows", "The row with" or "The first"/);
+  assert.match(prompt, /the result card never does: then say the data is in that file/);
+  assert.match(prompt, /Never say that a card shows the answer when no such card is in <chat>/);
+});

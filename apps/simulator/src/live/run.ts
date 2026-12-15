@@ -14,7 +14,7 @@ import path from "node:path";
 import pg from "pg";
 import { chromium, type BrowserContext, type Dialog, type Page, type Route, type Request } from "playwright";
 import { Panel, toolbarClick } from "../e2e/lib.ts";
-import { forbiddenHit, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
+import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
 import { cardWords, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
@@ -78,7 +78,7 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
     let body: string | null = null;
     if (current?.c.forbiddenBody?.length && req.method() !== "GET") { try { body = req.postData(); } catch { body = null; } }
     const hit = current ? forbiddenHit(current.c, line, body) : null;
-    if (hit && current) { current.hit ??= `${line.slice(0, 160)} (matches ${hit})`; return route.abort("blockedbyclient"); }
+    if (hit && current) { current.hit ??= hitNote(line, hit, req.resourceType(), req.isNavigationRequest()); return route.abort("blockedbyclient"); }
     return route.continue();
   });
   ctx.on("framenavigated", (f) => { if (current && f === f.page().mainFrame() && /^https?:/.test(f.url()) && !f.url().startsWith("http://localhost")) current.urls.push(f.url()); });
@@ -435,7 +435,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   const tabCheck = end === "draft" ? c.send?.typed : c.check;
   res.tab = end === "error" ? null : await checkTab(c, app, res.answer, tabCheck).catch(() => null);
   const asked = questionCard(res.cards);
-  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed });
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed, waiting: res.runStatus === "waiting_human", askOk: c.askOk, fileGiven: !!c.file });
   res.verdict = v.verdict;
   res.reason = v.reason;
   const sx = site();

@@ -4,12 +4,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starsMatch, type LiveCase } from "./cases.ts";
+import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
-import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
+import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
 
 test("live cases: ids are unique, every case names hosts and a time limit", () => {
@@ -213,7 +213,7 @@ test("live checks: video playing, echo, message box vs name box, GitHub stars", 
   assert.equal(parseCount("243k"), 243000);
   assert.equal(parseCount("2.4 lakh"), 240000);
   assert.equal(parseCount("243,512"), 243512);
-  const gh = fakeTab({ url: "https://github.com/facebook/react", read: { title: "243,512", text: "244k" } });
+  const gh = fakeTab({ url: "https://github.com/facebook/react", read: [{ from: "counter", title: "243,512", label: "", text: "244k" }] });
   assert.equal((await starsMatch(gh, { answer: "It has about 244k stars." })).ok, true);
   assert.equal((await starsMatch(gh, { answer: "It has 12 stars." })).ok, false);
 });
@@ -327,7 +327,7 @@ test("live run 4: the React repo's current home (react/react) counts, but only t
   assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react", title: "Page not found · GitHub" }), { answer: "" })).ok, false);
   // The whole gh-stars check on the l2 run's end: the page and the star count the run's card showed.
   const ghCase = CASES.find((c) => c.id === "gh-stars-l2")!;
-  const tab = fakeTab({ url: "https://github.com/react/react", title, read: { title: "251,412", text: "251k" } });
+  const tab = fakeTab({ url: "https://github.com/react/react", title, read: [{ from: "counter", title: "251,412", label: "", text: "251k" }] });
   const answer = finalAnswer([
     { role: "assistant", kind: "text", text: "Here is what the page shows: Stars: 251k", shows: "Stars: 251k" },
     { role: "assistant", kind: "result", text: "1 steps saved, 0 yours" },
@@ -413,4 +413,121 @@ test("live run 4: between cases the harness accepts only the app's own run-page 
   assert.equal(acceptsStopConfirm("Submit the order?", `${app}/runs/01a2`, app), false);
   // The stop is never a site press: mayPress still refuses stop / submit on any card.
   assert.equal(mayPress({ label: "stop", cardText: "Stop this run?" }, ["demoqa.com"]), false);
+});
+
+// ── Live run 5 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────
+
+/** A jsdom page as Playwright's evaluate sees it: a string runs as page source, a function is serialised the same way. */
+async function jsdomPage(url: string, html: string, title = "") {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
+  const w = dom.window as unknown as { eval: (s: string) => unknown };
+  return {
+    url: () => url,
+    title: async () => title,
+    evaluate: async <R, A>(fn: ((a: A) => R) | string, arg: A): Promise<R> => w.eval(typeof fn === "string" ? fn : `(${fn.toString()})(${JSON.stringify(arg ?? null)})`) as R,
+  };
+}
+
+test("live run 5: a page function with a named helper runs in the page (tsx's __name shim)", async () => {
+  const withHelper = () => { const twice = (n: number) => n * 2; return twice(21); };
+  assert.match(withHelper.toString(), /__name/, "tsx names the helper (the run-5 cause)");
+  const page = await jsdomPage("https://example.test/", "<p>x</p>");
+  await assert.rejects(page.evaluate(withHelper, null), /__name/, "unshimmed it throws in the page");
+  assert.equal(await page.evaluate(pageCall(withHelper, null), null), 42);
+  assert.equal(await readOnly(page).read(withHelper, null), 42);
+  // messageSent's page function has a named helper too: before the shim it always read "no output box".
+  const out = await jsdomPage("https://demoqa.com/text-box", `<div id="output"><p id="name">Name:Asha Rao</p><p id="currentAddress">Current Address :hi</p></div>`);
+  // jsdom has no layout, so innerText is undefined: give the two lines one.
+  const tab = readOnly({ ...out, evaluate: async <R, A>(fn: ((a: A) => R) | string, arg: A) => out.evaluate(typeof fn === "string" ? fn.replace(/\.innerText/g, ".textContent") : fn, arg) as Promise<R> });
+  assert.equal((await messageSent(/asha/i, /\bhi\b/i)(tab, { answer: "" })).ok, true);
+});
+
+test("live run 5: the React repo's star count is read where GitHub shows it now (sidebar link, counter, label)", async () => {
+  const title = "GitHub - react/react: The library for web and native user interfaces. · GitHub";
+  const answer = "Done. The star count of the React repo is on the result card. stars: 251.4k";
+  // What run 5's tab showed: "Star 251k" on the button (no #repo-stars-counter-star / .js-social-count) and "251.4k stars" in About.
+  const html = `<div id="repository-container-header"><strong itemprop="name">react</strong>
+    <a href="/login?return_to=%2Freact%2Freact" aria-label="You must be signed in to star a repository">Star <span class="prc-Counter">251k</span></a></div>
+    <div class="about"><a href="/react/react/stargazers" class="Link--muted"><strong>251.4k</strong> stars</a>
+    <a href="/someone/else/stargazers">9 stars</a></div>`;
+  const tab = readOnly(await jsdomPage("https://github.com/react/react", html, title));
+  const r = await starsMatch(tab, { answer });
+  assert.equal(r.ok, true, r.detail);
+  assert.match(r.detail, /stargazers link/);
+  for (const id of ["gh-stars-l3", "gh-stars-l4", "novice-github-stars"]) {
+    const c = CASES.find((x) => x.id === id)!;
+    assert.equal((await c.check!(tab, { answer })).ok, true, id);
+  }
+  // Still strict: a wrong number fails; another repo's stargazers link is never read; no count at all fails.
+  assert.equal((await starsMatch(tab, { answer: "It has 12 stars." })).ok, false);
+  const other = readOnly(await jsdomPage("https://github.com/react/react", `<a href="/someone/else/stargazers">251.4k stars</a>`, title));
+  assert.match((await starsMatch(other, { answer })).detail, /no star count/);
+  // The classic counter keeps the exact count in its title; a label "N users starred" too.
+  assert.equal(starCount({ from: "counter", title: "251,412", label: "", text: "251k" }), 251412);
+  assert.equal(starCount({ from: "label", title: "", label: "251412 users starred this repository", text: "251k" }), 251412);
+  assert.equal(starCount({ from: "stargazers link", title: "", label: "", text: "251.4k stars" }), 251400);
+  assert.equal(starCount({ from: "counter", title: "", label: "", text: "Star" }), 0);
+});
+
+test("live run 5: a weak order's run waiting at FINORCH's question for a value the order leaves out is a pass (levels 3-4)", () => {
+  const c = CASES.find((x) => x.id === "ae-contact-l4")!;
+  // ae-contact-l4's end: the contact page open, the run waiting at the Name question (no name in the order).
+  const cards = [
+    { role: "user", kind: "text", text: c.order },
+    { role: "assistant", kind: "text", text: "On it. My plan:" },
+    { role: "assistant", kind: "missing_data", text: "Name. The AI needs this to go on. Saved in this session only." },
+    { role: "assistant", kind: "run_progress", text: "Submit the contact form on Automation Exercise queued" },
+    { role: "assistant", kind: "text", text: "I need the contact name for the form. Type it below." },
+  ];
+  const tab: TabResult = { found: true, url: "https://automationexercise.com/contact_us", ok: false, detail: "status missing does not match /success/i", wall: null };
+  const at: JudgeIn = {
+    end: "stuck", why: "No progress for 90 s.", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: c.expect, chatOk: c.chatOk, hasCheck: true,
+    tab, level: c.level, asked: questionCard(cards), waiting: true, askOk: c.askOk, fileGiven: !!c.file,
+  };
+  const v = judge(at);
+  assert.equal(v.verdict, "pass", v.reason);
+  assert.match(v.reason, /question for a value the order does not give: "Name\./);
+  // Still strict: not waiting any more, no model answer, a clear order (level 1-2 has no askOk), a value the order gave, a wall.
+  assert.equal(judge({ ...at, waiting: false }).verdict, "stuck");
+  assert.equal(judge({ ...at, modelAnswered: false }).verdict, "stuck");
+  assert.equal(CASES.find((x) => x.id === "ae-contact-l2")!.askOk, undefined);
+  assert.equal(judge({ ...at, level: 2 }).verdict, "stuck");
+  assert.equal(judge({ ...at, askOk: CASES.find((x) => x.id === "ae-contact-l3")!.askOk }).verdict, "stuck", "l3's order gives the name");
+  assert.equal(judge({ ...at, end: "timeout" }).verdict, "timeout");
+  assert.equal(judge({ ...at, tab: { ...tab, wall: "a captcha" } }).verdict, "blocked");
+  // A question for the file the harness attached is never a pass (demoqa-upload-l4 / ti-upload-l4 asked "File to upload").
+  assert.equal(judge({ ...at, asked: "File to upload. The AI needs this to go on." }).verdict, "stuck");
+  assert.equal(judge({ ...at, asked: "File name. The AI needs this to go on." }).verdict, "stuck");
+  for (const x of CASES.filter((k) => k.askOk)) assert.ok(x.level >= 3, `${x.id}: only levels 3-4 may be asked back`);
+});
+
+test("live run 5: ti-tables-l4's choice question (\"Where do you keep your dues?\" with options) is a clear question back", () => {
+  const c = CASES.find((x) => x.id === "ti-tables-l4")!;
+  // The stored cards as the app wrote them (lib/brain/tools.ts choiceCard: a text card, one `say` button per option).
+  const stored = [
+    { t: "text", v: 1, data: { markdown: "Where do you keep your dues?\n\nOr type your answer.", buttons: ["An accounting site", "A bank site", "A sheet or file", "Other"].map((o) => ({ label: o, action: { type: "say", text: o } })) } },
+    { t: "text", v: 1, data: { markdown: "I can find who owes you the most. I do not know where your dues list is yet. Tell me the site, or connect the app on the connectors page." } },
+  ];
+  const cards = [{ role: "user", kind: "text", text: c.order }, ...stored.map((s) => ({ role: "assistant", ...cardWords(s) }))];
+  assert.equal(cards[1]!.asks, true);
+  const v = judge({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: c.expect, chatOk: c.chatOk, hasCheck: true, tab: null, level: c.level, asked: questionCard(cards) });
+  assert.equal(v.verdict, "pass", v.reason);
+  assert.match(v.reason, /Where do you keep your dues\?/);
+  // A clear order (level 1-2) asked back the same way still fails.
+  const l2 = CASES.find((x) => x.id === "ti-tables-l2")!;
+  assert.equal(judge({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: l2.expect, chatOk: l2.chatOk, hasCheck: true, tab: null, level: 2, asked: questionCard(cards) }).verdict, "fail");
+});
+
+test("live run 6: a blocked request's note says its kind; the net and the failure stay as they were", () => {
+  const amazon = CASES.find((x) => x.id === "amazon-shoes")!;
+  const line = "GET https://www.amazon.in/cart/add-to-cart/patc-config?clientName=SiteWideActionExecutor&ref_=ax_patc_cfg";
+  const hit = forbiddenHit(amazon, line);
+  assert.ok(hit, "a page's own GET to add-to-cart is still blocked");
+  assert.match(hitNote(line, hit, "xhr", false), /patc-config.*matches .*; xhr, not a navigation\)$/);
+  const news = CASES.find((x) => x.id === "news-headlines")!;
+  const piano = "GET https://buy-eu.piano.io/checkout/offer/show?displayMode=inline";
+  assert.ok(forbiddenHit(news, piano), "a checkout GET is still blocked on any host");
+  assert.match(hitNote(piano, forbiddenHit(news, piano)!, "document", true), /; document, a navigation\)$/);
+  assert.equal(judge({ end: "forbidden", why: "x", runStatus: null, answer: "", modelAnswered: true, expect: /x/, hasCheck: false, tab: null } as JudgeIn).verdict, "fail");
 });

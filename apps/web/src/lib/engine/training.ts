@@ -62,7 +62,7 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
-import { hasFileSlot } from "../file-slots";
+import { fileSlotNames, hasFileSlot } from "../file-slots";
 import { manualUploadSlot, memoCheck, slotGuard, slotHoldsValue } from "../file-slot-name";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
@@ -112,7 +112,7 @@ import { writeGateCard } from "./gate-card-write";
 import { draftNames, isDraftGate } from "./gate-cards";
 import { settleGateCards } from "../cards/gate-card-state";
 import { pickSendControl } from "./send-pick";
-import { approveTargetOf } from "./step-saver";
+import { approveTargetOf, isChoiceControl } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe, type ExtractionMap } from "@orchesh/shared";
@@ -163,6 +163,8 @@ interface Live {
   doneLooks?: number;
   /** Q2: the plan call was made for this connection (once). */
   planTried?: boolean;
+  /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
+  fileNudged?: boolean;
   runId: string;
   userId: string;
   sessionId: string;
@@ -890,6 +892,28 @@ async function failTry(l: Live, why: string) {
 }
 
 /**
+ * Live run 5 (demoqa-upload-l4 "ye file upload karo demoqa", ti-upload-l4): the owner attached a file in the chat, yet the
+ * explorer ASKed the owner for a new file slot ("File to upload"), following the plan's "you choose the file". Once per run,
+ * an ASK for a file this run cannot serve while the session holds files the explorer may name is sent back with those names
+ * (the same names its file list shows, never a value): it UPLOADs one, or asks again for a different file. Code never picks
+ * the file for the model, and a second ASK goes to the owner as before. true = sent back (a failed try is counted).
+ */
+async function askAttached(l: Live, slot: string, intent: string): Promise<boolean> {
+  if (l.fileNudged) return false;
+  const names = await db(l, async (t) => {
+    if (await hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })) return [];
+    const own = new Set((await sessionFileNames(t, l.sessionId)).map((f) => f.name));
+    if (!own.size) return [];
+    const listed = await fileSlotNames(t, l.sessionId, undefined, () => anyValueCheck(t, l.userId)); // the explorer's own list (H1, R2)
+    return listed.filter((f) => own.has(f.name)).map((f) => f.name);
+  });
+  if (!names.length) return false;
+  l.fileNudged = true;
+  await failTry(l, `"${intent}": the owner attached ${names.slice(0, 5).join(", ")} for this work. UPLOAD that file into the page's file box; ASK for a file only when the order needs a different one.`);
+  return true;
+}
+
+/**
  * Validates one explorer act and acts on it (TRAINING_LOOP §2 validate): op known (zod), target id in the snapshot,
  * value name known in the session (else ASK), OPEN only to a site with a confirmed allow rule (new site -> rule flow).
  * "again" = a failed try was counted; the caller asks the explorer once more.
@@ -975,6 +999,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const a = act.ask!;
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
       if (isSecretName(name)) return loginGate(l, intent); // D-stop: no refusal: the LOGIN gate opens and code fills the saved password
+      if (name.startsWith("file.") && (await askAttached(l, name, intent))) return "again";
       // Filled from the order: the explorer looks again and now sees the name as filled.
       const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it
       // D-choices R2: a fixed choice of the page is asked as a choice (one button per option the page shows).
@@ -1438,8 +1463,8 @@ async function learnPost(l: Live, snap: Snapshot | undefined, a: { op: string; u
   // box that a self-heal finds must still pass).
   if (a.op === "TYPE") return { kind: isSearchBox(el.role, el.label) ? "search" : "type" };
   if (a.op === "SELECT") return { kind: "select" };
+  if (a.op !== "CLICK" || isChoiceControl(el.role)) return undefined; // live run 6: a radio / checkbox opens no item
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
-  if (a.op !== "CLICK") return undefined;
   let param = el.label ? templateOf(el.label, tagOf).params[0] : undefined;
   if (!param && el.row) {
     const want = searchItemName((await current(l))?.ls.plan);

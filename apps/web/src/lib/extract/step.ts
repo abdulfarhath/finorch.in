@@ -156,7 +156,8 @@ function sortKey(type: ExtractionMap["columns"][number]["type"], raw: string): n
   if (type === "percent") return parsePercent(s);
   if (type === "date") {
     const iso = parseDate(s);
-    return iso ? Date.parse(`${iso}T00:00:00Z`) : undefined;
+    // Live run 6: a year alone ("2011" in a population-by-year table) is a date column's cell too.
+    return iso ? Date.parse(`${iso}T00:00:00Z`) : /^\d{4}$/.test(s) ? Date.parse(`${s}-01-01T00:00:00Z`) : undefined;
   }
   // number, money, and a text / id column the model typed loosely: a cell that reads as a number compares as one.
   return parseNumber(s);
@@ -167,12 +168,15 @@ function sortKey(type: ExtractionMap["columns"][number]["type"], raw: string): n
  * value of `map.pick.header` from every row read. The model named only the column (a page label, R3); no value ever
  * reaches a prompt (R2). Undefined when no cell of that column reads as a number or a date. A tie keeps the first row in
  * page order (the card says which row it is, the file holds them all).
+ * Live run 6 ("tell me its first meaning" on Wiktionary read 2 rows; nothing was on the card): `first` picks the first row
+ * in page order whose cell of that column is not empty.
  */
 export function pickedRow(map: ExtractionMap, rows: readonly (readonly string[])[]): readonly string[] | undefined {
   const pick = map.pick;
   if (!pick) return undefined;
   const at = map.columns.findIndex((c) => c.header === pick.header);
   if (at < 0) return undefined;
+  if (pick.want === "first") return rows.find((row) => (row[at] ?? "").trim() !== "");
   const type = map.columns[at]!.type;
   let best: { row: readonly string[]; key: number } | undefined;
   for (const row of rows) {

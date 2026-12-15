@@ -151,7 +151,7 @@ export const zExtractionMap = z
      * column. `header` is one of `columns[].header`. Code compares the cells (the model never sees one, R2) and shows that
      * row to the owner on the card (`answerOf`). Absent = no such question.
      */
-    pick: z.strictObject({ header: zLabel.min(1), want: z.enum(["max", "min"]) }).optional(),
+    pick: z.strictObject({ header: zLabel.min(1), want: z.enum(["max", "min", "first"]) }).optional(),
   })
   .superRefine((m, ctx) => {
     const fields = new Set<string>();
