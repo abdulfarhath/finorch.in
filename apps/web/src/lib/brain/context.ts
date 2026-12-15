@@ -122,14 +122,52 @@ export function orderTaggedNames(text: string): string[] {
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
- * A text made safe for the prompt: PII shapes -> `[hidden]`, digit runs of 4+ -> `[number]`; then the whole line is
- * hidden when it still looks like a secret (password / OTP words, mixed tokens) or holds a stored session value.
- * `[session.x]` tags are kept (they are names).
+ * D-pop7a: words that make a short digit run in the USER'S ORDER an amount, a limit or a year, not a value: a currency
+ * mark or limit word right before it ("under 3000", "₹2500", "budget of 15000", "between 2000 and 3000", "in 2024"),
+ * or a currency word right after it ("3000 rupees", "4500/-"). Positive evidence only: a bare digit run stays masked.
  */
-export function blind(text: string, isValue?: IsValue, max = LINE_MAX): string {
+const AMOUNT_BEFORE = /(?:(?:^|[^\p{L}])(?:under|below|above|over|less\s+than|more\s+than|cheaper\s+than|up\s*to|upto|max(?:imum)?|min(?:imum)?|at\s+(?:most|least)|budget(?:\s+(?:of|is))?|within|price[ds]?(?:\s+(?:of|at|is|below|under|above))?|costs?(?:\s+(?:of|is))?|around|about|between|from|top|first|last)\s*[:=]?\s*(?:₹|rs\.?|inr|\$|usd|€|£)?|₹|(?:^|[^\p{L}])(?:rs\.?|inr|usd)|\$|€|£)\s*$/iu;
+const AMOUNT_AFTER = /^\s*(?:₹|rs\b|rupees?\b|inr\b|\/-|bucks\b|dollars?\b|usd\b|k\b)/i;
+/** "2000 and 3000", "2000-3000", "2000 to 3000": a range; its second number is kept only when its first one is. */
+const RANGE_BEFORE = /(?<!\d)(\d{1,7})\s*(?:-|–|to|and)\s*(?:₹|rs\.?|\$)?\s*$/i;
+const YEAR_BEFORE = /(?:^|[^\p{L}])(?:in|for|of|since|during|before|after|until|till|year|fy|ay)\s*$/iu;
+/** A line that names a secret or an id keeps no digit run at all (an OTP or PIN is never let through as an "amount"). */
+const SECRET_NEAR = /(?<![\p{L}])(?:otp|one[- ]time|pass(?:word|code|wd)?|pwd|m?pin|tpin|cvv|cvc|captcha|code|card|account|a\/c|acct|aadhaa?r|pan|ifsc|mobile|phone|whatsapp|call)(?![\p{L}])/iu;
+
+/** D-pop7a: true when the run at `at` is an amount / limit / range end / year by the words around it (see AMOUNT_BEFORE). */
+function markedAmount(t: string, at: number, run: string): boolean {
+  const before = t.slice(Math.max(0, at - 40), at);
+  const after = t.slice(at + run.length, at + run.length + 12);
+  // a digit group or a mask just after ("4111 1111 …", "1234-5678-…"); a range's dash ("2000-3000") is fine
+  if (/^\s?[\d[]/.test(after) || /^-\d+-/.test(after)) return false;
+  if (AMOUNT_BEFORE.test(before)) return true;
+  const range = RANGE_BEFORE.exec(before);
+  if (range && markedAmount(t, at - before.length + range.index, range[1]!)) return true;
+  if (/[\d\]][\s.,-]?$/.test(before)) return false; // a digit group or a mask just before
+  if (AMOUNT_AFTER.test(after)) return true;
+  return /^(?:19|20)\d{2}$/.test(run) && YEAR_BEFORE.test(before);
+}
+
+/**
+ * D-pop7a: the digit runs of 4+ in a text become `[number]`, except, in the user's own order (`order`), a short (4-7
+ * digit) amount, limit, range end or year the order's words mark as such. A run that touches another digit group or a
+ * mask ("4111 1111 …", "[hidden] 1111") and every run in a line that names a secret or an id stays masked. PII shapes
+ * are cut before this (maskPii), so a phone, PAN, Aadhaar, card or bank number never reaches it.
+ */
+export function maskDigitRuns(t: string, order = false): string {
+  const keepAny = order && !SECRET_NEAR.test(t);
+  return t.replace(/\d{4,}/g, (run, at: number) => (keepAny && run.length <= 7 && markedAmount(t, at, run) ? run : "[number]"));
+}
+
+/**
+ * A text made safe for the prompt: PII shapes -> `[hidden]`, digit runs of 4+ -> `[number]` (D-pop7a: in the user's own
+ * order (`order`) a marked amount / limit / year stays, see maskDigitRuns); then the whole line is hidden when it still
+ * looks like a secret (password / OTP words, mixed tokens) or holds a stored session value. `[session.x]` tags are kept.
+ */
+export function blind(text: string, isValue?: IsValue, max = LINE_MAX, order = false): string {
   let t = oneLine(text);
   if (!t) return "";
-  t = maskPii(t, () => "[hidden]").replace(/\d{4,}/g, "[number]");
+  t = maskDigitRuns(maskPii(t, () => "[hidden]"), order);
   // Tags are names, not values: checked without them, so "[session.pan]" never reads as a mixed secret token.
   const bare = t.replace(/\[session\.[a-z0-9_]+\]/g, " ");
   if (hintHasSecret(bare)) return HIDDEN_SECRET;
@@ -370,7 +408,7 @@ export function stopFact(r: BrainRun): string | null {
 /** The <state> block: the task, the run, what it waits for. Words only. */
 export function stateText(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
-  if (f.goal) lines.push(`Task of this chat: ${blind(f.goal, isValue)}`);
+  if (f.goal) lines.push(`Task of this chat: ${blind(f.goal, isValue, LINE_MAX, true)}`);
   if (f.site) lines.push(`Site: ${blind(f.site, isValue, 80)}`);
   const r = f.run;
   if (!r) lines.push(f.goal ? "No task is open now." : "No task yet in this chat.");
@@ -385,10 +423,10 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
     // 9 Dec: the hands' state as a fact, so the brain never says "I am on this step now" while the run waits for the user.
     if (OPEN.has(r.status)) lines.push(["running", "queued"].includes(r.status) ? "The hands are working now." : "The hands are NOT working now: the task waits for the user (or is paused). Never say you are working on it or that you continue until it is running again.");
     if (r.waitingFor) lines.push(waitLine(r.waitingFor, isValue));
-    if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120)).join(" | ")}`);
+    if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120, true)).join(" | ")}`);
   }
   // M12 J7: a run paused for a side task; when the side task ends the app asks "Back to …?" with [resume].
-  if (f.parked) lines.push(`A task is parked (paused for a side task): ${blind(f.parked, isValue, 120)}. Only one task can be parked.`);
+  if (f.parked) lines.push(`A task is parked (paused for a side task): ${blind(f.parked, isValue, 120, true)}. Only one task can be parked.`);
   // Q7 (quality mode): the skill in play and the repeat count, as facts (names and a number only).
   if (f.skill) lines.push(`Skill in play: ${blind(f.skill, isValue, 80)}.`);
   if (f.repeat) lines.push(`Repeat count: ${f.repeat} time(s).`);
@@ -481,7 +519,7 @@ export function turnLine(t: BrainTurn, isValue: IsValue | undefined): string {
     const words = t.text.trim().split(/\s+/);
     if (words.length <= 2 && words.some((w) => /\p{L}/u.test(w) && /\p{N}/u.test(w))) return `user: ${HIDDEN_SECRET}`;
   }
-  const b = blind(t.text, isValue);
+  const b = blind(t.text, isValue, LINE_MAX, t.role === "user"); // D-pop7a: the user's own words keep a marked amount
   return b ? `${t.role === "user" ? "user" : "you"}: ${b}` : "";
 }
 
@@ -533,7 +571,7 @@ export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue):
     connectors: connectorsText(f.connectors, isValue),
     // The user's own words are this turn's order (the hands get them as a goal or guidance, checked again there):
     // only PII shapes and secrets are cut here, a word that matches a stored value is not.
-    message: message ? blind(message, exceptOrder(valueCheck, `${f.goal ?? ""} ${message}`), MESSAGE_MAX) : "(none)",
+    message: message ? blind(message, exceptOrder(valueCheck, `${f.goal ?? ""} ${message}`), MESSAGE_MAX, true) : "(none)",
   };
 }
 
