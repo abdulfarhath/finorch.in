@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: "Case ids, comma separated (apps/simulator/src/live/cases.ts). Empty = the safe default list."
+        description: "Case ids, comma separated (apps/simulator/src/live/cases.ts); also prefix* (yt-play-*) and level:N (1 clear .. 4 very weak). Empty = the safe default list."
         required: false
         default: ""
 
@@ -21,7 +21,8 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Per-case caps live in cases.ts (4-10 min each); a whole level (~25 cases) needs a few hours.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -38,6 +39,8 @@ jobs:
           sed -i "s|^RUN_JWT_SECRET=.*|RUN_JWT_SECRET=$(openssl rand -base64 48)|" .env
       - name: Chromium for the extension
         run: pnpm --filter @orchesh/simulator exec playwright install --with-deps chromium
+      - name: ffmpeg for the side-by-side case films (frames are kept as JPEGs without it)
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Live test
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -49,7 +52,8 @@ jobs:
           cat docs/review/live/*.md 2>/dev/null || true
           d=$(ls -d .data/live/*/ 2>/dev/null | tail -1)
           if [ -n "$d" ]; then
-            tar -czf /tmp/live-report.tgz -C "$d" .
+            # Report, small JPEG screenshots and the case MP4s, kept under ~29 MB (~40 MB of base64); never the profile.
+            scripts/live/pack-log.sh "$d" /tmp/live-report.tgz 29
             echo "LIVE_REPORT_TGZ_BEGIN"
             base64 -w 4000 /tmp/live-report.tgz
             echo "LIVE_REPORT_TGZ_END"
@@ -64,5 +68,7 @@ jobs:
             .data/live/**/*.md
             .data/live/**/*.json
             .data/live/**/*.png
+            .data/live/**/*.mp4
+            .data/live/**/*-frames/*.jpg
           if-no-files-found: warn
           retention-days: 14
