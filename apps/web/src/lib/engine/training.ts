@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -373,6 +373,15 @@ async function advance(l: Live): Promise<void> {
     if (status === S.paused || status === S.ready_to_submit) return;
     const snap = l.snap;
     if (!snap && !l.noPage) return askSnapshot(l);
+    // Run 4 (live YouTube: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
+    // explorer call (it would press "Sign in" or hand the user "the next step"); never a try at the check. A page whose own gate
+    // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
+    const wall = snap ? botWallOf(snap) : undefined;
+    if (snap && wall && scanGates(snap).gates.length === 0) {
+      console.log(`training: run ${l.runId} bot wall (${wall}) on ${l.host ?? "the site"}: stopped`);
+      return pauseWith(l, botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall), "UNKNOWN");
+    }
+
     // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
     if (snap && !tr.reset) {
