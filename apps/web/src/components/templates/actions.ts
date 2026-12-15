@@ -146,6 +146,11 @@ const zTemplateOwnAction = [
     type: z.literal("draft_send"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/),
     pressId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(), body: z.string().max(4096).optional(), subject: z.string().max(300).optional(),
   }),
+  // Owner 15 Dec 2026 ("Switch it on"): a PAYMENT / DSC / EVC card's [Take control]: the tab is the user's for THIS gate on THIS page
+  // (takeOverRun: the extension refuses every act). Never a click on Pay / Sign: FINORCH never pays or signs.
+  z.strictObject({ type: z.literal("gate_take_control"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/) }),
+  // ... and its [Hand back]: the run is the agent's again; it reads the tab first and ticks the step only when the page shows it done.
+  z.strictObject({ type: z.literal("gate_hand_back"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/) }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
   // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" for a connector "send" tool (code-built buttons) ──

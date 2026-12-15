@@ -9,7 +9,10 @@
 import { and, chatOfRun, desc, eq, messages, sql, type Tx } from "@orchesh/db";
 import type { ApprovalPart, DraftPart, GateCardState } from "../../components/templates/gate-card-schemas";
 import { parseTemplate } from "../../components/templates/parse";
-import { stateLine } from "../engine/gate-cards";
+import { isUserStepKind, stateLine, userStepButtons } from "../engine/gate-cards";
+
+/** A card that still waits or acts (a user-step card that was handed back waits for the page check). */
+const LIVE: readonly GateCardState[] = ["open", "pressed", "handed"];
 
 type Row = { id: string; card: Record<string, unknown> & { data?: Record<string, unknown> } };
 type Part = { approval?: ApprovalPart; draft?: DraftPart };
@@ -45,7 +48,10 @@ async function write(tx: Tx, r: Row, state: GateCardState, note?: string, words?
   const data = { ...(r.card.data ?? {}) } as Record<string, unknown> & Part;
   if (data.approval) data.approval = { ...data.approval, state };
   if (data.draft) data.draft = { ...data.draft, ...(words ?? {}), state, ...(note ? { note: note.slice(0, 200) } : {}) };
-  if (state !== "open") delete data.buttons;
+  // A PAYMENT / DSC / EVC card keeps the buttons of its state (pressed: [Hand back]); every other card: buttons only while open.
+  const own = data.approval && isUserStepKind(data.approval.kind) ? userStepButtons(data.approval, state) : undefined;
+  if (own) data.buttons = own;
+  else if (state !== "open") delete data.buttons;
   // The brain's line: the approval's own words; a draft's line without its To (a value).
   data.markdown = state === "open" ? String(data.markdown ?? "") : data.draft ? blindLine(state) : stateLine({ ...(data.approval ? { approval: data.approval } : {}) }, state, note);
   const checked = parseTemplate({ t: r.card.t, v: r.card.v, data });
@@ -57,6 +63,7 @@ async function write(tx: Tx, r: Row, state: GateCardState, note?: string, words?
 function blindLine(state: GateCardState): string {
   switch (state) {
     case "pressed": return "Sending the message…";
+    case "handed": return "Checking the page…";
     case "done": return "Sent the message.";
     case "declined": return "Not now. Nothing was sent.";
     case "cancelled": return "The page changed. A new card is below.";
@@ -67,7 +74,7 @@ function blindLine(state: GateCardState): string {
 
 /** One gate's card to `state` (only while it is in one of `from`). True when a card changed. */
 export async function setGateCard(tx: Tx, runId: string, gateId: string, state: GateCardState, o: { from?: readonly GateCardState[]; note?: string; words?: Words } = {}): Promise<boolean> {
-  const from = o.from ?? ["open", "pressed"];
+  const from = o.from ?? LIVE;
   const r = (await gateCards(tx, runId)).find((x) => gateOf(partOf(x)) === gateId);
   const now = r ? stateOf(partOf(r)) : undefined;
   if (!r || !now || !from.includes(now)) return false;
@@ -77,7 +84,7 @@ export async function setGateCard(tx: Tx, runId: string, gateId: string, state: 
 
 /** Every card of the run that is still `from` goes to `state` (a new card for a changed page; the run's send done or failed). */
 export async function settleGateCards(tx: Tx, runId: string, state: GateCardState, o: { from?: readonly GateCardState[]; note?: string; except?: string } = {}): Promise<number> {
-  const from = o.from ?? ["open", "pressed"];
+  const from = o.from ?? LIVE;
   let n = 0;
   for (const r of await gateCards(tx, runId)) {
     const p = partOf(r);
@@ -93,5 +100,5 @@ export async function settleGateCards(tx: Tx, runId: string, state: GateCardStat
 export async function gateCardOpen(tx: Tx, runId: string, gateId: string): Promise<boolean> {
   const c = await gateCardOf(tx, runId, gateId);
   const st = c?.approval?.state ?? c?.draft?.state;
-  return st === "open" || st === "pressed";
+  return !!st && LIVE.includes(st);
 }
