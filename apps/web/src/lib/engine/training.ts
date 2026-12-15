@@ -1283,7 +1283,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   let loginTyped: string | undefined;
   let capped = false;
   const sent = await db(l, async (t) => {
-    const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
+    const [run] = await t.select({ status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
     if (!run || open || !(run.status === S.running || run.status === S.queued)) return false;
     if (run.status === S.queued) await transition(t, l.runId, S.running);
@@ -1292,7 +1292,10 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       if (v === null) return "missing" as const;
       if (pmUser) await notePmValue(t, l.runId, pmUser); // #12 (R2): its hashes mask a page echo, like a vault value
       if (a.op === "TYPE" && snap?.els.some((e) => e.secret)) loginTyped = v; // #12: typed on a login page (any name)
-      if (tpl?.ok) direct.url = fillChecked(tpl.template, tpl.host, v);
+      // Owner 15 Dec (bug 3): the search address holds only a value of THIS run (its order or the user's answer), never a
+      // profile value and never the order's message; else the search is typed like any TYPE.
+      const own = tpl?.ok ? (await runValueInfo(t, l.runId)).find((x) => x.name === a.value) : undefined;
+      if (tpl?.ok && own?.scope === "run" && run.ls.training?.valueRoles?.[own.name] !== "message") direct.url = fillChecked(tpl.template, tpl.host, v);
       if (!direct.url) extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
     }
     // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.

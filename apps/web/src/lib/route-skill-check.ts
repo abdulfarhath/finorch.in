@@ -158,3 +158,63 @@ export function siteVerdict(said: string | null | undefined, here: string | null
   if (!hits.length) return "unknown";
   return hits.some((h) => sameHost(h, here)) ? "same" : "other";
 }
+
+/** The name a user says for a host: the label before its public suffix ("youtube" of music.youtube.com, "whatsapp" of web.whatsapp.com, "incometax" of incometax.gov.in). */
+const siteNameOf = (h: string) => {
+  const l = h.split(".");
+  const i = l.length >= 3 && l[l.length - 1]!.length === 2 && l[l.length - 2]!.length <= 3 ? l.length - 3 : l.length - 2;
+  return l[i] ?? "";
+};
+
+/**
+ * Owner 15 Dec (bug 3: "search <song> on YouTube and play it" went to the open WhatsApp run as a steer and YouTube was
+ * searched for that run's message): the user's OWN words name a site the app knows (a host, or its name as a whole word:
+ * "youtube" for youtube.com) that is none of the run's hosts. Returns that host, or null. A site the words name next to the
+ * run's own site ("send the youtube link on whatsapp") is not another task: null. Hosts come from the app's site rules and
+ * the run (no word list); a name under 4 letters ("gst", "mca") is too often a plain word and is not read.
+ */
+export function wordsNameOtherSite(words: string, runHosts: readonly (string | null | undefined)[], known: readonly string[]): string | null {
+  const here = runHosts.map((h) => orderHost(h)).filter((h): h is string => !!h);
+  if (!here.length || !words.trim()) return null;
+  const lower = words.toLowerCase();
+  const tokens = new Set(lower.split(/[\s,;!?()"'<>]+/).map((t) => t.replace(/^www\./, "").replace(/\.$/, "")).filter(Boolean));
+  const names = new Set(lower.split(/[^a-z0-9]+/).filter(Boolean));
+  const said = (h: string) => {
+    const n = siteNameOf(h);
+    return tokens.has(h) || (n.length >= 4 && names.has(n));
+  };
+  const hosts = [...new Set(known.map((k) => orderHost(k)).filter((h): h is string => !!h))];
+  if (here.some(said) || hosts.some((h) => here.some((x) => sameHost(x, h)) && said(h))) return null;
+  for (const h of hosts) if (!here.some((x) => sameHost(x, h)) && said(h)) return h;
+  return null;
+}
+
+/**
+ * D-rev28 + owner 15 Dec: are words for the live run the same task? Pure (the chat's `sameTask` reads the facts). The
+ * brain's `site` first (D-rev32: another site is a new order, a name the app cannot place is asked about). When the brain
+ * named none, the user's OWN words are read for a known site that is none of the run's (`wordsNameOtherSite`): a new order,
+ * never a steer. Then the actions (sameTaskOf), [for this task] (sameTaskRemembered) and the owner wait (sameTaskAtWait).
+ */
+export function sameTaskFor(i: {
+  said: { action?: string; site?: string; waiting?: boolean; words?: string };
+  /** The chat task's site as a host (or null). */
+  here: string | null;
+  /** The live run's own hosts (its start page and the sites it opened). */
+  runHosts: readonly string[];
+  /** Hosts the app knows (the user's site rules). */
+  known: readonly string[];
+  prev: RouteAction | null;
+  /** [for this task] was pressed on the run. */
+  ok: boolean;
+}): "same_task" | "order" | "unknown" {
+  const { said } = i;
+  const site = siteVerdict(said.site, i.here, said.site && !orderHost(said.site) ? i.known : []);
+  if (site === "other") return "order";
+  if (site === "unknown") return "unknown";
+  if (site === "none" && said.words && wordsNameOtherSite(said.words, [i.here, ...i.runHosts], i.known)) return "order";
+  const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
+  // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
+  const v = sameTaskOf(i.prev, now);
+  // D-choices R4: at an owner wait, words naming no other site (site "none" / "same") and no task of their own are the run's.
+  return sameTaskAtWait(sameTaskRemembered(v, i.prev, now, i.ok), now, { waiting: said.waiting === true, siteNamed: site !== "none" && site !== "same" });
+}

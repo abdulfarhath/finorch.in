@@ -58,7 +58,7 @@ import { repeatCountOf } from "@/lib/engine/repeat";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { cancelList, controlList, nextRow, offerList, startList } from "@/lib/list/driver";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskAtWait, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskFor, type RouteAction, type RouteExtra, type RouteFit } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { errorCard, route } from "@/lib/orchestrator";
@@ -351,17 +351,11 @@ function liveDeps(out: ControlOut): HandleDeps {
       const task = await chatTaskStateOf(tx, chatId);
       const here = task?.site ? orderHost(siteStartUrl(task.site) ?? task.site) : null;
       // D-rev32 (3): a site NAME ("WhatsApp") is placed among the hosts the app knows (its site rules); one it cannot
-      // place is asked about, never skipped.
-      const known = said.site && !orderHost(said.site) ? (await tx.select({ d: rules.domain }).from(rules)).map((r) => r.d) : [];
-      const site = siteVerdict(said.site, here, known);
-      if (site === "other") return "order";
-      if (site === "unknown") return "unknown";
-      const prev = await chatOrderAction(tx, chatId);
-      const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
-      // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
-      const v = sameTaskOf(prev, now);
-      // D-choices R4: at an owner wait, words naming no other site (site "none" / "same") and no task of their own are the run's.
-      return sameTaskAtWait(sameTaskRemembered(v, prev, now, await runSameTaskOk(tx, chatId)), now, { waiting: said.waiting === true, siteNamed: site !== "none" && site !== "same" });
+      // place is asked about, never skipped. Owner 15 Dec: the user's own words are read against the same hosts.
+      const known = (await tx.select({ d: rules.domain }).from(rules)).map((r) => r.d);
+      const [run] = task?.runId ? await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, task.runId)).limit(1) : [];
+      const runHosts = [...(run?.ls?.training?.domains ?? []), ...(run?.ls?.training?.startUrl ? [run.ls.training.startUrl] : [])];
+      return sameTaskFor({ said, here, runHosts, known, prev: await chatOrderAction(tx, chatId), ok: await runSameTaskOk(tx, chatId) });
     }),
     runName: (chatId) => withRequestUser(async (tx) => {
       const runId = (await chatTaskStateOf(tx, chatId))?.runId;

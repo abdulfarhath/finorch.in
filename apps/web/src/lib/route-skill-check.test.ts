@@ -149,3 +149,29 @@ test("D-ext8: extract and download are one file task (a pick, the same task); ot
   assert.equal(sameTaskOf("download", "extract"), "order", "a site-download run does not take a table copy as its own task");
   assert.equal(sameTaskOf("extract", "send_message"), "order");
 });
+
+test("owner 15 Dec: wordsNameOtherSite reads the user's words against the hosts the app knows", async () => {
+  const { wordsNameOtherSite } = await import("./route-skill-check");
+  const known = ["web.whatsapp.com", "youtube.com", "music.youtube.com", "gst.gov.in"];
+  assert.equal(wordsNameOtherSite("search despacito on YouTube and play it", ["web.whatsapp.com"], known), "youtube.com");
+  assert.equal(wordsNameOtherSite("open youtube.com", ["web.whatsapp.com"], known), "youtube.com", "a host as written");
+  assert.equal(wordsNameOtherSite("search the name first", ["web.whatsapp.com"], known), null, "no site named");
+  assert.equal(wordsNameOtherSite("send the youtube link on whatsapp", ["web.whatsapp.com"], known), null, "the run's own site is named too");
+  assert.equal(wordsNameOtherSite("play the music video", ["youtube.com"], known), null, "music.youtube.com is the same site; 'music' is no site name");
+  assert.equal(wordsNameOtherSite("the gst number is in the file", ["web.whatsapp.com"], known), null, "a name under 4 letters is not read");
+  assert.equal(wordsNameOtherSite("youtube", [], known), null, "a run with no site: nothing to compare");
+});
+
+test("owner 15 Dec: sameTaskFor: a steer that names another known site is a new order, even with no site from the brain", async () => {
+  const { sameTaskFor } = await import("./route-skill-check");
+  const base = { here: "web.whatsapp.com", runHosts: ["web.whatsapp.com"], known: ["web.whatsapp.com", "youtube.com"], prev: "send_message" as const, ok: false };
+  // The bug: the brain said steer, the same action, no site.
+  assert.equal(sameTaskFor({ ...base, said: { action: "send_message", words: "search despacito on YouTube and play it" } }), "order");
+  assert.equal(sameTaskFor({ ...base, said: { action: "send_message", words: "search the name first" } }), "same_task", "advice for the run");
+  assert.equal(sameTaskFor({ ...base, said: { action: "send_message" } }), "same_task", "no words (an answer): the actions decide");
+  assert.equal(sameTaskFor({ ...base, said: { action: "send_message", site: "whatsapp", words: "send it on whatsapp and youtube" } }), "same_task", "the brain named the run's site");
+  assert.equal(sameTaskFor({ ...base, said: { site: "youtube.com" } }), "order", "the brain's site first");
+  assert.equal(sameTaskFor({ ...base, said: { site: "Signal" } }), "unknown", "a site name the app cannot place is asked about");
+  assert.equal(sameTaskFor({ ...base, ok: true, said: { action: "send_message", words: "play it on youtube" } }), "order", "[for this task] never turns another site into a steer");
+  assert.equal(sameTaskFor({ ...base, said: { waiting: true, words: "use the second chat" } }), "same_task", "at an owner wait, words naming no site are the run's");
+});
