@@ -67,6 +67,8 @@ export interface ReportInput {
   appConfig?: AppConfig | null;
   /** The git commit the run tested (release gate: must be the commit being released). */
   commit?: string | null;
+  /** The workflow's tier input (LIVE_TIER): "" = the shipped default, "fast"; unset = a local run. appConfig has the effective one. */
+  requestedTier?: string;
   preflight: Preflight[];
   plumbing: { what: string; ok: boolean; detail: string }[];
   cases: CaseResult[];
@@ -108,6 +110,7 @@ export function renderReport(r: ReportInput): string {
   else {
     if (cfg.error) out.push(`Could not read the app's config: ${cell(cfg.error, 300)}`, "");
     out.push("| Setting | Value |", "|---|---|");
+    if (r.requestedTier !== undefined) out.push(`| Tier asked by the workflow (tier input) | ${r.requestedTier || "shipped default"} |`);
     out.push(`| Quality mode (QUALITY_FIRST) | ${cfg.qualityFirst ? "ON" : "OFF"} |`, `| Model tier (FINORCH_MODEL_TIER) | ${cfg.tier} |`, `| Lean screenshots (QUALITY_SHOTS) | ${cfg.leanShots ? "yes" : "every step"} |`);
     out.push(`| Free mode (demo user) | ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"} (default for a new user: ${cfg.freeDefault ? "ON" : "OFF"}) |`);
     out.push(`| Stop before final submit (demo user) | ${r.stopFinal == null ? "unknown" : r.stopFinal ? "ON" : "OFF"} |`);

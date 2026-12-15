@@ -20,6 +20,7 @@ import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
 import { cardWords, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
+import { liveTier, tierEnv, tierMismatch } from "./tier.ts";
 import { EXT_DIR, REPO, STORED_FILE_SQL, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
 
 const STUCK_MS = Number(process.env.LIVE_STUCK_MS ?? 90_000);
@@ -486,6 +487,10 @@ async function main(): Promise<void> {
   const report: ReportInput = { date, appUrl: "-", extId: "-", keyPresent, freeMode: null, preflight: [], plumbing, cases: [], ownerTodo: [] };
   report.commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8" }).stdout?.trim() || null;
   try {
+    // The workflow's tier input (LIVE_TIER): set before the app and app-config.ts start, which both take this process's env.
+    const tier = liveTier(process.env.LIVE_TIER);
+    tierEnv(tier, process.env);
+    if (tier !== null) report.requestedTier = tier;
     if (!startDb(log)) throw new Error("database not ready");
     const port = Number(process.env.LIVE_PORT ?? (await freePort()));
     const appUrl = `http://localhost:${port}`;
@@ -501,6 +506,11 @@ async function main(): Promise<void> {
     log(report.freeMode, "Free mode ON for the demo user", fm?.v == null ? "default" : `settings.freeMode=${fm.v}`);
     report.appConfig = readAppConfig();
     log(!report.appConfig.error, "App config read from the app's own code", report.appConfig.error ?? `tier ${report.appConfig.tier}, quality ${report.appConfig.qualityFirst ? "ON" : "OFF"}`);
+    if (report.requestedTier !== undefined) {
+      const off = tierMismatch(tier, report.appConfig);
+      log(!off, "The app runs the tier the workflow asked for", off ?? (report.requestedTier || "shipped default"));
+      if (off) throw new Error(off);
+    }
 
     const b = await launch();
     ctx = b.ctx;
