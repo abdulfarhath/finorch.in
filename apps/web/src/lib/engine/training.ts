@@ -179,6 +179,12 @@ interface Live {
    * kept trying to "confirm boxes swapped" until the user was asked. The next explorer call gets the code fact instead.
    */
   dropped?: boolean;
+  /**
+   * Live run 6 (ti-drag-l1/l2/l3): told nothing, the explorer tried to "read first box label" (the plan's own "check that the
+   * boxes swapped" item) 3 times until the user was asked, though the tab already showed B | A. The drop fact stays, with no
+   * "nothing changed" line, on every explorer call until a new step is saved or another act works: the saved step count.
+   */
+  dropSteps?: number;
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
   /** Extra looks taken for the in-flight click (the page was not settled). */
@@ -593,8 +599,9 @@ async function advance(l: Live): Promise<void> {
     if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
 
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
-    const dropped = l.dropped;
-    l.dropped = undefined;
+    if (l.dropped) { l.dropSteps = tr.steps.length; l.dropped = undefined; }
+    const dropped = l.dropSteps !== undefined && l.dropSteps === tr.steps.length; // live run 6: until a new step, not one call
+    if (!dropped) l.dropSteps = undefined;
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
@@ -1794,6 +1801,7 @@ async function settleAct(l: Live, after: Snapshot) {
       }
       if (!verdict.pass) return;
       if (inf.op === "DRAG") l.dropped = true; // the extension answers ok only when the drop changed the page (execute.ts drag)
+      else l.dropSteps = undefined; // another act worked: the drop is no longer the last thing done
       // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
       // the item the model claimed (`plan_step` only marks what is worked on).
       if (ls.plan) ls.planDone = planDoneAfterAct(ls.plan, ls.planDone ?? 0, { op: inf.op, intent: inf.reason, ...(post ? { kind: post.kind } : {}) });
@@ -3354,7 +3362,7 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
 }
 
 /** Live run 5 (ti-drag): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
-export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click or drag the items again to check it. If the goal asked for this drag, answer DONE (code checks the page).";
+export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click, drag or read (EXTRACT) the items to check it: a plan item that only checks the swap is done by this drop. If the goal asked for this drag, answer DONE (code checks the page).";
 
 /** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
 type SiteRefusal = { kind: "bot_wall" | "edit_blocked"; why: string; message: string };

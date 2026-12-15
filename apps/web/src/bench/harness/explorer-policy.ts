@@ -293,6 +293,10 @@ export function dragScript(): ExplorerScript {
       const page = tagOf(v.req.msgs.at(-1) ?? "", "page") ?? "";
       const item = v.rows.find((r) => r.drag);
       if (/since your last action: nothing on the page changed/.test(page) && item) return { op: "CLICK", target_id: item.id, reason: "confirm boxes swapped" };
+      // Live run 6 (ti-drag-l1/l2/l3): the plan's own "check that the boxes swapped" item: the model tried to "read first box
+      // label" (3 tries, then the user was asked). This script tries it once, and stops only while it is still told the drop worked.
+      const told = /Your DRAG worked/.test(v.req.msgs.at(-1) ?? "");
+      if (!told || !/read first box label/.test(v.lastError)) return { op: "EXTRACT", reason: "read first box label" };
       return { op: "DONE", reason: "a is dropped onto b" };
     }
     const items = v.rows.filter((r) => r.drag);

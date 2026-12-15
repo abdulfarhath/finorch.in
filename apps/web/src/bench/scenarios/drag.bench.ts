@@ -9,6 +9,9 @@
  * page changed" (the items' text is value-blind) and the model pressed the items to "confirm boxes swapped" until the user was
  * asked. The script now does what that model did when told so; learn-a-onto-b passes only because the explorer is told the
  * drop worked (DROP_WORKED_NOTE) and gets no false "nothing changed" line.
+ * Live run 6 (ti-drag-l1/l2/l3): the swap worked live again, then the plan's "check that the boxes swapped" item became "read
+ * first box label" 3 times and the user was asked. The script reads once; the run ends done only because the drop fact stays
+ * until a new step is saved (fails without it: waiting_human).
  */
 import "../harness/env";
 import assert from "node:assert/strict";
@@ -36,6 +39,9 @@ scenario("drag:learn-a-onto-b", {}, async (w) => {
   assert.equal(drags.length, 1, "one drag");
   assert.equal(drags[0]!.reply, "ok");
   assert.deepEqual(w.ext.acts.filter((a) => a.op === "CLICK"), [], "no press on the items to confirm the drop");
+  // Live run 6: the drop fact stays after a failed "read first box label" (not only on the first call after the drop).
+  const told = w.model.byTool("explore_act").filter((r) => /Your DRAG worked/.test(r.text));
+  assert.ok(told.length >= 2, `the explorer is still told the drop worked after its check failed (${told.length} calls)`);
   const after = w.model.byTool("explore_act").at(-1)!.text;
   assert.match(after, /Your DRAG worked: the browser saw the page change at the drop/, "the explorer is told the drop worked");
   assert.doesNotMatch(tagOf(after, "page"), /nothing on the page changed/, "no false 'nothing changed' after a drop");
