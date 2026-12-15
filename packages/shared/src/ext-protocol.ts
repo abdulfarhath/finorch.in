@@ -8,6 +8,7 @@ import { ENUMS } from "./enums.ts";
 import { zFieldState, zAgentPalette, zRunMode } from "./gen/enums.zod.ts";
 import { zExtractionMap, zPageStructure, zReadResult } from "./extract.ts";
 import { zHandoverKind } from "./legacy-enums.ts";
+import { zPlanProgress } from "./run-progress.ts";
 import { z } from "zod";
 
 const zSeq = z.int().min(1);
@@ -228,7 +229,18 @@ export const zServerFrame = z.discriminatedUnion("t", [
     steps: z.array(zProgressStep).max(12),
     /** M13.2: id of the step just saved (an action step, never a gate step): the extension takes its one masked thumbnail. */
     thumb_step: zStepId.optional(),
+    /**
+     * Panel feature 5: the run's plan as a checklist. Items are ticked only up to the engine's `planDone` (tab checks);
+     * the extension also shows a new tick only after its own tab read since the last frame. A bad value parses to absent.
+     */
+    plan: zPlanProgress.optional().catch(undefined),
   }),
+  /**
+   * Panel feature 6: the user took control of the run's tab in the app (`on`), or handed it back (`on: false`). While
+   * on, the extension's executor refuses every click, type, select, upload and drag in that tab; after a hand back it
+   * reads the tab again (a fresh snapshot) before any act runs.
+   */
+  z.object({ t: z.literal("user_control"), run_id: z.string(), seq: zSeq, on: z.boolean() }),
 ]);
 export type ServerFrame = z.infer<typeof zServerFrame>;
 
