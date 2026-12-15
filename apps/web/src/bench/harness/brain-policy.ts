@@ -196,8 +196,9 @@ export const orderProposePolicy: Policy = (req) => {
   const o = orderOf(tagOf(req.text, "order"));
   const got = o?.got ?? {};
   const LABEL: Record<string, string> = { contact: "Contact", message: "Message" };
+  const ROLE: Record<string, string> = { contact: "person", message: "message" };
   return {
-    values: Object.entries(got).filter(([k]) => LABEL[k]).map(([k, v]) => ({ name: `session.${k}`, label: LABEL[k]!, quote: v })),
+    values: Object.entries(got).filter(([k]) => LABEL[k]).map(([k, v]) => ({ name: `session.${k}`, label: LABEL[k]!, quote: v, role: ROLE[k]! })),
   };
 };
 

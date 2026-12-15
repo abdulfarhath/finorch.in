@@ -2,7 +2,7 @@
 // picks which value takes which piece of the order. (messageFromOrder and its word sets are gone.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptAnswers } from "./order-values";
+import { acceptAnswers, keepProposals } from "./order-values";
 
 const ITEMS = [
   { name: "session.contact", label: "Contact name to message" },
@@ -63,4 +63,30 @@ test("regression: the same word at two places fills both values (the old equal-t
     { name: "session.subject", quote: "hi", role: "other" }, { name: "session.body", quote: "hi", role: "message" },
   ]);
   assert.equal(mail.length, 2, "subject and body both fill");
+});
+
+// Owner 15 Dec ("send hi to <person> on whatsapp" typed "hi" into the contact search): the values proposed up front
+// follow the same rule. keepProposals returns the indexes kept.
+test("a proposed contact on the message's one place is dropped; the message keeps it", () => {
+  const order = "send hi to chinnu on whatsapp";
+  assert.deepEqual([...keepProposals(order, [{ quote: "hi", role: "person" }, { quote: "hi", role: "message" }])], [1]);
+  assert.deepEqual([...keepProposals(order, [{ quote: "hi", role: "other" }, { quote: "hi", role: "message" }])], [1]);
+  assert.deepEqual([...keepProposals(order, [{ quote: "chinnu", role: "person" }, { quote: "hi", role: "message" }])].sort(), [0, 1]);
+});
+
+test("proposals: the same word at two places fills both; one role may share a place; a lone person stays", () => {
+  assert.equal(keepProposals("send hi to hi on whatsapp", [{ quote: "hi", role: "person" }, { quote: "hi", role: "message" }]).size, 2);
+  assert.equal(keepProposals("play despacito on youtube", [{ quote: "despacito", role: "other" }, { quote: "despacito", role: "other" }]).size, 2);
+  // Code cannot tell that "hi" is no person when nothing else claims it (the AI's role decides; the correction path fixes it).
+  assert.deepEqual([...keepProposals("message chinnu saying hi", [{ quote: "hi", role: "person" }])], [0]);
+  // "hi" inside "chinnu" is not a place of its own: the whole word wins.
+  assert.deepEqual([...keepProposals("text chinnu hi", [{ quote: "hi", role: "person" }, { quote: "hi", role: "message" }])], [1]);
+});
+
+test("R2: a value name that is its own value is never filled; a kind word that is part of the value is", async () => {
+  const { nameIsValue } = await import("./order-values");
+  assert.equal(nameIsValue("session.chinnu", "chinnu"), true, "from a plan item 'Search chinnu'");
+  assert.equal(nameIsValue("session.chinnu_kumar", "Chinnu Kumar"), true);
+  assert.equal(nameIsValue("session.song", "husn song"), false, "the kind, not the value");
+  assert.equal(nameIsValue("session.contact", "chinnu"), false);
 });
