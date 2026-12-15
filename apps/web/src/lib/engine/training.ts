@@ -996,6 +996,12 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       return (await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) })) === "again" ? "again" : "done";
     }
   }
+  // Live run 4: a DRAG drops onto another element of this table; never onto a gate control or a secret box (R4).
+  if (act.op === "DRAG") {
+    const drop = snap.els.find((e) => e.id === act.to_id);
+    if (!drop) { await failTry(l, `"${intent}": element ${act.to_id} (where to drop) is not on this page.`); return "again"; }
+    if (drop.secret || scanGates(snap).controls.has(drop.id)) { await failTry(l, `"${intent}": element ${drop.id} is a gate control; nothing is dropped there.`); return "again"; }
+  }
   let file: string | undefined;
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
     const name = nameFrom("session", act.value!);
@@ -1275,6 +1281,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const clean = zRunAct.safeParse({
     op: act.op, reason: intent.slice(0, 120),
     ...(act.target_id !== undefined ? { target_id: act.target_id } : {}),
+    ...(act.op === "DRAG" && act.to_id !== undefined ? { to_id: act.to_id } : {}),
     ...(act.value !== undefined ? { value: act.value } : {}),
     ...(act.option !== undefined && act.value === undefined ? { option: act.option } : {}),
     ...(act.file !== undefined ? { file: act.file } : {}),
@@ -1337,7 +1344,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       actStep = stepIdOf(tr.nextNo);
       tr.inFlight = {
         id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch, sentAt,
-        ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
+        ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.to_id !== undefined ? { toId: a.to_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
         ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
@@ -1779,7 +1786,7 @@ async function settleAct(l: Live, after: Snapshot) {
         ls.site ??= host ?? undefined;
         return;
       }
-      if (inf.op !== "CLICK" && inf.op !== "TYPE" && inf.op !== "SELECT" && inf.op !== "UPLOAD") return; // SCROLL / WAIT: not saved
+      if (inf.op !== "CLICK" && inf.op !== "TYPE" && inf.op !== "SELECT" && inf.op !== "UPLOAD" && inf.op !== "DRAG") return; // SCROLL / WAIT: not saved
       const found = before?.els.find((e) => e.id === inf.targetId);
       // R2: a label that is the text of a session value (the chat row "chinnu" found by searching the typed name) is
       // never saved in the recipe; the step keeps its other labels (key / position).
@@ -1795,6 +1802,8 @@ async function settleAct(l: Live, after: Snapshot) {
         labels: labelsOf(before, el ?? (inf.targetId !== undefined ? { id: inf.targetId, role: "button" } : undefined)),
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
         expect: viaFile ? {} : expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
+        // Live run 4: the drop place is saved like a target (role + labels; a value's text is never kept, as above).
+        ...(inf.op === "DRAG" ? { to: dropOf(before, inf.toId, await runValueHashes(t, l.runId), tagOf) } : {}),
       });
       if (inf.submit) step.submit = true; // CORE3-A2: the replay presses Enter after typing, as this run did
       // Replay-lists A2: a click on an item of a result list keeps its place in the list (markup only); toFormat4 keeps it
@@ -1828,6 +1837,18 @@ async function settleAct(l: Live, after: Snapshot) {
     if (ask) await askKeepRule(t, l, ask);
   });
   if (checkJob) l.pendingCheck = startStepCheck(l, checkJob); // lean tab: not awaited; the next act (send) or DONE waits for it
+}
+
+/**
+ * Live run 4: a DRAG step's drop place as the recipe keeps it: role + labels like a target, a label that is a value of this
+ * run kept only as its template (savedLabel), another value dropped (R2).
+ */
+function dropOf(before: Snapshot | undefined, toId: number | undefined, held: ReadonlySet<string>, tagOf: Parameters<typeof savedLabel>[1]): { role: string; labels: string[] } {
+  const found = toId === undefined ? undefined : before?.els.find((e) => e.id === toId);
+  const echo = found?.label !== undefined && held.has(textHash(found.label));
+  const label = echo ? undefined : savedLabel(found?.label, tagOf);
+  const el = found ? { ...found, label } : toId !== undefined ? { id: toId, role: "text" as const } : undefined;
+  return { role: el?.role ?? "text", labels: labelsOf(before, el) };
 }
 
 /**

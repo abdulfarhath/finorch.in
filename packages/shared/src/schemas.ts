@@ -11,7 +11,7 @@ import { zExtractStep } from "./extract.ts";
 const level = z.enum(["low", "medium", "high"]);
 
 // act.schema.json
-const targetOps: readonly string[] = [zActOp.enum.CLICK, zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
+const targetOps: readonly string[] = [zActOp.enum.CLICK, zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD, zActOp.enum.DRAG];
 const bindOps: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT];
 
 export const zAct = z
@@ -20,6 +20,8 @@ export const zAct = z
     target_id: z.int().min(0).optional(),
     bind: z.string().regex(/^session\.[a-z0-9_]+$/).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
+    /** Live run 4: DRAG's drop place. Code sets it from the saved step's `to` (the repair AI names only the item). */
+    to_id: z.int().min(0).optional(),
     /** CORE3-A2: TYPE into a search box, then Enter (code decides from the snapshot's `search` flag; never the AI). */
     submit: z.literal(true).optional(),
     reason: z.string().max(120),
@@ -117,6 +119,8 @@ export const zRecipeStep = z
       list: zListTarget.optional(),
     }).optional(),
     op: zActOp.exclude([zActOp.enum.DONE, zActOp.enum.BLOCKED]).optional(),
+    /** Live run 4: a DRAG step's drop place (role + labels, like `target`; never a value). */
+    to: z.strictObject({ role: z.string(), label: z.array(z.string()).min(1).max(3) }).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
     gate: zStepGate.nullable().optional(),
     expect: z
@@ -153,6 +157,8 @@ export const zRecipeStep = z
     const ok = isExtract ? !isGate && s.op === undefined && s.target === undefined : isGate !== isAction;
     if (!ok)
       ctx.addIssue({ code: "custom", message: "step must be either a gate step, an op+target+expect step or an extract step" });
+    if ((s.op === zActOp.enum.DRAG) !== (s.to !== undefined))
+      ctx.addIssue({ code: "custom", path: ["to"], message: "a DRAG step has `to` (its drop place); no other step has one" });
   });
 export type RecipeStep = z.infer<typeof zRecipeStep>;
 
@@ -285,6 +291,8 @@ const zTraceSnapshot = z.strictObject({
         enter: z.literal(true).optional(),
         /** CORE3-B5: on a search box: the path its form sends to (`SnapEl.action`). */
         action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
+        /** Live run 4: a draggable item or inside one (`SnapEl.drag`, markup only). */
+        drag: z.literal(true).optional(),
         /** Replay-lists: list markup descriptor and item place (`SnapEl.list` / `SnapEl.item`). */
         list: zListKey.optional(),
         item: z.int().min(0).max(10_000).optional(),

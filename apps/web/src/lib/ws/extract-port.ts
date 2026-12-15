@@ -48,6 +48,14 @@ export function dropExtractWaits(runId: string): void {
   }
 }
 
+/** Live run 4: `pick` is the server's question about the rows (code compares them here); the page reader never needs it, and an older extension's strict map schema would refuse it. */
+export function forPage(map: ExtractionMap): ExtractionMap {
+  if (!map.pick) return map;
+  const { pick: _q, ...rest } = map;
+  void _q;
+  return rest;
+}
+
 export function gatewayExtractPort(runId: string, o: { timeoutMs?: Partial<Record<"scan" | "read" | "next", number>>; alive?: () => Promise<boolean>; send?: typeof sendToRun } = {}): ExtractPort {
   const ask = (op: "scan" | "read" | "next", map?: ExtractionMap): Promise<ExtractReply | undefined> =>
     new Promise((resolve) => {
@@ -55,7 +63,7 @@ export function gatewayExtractPort(runId: string, o: { timeoutMs?: Partial<Recor
       const key = `${runId}|${req_id}`;
       const timer = setTimeout(() => { waits.delete(key); resolve(undefined); }, o.timeoutMs?.[op] ?? EXTRACT_TIMEOUT_MS[op]);
       waits.set(key, { resolve, timer, run: runId });
-      if (!(o.send ?? sendToRun)(runId, { t: "extract", req_id, op, ...(map ? { map } : {}) })) {
+      if (!(o.send ?? sendToRun)(runId, { t: "extract", req_id, op, ...(map ? { map: forPage(map) } : {}) })) {
         waits.delete(key);
         clearTimeout(timer);
         resolve(undefined);

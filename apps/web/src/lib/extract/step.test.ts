@@ -307,3 +307,70 @@ test("run 3: answerOf only for one row of at most 8 columns, empty cells left ou
   assert.equal(answerOf(m(9), [Array(9).fill("1")]), undefined, "too many values for a card");
   assert.equal(answerOf(m(1), [[""]]), undefined, "nothing read");
 });
+
+// ── Live run 4: "who owes the most" / "sabse zyada due kiska": code picks the row, the model names only the column ─────
+import { pickedRow } from "./step";
+
+const TI_HEADERS = ["Last Name", "First Name", "Email", "Due", "Web Site", "Action"];
+const TI_ROWS = [
+  ["Smith", "John", "jsmith@example.com", "$50.00", "http://www.jsmith.example", "edit delete"],
+  ["Bach", "Frank", "fbach@example.com", "$51.00", "http://www.frank.example", "edit delete"],
+  ["Doe", "Jason", "jdoe@example.com", "$100.00", "http://www.jdoe.example", "edit delete"],
+  ["Conway", "Tim", "tconway@example.com", "$50.00", "http://www.timconway.example", "edit delete"],
+];
+const tiMap = (want: "max" | "min" = "max"): ExtractionMap => ({
+  v: 1, source: { kind: "table", headers: TI_HEADERS, index: 0 },
+  columns: [
+    { header: "Last Name", field: "last_name", type: "text" }, { header: "First Name", field: "first_name", type: "text" },
+    { header: "Due", field: "due", type: "money" },
+  ],
+  pick: { header: "Due", want }, format: "xlsx",
+});
+const tiCells = (cols: number[]) => TI_ROWS.map((r) => cols.map((i) => r[i]!));
+
+test("run 4: pickedRow compares money cells in code: max and min, ties keep the first, nothing numeric is no row", () => {
+  const rows = tiCells([0, 1, 3]);
+  assert.deepEqual(pickedRow(tiMap("max"), rows), ["Doe", "Jason", "$100.00"]);
+  assert.deepEqual(pickedRow(tiMap("min"), rows), ["Smith", "John", "$50.00"], "a tie ($50 twice) keeps the first in page order");
+  assert.equal(pickedRow(tiMap(), [["a", "b", "n/a"], ["c", "d", ""]]), undefined);
+  assert.deepEqual(pickedRow(tiMap(), [["a", "b", "1,20,000.00"], ["c", "d", "(5,00,000)"], ["e", "f", "99,999"]]), ["a", "b", "1,20,000.00"], "Indian grouping and a bracketed negative");
+  const dated = { ...tiMap(), columns: [...tiMap().columns.slice(0, 2), { header: "Due", field: "due", type: "date" as const }] };
+  assert.deepEqual(pickedRow(dated, [["a", "b", "01/02/2026"], ["c", "d", "15/12/2026"], ["e", "f", "03/03/2025"]]), ["c", "d", "15/12/2026"], "dates compare as dates");
+});
+
+test("run 4: answerOf shows the picked row of many rows; without pick a table is still the file only", () => {
+  assert.deepEqual(answerOf(tiMap(), tiCells([0, 1, 3])), [
+    { label: "Last Name", value: "Doe" }, { label: "First Name", value: "Jason" }, { label: "Due", value: "$100.00" },
+  ]);
+  const { pick: _p, ...plain } = tiMap();
+  void _p;
+  assert.equal(answerOf(plain as ExtractionMap, tiCells([0, 1, 3])), undefined);
+});
+
+test("run 4 (the-internet /tables): the owner's card names who owes the most; no model ever reads a cell", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const tables: PageStructure = {
+    url_path: "/tables",
+    sources: [0, 1].map((index) => ({ index, kind: "table" as const, headers: TI_HEADERS, rows: 4, shapes: TI_HEADERS.map((_, i) => shape(i === 3 ? { num: 4 } : {})) })),
+    controls: [{ role: "link", label: "edit" }, { role: "link", label: "delete" }],
+  };
+  const p: ExtractPort = {
+    scan: async () => tables,
+    read: async (m) => {
+      assert.equal("pick" in m, true, "the port gets the whole map here; the ws port strips pick (forPage)");
+      const at = m.columns.map((c) => TI_HEADERS.indexOf(c.header));
+      return { ok: true, missing: [], rows: TI_ROWS.map((r) => at.map((i) => r[i]!)), next: "absent", page_key: KEY(1) };
+    },
+    next: async () => false,
+  };
+  const r = await extractOnce({ ...base, goal: "on the-internet herokuapp tables page who owes the most in the first table", port: p, ask: { reason: "read who owes the most" }, mapAsk: mapAsk(tiMap()) });
+  assert.ok(r.ok);
+  assert.equal(r.answered, true, "the fact was told: DONE needs no page check (training toldAnswer)");
+  assert.deepEqual(r.map.pick, { header: "Due", want: "max" }, "the saved step keeps the question: replay picks again with no AI");
+  const card = r.card.data as { markdown: string; extract: { answer?: { label: string; value: string }[] } };
+  assert.deepEqual(card.extract.answer?.map((a) => a.value), ["Doe", "Jason", "$100.00"]);
+  assert.match(card.markdown, /The row with the highest Due:/);
+  const cells = TI_ROWS.flat().filter((c) => !/^(edit delete)$/.test(c));
+  assert.deepEqual(assertNoValues([card.markdown, cardLine(r.card), asks[0]!.user, asks[0]!.system], cells), [], "no cell in any model text");
+});

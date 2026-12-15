@@ -41,6 +41,8 @@ const zEl = z.strictObject({
   action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
   /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  /** Live run 4: a draggable item or inside one (@orchesh/snapshot `SnapEl.drag`, markup only). */
+  drag: z.literal(true).optional(),
   /** Replay-lists: the list (markup descriptor) and item place of a link / button in a repeated list (`SnapEl.list` / `item`). */
   list: zListKey.optional(),
   item: z.int().min(0).max(10_000).optional(),

@@ -150,3 +150,12 @@ test("RC-8: aiTurnsMax 1 asks the AI once per step miss, then the user (a wrong 
   assert.deepEqual(await run(1), { ok: false, asked: 1 }, "format 4 self-heal: one look");
   assert.deepEqual(await run(), { ok: false, asked: 3 }, "format 3 repair keeps R7's 3 tries");
 });
+
+test("live run 4: a target saved only as #<key> (a draggable column with no label) is found by its key, never the first of two", () => {
+  const drag: RecipeStep = { id: "s1", intent: "drag a onto b", page: "p1", op: "DRAG", target: { role: "text", label: ["#column-a"] }, to: { role: "text", label: ["#column-b"] }, expect: {} };
+  const page = snap([{ role: "heading", label: "Drag and Drop" }, { role: "text", key: "column-a", drag: true }, { role: "text", key: "column-b", drag: true }]);
+  assert.equal(strictMatch(drag, page, values({})).el?.id, 1);
+  assert.equal(strictMatch(drag, snap([{ role: "text", key: "column-b" }]), values({})).failure, "no_match");
+  assert.equal(strictMatch(drag, snap([{ role: "text", key: "column-a" }, { role: "text", key: "column-a" }]), values({})).failure, "ambiguous");
+  assert.equal(strictMatch(drag, snap([{ role: "button", key: "column-a" }]), values({})).failure, "no_match", "same role only");
+});

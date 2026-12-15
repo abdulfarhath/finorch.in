@@ -51,6 +51,16 @@
       }
     },
     "format": { "enum": ["csv", "xlsx"] },
+    "pick": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "want"],
+      "description": "Only when the goal asks for the one row with the highest or lowest value of a column (who owes the most, the cheapest item). header = that column's header (one of columns[].header); want = max or min. Code compares the values and shows that row to the user.",
+      "properties": {
+        "header": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "want": { "enum": ["max", "min"] }
+      }
+    },
     "none_reason": { "type": "string", "maxLength": 200 }
   }
 }

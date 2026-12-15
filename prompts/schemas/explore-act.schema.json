@@ -21,6 +21,7 @@
         ],
         "properties": {
           "op": {
+            "description": "DRAG moves the item target_id (a row marked draggable) onto the place to_id, when the goal says drag, drop or move onto.",
             "enum": [
               "CLICK",
               "TYPE",
@@ -34,12 +35,18 @@
               "GATE",
               "DONE",
               "STUCK",
-              "EXTRACT"
+              "EXTRACT",
+              "DRAG"
             ]
           },
           "target_id": {
             "type": "integer",
             "minimum": 0
+          },
+          "to_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "DRAG only: the id of the place the target_id item is dropped onto (any id in the current table, a text row too)."
           },
           "value": {
             "type": "string",
@@ -173,6 +180,21 @@
             "then": {
               "required": [
                 "file"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "DRAG"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "target_id",
+                "to_id"
               ]
             }
           },

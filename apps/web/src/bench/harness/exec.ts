@@ -328,6 +328,8 @@ function upload(tab: Tab, el: Element, file: BenchFile | undefined): ExecReply {
 export interface ActIn {
   op: string;
   target_id?: number;
+  /** Live run 4: DRAG's drop place. */
+  to_id?: number;
   file?: string;
   option?: string;
   submit?: boolean;
@@ -349,7 +351,52 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
   if (act.op === "TYPE") return { reply: await type(tab, el, value, act.submit === true), el };
   if (act.op === "SELECT") return { reply: await select(tab, el, value, act.option), el };
   if (act.op === "UPLOAD") return { reply: upload(tab, el, file), el };
+  if (act.op === "DRAG") {
+    const to = act.to_id === undefined ? undefined : at.refs[act.to_id];
+    if (act.to_id === undefined || !to?.isConnected) return { reply: { ok: false, failure: "stale_target" }, el };
+    if (at.scan.controls.has(act.to_id) || looksLikeGate(tab, to) || looksLikeGate(tab, el)) return { reply: { ok: false, failure: "gate" }, el };
+    return { reply: await drag(tab, el, to), el };
+  }
   return { reply: { ok: false, failure: "invalid_act" }, el };
+}
+
+/**
+ * Live run 4: DRAG as the content script does it (execute.ts `drag`): HTML5 drag events on the draggable item and the
+ * place with ONE shared DataTransfer (jsdom has none: a small one stands in), the drop only where the page cancelled
+ * dragenter / dragover; then the pointer way. `no_effect` when the page changed nothing.
+ */
+async function drag(tab: Tab, src: Element, dst: Element): Promise<ExecReply> {
+  const w = tab.window;
+  const from = src.closest('[draggable="true"]') ?? src;
+  if (from === dst || from.contains(dst)) return { ok: false, failure: "invalid_act" };
+  const mark = () => `${from.parentElement ? Array.prototype.indexOf.call(from.parentElement.children, from) : -1}|${from.textContent}|${dst.textContent}|${w.document.body.innerHTML.length}`;
+  const before = mark();
+  const store = new Map<string, string>();
+  const dt = { effectAllowed: "all", dropEffect: "none", setData: (k: string, v: string) => void store.set(k, v), getData: (k: string) => store.get(k) ?? "" };
+  const ev = (type: string, on: Element) => {
+    const e = new w.MouseEvent(type, { bubbles: true, cancelable: type !== "dragleave" && type !== "dragend", composed: true });
+    Object.defineProperty(e, "dataTransfer", { value: dt });
+    return on.dispatchEvent(e);
+  };
+  if (ev("dragstart", from)) {
+    ev("drag", from);
+    const entered = !ev("dragenter", dst);
+    const over = !ev("dragover", dst);
+    if (entered || over) ev("drop", dst);
+    else ev("dragleave", dst);
+    ev("dragend", from);
+    await tab.settle();
+    if (mark() !== before) return { ok: true };
+  }
+  const init = { bubbles: true, cancelable: true, composed: true, button: 0 };
+  from.dispatchEvent(new w.PointerEvent("pointerdown", init));
+  from.dispatchEvent(new w.MouseEvent("mousedown", init));
+  dst.dispatchEvent(new w.PointerEvent("pointermove", init));
+  dst.dispatchEvent(new w.MouseEvent("mousemove", init));
+  dst.dispatchEvent(new w.PointerEvent("pointerup", init));
+  dst.dispatchEvent(new w.MouseEvent("mouseup", init));
+  await tab.settle();
+  return mark() !== before ? { ok: true } : { ok: false, failure: "no_effect" };
 }
 
 /** J3: the one approved click (pointer way only, never a second way). */

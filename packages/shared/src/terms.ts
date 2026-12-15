@@ -1305,6 +1305,8 @@ export const EXTRACT_TERMS = {
   download: "Download",
   /** Run 3: the card shows the values it read (one row: a fact the order asked for), each beside its page label. */
   answer: "Here is what the page shows:",
+  /** Live run 4: the row code picked for "who owes the most" (the column's page label, never a value). */
+  answerPick: (header: string, want: "max" | "min") => `The row with the ${want === "max" ? "highest" : "lowest"} ${header}:`,
   done: (rows: number, pages: number, name: string) => `Saved ${rows} ${rows === 1 ? "row" : "rows"} from ${pages} ${pages === 1 ? "page" : "pages"} to ${name}.`,
   checked: "No problems found in the data.",
   problems: "Please check these before you use the file:",

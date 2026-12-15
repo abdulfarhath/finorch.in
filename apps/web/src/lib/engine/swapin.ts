@@ -186,6 +186,8 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   if (act.target_id !== undefined) clean.target_id = act.target_id;
   if (act.bind !== undefined) clean.bind = act.bind;
   if (act.file !== undefined) clean.file = act.file;
+  // Live run 4: a DRAG's drop place (code found it from the signed step's `to`).
+  if (act.op === zActOp.enum.DRAG && act.to_id !== undefined) clean.to_id = act.to_id;
   // CORE3-A2: a saved search step presses Enter after typing, as the learning run did (not a Send: no Yes). Only from the
   // signed step, never from the resolver's act.
   if (act.op === zActOp.enum.TYPE && run.step?.submit === true) clean.submit = true;

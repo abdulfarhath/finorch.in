@@ -19,6 +19,8 @@ export interface DomLike {
   form?: { querySelector?(selector: string): unknown; getAttribute?(name: string): string | null } | null;
   checked?: boolean;
   disabled?: boolean;
+  /** Live run 4: a read-only `<textarea>` (Wikipedia's "View source" box when editing is blocked). */
+  readOnly?: boolean;
   files?: { length: number } | null;
   selectedIndex?: number;
   options?: ArrayLike<{ text: string; value: string }>;
@@ -32,9 +34,18 @@ export interface DomLike {
 
 const ELEMENT = 1;
 const TEXT = 3;
+
+/**
+ * Live run 4 (wiki-edit): a text box that takes no typing: a read-only `<textarea>`, or a rich box / ARIA text box marked
+ * `aria-readonly="true"`. Shown as state "disabled", so the explorer does not try to TYPE there and says why. A read-only
+ * `<input>` is not counted: date and list pickers set it and open on a click.
+ */
+const readOnlyBox = (el: DomLike, tag: string, role: string): boolean =>
+  (tag === "textarea" && el.readOnly === true)
+  || ((tag === "textarea" || el.isContentEditable === true || role === "textbox" || role === "searchbox") && el.getAttribute?.("aria-readonly") === "true");
 const ATTRS = [
   "role", "type", "class", "id", "name", "for", "href", "hidden", "aria-hidden", "aria-invalid",
-  "aria-disabled", "autocomplete", "contenteditable", "aria-modal", "aria-checked", "aria-selected",
+  "aria-disabled", "autocomplete", "contenteditable", "aria-modal", "aria-checked", "aria-selected", "draggable",
 ] as const;
 /** Nodes whose children or text are the field value. */
 export const VALUE_TAGS = new Set(["input", "textarea", "select"]);
@@ -315,7 +326,7 @@ export function fromDom(
     if (key) node.key = key;
   }
   if (tag === "dialog" && el.getAttribute?.("open") != null) node.layer = true;
-  if (valueBearing || tag === "button") node.disabled = el.disabled === true;
+  if (valueBearing || tag === "button") node.disabled = el.disabled === true || readOnlyBox(el, tag, role);
   if (valueBearing && !aria) node.filled = isFilled(el, tag);
   if (tag === "select" && el.options) {
     node.options = Array.from(el.options, (o) => o.text);

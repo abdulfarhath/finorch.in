@@ -759,10 +759,15 @@
             "UPLOAD",
             "SCROLL",
             "WAIT",
-            "OPEN"
+            "OPEN",
+            "DRAG"
           ]
         },
         "target_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "to_id": {
           "type": "integer",
           "minimum": 0
         },

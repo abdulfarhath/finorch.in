@@ -77,7 +77,7 @@ export async function allFiles(w: World): Promise<StoredFile[]> {
   return out;
 }
 
-export interface SkillVersion { id: string; version: number; status: string; signed: boolean; extractMaps: ExtractionMap[]; kinds: string[] }
+export interface SkillVersion { id: string; version: number; status: string; signed: boolean; extractMaps: ExtractionMap[]; kinds: string[]; /** The recipe steps as saved. */ steps: unknown[] }
 
 /** Every version of a saved skill (subagent), oldest first, read through the verified loader (hash + signature). */
 export async function skillVersions(w: World, subagentId: string): Promise<SkillVersion[]> {
@@ -93,7 +93,7 @@ export async function skillVersions(w: World, subagentId: string): Promise<Skill
         ? ((JSON.parse((await blobStoreFromEnv().get(`u/${w.user.id}/skills/${r.id}/recipe.json`)).toString("utf8")) as { steps: St[] }).steps)
         : [];
     out.push({
-      id: r.id, version: r.version, status: r.status, signed: !!r.kms_signature,
+      id: r.id, version: r.version, status: r.status, signed: !!r.kms_signature, steps,
       kinds: steps.map((s) => s.kind ?? ""), extractMaps: steps.flatMap((s) => (s.extract ? [s.extract.map] : [])),
     });
   }

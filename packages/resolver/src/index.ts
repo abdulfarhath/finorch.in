@@ -358,10 +358,28 @@ const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
 const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;
 const isFieldOrClick = (op: Act["op"]) => op === zActOp.enum.CLICK || isFieldOp(op);
 
+/**
+ * Live run 4: the drop place of a DRAG step on this page, by CODE: the saved place (`step.to`: role + labels, `#key` too)
+ * found by the same rules as a step's target. None or two that fit: undefined (the step is a miss; never the first of two).
+ */
+export function dropTargetId(step: RecipeStep, s: Snapshot): number | undefined {
+  if (!step.to) return undefined;
+  const m = ruleMatch({ ...step, target: { role: step.to.role, label: step.to.label } }, s);
+  return m.el?.id;
+}
+
 /** Code-side checks on any act before it runs (L5, L6, R1). */
 function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<string>): Check & { el?: SnapEl } {
   const el = act.target_id === undefined ? undefined : s.els.find((e) => e.id === act.target_id);
   if (act.target_id !== undefined && !el) return { ok: false, failure: "stale_target", detail: `id ${act.target_id} not in table` };
+  if (act.op === zActOp.enum.DRAG) {
+    // Live run 4: the drop place must be on this page and never a gate control or a secret box (R1).
+    const drop = act.to_id === undefined ? undefined : s.els.find((e) => e.id === act.to_id);
+    if (!drop || act.to_id === act.target_id) return { ok: false, failure: "no_match", detail: "the place to drop onto is not on the page exactly once" };
+    const g = scanGates(s).controls.get(drop.id);
+    if (drop.secret || g) return { ok: false, failure: "gate", detail: `"${drop.label ?? drop.role}" is a gate control`, gate: g };
+    if (el && scanGates(s).controls.get(el.id)) return { ok: false, failure: "gate", detail: `"${el.label ?? el.role}" is a gate control`, gate: scanGates(s).controls.get(el.id) };
+  }
   // R1: the shared gate rules (@orchesh/snapshot scanGates, the same the extension uses) name the controls of a gate.
   const gate = el && isFieldOrClick(act.op) ? scanGates(s).controls.get(el.id) : undefined;
   if (el?.secret) return { ok: false, failure: "gate", detail: `"${el.label ?? el.role}" is a secret field`, gate };
@@ -440,8 +458,11 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
     else if (fp && deps.sigOnly) await deps.cache.ok(deps.sigOnly.page, deps.sigOnly.key, { role: fp.role, sig: fpSig }); // success at T1/T2/T3 writes or bumps the cache entry
     return { ok: true, method, match, act, acted, aiTurns, snapshot: snap };
   };
+  // Live run 4: code finds the drop place of a DRAG step (the repair AI names only the item to move).
+  const withDrop = (s: Snapshot): { to_id?: number } => { const id = dropTargetId(step, s); return id === undefined ? {} : { to_id: id }; };
   const stepAct = (el: SnapEl, match: Match): Act => ({
     op: step.op!, target_id: el.id, bind: step.value, file: step.file, reason: clip(`${match}: ${el.label ?? el.role}`),
+    ...(step.op === zActOp.enum.DRAG ? withDrop(snap) : {}),
   });
 
   let last: string | undefined;
@@ -491,7 +512,9 @@ async function resolveTiers(step: RecipeStep, snap: Snapshot, deps: ResolveDeps)
     }
     const parsed = zAct.safeParse(raw); // trust boundary: never run unvalidated model output
     if (!parsed.success) { lastFailure = "invalid_act"; last = "answer did not match the act schema"; continue; }
-    const act = parsed.data;
+    const { to_id: _modelDrop, ...answer } = parsed.data;
+    void _modelDrop; // the drop place is code's (the saved step's `to`), never the model's
+    const act: Act = answer.op === zActOp.enum.DRAG ? { ...answer, ...withDrop(snap) } : answer;
     if (act.op === zActOp.enum.BLOCKED) return human("blocked", clip(act.reason));
     if (act.op === zActOp.enum.WAIT) {
       const next = waits < WAIT_LOOKS && deps.look ? await deps.look(WAIT_SETTLE_MS) : undefined;

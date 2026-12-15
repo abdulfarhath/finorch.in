@@ -189,6 +189,8 @@ export function healAct(a: { op: string; target_id?: number; value?: string; fil
     return { op: a.op, target_id: a.target_id, bind: a.value, reason };
   }
   if (a.op === zActOp.enum.UPLOAD && a.target_id !== undefined && a.file) return { op: zActOp.enum.UPLOAD, target_id: a.target_id, file: a.file, reason };
+  // Live run 4: the self-heal names the item to drag; code adds the drop place from the saved step (resolver `withDrop`).
+  if (a.op === zActOp.enum.DRAG && a.target_id !== undefined) return { op: zActOp.enum.DRAG, target_id: a.target_id, reason };
   return { op: zActOp.enum.BLOCKED, reason: `${a.op}: ${reason}`.slice(0, 120) };
 }
 

@@ -89,3 +89,12 @@ test("server waits are never shorter than the relay's worst case (L2)", async ()
   const worst = EXTRACT_TIMEOUTS.relay.read + R.tries * (R.fastFailMs + R.pauseMs);
   assert.ok(EXTRACT_TIMEOUTS.server.read > worst, `server read ${EXTRACT_TIMEOUTS.server.read} must exceed the relay's worst case ${worst}`);
 });
+
+test("run 4: the page never gets the map's pick (code's question about the rows; an older extension's strict schema would refuse it)", async () => {
+  const good = { ok: true, missing: [], rows: [["x"]], next: "absent" as const, page_key: KEY };
+  const a = rig(() => ({ result: good }));
+  await a.port.read({ ...map, pick: { header: "A", want: "max" } });
+  assert.deepEqual(a.sent[0]!.map, map);
+  const { zExtractionMap } = await import("@orchesh/shared");
+  assert.ok(zExtractionMap.safeParse(a.sent[0]!.map).success);
+});

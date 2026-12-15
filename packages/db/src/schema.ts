@@ -191,6 +191,8 @@ export interface TrainingLoopState {
   /** Act sent, no result + snapshot yet. Names only. */
   inFlight?: {
     id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
+    /** Live run 4: a DRAG's drop place (snapshot id of `beforeSig`'s page). */
+    toId?: number;
     beforeSig?: string; epoch?: number;
     /** fix7 (MED-1): when the act was sent (ms). A file counts for the act only when it arrived at or after this. */
     sentAt?: number;
