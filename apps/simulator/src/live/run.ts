@@ -17,7 +17,7 @@ import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
-import { cardWords, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, endWordsPending, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { liveTier, tierEnv, tierMismatch } from "./tier.ts";
@@ -210,6 +210,8 @@ const orderChat = (all: readonly ChatCard[]): string | null => all.find((m) => m
 const toRow = (rel: (d: Date) => number) => (m: ChatCard): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "", ...(m.shows ? { shows: m.shows } : {}), ...(m.asks ? { asks: true } : {}) });
 
 const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
+/** Live run 7 (ti-upload-l4): the longest wait for a run's end sentence after its result card. */
+const END_WORDS_MS = 15_000;
 
 /**
  * Stops one open run the way a user does: the app's run page (/runs/<id>) and its "stop" button, confirming the app's own
@@ -391,9 +393,15 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       const last = runs.at(-1);
       if (last && ENDED.has(last.status)) {
         await sleep(3000); // the result card lands just after the status
-        const all = await chatCards(userId, t0);
+        let all = await chatCards(userId, t0);
         caseChat ??= orderChat(all);
         res.cards = ownCards(all, ids, caseChat).map(toRow(rel));
+        // The run's own end sentence follows its result card (one brain call): wait for it, up to END_WORDS_MS.
+        for (const until = Date.now() + END_WORDS_MS; endWordsPending(res.cards) && Date.now() < until;) {
+          await sleep(1000);
+          all = await chatCards(userId, t0);
+          res.cards = ownCards(all, ids, caseChat).map(toRow(rel));
+        }
         end = "run";
         runOutcome = last.outcome;
         break;

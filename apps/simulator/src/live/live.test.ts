@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -221,6 +221,18 @@ test("live cases: httpbin-submit-l4 is held to its own order (name only); levels
     assert.equal((await runTabCheck(echo(nameOnly), byLevel(n).check!, { answer: "" })).ok, false, `l${n} still needs medium + bacon`);
     assert.equal((await runTabCheck(echo(full), byLevel(n).check!, { answer: "" })).ok, true, `l${n} passes on the full echo`);
   }
+});
+
+test("live report: a done run's end sentence is still due while its result card is the newest answer (ti-upload-l4, run 7)", () => {
+  const plan = { role: "assistant", kind: "text", text: "On it. My plan:" };
+  const result = { role: "assistant", kind: "result", text: "2 steps saved, 0 yours (gates and steps you did)." };
+  const said = { role: "assistant", kind: "text", text: "I uploaded the file on the-internet.herokuapp.com, and it says File Uploaded!" };
+  assert.equal(endWordsPending([plan, result]), true, "only the result card yet: wait");
+  assert.equal(finalAnswer([plan, result]), result.text, "what run 7 judged");
+  assert.equal(endWordsPending([plan, result, said]), false);
+  assert.match(finalAnswer([plan, result, said]), /uploaded/i);
+  assert.equal(endWordsPending([plan, result, { role: "assistant", kind: "run_progress", text: "x" }]), true, "a progress card is no answer");
+  assert.equal(endWordsPending([plan]), false, "no result card: nothing to wait for");
 });
 
 test("live checks: video playing, echo, message box vs name box, GitHub stars", async () => {

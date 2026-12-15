@@ -325,6 +325,15 @@ export function finalAnswer(cards: { role: string; kind: string; text: string; s
   return shown && !last.text.includes(shown) ? `${last.text} ${shown}` : last.text;
 }
 
+/**
+ * Live run 7 (ti-upload-l4): a done run's own sentence ("I uploaded the file …") comes from the brain a few seconds after the
+ * run's result card ("2 steps saved, 0 yours …"); the harness read the chat 3 s after the status and judged the result card
+ * as the answer. True while the newest assistant card that may be an answer is the result card: its sentence is still due.
+ */
+export function endWordsPending(cards: { role: string; kind: string }[]): boolean {
+  return cards.filter((k) => k.role === "assistant" && !NOT_ANSWER.has(k.kind)).at(-1)?.kind === "result";
+}
+
 /** "Last words" for a stuck or timed-out case: FINORCH's answer, else its last card's words (never raw JSON), else "-". */
 export function lastWords(cards: { role: string; kind: string; text: string; shows?: string }[], max = 200): string {
   const w = finalAnswer(cards) || cards.filter((k) => k.role === "assistant").at(-1)?.text || "";
