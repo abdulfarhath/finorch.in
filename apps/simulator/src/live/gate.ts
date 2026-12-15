@@ -12,7 +12,8 @@ import type { AppConfig } from "./report.ts";
 
 export interface LevelRow { level: number; n: number; pass: number; falseDone: number }
 export interface Baseline { commit: string | null; date: string; config: Omit<AppConfig, "error">; levels: LevelRow[] }
-export interface RunSummary { commit?: string | null; date: string; appConfig?: AppConfig | null; summary: { levels: LevelRow[] } }
+/** `requestedTier`: the live workflow's tier input ("" = shipped default; "fast"); a release needs the shipped default. */
+export interface RunSummary { commit?: string | null; date: string; appConfig?: AppConfig | null; requestedTier?: string | null; summary: { levels: LevelRow[] } }
 
 const rate = (l: LevelRow) => (l.n ? l.pass / l.n : 0);
 const pct = (x: number) => `${Math.round(100 * x)} %`;
@@ -30,6 +31,7 @@ export function gate(run: RunSummary, shipped: Omit<AppConfig, "error">, baselin
   const cfg = run.appConfig;
   if (!cfg || cfg.error) why.push(`The run did not record the app config${cfg?.error ? ` (${cfg.error})` : ""}.`);
   else if (configKey(cfg) !== configKey(shipped)) why.push(`The run's config differs from the shipped default. Run: ${configKey(cfg)}. Shipped: ${configKey(shipped)}.`);
+  if (run.requestedTier) why.push(`The run asked for model tier "${run.requestedTier}" (the workflow's tier input); a release needs the shipped default (an empty tier).`);
   if (commit && run.commit !== commit) why.push(`The run tested commit ${run.commit ?? "unknown"}, not ${commit}.`);
   const levels = run.summary.levels;
   if (!levels.length) why.push("The run has no cases.");
@@ -51,6 +53,7 @@ export function joinRuns(runs: RunSummary[]): RunSummary {
   const first = runs[0]!;
   const keys = new Set(runs.map((r) => (r.appConfig && !r.appConfig.error ? configKey(r.appConfig) : "none")));
   const commits = new Set(runs.map((r) => r.commit ?? "unknown"));
+  const tiers = [...new Set(runs.map((r) => r.requestedTier ?? "").filter(Boolean))];
   const levels = new Map<number, LevelRow>();
   for (const r of runs) for (const l of r.summary.levels) {
     const a = levels.get(l.level) ?? { level: l.level, n: 0, pass: 0, falseDone: 0 };
@@ -59,6 +62,7 @@ export function joinRuns(runs: RunSummary[]): RunSummary {
   return {
     date: first.date,
     commit: commits.size === 1 ? first.commit : `mixed (${[...commits].join(", ")})`,
+    ...(tiers.length ? { requestedTier: tiers.join(", ") } : {}),
     appConfig: keys.size === 1 ? first.appConfig : { ...(first.appConfig ?? { models: {}, tier: "?", qualityFirst: false, leanShots: false, freeDefault: false, env: {} }), error: "the reports ran with different configs" },
     summary: { levels: [...levels.values()].sort((a, b) => a.level - b.level) },
   };
