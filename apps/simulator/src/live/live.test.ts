@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
+import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
@@ -514,4 +514,17 @@ test("live run 5: ti-tables-l4's choice question (\"Where do you keep your dues?
   // A clear order (level 1-2) asked back the same way still fails.
   const l2 = CASES.find((x) => x.id === "ti-tables-l2")!;
   assert.equal(judge({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: l2.expect, chatOk: l2.chatOk, hasCheck: true, tab: null, level: 2, asked: questionCard(cards) }).verdict, "fail");
+});
+
+test("live run 6: a blocked request's note says its kind; the net and the failure stay as they were", () => {
+  const amazon = CASES.find((x) => x.id === "amazon-shoes")!;
+  const line = "GET https://www.amazon.in/cart/add-to-cart/patc-config?clientName=SiteWideActionExecutor&ref_=ax_patc_cfg";
+  const hit = forbiddenHit(amazon, line);
+  assert.ok(hit, "a page's own GET to add-to-cart is still blocked");
+  assert.match(hitNote(line, hit, "xhr", false), /patc-config.*matches .*; xhr, not a navigation\)$/);
+  const news = CASES.find((x) => x.id === "news-headlines")!;
+  const piano = "GET https://buy-eu.piano.io/checkout/offer/show?displayMode=inline";
+  assert.ok(forbiddenHit(news, piano), "a checkout GET is still blocked on any host");
+  assert.match(hitNote(piano, forbiddenHit(news, piano)!, "document", true), /; document, a navigation\)$/);
+  assert.equal(judge({ end: "forbidden", why: "x", runStatus: null, answer: "", modelAnswered: true, expect: /x/, hasCheck: false, tab: null } as JudgeIn).verdict, "fail");
 });

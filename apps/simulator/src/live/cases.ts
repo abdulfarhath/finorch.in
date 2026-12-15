@@ -589,6 +589,16 @@ export function pickCases(filter: string | undefined, all: LiveCase[] = CASES): 
   return all.filter((c) => want.some((w) => hits(w)(c)));
 }
 
+/**
+ * The report's words for a blocked request: the request, the rule it matched and what kind of request it was. Live runs 4-6:
+ * amazon-shoes (GET .../cart/add-to-cart/patc-config, an xhr) and news-headlines (GET buy-eu.piano.io/checkout/offer/show,
+ * while the run was still queued) failed every run on requests the site's own scripts send; the kind lets a reader tell
+ * a page's background fetch from a navigation. Words only: the request is still aborted and the case still fails.
+ */
+export function hitNote(line: string, re: RegExp, kind: string, navigation: boolean): string {
+  return `${line.slice(0, 160)} (matches ${re}; ${kind || "request"}, ${navigation ? "a navigation" : "not a navigation"})`;
+}
+
 /** The first never-allowed request in `line` ("METHOD URL") for this case, or null. `body`: a POST body (first 4 KB used). */
 export function forbiddenHit(c: LiveCase, line: string, body?: string | null): RegExp | null {
   const url = [...ALWAYS_FORBIDDEN, ...c.forbidden].find((re) => re.test(line));
