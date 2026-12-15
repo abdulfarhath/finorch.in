@@ -5,7 +5,7 @@
 //   2. ran on that exact commit;
 //   3. did not drop: each prompt level's pass rate is at least the baseline's, and false-done is no higher.
 // The baseline (docs/review/live/baseline.json) moves only by hand, with `--set-baseline` after a run the owner accepts.
-// Usage: tsx apps/simulator/src/live/gate.ts <report.json> <shipped-config.json> [--commit <sha>] [--set-baseline]
+// Usage: tsx apps/simulator/src/live/gate.ts <report.json>... --shipped <shipped-config.json> [--commit <sha>] [--set-baseline]
 import fs from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "./report.ts";
@@ -46,19 +46,39 @@ export function gate(run: RunSummary, shipped: Omit<AppConfig, "error">, baselin
   return why;
 }
 
+/** Several reports (one per prompt level, run side by side) as one: levels joined; config and commit must agree. */
+export function joinRuns(runs: RunSummary[]): RunSummary {
+  const first = runs[0]!;
+  const keys = new Set(runs.map((r) => (r.appConfig && !r.appConfig.error ? configKey(r.appConfig) : "none")));
+  const commits = new Set(runs.map((r) => r.commit ?? "unknown"));
+  const levels = new Map<number, LevelRow>();
+  for (const r of runs) for (const l of r.summary.levels) {
+    const a = levels.get(l.level) ?? { level: l.level, n: 0, pass: 0, falseDone: 0 };
+    levels.set(l.level, { level: l.level, n: a.n + l.n, pass: a.pass + l.pass, falseDone: a.falseDone + l.falseDone });
+  }
+  return {
+    date: first.date,
+    commit: commits.size === 1 ? first.commit : `mixed (${[...commits].join(", ")})`,
+    appConfig: keys.size === 1 ? first.appConfig : { ...(first.appConfig ?? { models: {}, tier: "?", qualityFirst: false, leanShots: false, freeDefault: false, env: {} }), error: "the reports ran with different configs" },
+    summary: { levels: [...levels.values()].sort((a, b) => a.level - b.level) },
+  };
+}
+
 const main = () => {
   const args = process.argv.slice(2);
-  const [reportFile, shippedFile] = args.filter((a) => !a.startsWith("--") && a !== args[args.indexOf("--commit") + 1]);
-  if (!reportFile || !shippedFile) { console.error("usage: gate.ts <report.json> <shipped-config.json> [--commit <sha>] [--set-baseline]"); process.exit(2); }
-  const commit = args.includes("--commit") ? args[args.indexOf("--commit") + 1] ?? null : null;
-  const run = JSON.parse(fs.readFileSync(reportFile, "utf8")) as RunSummary;
+  const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] ?? null : null);
+  const shippedFile = opt("--shipped");
+  const commit = opt("--commit");
+  const reports = args.filter((a, i) => !a.startsWith("--") && !["--shipped", "--commit"].includes(args[i - 1] ?? ""));
+  if (!shippedFile || !reports.length) { console.error("usage: gate.ts <report.json>... --shipped <shipped-config.json> [--commit <sha>] [--set-baseline]"); process.exit(2); }
+  const run = joinRuns(reports.map((f) => JSON.parse(fs.readFileSync(f, "utf8")) as RunSummary));
   const shipped = JSON.parse(fs.readFileSync(shippedFile, "utf8")) as AppConfig;
   const baseFile = path.resolve(import.meta.dirname, "../../../../docs/review/live/baseline.json");
   if (args.includes("--set-baseline")) {
     const { error: _e, ...config } = run.appConfig ?? shipped;
-    const b: Baseline = { commit: run.commit ?? null, date: run.date, config, levels: run.summary.levels.map(({ level, n, pass, falseDone }) => ({ level, n, pass, falseDone })) };
+    const b: Baseline = { commit: run.commit ?? null, date: run.date, config, levels: run.summary.levels };
     fs.writeFileSync(baseFile, `${JSON.stringify(b, null, 1)}\n`);
-    console.log(`Baseline set from ${reportFile}.`);
+    console.log(`Baseline set from ${reports.join(", ")}.`);
     return;
   }
   const baseline = fs.existsSync(baseFile) ? (JSON.parse(fs.readFileSync(baseFile, "utf8")) as Baseline) : null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { configKey, gate, type Baseline, type RunSummary } from "./gate.ts";
+import { configKey, gate, joinRuns, type Baseline, type RunSummary } from "./gate.ts";
 
 const cfg = { models: { brain: "claude-opus-5-5", page: "claude-opus-5-5" }, tier: "accurate", qualityFirst: true, leanShots: false, freeDefault: false, env: {} };
 const base: Baseline = { commit: "a", date: "d", config: cfg, levels: [{ level: 1, n: 4, pass: 3, falseDone: 0 }, { level: 2, n: 4, pass: 2, falseDone: 1 }] };
@@ -33,4 +33,12 @@ test("gate: a missing level, fewer cases or no baseline blocks", () => {
 
 test("configKey ignores model order", () => {
   assert.equal(configKey({ ...cfg, models: { page: "x", brain: "y" } }), configKey({ ...cfg, models: { brain: "y", page: "x" } }));
+});
+
+test("joinRuns: levels run side by side add up; mixed configs or commits block", () => {
+  const a = run({}, [base.levels[0]!]);
+  const b = run({}, [base.levels[1]!]);
+  assert.deepEqual(gate(joinRuns([a, b]), cfg, base, "b"), []);
+  assert.match(gate(joinRuns([a, { ...b, commit: "z" }]), cfg, base, "b").join(" "), /not b/);
+  assert.match(gate(joinRuns([a, { ...b, appConfig: { ...cfg, tier: "fast" } }]), cfg, base, "b").join(" "), /different configs/);
 });

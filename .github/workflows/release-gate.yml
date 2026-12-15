@@ -53,11 +53,38 @@ jobs:
       - run: pnpm test
       - run: pnpm evals
 
+  # One job per prompt level, side by side (the whole suite in one job would pass GitHub's 6-hour cap).
   live:
     needs: checks
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [1, 2, 3, 4]
     uses: ./.github/workflows/live-test.yml
     with:
-      cases: "level:1,level:2,level:3,level:4"
-      gate: true
+      cases: "level:${{ matrix.level }}"
+      artifact: live-report-l${{ matrix.level }}
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  gate:
+    needs: [checks, live]
+    if: ${{ always() && needs.checks.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: live-report-l*
+          path: /tmp/live
+      - name: Release gate (shipped config, this commit, no pass-rate drop against docs/review/live/baseline.json)
+        run: |
+          scripts/release/shipped-config.sh > /tmp/shipped-config.json
+          TSX_TSCONFIG_PATH=apps/web/tsconfig.json npx --no-install tsx apps/simulator/src/live/gate.ts $(find /tmp/live -name report.json) --shipped /tmp/shipped-config.json --commit "$GITHUB_SHA"

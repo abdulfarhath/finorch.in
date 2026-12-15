@@ -21,6 +21,10 @@ on:
         type: boolean
         required: false
         default: false
+      artifact:
+        type: string
+        required: false
+        default: live-report
     secrets:
       ANTHROPIC_API_KEY:
         required: true
@@ -28,8 +32,9 @@ on:
 permissions:
   contents: read
 
+# Runs with different case lists (one per prompt level) go side by side; the same list waits for the one before.
 concurrency:
-  group: live-test
+  group: live-test-${{ inputs.cases || 'default' }}
   cancel-in-progress: false
 
 jobs:
@@ -65,7 +70,7 @@ jobs:
         run: |
           scripts/release/shipped-config.sh > /tmp/shipped-config.json
           d=$(ls -d .data/live/*/ | tail -1)
-          TSX_TSCONFIG_PATH=apps/web/tsconfig.json npx --no-install tsx apps/simulator/src/live/gate.ts "${d}report.json" /tmp/shipped-config.json --commit "$GITHUB_SHA"
+          TSX_TSCONFIG_PATH=apps/web/tsconfig.json npx --no-install tsx apps/simulator/src/live/gate.ts "${d}report.json" --shipped /tmp/shipped-config.json --commit "$GITHUB_SHA"
       - name: Report in the log (for readers who cannot download artifacts)
         if: always()
         run: |
@@ -82,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: live-report
+          name: ${{ inputs.artifact || 'live-report' }}
           path: |
             docs/review/live/
             .data/live/**/*.md
