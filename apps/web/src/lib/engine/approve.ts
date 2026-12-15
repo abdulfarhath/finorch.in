@@ -17,11 +17,11 @@ import { recipeDefaults, runRepeatCount } from "./swapin";
 import { govOrUnknownHosts } from "../gov";
 
 type ApproveCheck =
-  | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget } }
+  | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget; login?: true } }
   | { ok: false; why: "closed" | "unknown" };
 
 /** The open SUBMIT gate `gateId` of `runId` and the control it asks about; `closed` when the question is over. */
-export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean } = {}): Promise<ApproveCheck> {
+export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean; login?: boolean } = {}): Promise<ApproveCheck> {
   // EXT / D-cc2 (7 Dec): `cover` = the loop card's [Yes, N]: one Yes for the N sends. Granted only at the loop's own first Send
   // (a forged cover on any other gate is ignored: this is then the plain Yes for that gate).
   const all = o.cover === true;
@@ -31,7 +31,21 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
   if (!r || !approveRunOk(r.status, r.ls.training?.held)) return { ok: false, why: "closed" };
   const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-  if (!g || g.id !== gateId || !mayApprove(g.kind)) return { ok: false, why: "closed" }; // D-free (8 Dec): a PAYMENT gate is never approved, by button or by code
+  // D-stop (login by code): `login` = code's own Login press after it filled the saved password; only then is a LOGIN gate approved.
+  const login = o.login === true && g?.kind === "LOGIN";
+  if (!g || g.id !== gateId || !mayApprove(g.kind, { login })) return { ok: false, why: "closed" }; // D-free (8 Dec): a PAYMENT gate is never approved, by button or by code
+  if (login) {
+    // Training: the gate's own flag, its target (findLoginControl's button) and the password filled on this page. Replay: the press
+    // the loop recorded for this very gate (loop.ts loginPress).
+    if (r.mode === "training") {
+      const tg = r.ls.training?.gate;
+      if (r.ls.training?.phase !== "gate" || tg?.kind !== "LOGIN" || tg.login !== true || tg.filled !== "ok" || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };
+      return { ok: true, frame: { t: "approve_click", page_sig: tg.sig, target: tg.target, login: true } };
+    }
+    const lp = r.ls.loginPress;
+    if (!lp || lp.gateId !== g.id || !/^[0-9a-f]{16}$/.test(lp.sig)) return { ok: false, why: "unknown" };
+    return { ok: true, frame: { t: "approve_click", page_sig: lp.sig, target: lp.target, login: true } };
+  }
   if (r.mode === "training") {
     const tg = r.ls.training?.gate;
     if (r.ls.training?.phase !== "gate" || tg?.kind !== g.kind || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };

@@ -81,6 +81,7 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
   assert.deepEqual(callers, [
     "apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts", // prepare copy: refuses a secret (below)
     "apps/web/src/lib/connections/server.ts", // C1 (D-conn1): a connector send tool's value, typed by code: refuses a secret (below)
+    "apps/web/src/lib/engine/loop.ts", // D-stop: the replay's login fill (secret_fill only, below)
     "apps/web/src/lib/engine/swapin.ts", // replay swap-in: refuses a secret bind (below); training's valueToType
     "apps/web/src/lib/engine/training.ts", // the AI's TYPE (never a secret name) and the login fill (secret_fill only)
     "apps/web/src/lib/workflows/scope.ts", // D-wf1: a workflow block's value by name, read by code: refuses a secret (below)
@@ -92,6 +93,20 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
   assert.match(src("apps/web/src/lib/connections/run-tool.ts"), /if \(!n \|\| isSecretName\(n\)\) return null;/);
 });
 
+test("D-stop: the replay's saved password leaves loop.ts only as the secret_fill frame's extra; no sink names it", () => {
+  const t = src("apps/web/src/lib/engine/loop.ts");
+  const lines = t.split("\n").filter((l) => /\bsecret\b(?! fill)|\bvalue\b.*secret_fill|secret_fill.*\bvalue\b/.test(l) && !/^\s*(\/\/|\*|\/\*\*)/.test(l));
+  assert.ok(lines.length > 0);
+  for (const l of lines) {
+    assert.doesNotMatch(l, /console\.|writeReplayCard|textCard|brainEvent|audit\(|logErr|saveState|keepRule/, `secret near a sink: ${l.trim()}`);
+  }
+  assert.match(t, /sendToRun\(st\.runId, \{ t: "secret_fill", page_sig: snap\.page_sig, host, value_ttl_ms: VALUE_TTL_MS \}, extra\)/);
+  assert.match(t, /extra\.value = undefined;/);
+  // Only the page's own host names the password (A's never goes to B), and only on a LOGIN page with one password box.
+  assert.match(t, /valueToType\(t, scope, secretNameFor\(host\)\)/);
+  assert.match(t, /if \(!scan\.gates\.some\(\(g\) => g\.kind === G\.LOGIN\) \|\| !loginBox\(snap, scan\)\) return;/);
+});
+
 test("J4: the secret leaves training only as the secret_fill frame's extra; no log line names it", () => {
   const t = src("apps/web/src/lib/engine/training.ts");
   // Every line that mentions the decrypted secret variable or the fill value is one of these known lines.
@@ -101,8 +116,12 @@ test("J4: the secret leaves training only as the secret_fill frame's extra; no l
   }
   assert.match(t, /sendToRun\(l\.runId, \{ t: "secret_fill", page_sig: pageSig, host, value_ttl_ms: VALUE_TTL_MS \}, extra\)/);
   assert.match(t, /extra\.value = undefined;/);
-  // The AI may not name a secret: ASK and TYPE of a secret name are refused before anything is read.
-  assert.equal((t.match(/if \(isSecretName\(name\)\) \{ await failTry\(l, SECRET_NOTE\(intent\)\); return "again"; \}/g) ?? []).length, 2);
+  // The AI may not type or ask a secret: ASK and TYPE of a secret name open the LOGIN gate (D-stop) before anything is read; the
+  // gate's code fills it (secret_fill only), and loginGate itself reads no value.
+  assert.equal((t.match(/if \(isSecretName\(name\)\) return loginGate\(l, intent\);/g) ?? []).length, 2);
+  const lg = t.slice(t.indexOf("async function loginGate("), t.indexOf("}\n", t.indexOf("async function loginGate(")));
+  assert.match(lg, /await openTrainingGate\(l, "LOGIN", \{ announce: true, intent \}\);/);
+  assert.doesNotMatch(lg, /valueToType|loginPassword|readPassword|sendSecret/, "loginGate reads no value");
   for (const f of files(WEB)) for (const l of readFileSync(f, "utf8").split("\n")) {
     if (/console\.(log|warn|error|info)/.test(l)) assert.doesNotMatch(l, /secret(?!_fill|_filled)|password/i, `${relative(ROOT, f)}: ${l.trim()}`);
   }

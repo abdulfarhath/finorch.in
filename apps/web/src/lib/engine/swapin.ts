@@ -9,7 +9,7 @@
 import {
   eq, pageSignatures, readProfileValueForTyping, runValueRows, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
 } from "@orchesh/db";
-import { FIELD_VALIDATORS, evalWhen, isSecretName, secretNameFor, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { FIELD_VALIDATORS, evalWhen, isSecretName, secretNameFor, usernameNameFor, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
@@ -61,11 +61,13 @@ export async function loginCtxFor(run: PmRunner, scope: { runId: string; default
   const rows = await run((t) => runValueRows(t, scope.runId));
   const has = (n: string) => rows.find((r) => r.name === n && r.filled && r.valid);
   const u = has(PM_USERNAME_NAME);
+  const site = has(usernameNameFor(host)); // D-stop: the user name saved for this site (Settings › Saved logins) comes first
   const pw = secretNameFor(host);
   return {
     runId: scope.runId, host, pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`,
-    hasPassword: !!has(pw), userScope: u ? (u.scope === "run" ? "run" : "other") : null,
-    readUser: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+    hasPassword: !!has(pw), userScope: u?.scope === "run" ? "run" : site || u ? "other" : null,
+    // A user name given for THIS run wins; else the one saved for this site; else the profile's one (as before).
+    readUser: async () => (site && u?.scope !== "run" ? await run((t) => valueToType(t, scope, usernameNameFor(host))) : null) ?? run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
     readPassword: () => run((t) => valueToType(t, scope, pw)),
   };
 }
@@ -73,7 +75,13 @@ export async function loginCtxFor(run: PmRunner, scope: { runId: string; default
 /** #12: a replay step that types `session.username`: the user name from the login source (undefined = no manager: as before). */
 export async function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null | undefined> {
   const c = await loginCtxFor(run, scope, host, urlPath);
-  return c ? loginUsername(run, userId, c) : undefined;
+  if (c) return loginUsername(run, userId, c);
+  // D-stop: no password manager: the user name saved for this site (Settings › Saved logins), unless one was given for THIS run;
+  // else undefined: the profile's one, as before.
+  const rows = await run((t) => runValueRows(t, scope.runId));
+  if (rows.some((r) => r.name === PM_USERNAME_NAME && r.filled && r.valid && r.scope === "run")) return undefined;
+  if (!rows.some((r) => r.name === usernameNameFor(host) && r.filled && r.valid)) return undefined;
+  return (await run((t) => valueToType(t, scope, usernameNameFor(host)))) ?? undefined;
 }
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
 

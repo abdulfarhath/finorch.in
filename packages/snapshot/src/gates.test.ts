@@ -345,3 +345,24 @@ test("send-word: a login page with a filled user name, an icon arrow and a Login
   assert.equal(scanGates(s).controls.get(1), "LOGIN");
   assert.equal(findSendControl(s), undefined);
 });
+
+// ── D-stop: the Login button code presses after it filled the saved password ─────────────────────────────────────────
+import { findLoginControl } from "./gates.ts";
+
+test("D-stop: findLoginControl names the one Login button after the one password box of a plain login page", () => {
+  const s = page([user("filled"), pass, login]);
+  assert.equal(findLoginControl(s)?.id, 2);
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "checkbox", label: "Remember me" }, { role: "link", label: "Forgot password?" }, { role: "button", label: "Sign in" }]))?.label, "Sign in");
+});
+
+test("D-stop: findLoginControl refuses a captcha / OTP page, an empty user name, two password boxes, two buttons or a far button", () => {
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "textbox", label: "Type the characters shown in the image", state: "empty" }, login])), undefined, "a captcha stays the user's");
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "textbox", label: "Enter OTP", state: "empty" }, login])), undefined, "an OTP stays the user's");
+  assert.equal(findLoginControl(page([user("empty"), pass, login])), undefined, "the user name is typed first");
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "textbox", label: "Confirm password", secret: true }, login])), undefined, "two password boxes: sign up");
+  assert.equal(findLoginControl(page([user("filled"), pass, login, { role: "button", label: "Log in" }])), undefined, "two login buttons");
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "textbox", label: "Branch code", state: "empty" }, login])), undefined, "another field between");
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "button", label: "Login", state: "disabled" }])), undefined, "disabled");
+  assert.equal(findLoginControl(page([user("filled"), pass, { role: "button", label: "Pay and login" }])), undefined, "a payment word is never a login press");
+  assert.equal(findLoginControl(page([{ role: "textbox", label: "Message", state: "filled" }, { role: "button", label: "Send" }])), undefined, "no login gate");
+});

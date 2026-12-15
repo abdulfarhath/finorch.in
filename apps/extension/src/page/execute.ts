@@ -8,7 +8,7 @@ import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle, markAct, noteChange, pageIdle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
+import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, focusedTextBox, loginFilledHere, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
 import { choose, isChoiceItem, isOpener } from "./choose.ts";
 import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
@@ -766,7 +766,7 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
 // ── M12: approved click (J3), secret fill (J4), abort (J6). Worker messages only (sender check below). ──────────
 
 /** J3 / J4 worker -> content script: the element is the fresh LOCAL look's id at `epoch` (the worker matched it). */
-const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
+const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0), login: z.literal(true).optional() });
 const zSecretFill = z.strictObject({
   type: z.literal("secret"),
   host: z.string().min(1).max(253),
@@ -793,7 +793,12 @@ export async function approvedClick(req: z.infer<typeof zApprovedClick>): Promis
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
     nested: !input && el.querySelector(NESTED_SEL) !== null,
   })?.kind;
-  if (!mayApprovedClick(kind)) return fail("gate");
+  if (!mayApprovedClick(kind, req.login === true)) return fail("gate");
+  if (req.login === true) {
+    // D-stop: code's own login press: the top frame, and the button's form has ONE password box that holds a value (length only).
+    const pw = Array.from((el.closest("form") ?? document).querySelectorAll<HTMLInputElement>('input[type="password"]'));
+    if (!loginFilledHere({ top: window.top === window, passwordLengths: pw.map((p) => p.value.length) })) return fail("gate");
+  }
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (isOccluded(el)) return fail("occluded");

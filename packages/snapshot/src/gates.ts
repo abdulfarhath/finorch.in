@@ -229,6 +229,35 @@ export function sendControlOk(snapshot: Snapshot, el: SnapEl | undefined, scan: 
     && snapshot.els.slice(Math.min(k, i) + 1, Math.max(k, i)).every((x) => CONTEXT.has(x.role) || x.role === "button"));
 }
 
+/** D-stop (login by code): how many snapshot rows after the one password box the Login button may sit (static text between). */
+export const LOGIN_NEAR = 4;
+
+/**
+ * D-stop (15 Dec, owner): the Login button code may press after it filled the saved password. Only on a plain login page: the scan
+ * opens a LOGIN gate and NO other (a captcha, an OTP, Aadhaar, payment or signing on the page keeps the whole login the user's),
+ * every user-name box is filled (no fill-first), the page has exactly ONE password box (two = sign up / change password: never),
+ * and exactly one enabled button with a login word of its own ("Login", "Sign in", "Log in") within LOGIN_NEAR rows after that box,
+ * only static text, the remember box or a link between. undefined = none, or not one alone: the user presses it.
+ */
+export function findLoginControl(snapshot: Snapshot, scan: GateScan = scanGates(snapshot)): SnapEl | undefined {
+  if (scan.fillFirst || scan.gates.length === 0 || scan.gates.some((g) => g.kind !== K.LOGIN)) return undefined;
+  const boxes = snapshot.els.filter((e) => e.secret && e.role === "textbox" && scan.controls.get(e.id) === K.LOGIN);
+  if (boxes.length !== 1) return undefined;
+  const i = snapshot.els.indexOf(boxes[0]!);
+  const hits: SnapEl[] = [];
+  for (let j = i + 1; j < snapshot.els.length && j <= i + LOGIN_NEAR; j++) {
+    const e = snapshot.els[j]!;
+    if (e.role === "button") {
+      const own = !e.row && !e.search && !e.secret && !e.icon && e.state !== "disabled" && isOwnLabel(e.label ?? "", "button") && kindOf(e.label ?? "") === K.LOGIN;
+      if (own) hits.push(e);
+      continue;
+    }
+    if (CONTEXT.has(e.role) || e.role === "link" || e.role === "checkbox") continue;
+    break; // another field after the password: not the login form's own button
+  }
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /** Gates and gate controls of one page. */
 export function scanGates(snapshot: Snapshot): GateScan {
   const els = snapshot.els;

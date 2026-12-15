@@ -146,7 +146,8 @@ export function mayRetry(c: RetryInfo): boolean {
  * Send, File) or no gate word at all (the declaration page's "Save" is SUBMIT by the page, not by its label). PAYMENT,
  * OTP, CAPTCHA, LOGIN and every signing kind never: those stay the user's (R4) even after a Yes.
  */
-export const mayApprovedClick = (kind: string | undefined): boolean => kind === undefined || kind === "SUBMIT";
+export const mayApprovedClick = (kind: string | undefined, login = false): boolean =>
+  kind === undefined || kind === "SUBMIT" || (login && kind === "LOGIN"); // D-stop: a Login button only on code's own login press
 
 /**
  * J4 (D-rev12): the saved password is typed only in the TOP frame of the login page's own host (the host the server
@@ -161,3 +162,10 @@ export const mayFillSecretHere = (here: { top: boolean; hostname: string }, host
  */
 export const abortedClick = <W extends string>(pressed: W | undefined): { ok: true; way: W } | { ok: false; failure: "aborted" } =>
   pressed === undefined ? { ok: false, failure: "aborted" } : { ok: true, way: pressed };
+
+/**
+ * D-stop (login by code): the page side of code's Login press. The button sits in the top frame and its form (or, with no form, the
+ * page) has exactly ONE password box, which holds a value (its length only is read, never the value).
+ */
+export const loginFilledHere = (here: { top: boolean; passwordLengths: readonly number[] }): boolean =>
+  here.top && here.passwordLengths.length === 1 && here.passwordLengths[0]! > 0;

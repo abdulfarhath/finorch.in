@@ -49,6 +49,8 @@ export const FREE_DETAIL = "auto (free mode)";
 
 /** D-stop: the audit words of a Send / Submit / File that the fixed stop list let code press (lib/stop-policy.ts). */
 export const STOP_DETAIL = "auto (stop list)";
+/** D-stop (login by code): the audit words of a Login press code made after it filled the saved password (no captcha / OTP). */
+export const LOGIN_DETAIL = "auto (saved login)";
 
 /**
  * D-stop (15 Dec 2026): the owner's "Stop before final submit" (`users.settings.stopFinal`). Default ON. It controls ONLY the stop at

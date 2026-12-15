@@ -50,9 +50,10 @@ scenario("lite:login-fill-captcha-submit-yes", { world: { values: VALUES }, inva
   // clicked by the extension only on [Yes] (D-cc2).
   const sub = await savedSubagent(w);
   const replay = (await runSkill(w, sub.id, "register my business on the portal"))!;
-  // The replay's login gate: the user signs in (a replay sends no secret_fill on 3ee61c1) and presses continue.
+  // The replay's login gate: code fills the saved password as learning does (D-stop); the page has a captcha, so the user types it
+  // and presses Login (code presses Login only on a page with no captcha or OTP).
   const login = w.ext.tab!.document.querySelector<HTMLInputElement>('input[type="password"]');
-  if (login && !login.value) await w.human.typeInPage('input[type="password"]', SIM.password);
+  assert.equal(login?.value, SIM.password, "the replay fills the saved password too");
   await w.human.typeInPage("#f_captcha", SIM.captcha);
   await w.human.pressInPage('button[type="submit"]');
   await w.human.pressContinue();

@@ -1041,6 +1041,11 @@ export const FREE_TERMS = {
   failed: "Could not save. Try again.",
 } as const;
 
+/** D-stop (15 Dec 2026): code filled the saved login and pressed Login (a plain login page: no captcha, no OTP). Never a value. */
+export const LOGIN_PRESS_TERMS = {
+  pressed: (site: string) => `I filled your saved login and pressed Login on ${site}.`,
+} as const;
+
 /** D-stop (15 Dec 2026): the "Stop before final submit" switch on Settings › Profile. Words only; the rule is lib/stop-policy.ts. */
 export const STOP_FINAL_TERMS = {
   heading: "Stop before final submit",

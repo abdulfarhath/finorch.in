@@ -43,7 +43,7 @@ test("pm server: localhost only with the dev switch, never in production", async
   }
 });
 
-test("pm privacy guard (review 3): the site password is read for a manager login only at the training gate", async () => {
+test("pm privacy guard (review 3, D-stop): the site password is read for a manager login only at the login gate (training, and the replay's code login)", async () => {
   const { readFileSync, readdirSync } = await import("node:fs");
   const { join } = await import("node:path");
   const root = join(import.meta.dirname, "..", "..");
@@ -51,6 +51,6 @@ test("pm privacy guard (review 3): the site password is read for a manager login
   const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.tsx?$/.test(e.name) && !/\.test\.ts$|\.bench\.ts$/.test(e.name)) files.push(p); } };
   walk(root);
   const calling = (re: RegExp) => files.filter((f) => re.test(readFileSync(f, "utf8"))).map((f) => f.slice(root.length + 1)).sort();
-  assert.deepEqual(calling(/\bloginPassword\(/), ["lib/engine/training.ts", "lib/pwmgr/source.ts"]);
+  assert.deepEqual(calling(/\bloginPassword\(/), ["lib/engine/loop.ts", "lib/engine/training.ts", "lib/pwmgr/source.ts"]);
   assert.deepEqual(calling(/\.readPassword\(/), ["lib/pwmgr/source.ts"]);
 });

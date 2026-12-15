@@ -18,7 +18,7 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
-import { PM_USERNAME_NAME, hasPmSource } from "../pwmgr/source";
+import { PM_USERNAME_NAME, hasPmSource, loginPassword } from "../pwmgr/source";
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import { modelOpt } from "../ai/models";
 import {
@@ -40,17 +40,19 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS, NEVER_STUCK_TERMS,
 } from "@orchesh/shared";
+import { secretNameFor, usernameNameFor } from "@orchesh/shared";
 import type { FailureRule, SkillRules } from "@orchesh/shared";
+import type { RunValueRow } from "@orchesh/db";
 import { RuleStopError, endByRule, ruleStopFor } from "./rule-stop";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { CHECK_POLL_MS, checkFailedMessage, checkVerdict, missingWords } from "./check-rules";
 import { finalCheck } from "./final-check";
 import { later } from "../later";
-import { livePaymentOnPage, textHash, type Snapshot } from "@orchesh/snapshot";
+import { findLoginControl, livePaymentOnPage, scanGates, textHash, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, anyGovHost, assertActAllowed, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
-import { freeMode, FREE_ACTOR, rulesForUser, STOP_DETAIL, stopFinalOf } from "../policy";
+import { freeMode, FREE_ACTOR, LOGIN_DETAIL, rulesForUser, STOP_DETAIL, stopFinalOf } from "../policy";
 import { mustStop, orderNamesFinal } from "../stop-policy";
 import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
@@ -70,8 +72,8 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { approveCard, clickedWords, controlWords, ownerSubmitCard, reaskWords } from "./hands-cards";
-import { approveTargetOf } from "./step-saver";
+import { approveCard, clickedWords, controlWords, filledLoginCard, ownerSubmitCard, pressedLoginCard, reaskWords } from "./hands-cards";
+import { approveTargetFor, approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { trailOfStep, writeTrail } from "./trail-hook";
@@ -83,7 +85,7 @@ import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { gatewayExtractPort } from "../ws/extract-port";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount, loginUserToType } from "./swapin";
+import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount, loginCtxFor, loginUserToType, valueToType } from "./swapin";
 import { pageHost } from "./hands-rules";
 import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
@@ -260,6 +262,10 @@ interface RunState {
   planDone?: number;
   /** CORE2-4: looks taken for a Send / Submit gate step's postcondition after the user's go-ahead (memory only). */
   postPolls?: number;
+  /** D-stop (login by code): the saved password sent to this LOGIN / CAPTCHA gate's page (memory only: once per gate). */
+  loginFill?: { gateId: string; sig: string; captcha: boolean };
+  /** Durable (D-stop): the Login button code presses after the fill (engine/approve.ts approveCheck `login`). */
+  loginPress?: { gateId: string; sig: string; target: { role: string; label?: string; key?: string } };
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -285,6 +291,7 @@ const saveState = (t: Tx, st: RunState) => {
     ...(st.approveLabel ? { approveLabel: st.approveLabel } : {}),
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
     ...(st.orderAction ? { orderAction: st.orderAction } : {}),
+    ...(st.loginPress ? { loginPress: st.loginPress } : {}),
   };
   // CORE3 A3b: the whole state is rebuilt from memory, so a key the chat sets meanwhile (`sameTaskOk`, [for this task])
   // is merged from the stored row, not from memory: it is never erased by the next step's save.
@@ -621,6 +628,66 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   else if (covered) sendToRun(st.runId, { t: "gate", gate: kind }); // covered: the worker learns the gate is open; no approve button
   else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
   if (covered) await coverClick(st, covered.gateId, covered.free === true);
+  // D-stop (login by code): a replay's login page: code fills the saved password too (as learning does), then presses Login when the
+  // page shows no captcha or OTP (onLoginFilled). Once per gate.
+  if ((kind === G.LOGIN || kind === G.CAPTCHA) && st.loginFill?.sig !== st.snap?.page_sig) await replayLoginFill(st);
+}
+
+/** D-stop: the page's ONE password box of a LOGIN gate (two = sign up: none). */
+function loginBox(snap: Snapshot, scan: GateScan) {
+  const boxes = snap.els.filter((e) => e.secret && e.role === "textbox" && scan.controls.get(e.id) === G.LOGIN);
+  return boxes.length === 1 ? boxes[0] : undefined;
+}
+
+/**
+ * D-stop (login by code): the saved password of THIS page's host into its one password box: the value is read here (the source that
+ * wins: a password manager or the vault), goes only into the secret_fill frame's top-level extra and is dropped at once.
+ */
+async function replayLoginFill(st: RunState) {
+  const snap = st.snap;
+  const host = pageHost(st.host);
+  if (!snap || !host) return;
+  const scan = scanGates(snap);
+  if (!scan.gates.some((g) => g.kind === G.LOGIN) || !loginBox(snap, scan)) return;
+  const [open] = await tx(st, (t) => t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1));
+  if (!open) return;
+  const scope = { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) };
+  const run = <T>(fn: (t: Tx) => Promise<T>) => tx(st, fn);
+  const c = await loginCtxFor(run, scope, host, snap.url_path).catch(() => null);
+  let secret = c ? await loginPassword(run, st.userId, c).catch(() => null) : await run((t) => valueToType(t, scope, secretNameFor(host)));
+  if (secret === null) return; // nothing saved: the your-turn card stands (the user signs in)
+  if (c) await run((t) => notePmValue(t, st.runId, secret!)); // R2: a page that shows it back is masked too
+  st.loginFill = { gateId: open.id, sig: snap.page_sig, captcha: scan.gates.some((g) => g.kind === G.CAPTCHA) };
+  const extra: { value?: string } = { value: secret };
+  secret = null;
+  const sent = sendToRun(st.runId, { t: "secret_fill", page_sig: snap.page_sig, host, value_ttl_ms: VALUE_TTL_MS }, extra);
+  extra.value = undefined;
+  if (!sent) st.loginFill = undefined;
+}
+
+/** D-stop: the extension's answer to the replay's secret_fill: on a plain login page (findLoginControl) code presses Login. */
+async function onLoginFilled(st: RunState, ok: boolean) {
+  const f = st.loginFill;
+  const snap = st.snap;
+  if (!f || !ok || f.captcha || !snap || snap.page_sig !== f.sig) return;
+  const btn = findLoginControl(snap, scanGates(snap));
+  if (!btn) return;
+  const site = st.host ?? st.recipe.domains[0];
+  const frame = await tx(st, async (t) => {
+    const [g] = await t.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    if (!g || g.id !== f.gateId || g.kind !== G.LOGIN) return null;
+    const held = await runValueHashes(t, st.runId);
+    const target = approveTargetFor(btn, (x) => held.has(textHash(x)));
+    if (!target) return null;
+    st.loginPress = { gateId: g.id, sig: f.sig, target };
+    await saveState(t, st);
+    const c = await approveCheck(t, st.runId, g.id, { login: true });
+    if (!c.ok) return null;
+    await audit(t, { userId: st.userId, actor: FREE_ACTOR, action: "run.login_click", target: st.runId, detail: `${LOGIN_DETAIL}: gate ${g.id}`.slice(0, 200) });
+    await writeReplayCard(t, st.userId, st.sessionId, pressedLoginCard(site));
+    return c.frame;
+  }).catch((e: unknown) => { logErr("login press", st.runId, e); return null; });
+  if (frame) sendToRun(st.runId, frame);
 }
 
 /** D-stop: does a saved Send / Submit / File stop for the owner on this run's page (lib/stop-policy.ts mustStop)? */
@@ -1435,6 +1502,12 @@ async function draftVersion(st: RunState) {
 
 // ── Missing data (FX6.1): the run waits on a MISSING_DATA hold; the chat card asks; missingDataSaved resumes ──
 
+/** D-stop: a user name saved for this run's site (Settings › Saved logins) stands in for `session.username`. */
+function siteUserSaved(st: RunState, meta: Map<string, RunValueRow>): boolean {
+  const hosts = [...(st.host ? [st.host] : []), ...st.recipe.domains].map((h) => pageHost(h)).filter((h): h is string => !!h);
+  return hosts.some((h) => { const m = meta.get(usernameNameFor(h)); return !!m?.filled && !!m.valid; });
+}
+
 /**
  * Value / file names of the steps from `from` on (branch steps that are off excluded) that the session lacks or holds
  * an invalid value for. Names and validity only: nothing is decrypted here (FX1.3).
@@ -1457,6 +1530,7 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
     if (!name || seen.has(name)) continue;
     seen.add(name);
     if (pmUser && name === PM_USERNAME_NAME) continue;
+    if (name === PM_USERNAME_NAME && siteUserSaved(st, meta)) continue; // D-stop: the user name saved for this site types
     const file = name.startsWith("file.");
     // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
     const lacks = file ? !madeBefore && !(await hasFileSlot(t, { runId: st.runId, sessionId: st.sessionId, slot: name })) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
@@ -1777,7 +1851,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), extractTry: ls.extractTry ?? old?.extractTry, reset: ls.reset, needsRepair: ls.needsRepair, repairWhy: ls.repairWhy, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
+    v4: v4Of(skill.recipe), extractTry: ls.extractTry ?? old?.extractTry, reset: ls.reset, needsRepair: ls.needsRepair, repairWhy: ls.repairWhy, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction, loginPress: ls.loginPress,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };
@@ -2036,6 +2110,13 @@ async function onApproved(st: RunState, ok: boolean) {
   await tx(st, async (t) => {
     const [g] = await t.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    // D-stop (login by code): code's Login press did not land: the user presses Login (the gate stays open, its continue follows).
+    if (g?.kind === G.LOGIN && st.loginPress?.gateId === g.id) {
+      st.loginPress = undefined;
+      await saveState(t, st);
+      if (!ok) await writeReplayCard(t, st.userId, st.sessionId, filledLoginCard(st.runId, st.host ?? st.recipe.domains[0], false));
+      return;
+    }
     const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
     if (!g || !target) return;
     if (ok && g.stepId) markApproved(st.runId, g.stepId);
@@ -2054,6 +2135,7 @@ function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   if (msg.t === "result") return onResult(st, msg);
   if (msg.t === "snapshot") return onSnapshot(st, raw);
   if (msg.t === "approved") return onApproved(st, msg.ok); // M12 J3: never a continue (the extension sends that itself)
+  if (msg.t === "secret_filled") return onLoginFilled(st, msg.ok); // D-stop: the replay's login fill answered (never a continue)
   // A Continue right behind a gate frame must close that gate, not race it.
   const kind = msg.t === "gate" ? msg.gate : undefined;
   if (!kind) st.stale = true; // at once: a decision the loop is making on the old snapshot must not open a gate

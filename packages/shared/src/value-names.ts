@@ -64,6 +64,16 @@ export function secretNameFor(host: string | null | undefined): string {
   return key ? `session.password_${key}`.slice(0, 68).replace(/_+$/, "") : "session.password";
 }
 
+/**
+ * D-stop (Settings › Saved logins): the user name saved for one site ("services.gst.gov.in" -> `session.username_services_gst_gov_in`),
+ * max 60 chars after the prefix. Code types it where the AI named `session.username` on that site's login page (else the profile's
+ * one `session.username`). Not a secret: the AI may see the name, never the value.
+ */
+export function usernameNameFor(host: string | null | undefined): string {
+  const key = (host ?? "").toLowerCase().replace(/:\d+$/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return key ? `session.username_${key}`.slice(0, 68).replace(/_+$/, "") : "session.username";
+}
+
 // ── CORE2-1b: which values belong to the user's profile (everything else belongs to the order) ──
 
 /**

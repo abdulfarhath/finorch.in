@@ -14,8 +14,8 @@
  */
 import { dirOfRects, gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import type { ApproveTarget, Check } from "@orchesh/shared";
-import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
-import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
+import { aimTarget, clickWays, loginFilledHere, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
+import { approveTargetIn, loginTargetIn, secretBoxIn } from "../../../../extension/src/hands";
 import { choose, isChoiceItem, isOpener } from "../../../../extension/src/page/choose";
 import type { Tab } from "./browser";
 
@@ -353,9 +353,9 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
 }
 
 /** J3: the one approved click (pointer way only, never a second way). */
-export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: string): Promise<{ ok: true } | { ok: false; failure: string }> {
+export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: string, login = false): Promise<{ ok: true } | { ok: false; failure: string }> {
   const at = look(tab);
-  const m = approveTargetIn(at.snapshot, at.scan, target, pageSig);
+  const m = login ? loginTargetIn(at.snapshot, at.scan, target, pageSig) : approveTargetIn(at.snapshot, at.scan, target, pageSig);
   if (!("id" in m)) return { ok: false, failure: m.failure };
   const el = at.refs[m.id];
   if (!el) return { ok: false, failure: "not_found" };
@@ -368,7 +368,12 @@ export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: st
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
     nested: !input && el.querySelector(NESTED_SEL) !== null,
   })?.kind;
-  if (!mayApprovedClick(kind)) return { ok: false, failure: "refused" };
+  if (!mayApprovedClick(kind, login)) return { ok: false, failure: "refused" };
+  if (login) {
+    // Same page-side check as execute.ts: the button's form has ONE password box that holds a value (length only); the bench tab is a top frame.
+    const pw = [...(el.closest("form") ?? tab.document).querySelectorAll<HTMLInputElement>('input[type="password"]')];
+    if (!loginFilledHere({ top: true, passwordLengths: pw.map((p) => p.value.length) })) return { ok: false, failure: "gate" };
+  }
   pressOn(tab, el);
   await tab.settle();
   return { ok: true };

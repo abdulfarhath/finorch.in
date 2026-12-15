@@ -2,7 +2,7 @@
 // no chrome.*, no DOM. The look is never sent (a gate is open). Both match by meaning, not by an old id: the page
 // must be the one the server saw (`page_sig`) and exactly ONE element must fit, else nothing is done.
 import type { ApproveTarget } from "@orchesh/shared";
-import { sendControlOk, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import { findLoginControl, sendControlOk, type GateScan, type Snapshot } from "@orchesh/snapshot";
 
 export type Match = { id: number } | { failure: "page_changed" | "not_found" | "refused" };
 
@@ -29,4 +29,19 @@ export function secretBoxIn(snap: Snapshot, scan: GateScan, pageSig: string): Ma
   if (snap.page_sig !== pageSig) return { failure: "page_changed" };
   const boxes = snap.els.filter((e) => e.secret && e.role === "textbox" && scan.controls.get(e.id) === "LOGIN");
   return boxes.length === 1 ? { id: boxes[0]!.id } : { failure: "not_found" };
+}
+
+/**
+ * D-stop (login by code): the Login button code may press after it filled the saved password. Same page fingerprint; the page's
+ * ONE password box (the page checks it is filled); the target (role + label or key) is exactly findLoginControl's button (a plain login page: no
+ * captcha, OTP or other gate, the user name filled, one Login button right after the box). Anything else: nothing is pressed.
+ */
+export function loginTargetIn(snap: Snapshot, scan: GateScan, target: ApproveTarget, pageSig: string): Match {
+  if (snap.page_sig !== pageSig) return { failure: "page_changed" };
+  // The snapshot keeps no state of a password box (V6): the page checks it holds a value before it presses (loginFilledHere).
+  if (!("id" in secretBoxIn(snap, scan, pageSig))) return { failure: "refused" };
+  const el = findLoginControl(snap, scan);
+  if (!el) return { failure: "not_found" };
+  const same = el.role === target.role && (target.label !== undefined ? el.label === target.label : el.label === undefined && el.key === target.key);
+  return same ? { id: el.id } : { failure: "refused" };
 }

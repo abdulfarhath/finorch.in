@@ -412,9 +412,11 @@ export class FakeExtension {
       }
       case "approve_click": {
         const t = this.tabOf();
-        if (this.gate !== "SUBMIT" || !t) return this.send({ t: "approved", ok: false, failure: this.gate !== "SUBMIT" ? "no_gate" : "no_page" });
+        // D-stop (login by code): code's Login press is for the open LOGIN gate (background.ts onApproveClick), never a SUBMIT one.
+        const kind = f.login === true ? "LOGIN" : "SUBMIT";
+        if (this.gate !== kind || !t) return this.send({ t: "approved", ok: false, failure: this.gate !== kind ? "no_gate" : "no_page" });
         const started = tick();
-        const r = await approvedClick(t, f.target as ApproveTarget, f.page_sig);
+        const r = await approvedClick(t, f.target as ApproveTarget, f.page_sig, f.login === true);
         this.acts.push({ runId, tabId: t.id, url: t.url, op: "APPROVED_CLICK", label: f.target.label, role: f.target.role, reply: r.ok ? "ok" : r.failure, at: started });
         if (!r.ok) return this.send({ t: "approved", ok: false, failure: r.failure });
         this.send({ t: "approved", ok: true });

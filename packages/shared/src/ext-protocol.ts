@@ -180,6 +180,12 @@ export const zServerFrame = z.discriminatedUnion("t", [
     seq: zSeq,
     page_sig: zHash,
     target: zApproveTarget,
+    /**
+     * D-stop (login by code): the Login button of the open LOGIN gate, after code filled the saved password. The extension clicks
+     * only in the top frame, on the same page, when the page has ONE filled password box and this is its one Login button
+     * (findLoginControl: no captcha / OTP / other gate on the page). Never set by a user's [Yes].
+     */
+    login: z.literal(true).optional(),
   }),
   /**
    * M12 J4 (D-cc1): fill the login form's ONE password field with the saved secret. The value is the top-level
@@ -412,7 +418,12 @@ export const mayAutoContinue = (kind: string | null | undefined): boolean => !!k
  * Yes the extension clicks). SUBMIT only: PAYMENT, OTP, CAPTCHA, DSC, EVC, AADHAAR, GSK and LOGIN stay the user's (R4).
  */
 export const APPROVE_GATES: readonly string[] = ["SUBMIT"];
-export const mayApprove = (kind: string | null | undefined): boolean => !!kind && APPROVE_GATES.includes(kind);
+/**
+ * D-stop (login by code): `login` = code's own press of a LOGIN gate's Login button after it filled the saved password (never a
+ * card's [Yes]). Every other kind (PAYMENT, OTP, CAPTCHA, signing) is never approved.
+ */
+export const mayApprove = (kind: string | null | undefined, o: { login?: boolean } = {}): boolean =>
+  !!kind && (APPROVE_GATES.includes(kind) || (o.login === true && kind === "LOGIN"));
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A client frame before the socket adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;

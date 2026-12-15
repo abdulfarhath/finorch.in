@@ -5,7 +5,7 @@
  */
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { handoffWords, siteName } from "../../components/templates/handoff"; // relative: node:test has no "@/" alias
-import { GOV_SUBMIT_TERMS } from "@orchesh/shared";
+import { GOV_SUBMIT_TERMS, LOGIN_PRESS_TERMS } from "@orchesh/shared";
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** The words on the button the user approves: its label, or "the submit button" for a control known by its key only. */
@@ -63,6 +63,11 @@ export function filledLoginCard(runId: string, site: string | null | undefined, 
     t: "text", v: 1,
     data: { markdown: `I filled your login. ${what}, then press **${button}**.`, buttons: [{ label: button, action: { type: "continue", runId } }] },
   };
+}
+
+/** D-stop (login by code): code filled the saved login and pressed Login itself (no button: the run goes on). */
+export function pressedLoginCard(site: string | null | undefined): TemplateCardValue {
+  return { t: "text", v: 1, data: { markdown: LOGIN_PRESS_TERMS.pressed(siteName(site)) } };
 }
 
 /** J4: the missing_data label of a site's password (the card shows a masked input and "save for next time"). */

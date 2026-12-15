@@ -85,6 +85,11 @@ export interface RunLoopState {
   approveSig?: string;
   /** D-rev34: the open approve gate's button label (interface text), so the controller names it when the engine is away. */
   approveLabel?: string;
+  /**
+   * D-stop (login by code): a replay's LOGIN gate whose saved password code filled on a plain login page: the Login button code
+   * presses (engine/approve.ts approveCheck `login`). Interface text only (role + label or key), never a value.
+   */
+  loginPress?: { gateId: string; sig: string; target: { role: string; label?: string; key?: string } };
   // Keys the run page reads (apps/web/src/lib/run-view.ts checks them with zod on read; all optional).
   /** Draft skill the run's steps went into (training: runs.skill_id; replay: `drafted` when a repair draft exists). */
   draftSkillId?: string;
@@ -295,6 +300,11 @@ export interface TrainingLoopState {
     seen?: { filled: boolean; regs: Record<string, string[]>; msg?: string };
     /** M12 J4: the login page also shows a captcha (the card says "type the captcha"). */
     captcha?: true;
+    /**
+     * D-stop (login by code): code filled the saved password on a plain login page (no captcha / OTP) and presses its Login button
+     * (`target`): the one approve path a LOGIN gate has (engine/approve.ts approveCheck `login`), never a card's [Yes].
+     */
+    login?: true;
   };
   /** M12 J3: "No, do this instead" on this page: its SUBMIT gate is not opened again until the AI asks to click it. */
   declinedSig?: string;

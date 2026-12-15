@@ -71,7 +71,7 @@ import type { MaskRequest } from "./page/mask.ts";
 import { captureMasked, JPEG_BLACK, paintBoxes, scaledShot, shotAllowed, type Box, type VisionIo } from "./page/vision.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
-import { approveTargetIn, secretBoxIn } from "./hands.ts";
+import { approveTargetIn, loginTargetIn, secretBoxIn } from "./hands.ts";
 import {
   type DownloadInfo, type Pending, PENDING_KEY, belongsToRun, decodeDataUrl, downloadsReply, fromB64, planDownload, readCapped, readWay, serial,
 } from "./downloads.ts";
@@ -1846,16 +1846,19 @@ const partOf = (t: Taken, id: number) => t.parts.find((p) => id >= p.start && id
 async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): Promise<void> {
   const runId = f.run_id;
   const g = await getGate();
-  if ((await getSession()).runId !== runId || !g || g.kind !== zHandoverKind.enum.SUBMIT) return void send({ t: "approved", ok: false, failure: "no_gate" });
+  // D-stop (login by code): `login` = code's own press of the Login button of the open LOGIN gate after the saved password was filled.
+  const login = f.login === true;
+  if ((await getSession()).runId !== runId || !g || g.kind !== (login ? zHandoverKind.enum.LOGIN : zHandoverKind.enum.SUBMIT)) return void send({ t: "approved", ok: false, failure: "no_gate" });
   const look = await localLook();
   if (!look) return void send({ t: "approved", ok: false, failure: "no_page" });
-  const m = approveTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig);
+  const m = login ? loginTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig) : approveTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig);
   const part = "id" in m ? partOf(look.snap, m.id) : undefined;
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
+  if (login && part.frameId !== 0) return void send({ t: "approved", ok: false, failure: "refused" }); // the top frame only, as the fill
   let failure: string | undefined;
   try {
     // D-cc2: only inside this call may CDP run while the SUBMIT gate is held; the flag is cleared and the bar goes after, even on a throw.
-    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId })));
+    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch, ...(login ? { login: true } : {}) }, { frameId: part.frameId })));
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";

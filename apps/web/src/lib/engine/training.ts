@@ -28,16 +28,16 @@ import {
   runValueHashes, runFileSlots, detachStepFiles, dbNowMs,
 } from "@orchesh/db";
 import {
-  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, usernameNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { diffSnapshots, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
 import { govOrUnknownHosts, isGovHost, isPayHost, modeForHosts } from "../gov";
-import { freeMode, FREE_ACTOR, STOP_DETAIL, stopFinalOf } from "../policy";
+import { freeMode, FREE_ACTOR, LOGIN_DETAIL, STOP_DETAIL, stopFinalOf } from "../policy";
 import { mustStop, orderNamesFinal } from "../stop-policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -69,7 +69,7 @@ import {
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
 } from "./step-saver";
 import { seenOf } from "./seen";
-import { VALUE_TTL_MS, loginCtxFor, valueToType } from "./swapin";
+import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
@@ -95,9 +95,9 @@ import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
-import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, pressedLoginCard, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
-import { PM_USERNAME_NAME, hasPmSource, loginPassword, loginUsername, noteLoginTyped, type PmRunner } from "../pwmgr/source";
+import { PM_USERNAME_NAME, hasPmSource, loginPassword, noteLoginTyped, type PmRunner } from "../pwmgr/source";
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, messageLeftInBox, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
@@ -930,7 +930,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     case "ASK": {
       const a = act.ask!;
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
-      if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: code fills it at the gate
+      if (isSecretName(name)) return loginGate(l, intent); // D-stop: no refusal: the LOGIN gate opens and code fills the saved password
       // Filled from the order: the explorer looks again and now sees the name as filled.
       const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it
       // D-choices R2: a fixed choice of the page is asked as a choice (one button per option the page shows).
@@ -975,13 +975,15 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   let file: string | undefined;
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
     const name = nameFrom("session", act.value!);
-    if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
+    if (isSecretName(name)) return loginGate(l, intent); // D-stop: never typed by the AI: the LOGIN gate opens, code fills it
     // CORE3-VALS: the run id is a built-in for code-written recipe steps; an AI act never types it into a page (code fact).
     if (name === RUN_ID_NAME && !l.prefix) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     // #12: a connected password manager may hold the login's user name: code reads it when it types (a miss asks then).
-    const usable = (!!known?.filled && known.valid) || (name === PM_USERNAME_NAME && (await db(l, (t) => hasPmSource(t))));
+    // D-stop: a login's user name saved for this site (Settings › Saved logins) makes `session.username` usable there too.
+    const siteUser = name === PM_USERNAME_NAME && l.host ? (await db(l, (t) => runValueInfo(t, l.runId))).some((v) => v.name === usernameNameFor(pageHost(l.host)) && v.filled && v.valid) : false;
+    const usable = (!!known?.filled && known.valid) || siteUser || (name === PM_USERNAME_NAME && (await db(l, (t) => hasPmSource(t))));
     // CORE2-1 (V-3): the run's own value first. A name the run does not hold yet is looked for in THIS run's order
     // before a profile value is used; a value the run lacks altogether is an ASK, never a block (CARRY_OVER §3).
     if (known?.scope !== "run" && known?.scope !== "built_in") {
@@ -1271,9 +1273,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   // #12 (D-cc1): the AI named the login's user name: it comes from the source that wins (vault or password manager),
   // read before the transaction (a manager is a network call). The AI never sees it (R2).
   const loginHost = a.op === "TYPE" && a.value === PM_USERNAME_NAME ? pageHost(l.host) : undefined;
-  const pmUser = loginHost
-    ? await loginCtxOf(l, loginHost, snap).then((c) => (c ? loginUsername(pmRun(l), l.userId, c) : undefined))
-    : undefined;
+  // D-stop: with no manager, the user name saved for this site (Settings › Saved logins) when there is one (loginUserToType).
+  const pmUser = loginHost ? await loginUserToType(pmRun(l), l.userId, { runId: l.runId }, loginHost, snap?.url_path) : undefined;
   let loginTyped: string | undefined;
   let capped = false;
   const sent = await db(l, async (t) => {
@@ -2131,8 +2132,15 @@ const RUN_ID_NOTE = (intent: string) =>
   `value_not_allowed: "${intent.slice(0, 60)}": the run id is not a value to type on a page. Use a value from the list, or ASK for the one the step needs.`;
 
 /** M12 J4: the explorer's note when it named a password (ASK or TYPE): code fills it at the login gate. */
-const SECRET_NOTE = (intent: string) =>
-  `"${intent.slice(0, 60)}": a password is never asked for or typed by the AI. Use GATE LOGIN: code fills the saved password and the user signs in.`;
+/**
+ * D-stop (15 Dec, owner): the AI named a password (ASK or TYPE of a secret name). It is never typed or asked by the AI and its value
+ * is never read here: the LOGIN gate opens, code fills the saved password into the page's one password box (openTrainingGate), and
+ * presses Login when the page shows no captcha or OTP (onSecretFilled). No saved password: the missing_data card asks once.
+ */
+async function loginGate(l: Live, intent: string): Promise<"done"> {
+  await openTrainingGate(l, "LOGIN", { announce: true, intent });
+  return "done";
+}
 
 /** M12 J4: the login page's ONE password box (a secret LOGIN control); two (sign up) = none. */
 function passwordBox(snap: Snapshot, scan: GateScan): SnapEl | undefined {
@@ -2193,11 +2201,33 @@ async function onSecretFilled(l: Live, ok: boolean) {
   const g = cur?.tr.gate;
   if (!cur || !g || g.filled !== "sent" || !cur.openGate) return;
   const site = cur.ls.site ?? cur.tr.domains[0];
-  await db(l, async (t) => {
-    await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.filled = ok ? "ok" : "failed"; });
+  // D-stop (login by code): a plain login page (no captcha / OTP / other gate, the user name filled, ONE password box and ONE Login
+  // button right after it, on the gate's own page): code presses Login. The extension checks it all again on a fresh look.
+  const snap = l.snap;
+  const btn = ok && cur.openGate === "LOGIN" && !g.captcha && snap && snap.page_sig === g.sig ? findLoginControl(snap, scanGates(snap)) : undefined;
+  const frame = await db(l, async (t) => {
+    const held = btn?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
+    const target = btn ? approveTarget(btn, (s) => held.has(textHash(s))) : undefined;
+    await updateTraining(t, l.runId, (tr) => {
+      if (!tr.gate) return;
+      tr.gate.filled = ok ? "ok" : "failed";
+      if (target) { tr.gate.target = target; tr.gate.login = true; }
+    });
+    if (target) {
+      const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
+      const c = open ? await approveCheck(t, l.runId, open.id, { login: true }) : undefined;
+      if (c?.ok) {
+        await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.login_click", l.runId, `${LOGIN_DETAIL}: gate ${open!.id}`.slice(0, 200));
+        await appendRunCard(t, l.userId, l.sessionId, pressedLoginCard(site), l.runId);
+        return c.frame;
+      }
+      await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.login = undefined; });
+    }
     await appendRunCard(t, l.userId, l.sessionId,
       ok ? filledLoginCard(l.runId, site, !!g.captcha) : gateTurnCard(l.runId, cur.tr.steps.length + 1, cur.openGate!, site), l.runId);
+    return null;
   });
+  if (frame) sendToRun(l.runId, frame);
 }
 
 /**
@@ -2263,6 +2293,17 @@ export function fillLoginNow(runId: string) {
 async function onApproved(l: Live, ok: boolean) {
   const cur = await current(l);
   const g = cur?.tr.gate;
+  // D-stop (login by code): code's Login press. Pressed: the LOGIN gate ends as a user's sign-in does (the extension's continue,
+  // auto-continue watches the page). Not pressed: the user presses Login (the old card); the gate stays open.
+  if (cur && cur.tr.phase === "gate" && cur.openGate === "LOGIN" && g?.login) {
+    if (ok) return;
+    const site = cur.ls.site ?? cur.tr.domains[0];
+    await db(l, async (t) => {
+      await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.login = undefined; });
+      await appendRunCard(t, l.userId, l.sessionId, filledLoginCard(l.runId, site, false), l.runId);
+    });
+    return;
+  }
   if (!cur || cur.tr.phase !== "gate" || !mayApprove(cur.openGate) || !g?.target) return;
   const target = g.target;
   if (ok) {

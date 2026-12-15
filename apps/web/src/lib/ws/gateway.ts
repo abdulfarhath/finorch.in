@@ -59,7 +59,7 @@ export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004,
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** Extension -> server frames the replay loop handles. */
-export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" }>;
+export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" | "secret_filled" }>;
 /** Extension -> server frames the training loop handles (control goes to onControl). */
 export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" | "extract_reply" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
@@ -328,7 +328,6 @@ function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   const h = state.handler;
   if (m.t === "control") return call(c.runId, () => (h?.onControl ? h.onControl(c.runId, m.action) : defaultControl(c, m.action)));
   if (m.t === "manual_step") return; // replay sends no `stuck`, so there is no human step to save
-  if (m.t === "secret_filled") return; // M12 J4: replay sends no `secret_fill`
   if (h) call(c.runId, () => h.onFrame(c.runId, m, r));
 }
 

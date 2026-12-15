@@ -5,7 +5,7 @@ import { scanGates, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { abortedClick, mayApprovedClick, mayFillSecretHere } from "./page/click-check.ts";
+import { abortedClick, loginFilledHere, mayApprovedClick, mayFillSecretHere } from "./page/click-check.ts";
 
 const page = (els: Omit<SnapEl, "id">[], sig = "0123456789abcdef"): Snapshot => ({ page_sig: sig, url_path: "/", els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
 
@@ -99,4 +99,33 @@ test("send-word: an arrow the owner's words named is clicked only next to a fill
   assert.deepEqual(approveTargetIn(far, scanGates(far), { role: "button", key: "k" }, far.page_sig), { failure: "refused" });
   const empty = page([{ role: "button", key: "k" }, { role: "textbox", label: "Type a message", state: "empty" }]);
   assert.deepEqual(approveTargetIn(empty, scanGates(empty), { role: "button", key: "k" }, empty.page_sig), { failure: "refused" });
+});
+
+// ── D-stop: code's own Login press after the saved password ─────────────────────────────────────────────────────────
+import { loginTargetIn } from "./hands.ts";
+import { scanGates as scanOf } from "@orchesh/snapshot";
+
+test("D-stop: a LOGIN press is allowed only on code's own login path; the page checks the top frame and one filled password box", () => {
+  assert.equal(mayApprovedClick("LOGIN", true), true);
+  assert.equal(mayApprovedClick("LOGIN"), false, "a [Yes] never presses Login");
+  for (const k of ["PAYMENT", "OTP", "CAPTCHA", "DSC", "EVC", "AADHAAR", "GSK"]) assert.equal(mayApprovedClick(k, true), false, k);
+  assert.equal(loginFilledHere({ top: true, passwordLengths: [8] }), true);
+  assert.equal(loginFilledHere({ top: false, passwordLengths: [8] }), false, "never in a child frame");
+  assert.equal(loginFilledHere({ top: true, passwordLengths: [0] }), false, "the box is empty: the fill did not land");
+  assert.equal(loginFilledHere({ top: true, passwordLengths: [8, 8] }), false, "two password boxes: sign up");
+});
+
+test("D-stop: loginTargetIn matches only findLoginControl's button on the same page with no captcha", () => {
+  const els = [
+    { id: 0, role: "textbox", label: "User name", state: "filled" },
+    { id: 1, role: "textbox", label: "Password", secret: true },
+    { id: 2, role: "button", label: "Login" },
+  ] as const;
+  const snap = { page_sig: "0123456789abcdef", url_path: "/login", text_hashes: [], els: els.map((e) => ({ ...e })) } as never;
+  const scan = scanOf(snap);
+  assert.deepEqual(loginTargetIn(snap, scan, { role: "button", label: "Login" }, "0123456789abcdef"), { id: 2 });
+  assert.deepEqual(loginTargetIn(snap, scan, { role: "button", label: "Login" }, "fedcba9876543210"), { failure: "page_changed" });
+  assert.deepEqual(loginTargetIn(snap, scan, { role: "button", label: "Sign up" }, "0123456789abcdef"), { failure: "refused" });
+  const withCaptcha = { page_sig: "0123456789abcdef", url_path: "/login", text_hashes: [], els: [...els.slice(0, 2), { id: 2, role: "textbox", label: "Type the characters shown in the image", state: "empty" }, { id: 3, role: "button", label: "Login" }] } as never;
+  assert.deepEqual(loginTargetIn(withCaptcha, scanOf(withCaptcha), { role: "button", label: "Login" }, "0123456789abcdef"), { failure: "not_found" }, "a captcha keeps the press the user's");
 });
