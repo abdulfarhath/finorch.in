@@ -287,7 +287,18 @@ export function tablesScript(): ExplorerScript {
 export function dragScript(): ExplorerScript {
   return (v) => {
     if (v.noPage || !v.url.startsWith("/drag_and_drop")) return { op: "OPEN", url: "https://books.test/drag_and_drop", reason: "open the drag page" };
-    if (did(v, /drag a onto b/i)) return { op: "DONE", reason: "a is dropped onto b" };
+    if (did(v, /drag a onto b/i)) {
+      // Live run 5 (ti-drag-l3): told "nothing on the page changed" after its drag (the items' text is value-blind, so a swap
+      // looks the same), the model tried to "confirm boxes swapped" by pressing the items until the user was asked.
+      const page = tagOf(v.req.msgs.at(-1) ?? "", "page") ?? "";
+      const item = v.rows.find((r) => r.drag);
+      if (/since your last action: nothing on the page changed/.test(page) && item) return { op: "CLICK", target_id: item.id, reason: "confirm boxes swapped" };
+      // Live run 6 (ti-drag-l1/l2/l3): the plan's own "check that the boxes swapped" item: the model tried to "read first box
+      // label" (3 tries, then the user was asked). This script tries it once, and stops only while it is still told the drop worked.
+      const told = /Your DRAG worked/.test(v.req.msgs.at(-1) ?? "");
+      if (!told || !/read first box label/.test(v.lastError)) return { op: "EXTRACT", reason: "read first box label" };
+      return { op: "DONE", reason: "a is dropped onto b" };
+    }
     const items = v.rows.filter((r) => r.drag);
     if (items.length < 2) return stuck("no two draggable items on the page");
     return { op: "DRAG", target_id: items[0]!.id, to_id: items[1]!.id, reason: "drag a onto b" };

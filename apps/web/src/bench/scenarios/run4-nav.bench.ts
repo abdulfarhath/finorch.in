@@ -13,6 +13,7 @@ import { eq, rules, sql, withUser, workSessions, putTaskState } from "@orchesh/d
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
+import { intentReply } from "../harness/brain-policy";
 import { runById } from "../harness/flows";
 import { q } from "../harness/checks";
 import { leave } from "../harness/states";
@@ -220,5 +221,21 @@ scenario("run4:bot-wall-says-the-site-blocks-automated-browsing", ROW, async (w)
   assert.match(said, /video\.test is blocking automated browsing: it asks to confirm you are not a bot/, said.slice(0, 400));
   assert.doesNotMatch(said, /next step in the/i, "no 'do the next step in the tab'");
   assert.deepEqual(await yourTurns(w), [], "no your-turn card: it is no step of the user's");
+  // Live run 5: the card said it, but the chat's last words were "I stopped after the search step, and I do not know why":
+  // the brain's state said "the exact reason is not known". Code keeps the refusal, and the stop fact names it.
+  assert.equal(run?.loopState.training?.refused, "bot_wall", "code keeps why the run stopped");
+  // Live run 6 (main without the fix): the chat's own words right after the stop, with no question asked, were still "The
+  // task stopped, and I do not know why" (yt-play-l1..l4, youtube-play, novice-youtube-typo). That is the run event's sentence.
+  const event = w.model.byTool("brain_reply");
+  assert.ok(event.length > 0, "the stop got the brain's own sentence (the run event)");
+  for (const r of event) assert.match(r.text, /Why it stopped: the site refuses automated browsing/, "the event sentence is told the real reason");
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "question" }, { reply: "The site refuses automated browsing." }) });
+  await w.human.say("why did it stop?");
+  const asked = w.model.byTool("brain_reply");
+  assert.ok(asked.length > 0, "the brain was asked");
+  for (const r of asked) {
+    assert.match(r.text, /Why it stopped: the site refuses automated browsing/, "every brain call after the stop gets the real reason");
+    assert.doesNotMatch(r.text, /Why it stopped: the exact reason is not known/);
+  }
   await leave(w, run as never);
 });

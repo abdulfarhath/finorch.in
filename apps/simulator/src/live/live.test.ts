@@ -179,6 +179,9 @@ test("live tabs: bot checks and sign-in walls are recognised; an ordinary page i
   // Live runs 5 and 6 (myntra-shoes): the site's own near-empty error page is the site's refusal, labelled blocked.
   assert.match(wallReason({ ...s, url: "https://www.myntra.com/", text: "Oops! Something went wrong\nPlease contact your administrator" }) ?? "", /error page/);
   assert.equal(wallReason({ ...s, text: `Oops! Something went wrong ${"a long article about errors ".repeat(20)}` }), null, "a page with content is no error page");
+  // Live run 5: Wikipedia refuses edits from the CI machine's address: the site's block, labelled blocked (not stuck).
+  assert.match(wallReason({ ...s, text: "View source for Wikipedia:Sandbox\nYou do not have permission to edit this page, for the following reason:\nThis IP address range has been globally blocked." }) ?? "", /permission to edit/i);
+  assert.equal(wallReason({ ...s, text: "Editing Wikipedia:Sandbox\nPublish changes" }), null);
 });
 
 test("live tabs: readOnly reads through page.evaluate only, with a time cap; runTabCheck adds the wall", async () => {

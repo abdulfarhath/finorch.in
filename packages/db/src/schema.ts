@@ -181,6 +181,11 @@ export interface TrainingLoopState {
   /** D-119 / M10 I3: hints the user typed in the chat in any live state (max 5 x 200 chars; PII-scanned, no session value). */
   hints?: string[];
   phase:"explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
+  /**
+   * Live run 5: the site itself refused this browser (a bot wall; editing blocked), told on the error card by code. The
+   * chat's stop fact names it (brain/context stopFact), so the last words never say "I do not know why". Code words only.
+   */
+  refused?: "bot_wall" | "edit_blocked";
   /** Failed tries on the current step (R7: max 3). */
   tries: number;
   lastError?: string;

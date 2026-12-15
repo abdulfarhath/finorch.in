@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallMessage, botWallOf, diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -175,6 +175,18 @@ interface Live {
   before?: Snapshot;
   /** The page before the last act that ran, while `snap` is the page right after it (what that act changed). */
   changedFrom?: Snapshot;
+  /**
+   * Live run 5 (ti-drag): the last act was a DRAG the browser saw change the page. The items' own text is value-blind (two
+   * `<para len=1> draggable` rows before and after a swap), so the table said "nothing on the page changed" and the explorer
+   * kept trying to "confirm boxes swapped" until the user was asked. The next explorer call gets the code fact instead.
+   */
+  dropped?: boolean;
+  /**
+   * Live run 6 (ti-drag-l1/l2/l3): told nothing, the explorer tried to "read first box label" (the plan's own "check that the
+   * boxes swapped" item) 3 times until the user was asked, though the tab already showed B | A. The drop fact stays, with no
+   * "nothing changed" line, on every explorer call until a new step is saved or another act works: the saved step count.
+   */
+  dropSteps?: number;
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
   /** Extra looks taken for the in-flight click (the page was not settled). */
@@ -391,11 +403,10 @@ async function advance(l: Live): Promise<void> {
     // Run 4 (live YouTube: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
     // explorer call (it would press "Sign in" or hand the user "the next step"); never a try at the check. A page whose own gate
     // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
-    const wall = snap ? botWallOf(snap) : undefined;
-    if (snap && wall && scanGates(snap).gates.length === 0) {
-      console.log(`training: run ${l.runId} bot wall (${wall}) on ${l.host ?? "the site"}: stopped`);
-      return pauseWith(l, botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall), "UNKNOWN");
-    }
+    const refusal = snap ? botWallRefusal(l, snap) : undefined;
+    if (refusal) return siteRefused(l, refusal);
+    // Live run 5: a refusal said earlier (the user pressed resume and the page moved on) is no reason for a later stop.
+    if (tr.refused) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.refused = undefined; }));
 
     // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
@@ -599,6 +610,9 @@ async function advance(l: Live): Promise<void> {
     if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
 
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
+    if (l.dropped) { l.dropSteps = tr.steps.length; l.dropped = undefined; }
+    const dropped = l.dropSteps !== undefined && l.dropSteps === tr.steps.length; // live run 6: until a new step, not one call
+    if (!dropped) l.dropSteps = undefined;
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
@@ -606,9 +620,10 @@ async function advance(l: Live): Promise<void> {
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
           ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
-          done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
+          done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: dropped ? undefined : l.changedFrom, // live run 5: no false "nothing changed" after a drop
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
+          dropped ? DROP_WORKED_NOTE : undefined,
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
@@ -964,6 +979,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     case "STUCK": {
       // State, not text: no page and no site yet -> the site flow, not a human step (D-101).
       if (!snap) { await noSite(l, intent); return "done"; }
+      // Live run 5: the site refuses this browser (a locked "View source" box, a bot wall): said now, no re-ask, no hand-off.
+      const refusal = handOffRefusal(l, snap);
+      if (refusal) { await siteRefused(l, refusal); return "done"; }
       // M3 C5: STUCK right after "your act WORKED, the page changed" gets one more step (once), then the human step.
       const graced = await db(l, (t) => updateTraining(t, l.runId, (tr) => {
         if (!stuckGrace(tr)) return false;
@@ -1822,6 +1840,8 @@ async function settleAct(l: Live, after: Snapshot) {
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(grew ? { grew: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
+      if (inf.op === "DRAG") l.dropped = true; // the extension answers ok only when the drop changed the page (execute.ts drag)
+      else l.dropSteps = undefined; // another act worked: the drop is no longer the last thing done
       // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
       // the item the model claimed (`plan_step` only marks what is worked on).
       if (ls.plan) ls.planDone = planDoneAfterAct(ls.plan, ls.planDone ?? 0, { op: inf.op, intent: inf.reason, ...(post ? { kind: post.kind } : {}) });
@@ -2735,6 +2755,8 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
 
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
+  const refusal = !o.load && l.snap ? handOffRefusal(l, l.snap) : undefined;
+  if (refusal) return siteRefused(l, refusal);
   await db(l, async (t) => { await endCover(t, l.runId); await updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }); }); // EXT: the owner is asked, so no one-Yes cover goes on
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
@@ -3377,6 +3399,41 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
     return "gate";
   }
   return "go";
+}
+
+/** Live run 5 (ti-drag): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
+export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click, drag or read (EXTRACT) the items to check it: a plan item that only checks the swap is done by this drop. If the goal asked for this drag, answer DONE (code checks the page).";
+
+/** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
+type SiteRefusal = { kind: "bot_wall" | "edit_blocked"; why: string; message: string };
+
+/** Run 4: a bot wall (no gate of its own on the page: a CAPTCHA box stays the user's CAPTCHA gate), as a refusal. */
+function botWallRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
+  const wall = botWallOf(snap);
+  if (!wall || scanGates(snap).gates.length > 0) return undefined;
+  return { kind: "bot_wall", why: wall, message: botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall) };
+}
+
+/**
+ * Live run 5 (wiki-edit): the hand-off would ask the user to type in a box the SITE locked for this browser (Wikipedia: "View
+ * source", "This IP address range has been globally blocked"). Asked only where the run would hand a step over, so a page
+ * that merely shows a block (an order that reads the source) is never stopped by it.
+ */
+function handOffRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
+  const wall = botWallRefusal(l, snap);
+  if (wall) return wall;
+  const block = editBlockOf(snap);
+  return block ? { kind: "edit_blocked", why: block, message: editBlockMessage(pageHost(l.host) ?? l.host ?? "This site", block) } : undefined;
+}
+
+/**
+ * Run 4 / live run 5: plain words and a stop, no explorer call and no hand-off (the site would refuse the user's own try in this
+ * browser too); never a try at a bot check. The kind is kept so the chat's last words name it (brain stopFact), never "I do not know why".
+ */
+async function siteRefused(l: Live, r: SiteRefusal): Promise<void> {
+  console.log(`training: run ${l.runId} ${r.kind} (${r.why}) on ${l.host ?? "the site"}: stopped`);
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.refused = r.kind; }));
+  return pauseWith(l, r.message, "UNKNOWN");
 }
 
 async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN", o: { runCap?: boolean } = {}) {
