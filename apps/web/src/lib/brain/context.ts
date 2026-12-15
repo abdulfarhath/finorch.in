@@ -42,6 +42,8 @@ export type BrainRun = {
   hints?: string[];
   /** D-rev10: the run's page has a password / secret field (pageHasSecret). Code only: never in the prompt. */
   secretField?: boolean;
+  /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
+  refused?: "bot_wall" | "edit_blocked";
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -305,6 +307,10 @@ export function stopFact(r: BrainRun): string | null {
   if (!stopped) return null;
   const op = r.op && /^[A-Z_]{2,12}$/.test(r.op) ? ` The last act was ${r.op}.` : "";
   const tries = r.tries && r.tries > 0 ? ` It tried ${Math.min(r.tries, 9)} time(s).` : "";
+  // Live run 5: the error card said the site refuses this browser; without this line the brain was told "not known" and
+  // ended with "I stopped after the search step, and I do not know why." The site's refusal is the reason, said plainly.
+  if (!w && r.refused === "bot_wall") return "Why it stopped: the site refuses automated browsing (it shows a check that asks to confirm the user is not a bot). FINORCH never tries a bot check, so the task stopped there. The user can open the page in their own browser.";
+  if (!w && r.refused === "edit_blocked") return "Why it stopped: the site does not let this browser edit the page (the page says editing is blocked from this network or there is no permission), so the edit box is locked. FINORCH cannot type there; the block is the site's.";
   if (w?.kind === "gate") return "Why it stopped: a safety rule or gate waits for the user.";
   if (w?.kind === "value") return "Why it stopped: it needs a value from the user.";
   if (w?.kind === "stuck") return `Why it stopped: it could not do this step and the user does it.${tries}${op}`;

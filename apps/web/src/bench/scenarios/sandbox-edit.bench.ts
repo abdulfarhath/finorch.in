@@ -5,11 +5,14 @@
  * simulator/src/practice.ts) checks both pages. Rows:
  *   sandbox:types-and-never-saves   an editable box: the text is typed, the run ends done, nothing is published.
  *   sandbox:read-only-says-why      the "View source" box shows as disabled: no TYPE is sent, the run stops and says the
- *                                   box is read-only (the user can act), the page is untouched.
+ *                                   site's own reason in plain words (live run 5: "This IP address range has been globally
+ *                                   blocked" was told as "the edit box is locked"); no "do it yourself" hand-off, the page
+ *                                   is untouched, and the chat's stop fact names the block (never "I do not know why").
  */
 import "../harness/env";
 import assert from "node:assert/strict";
 import { SANDBOX_HEAD } from "../../../../simulator/src/practice";
+import { intentReply } from "../harness/brain-policy";
 import { lastRun } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -36,5 +39,12 @@ scenario("sandbox:read-only-says-why", {}, async (w) => {
   assert.match(table, /textbox "Wikitext source editor" state=disabled/, "the explorer sees the box as disabled");
   assert.equal(box(w), SANDBOX_HEAD, "the page is untouched");
   const said = JSON.stringify(await w.human.cards());
-  assert.match(said, /read-only/, "the user is told the box is read-only");
+  assert.match(said, /books\.test does not let this browser edit here: the page says this network address is blocked from editing/, "the site's reason in plain words");
+  assert.doesNotMatch(said, /Do this one step yourself/, "no hand-off of a step the site refuses");
+  assert.equal(run.status, "paused", `the run stops (status ${run.status})`);
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "question" }, { reply: "The site blocks editing here." }) });
+  await w.human.say("why did it stop?");
+  const asked = w.model.byTool("brain_reply").at(-1);
+  assert.ok(asked, "the brain was asked");
+  assert.match(asked.text, /Why it stopped: the site does not let this browser edit/, "the chat's words get the real reason, never 'not known'");
 });

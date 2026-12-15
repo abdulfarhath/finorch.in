@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallMessage, botWallOf, diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -385,11 +385,10 @@ async function advance(l: Live): Promise<void> {
     // Run 4 (live YouTube: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
     // explorer call (it would press "Sign in" or hand the user "the next step"); never a try at the check. A page whose own gate
     // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
-    const wall = snap ? botWallOf(snap) : undefined;
-    if (snap && wall && scanGates(snap).gates.length === 0) {
-      console.log(`training: run ${l.runId} bot wall (${wall}) on ${l.host ?? "the site"}: stopped`);
-      return pauseWith(l, botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall), "UNKNOWN");
-    }
+    const refusal = snap ? botWallRefusal(l, snap) : undefined;
+    if (refusal) return siteRefused(l, refusal);
+    // Live run 5: a refusal said earlier (the user pressed resume and the page moved on) is no reason for a later stop.
+    if (tr.refused) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.refused = undefined; }));
 
     // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
@@ -927,6 +926,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     case "STUCK": {
       // State, not text: no page and no site yet -> the site flow, not a human step (D-101).
       if (!snap) { await noSite(l, intent); return "done"; }
+      // Live run 5: the site refuses this browser (a locked "View source" box, a bot wall): said now, no re-ask, no hand-off.
+      const refusal = handOffRefusal(l, snap);
+      if (refusal) { await siteRefused(l, refusal); return "done"; }
       // M3 C5: STUCK right after "your act WORKED, the page changed" gets one more step (once), then the human step.
       const graced = await db(l, (t) => updateTraining(t, l.runId, (tr) => {
         if (!stuckGrace(tr)) return false;
@@ -2695,6 +2697,8 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
 
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
+  const refusal = !o.load && l.snap ? handOffRefusal(l, l.snap) : undefined;
+  if (refusal) return siteRefused(l, refusal);
   await db(l, async (t) => { await endCover(t, l.runId); await updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }); }); // EXT: the owner is asked, so no one-Yes cover goes on
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
@@ -3337,6 +3341,38 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
     return "gate";
   }
   return "go";
+}
+
+/** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
+type SiteRefusal = { kind: "bot_wall" | "edit_blocked"; why: string; message: string };
+
+/** Run 4: a bot wall (no gate of its own on the page: a CAPTCHA box stays the user's CAPTCHA gate), as a refusal. */
+function botWallRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
+  const wall = botWallOf(snap);
+  if (!wall || scanGates(snap).gates.length > 0) return undefined;
+  return { kind: "bot_wall", why: wall, message: botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall) };
+}
+
+/**
+ * Live run 5 (wiki-edit): the hand-off would ask the user to type in a box the SITE locked for this browser (Wikipedia: "View
+ * source", "This IP address range has been globally blocked"). Asked only where the run would hand a step over, so a page
+ * that merely shows a block (an order that reads the source) is never stopped by it.
+ */
+function handOffRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
+  const wall = botWallRefusal(l, snap);
+  if (wall) return wall;
+  const block = editBlockOf(snap);
+  return block ? { kind: "edit_blocked", why: block, message: editBlockMessage(pageHost(l.host) ?? l.host ?? "This site", block) } : undefined;
+}
+
+/**
+ * Run 4 / live run 5: plain words and a stop, no explorer call and no hand-off (the site would refuse the user's own try in this
+ * browser too); never a try at a bot check. The kind is kept so the chat's last words name it (brain stopFact), never "I do not know why".
+ */
+async function siteRefused(l: Live, r: SiteRefusal): Promise<void> {
+  console.log(`training: run ${l.runId} ${r.kind} (${r.why}) on ${l.host ?? "the site"}: stopped`);
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.refused = r.kind; }));
+  return pauseWith(l, r.message, "UNKNOWN");
 }
 
 async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN", o: { runCap?: boolean } = {}) {

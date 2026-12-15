@@ -46,6 +46,19 @@ test("stop facts come from code fields only and never repeat a page-shaped reaso
   assert.ok(!/respond/i.test(stopFact({ ...base, status: "needs_repair", current: "the page did not respond" } as never)!));
 });
 
+test("live run 5: a run code stopped at the site's own refusal says that reason, never 'not known'", () => {
+  const paused = { status: "paused", mode: "training", done: ["search Jai Ho"] };
+  const bot = stopFact({ ...paused, refused: "bot_wall" })!;
+  assert.match(bot, /refuses automated browsing/);
+  assert.match(bot, /never tries a bot check/);
+  assert.doesNotMatch(bot, /not known/);
+  const edit = stopFact({ ...paused, refused: "edit_blocked" })!;
+  assert.match(edit, /does not let this browser edit/);
+  assert.match(edit, /block is the site's/);
+  assert.match(stopFact(paused)!, /not known/, "no refusal: still not known");
+  assert.match(stopFact({ ...paused, status: "waiting_human", refused: "bot_wall", waitingFor: { kind: "gate", gate: "CAPTCHA" } })!, /gate waits/, "a later wait wins over an old refusal");
+});
+
 
 test("CORE3 A3b: null fields, an unknown task_action, extra steps and a full-length reply pass at once (no retry)", () => {
   const r = zBrainOut.parse({

@@ -67,6 +67,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
     ...(waitingFor ? { waitingFor } : {}),
     ...(tr?.hints?.length ? { hints: tr.hints } : {}),
     ...(secretField ? { secretField } : {}),
+    ...(tr?.refused ? { refused: tr.refused } : {}),
   };
 }
 
