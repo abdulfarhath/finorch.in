@@ -151,6 +151,8 @@ interface Raw {
   /** The DATA elements of the source (rows / items / dd). A control inside one is a row action, never a pager. */
   data: DomLike[];
   caption?: string;
+  /** D-pop7d: a numbered list (`<ol>`): markup only. */
+  numbered?: true;
   /** Display headers (value-like or empty ones replaced by `#<i+1>`). */
   headers: string[];
   /** One array per data row, indexed like `headers`. */
@@ -424,7 +426,7 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
     chars += JSON.stringify(row).length;
     rows.push(row);
   }
-  return { kind: "list", headers, rows, rowCount: items.length, cut: items.length > rows.length, data: items.filter((it) => !controlOnly(it, rd)) };
+  return { kind: "list", ...(tagOf(el) === "ol" ? { numbered: true as const } : {}), headers, rows, rowCount: items.length, cut: items.length > rows.length, data: items.filter((it) => !controlOnly(it, rd)) };
 }
 const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
 
@@ -581,6 +583,7 @@ export function scanStructure(root: DomLike, opts: ScanOpts = {}): PageStructure
     index: r.index,
     kind: r.kind,
     ...(r.caption ? { caption: r.caption } : {}),
+    ...(r.numbered ? { numbered: true as const } : {}),
     headers: r.headers,
     rows: r.rowCount,
     shapes: r.headers.map((_, i) => shapeOf(r.rows, i)),

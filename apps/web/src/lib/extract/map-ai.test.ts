@@ -246,3 +246,13 @@ test("live run 6: the map prompt asks for pick on a one-fact goal (first in page
   const ok = checkMap({ ...good(), pick: { header: "Amount", want: "first" } }, page());
   assert.ok(ok.ok && ok.map.pick?.want === "first");
 });
+
+test("D-pop7d: a numbered list is named as such in the map prompt; two bare one-column lists are told apart without page text", () => {
+  const r = mapPrompt("look up serendipity and tell me its first meaning", page({ sources: [
+    { index: 0, kind: "list", headers: ["#1"], rows: 3, shapes: [shape({ n: 3 })] },
+    { index: 1, kind: "list", numbered: true, headers: ["#1"], rows: 2, shapes: [shape({ n: 2 })] },
+  ] }), undefined);
+  assert.match(r.user, /Source 0: list, 3 rows/);
+  assert.match(r.user, /Source 1: numbered list, 2 rows/);
+  assert.match(r.system, /numbered list/);
+});

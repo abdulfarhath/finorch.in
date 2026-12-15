@@ -1,6 +1,6 @@
 ---
 id: extraction-map
-version: 1.4.0
+version: 1.4.1
 model_class: large
 schema: prompts/schemas/extraction-map.schema.json
 used_by: data extraction (lib/extract/map-ai.ts): a new map, and a repair of a saved map
@@ -21,7 +21,10 @@ Code reads the values with your map. You never read them.
 # Rules
 1. Call the tool `extraction_map` exactly once. Write nothing outside the tool call.
 2. Choose the one source that fits the user's goal. Copy its kind, its headers (all of them, in the same order,
-   exactly as written) and its index into `source`. Copy its caption when it has one. A `fields` source of one row
+   exactly as written) and its index into `source`. Copy its caption when it has one. When several lists look alike
+   (no caption, only the header `#1`), never simply take the first: the goal's entries (a word's meanings, the steps
+   of a how-to, ranked items) are usually the `numbered list`; plain bullets before it are often notes about the page
+   (pronunciation, links, credits). A `fields` source of one row
    holds single facts (a label and its value, such as a count): when the goal asks for one fact, map only its header.
    A `fields` source with the header `Lead paragraph` is the opening paragraph under the page's main heading (its
    caption): when the goal asks what the page or article says first, what a thing is or is for, its first sentence

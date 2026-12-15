@@ -94,6 +94,11 @@ export const zSourceInfo = z.strictObject({
   kind: zExtractKind,
   /** Caption / aria-label / the nearest heading before it, when that is static text and not a value. */
   caption: zLabel.optional(),
+  /**
+   * D-pop7d (live run 7, wiktionary-meaning): a numbered list (`<ol>`). Markup only, no text: two lists with one "#1"
+   * column (Wiktionary's Pronunciation bullets and the numbered meanings) differ by it.
+   */
+  numbered: z.literal(true).optional(),
   headers: z.array(zLabel).max(EXTRACT_LIMITS.cols),
   rows: z.int().min(0),
   shapes: z.array(zColShape).max(EXTRACT_LIMITS.cols),

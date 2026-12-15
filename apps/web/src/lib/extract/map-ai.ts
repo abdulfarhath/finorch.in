@@ -31,7 +31,8 @@ const sanSource = (s: SourceInfo): string[] => s.headers.map(san);
 const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
 
 function sourceText(s: SourceInfo): string {
-  const head = `Source ${s.index}: ${s.kind}${s.caption ? `, caption ${q(s.caption)}` : ""}, ${s.rows} row${s.rows === 1 ? "" : "s"}`;
+  // D-pop7d: "numbered" (an <ol>) tells two one-column lists apart without page text (wiktionary: Pronunciation bullets vs meanings).
+  const head = `Source ${s.index}: ${s.numbered ? "numbered " : ""}${s.kind}${s.caption ? `, caption ${q(s.caption)}` : ""}, ${s.rows} row${s.rows === 1 ? "" : "s"}`;
   const cols = s.headers.map((h, i) => {
     const c = s.shapes[i];
     const shape = c ? `cells ${c.n}, empty ${c.empty}, number-like ${c.num}, date-like ${c.date}, id-like ${c.id}, length ${c.len[0]}-${c.len[1]}` : "no shape";

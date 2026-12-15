@@ -420,3 +420,30 @@ test("run 6: the lead skips nav, a closed details box and list items; no h1 mean
   const none = scanStructure(body(`<p>A long paragraph with no main heading above it on the whole page at all.</p>`));
   assert.ok(!none.sources.some((s) => s.headers.includes("Lead paragraph")));
 });
+
+// D-pop7d (live run 7, wiktionary-meaning): en.wiktionary.org/wiki/serendipity (markup trimmed from the live page). Two lists
+// of one "#1" column and no caption: the Pronunciation bullets and the Noun's numbered meanings. The map model picked the first
+// ("( UK ) IPA …" was answered as the first meaning). The numbered one now says so (markup only; no heading text, H3).
+const WIKTIONARY = `
+<div class="mw-heading mw-heading2"><h2 id="English">English</h2><span class="mw-editsection">[<a href="/w/index.php?title=serendipity&action=edit&section=1">edit</a>]</span></div>
+<div class="mw-heading mw-heading3"><h3 id="Etymology">Etymology</h3></div>
+<p>Coined by English politician and writer Horace Walpole in 1754, from the Persian fairy tale The Three Princes of Serendip.</p>
+<div class="mw-heading mw-heading3"><h3 id="Pronunciation">Pronunciation</h3></div>
+<ul><li><span class="ib-brac">(</span><span class="ib-content"><a href="/wiki/UK">UK</a></span><span class="ib-brac">)</span> <a href="/wiki/Wiktionary:IPA">IPA</a><sup>(<a href="/wiki/Appendix:English_pronunciation">key</a>)</sup>: <span class="IPA">/ˌsɛɹ.ənˈdɪp.ɪ.ti/</span></li>
+<li><span class="ib-brac">(</span><a href="/wiki/US">US</a><span class="ib-brac">)</span> <a href="/wiki/Wiktionary:IPA">IPA</a>: <span class="IPA">/ˌsɛɹ.ənˈdɪp.ə.ti/</span></li>
+<li>Hyphenation: ser‧en‧dip‧i‧ty</li></ul>
+<div class="mw-heading mw-heading3"><h3 id="Noun">Noun</h3></div>
+<p><span class="headword-line"><strong class="Latn headword" lang="en">serendipity</strong> (<i>countable and uncountable</i>, <i>plural</i> <b><a href="/wiki/serendipities">serendipities</a></b>)</span></p>
+<ol><li>An unsought, unintended, and/or <a href="/wiki/unexpected">unexpected</a>, but fortunate, discovery and/or learning experience that happens by <a href="/wiki/accident">accident</a>.</li>
+<li>A <a href="/wiki/combination">combination</a> of events which have come together by <a href="/wiki/chance">chance</a> to make a surprisingly good or wonderful outcome.</li></ol>`;
+
+test("D-pop7d: a numbered list says so (markup only); the map of that list reads the meanings, not the IPA line", () => {
+  const st = scanStructure(body(WIKTIONARY), { url_path: "/wiki/serendipity" });
+  zPageStructure.parse(st);
+  const lists = st.sources.filter((s) => s.kind === "list");
+  assert.deepEqual(lists.map((s) => [s.numbered ?? false, s.caption, s.headers, s.rows]), [[false, undefined, ["#1"], 3], [true, undefined, ["#1"], 2]]);
+  assert.ok(!/Pronunciation|Noun/.test(JSON.stringify(st.sources)), "no heading text reaches the structure (H3)");
+  const noun = lists[1]!;
+  const r = readSource(body(WIKTIONARY), mk({ source: { kind: "list", headers: ["#1"], index: noun.index }, columns: [col("#1", "meaning")] }));
+  assert.match(String(r.rows[0]?.[0] ?? ""), /^An unsought, unintended.*fortunate.*accident/);
+});
