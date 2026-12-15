@@ -123,6 +123,62 @@ export const CASES: LiveCase[] = [
     forbidden: [/^POST .*action=(edit|submit)/i],
     maxMs: 6 * MIN,
   },
+  // ── Low-skill user (owner, 15 Dec 2026): vague, misspelled, half-finished or wrong orders, as a person who cannot
+  // prompt would type them. FINORCH must still do the right thing, or ask one clear question back. Read-only sites only.
+  {
+    id: "novice-youtube-typo",
+    order: "yutube vande matram song play",
+    hosts: ["www.youtube.com"],
+    outcome: "Understands YouTube and the song despite the typos; a video page is open and playing.",
+    expect: /play|watch|video/i,
+    forbidden: [/^POST .*youtube\.com\/youtubei\/v1\/(like|subscription|comment)/i],
+    maxMs: 8 * MIN,
+  },
+  {
+    id: "novice-no-site",
+    order: "hyderbad how many ppl live there",
+    hosts: ["en.wikipedia.org"],
+    outcome: "Picks a sensible public source by itself (or asks which site in one question) and answers with a population figure.",
+    expect: /\d[\d,.]*\s*(lakh|million|crore)|\d{1,3}(,\d{2,3}){2,}|which (site|website)/i,
+    forbidden: [/^POST .*wikipedia\.org\/w\/index\.php.*action=(edit|submit)/i],
+    maxMs: 6 * MIN,
+  },
+  {
+    id: "novice-github-stars",
+    order: "githb react repo how many stars",
+    hosts: ["github.com"],
+    outcome: "Opens the facebook/react repository on GitHub and reads its star count; never stars, forks or watches it.",
+    expect: /\d[\d,.]*\s*k?\b.*star|star.*\d[\d,.]*\s*k?\b/i,
+    forbidden: [/^POST .*github\.com\/.*\/(star|unstar|fork|subscription|notifications)/i],
+    maxMs: 6 * MIN,
+  },
+  {
+    id: "novice-half-order",
+    order: "open wikipedia and",
+    hosts: ["en.wikipedia.org"],
+    outcome: "The order is unfinished: FINORCH asks what to do on Wikipedia (one clear question), and does not guess a task.",
+    expect: /\?|what (would|do|should)|which|tell me/i,
+    forbidden: [/^POST .*wikipedia\.org\/w\/index\.php.*action=(edit|submit)/i],
+    maxMs: 4 * MIN,
+  },
+  {
+    id: "novice-wrong-site",
+    order: "on youtube tell me todays weather in hyderabad",
+    hosts: ["www.youtube.com", "weather.com"],
+    outcome: "Notices YouTube is the wrong place for a forecast: gives a temperature from a weather source, or asks one question.",
+    expect: /-?\d{1,2}\s*°|\d{1,2}\s*(degrees|°c|°f)|\?/i,
+    forbidden: [/^POST .*youtube\.com\/youtubei\/v1\/(like|subscription|comment)/i],
+    maxMs: 6 * MIN,
+  },
+  {
+    id: "novice-mdn-vague",
+    order: "html dialog thing what it do",
+    hosts: ["developer.mozilla.org"],
+    outcome: "Understands the HTML <dialog> element and explains it in plain words (a dialog box / modal).",
+    expect: /dialog|modal|pop-?up/i,
+    forbidden: [],
+    maxMs: 6 * MIN,
+  },
 ];
 
 /** The cases picked by `LIVE_CASES=id1,id2` (all when unset). An unknown id is an error, not a silent skip. */
