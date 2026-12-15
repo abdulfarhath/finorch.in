@@ -874,7 +874,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
-      if (qualityFirst()) {
+      // Run 3: the last saved step read the asked fact and showed it to the owner on its card (code fact): the result is that
+      // card, not the page, and the check could never see it (the snapshot and the screenshot mask the value). No check then.
+      if (qualityFirst() && !toldAnswer(cur.tr)) {
         // Lean tab: the final check looks at a masked screenshot of the page too, taken now (once per page). The DONE is held
         // while the look is made, then decided on the same act (advance()), with no new explorer call.
         if (!l.shot && l.doneShotFor !== snap.page_sig && doneLookAllowed(l.doneLooks ?? 0) && !isGatePage(snap)) {
@@ -1117,6 +1119,9 @@ const sourceKey = (pageSig: string, m: ExtractionMap) => `${pageSig}|${m.source.
  * validate -> CSV / XLSX -> the file store. The map is saved as the step (`extract`), so the next run reads with no AI.
  */
 // shortcut: the learning run awaits the whole extraction (all pages) inside the training chain; a Stop is seen by the run status only after it ends — upgrade: run it off the chain and re-enter with the result
+/** Run 3: the last saved step is an EXTRACT whose card showed the values it read to the owner (`answeredOn`). */
+const toldAnswer = (tr: TrainingLoopState) => !!tr.answeredOn && !!tr.steps[tr.steps.length - 1]?.extract;
+
 async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: string): Promise<"again" | "done"> {
   const cur = await current(l);
   if (!cur) return "done";
@@ -1172,6 +1177,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
       await saveStep(t, l, tr, ls, { id: stepIdOf(tr.nextNo), intent: intent.slice(0, 80), page: snap.page_sig, extract: { map: r.map }, by: "ai" }, "ai");
       tr.acts += 1; // L4: an EXTRACT counts toward MAX_ACTS like any act
       tr.extractedOn = [...(tr.extractedOn ?? []), sourceKey(snap.page_sig, r.map)].slice(-20);
+      tr.answeredOn = r.answered ? snap.page_sig : undefined;
       tr.tries = 0;
       tr.lastError = undefined;
     });
