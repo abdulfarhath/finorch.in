@@ -49,6 +49,8 @@ export interface CaseResult {
   attached?: string;
   /** LIVE_REPEAT: 2+ for the same order sent again after the first run (a saved skill can replay it). */
   repeat?: number;
+  /** Runs the harness stopped through the app's run page (left open by an earlier case, or this case's own at its end). */
+  cleanup?: string[];
 }
 
 export interface Preflight { host: string; ok: boolean; detail: string }
@@ -141,6 +143,7 @@ export function renderReport(r: ReportInput): string {
     if (c.tab) out.push("", `Tab check: ${tabCell(c.tab)}${c.tab.url ? ` (\`${cell(c.tab.url, 120)}\`)` : ""}`);
     if (c.video) out.push("", `Video: ${c.video.file ?? "none"} (${c.video.detail})`);
     if (c.attached) out.push("", `File: ${c.attached}.`);
+    if (c.cleanup?.length) out.push("", `Clean-up (the app's run page, as a user stops a run): ${c.cleanup.map((n) => cell(n, 160)).join("; ")}.`);
     if (c.pressed.length) out.push(`Harness pressed for the owner: ${c.pressed.map((p) => `"${cell(p, 60)}"`).join(", ")}.`);
     if (c.steps.length) {
       out.push("", "| t | Step | OK | How | Failure | Step ms | AI turns |", "|---|---|---|---|---|---|---|");
@@ -227,6 +230,18 @@ export function cardWords(card: unknown): { kind: string; text: string; shows?: 
   if (!parts.length) parts.push(`(${kind} card)`);
   const runId = typeof d.runId === "string" ? d.runId : undefined;
   return { kind, text: parts.join(" "), ...(values ? { shows: values } : {}), ...(runId ? { runId } : {}) };
+}
+
+/** A chat card row as the harness reads it: its chat, and the run it names (none for a plain text card). */
+export interface ChatCardRow { role: string; kind: string; text: string; chatId?: string | null; runId?: string }
+
+/**
+ * Only this case's own cards (live run 4: an earlier case's run kept posting your_turn / run_progress cards into the next
+ * case). A card is the case's own when it is in the case's chat (the chat its order went to; unknown = any chat) and it
+ * names no run, or names one of the case's own runs. Pure.
+ */
+export function ownCards<T extends ChatCardRow>(rows: readonly T[], ownRunIds: readonly string[], chatId: string | null): T[] {
+  return rows.filter((r) => (!chatId || !r.chatId || r.chatId === chatId) && (!r.runId || ownRunIds.includes(r.runId)));
 }
 
 /** Cards that are no answer: a site rule question, a wait card, the run's live progress. */

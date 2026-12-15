@@ -12,11 +12,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { chromium, type BrowserContext, type Page, type Route, type Request } from "playwright";
+import { chromium, type BrowserContext, type Dialog, type Page, type Route, type Request } from "playwright";
 import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, pickCases, type LiveCase } from "./cases.ts";
-import { mayPress } from "./policy.ts";
-import { cardWords, finalAnswer, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { acceptsStopConfirm, mayPress } from "./policy.ts";
+import { cardWords, finalAnswer, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { EXT_DIR, REPO, STORED_FILE_SQL, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
@@ -192,13 +192,57 @@ async function panelAllow(panel: Panel, hosts: string[]): Promise<string | null>
   return null;
 }
 
-/** The chat cards since `since`, as kind + plain words. */
-async function chatCards(userId: string, since: Date): Promise<{ created_at: Date; role: string; kind: string; text: string }[]> {
-  const rows = await q<{ created_at: Date; role: string; card: unknown }>("select created_at, role, card from messages where user_id=$1 and created_at >= $2 order by created_at", [userId, since]);
-  return rows.map((r) => ({ created_at: r.created_at, role: r.role, ...cardWords(r.card) }));
+type ChatCard = { created_at: Date; role: string; chatId: string | null; kind: string; text: string; shows?: string; runId?: string };
+
+/** The chat cards since `since`, as kind + plain words, with their chat and the run they name (all chats, all runs). */
+async function chatCards(userId: string, since: Date): Promise<ChatCard[]> {
+  const rows = await q<{ created_at: Date; role: string; chat_id: string | null; card: unknown }>("select created_at, role, chat_id, card from messages where user_id=$1 and created_at >= $2 order by created_at", [userId, since]);
+  return rows.map((r) => ({ created_at: r.created_at, role: r.role, chatId: r.chat_id, ...cardWords(r.card) }));
 }
 
+/** The chat the case's order went to: the chat of the first user message since the case began (null until it is there). */
+const orderChat = (all: readonly ChatCard[]): string | null => all.find((m) => m.role === "user")?.chatId ?? null;
+
+const toRow = (rel: (d: Date) => number) => (m: ChatCard): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "", ...(m.shows ? { shows: m.shows } : {}) });
+
 const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
+
+/**
+ * Stops one open run the way a user does: the app's run page (/runs/<id>) and its "stop" button, confirming the app's own
+ * "Stop this run?" dialog (any other dialog is dismissed). Live run 4: an earlier case's run waiting at a stop kept posting
+ * its cards into the next case. Only the app's page is touched here, never a site. Returns a note for the report.
+ */
+async function stopRun(app: Page, appUrl: string, id: string, status: string): Promise<string> {
+  await app.goto(`${appUrl}/runs/${id}`).catch(() => undefined);
+  await app.waitForLoadState("networkidle").catch(() => undefined);
+  if (!app.url().startsWith(`${appUrl}/runs/`)) return `run ${id} (${status}) left open: its run page did not open`;
+  const btn = app.locator("section.run-card .btns button").filter({ hasText: /^\s*stop\s*$/i }).first();
+  if (!(await btn.isVisible({ timeout: 5000 }).catch(() => false))) return `run ${id} (${status}) left open: its run page shows no stop button`;
+  const onDialog = (d: Dialog) => { void (acceptsStopConfirm(d.message(), app.url(), appUrl) ? d.accept() : d.dismiss()).catch(() => undefined); };
+  app.on("dialog", onDialog);
+  try {
+    await btn.click({ timeout: 5000 }).catch(() => undefined);
+    for (let i = 0; i < 15; i++) {
+      const [r] = await q<{ status: string }>("select status from runs where id=$1", [id]);
+      if (!r || ENDED.has(r.status)) return `stopped run ${id} (was ${status}) with the run page's stop`;
+      await sleep(1000);
+    }
+  } finally {
+    app.off("dialog", onDialog);
+  }
+  return `run ${id} (${status}) left open: the run page's stop did not end it in 15 s`;
+}
+
+/** Stops every run in `ids` (or, with `ids` null, every open run of the user) that has not ended. */
+async function stopOpenRuns(app: Page, appUrl: string, userId: string, ids: string[] | null): Promise<string[]> {
+  if (ids && !ids.length) return [];
+  const open = ids
+    ? await q<{ id: string; status: string }>("select id, status from runs where id = any($1::uuid[]) and not (status::text = any($2::text[])) order by created_at", [ids, [...ENDED]])
+    : await q<{ id: string; status: string }>("select id, status from runs where user_id=$1 and not (status::text = any($2::text[])) order by created_at", [userId, [...ENDED]]);
+  const notes: string[] = [];
+  for (const r of open) notes.push(await stopRun(app, appUrl, r.id, r.status));
+  return notes;
+}
 
 /** Max progress screenshots per case (each change of run, steps, gates, cards or calls takes one, up to this). */
 const MAX_SHOTS = Number(process.env.LIVE_MAX_SHOTS ?? 40);
@@ -274,11 +318,15 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   let why = "";
   let runOutcome: string | null = null;
   let modelAnswered = false;
+  let caseChat: string | null = null;
   const film = new CaseFilm(OUT, c.id, { maxFrames: MAX_FRAMES, keepFrames: process.env.LIVE_KEEP_FRAMES === "1" });
   const site = () => siteTab(app.context().pages(), c.hosts, app, appUrl);
   try {
     const closed = await closeSiteTabs(app);
     if (closed) say(`  closed ${closed} tab(s) left from before`);
+    // A run left open by an earlier case (or a harness error before its clean-up) would post its cards into this case.
+    const left = await stopOpenRuns(app, appUrl, userId, null);
+    if (left.length) { res.cleanup = left.map((n) => `before the case: ${n}`); for (const n of left) say(`  ${n}`); }
     await app.bringToFront();
     await app.goto(`${appUrl}/`);
     await app.waitForLoadState("networkidle").catch(() => undefined);
@@ -302,14 +350,17 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       const steps = ids.length ? await q<{ created_at: Date; step_id: string; ok: boolean; method: string; failure_class: string | null; ms: number | null; ai_turns: number | null }>(
         "select created_at, step_id, ok, method, failure_class, ms, ai_turns from run_steps where run_id = any($1) order by created_at", [ids]) : [];
       const gates = ids.length ? await q<{ kind: string; step_id: string }>("select kind, step_id from gate_events where run_id = any($1) and closed_at is null", [ids]) : [];
-      const msgs = await chatCards(userId, t0);
+      const allCards = await chatCards(userId, t0);
+      caseChat ??= orderChat(allCards);
+      // Only this case's own cards: an older run's your_turn / run_progress reminders are not this case's words or progress.
+      const msgs = ownCards(allCards, ids, caseChat);
       const usage = await q<{ created_at: Date; purpose: string; model: string; input_t: number; output_t: number; ms: number }>(
         "select created_at, purpose, model, input_t, output_t, ms from ai_usage where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
       res.runIds = ids;
       res.runStatus = runs.at(-1)?.status ?? null;
       res.steps = steps.map((s): StepRow => ({ at: rel(s.created_at), stepId: s.step_id, ok: s.ok, method: s.method, failure: s.failure_class, ms: s.ms, aiTurns: s.ai_turns }));
       res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms }));
-      res.cards = msgs.map((m): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "" }));
+      res.cards = msgs.map(toRow(rel));
       const now = JSON.stringify([runs, steps.length, gates, msgs.length, usage.length, current.urls.length]);
       if (now !== sig) {
         sig = now; lastMove = Date.now(); say(`  ${((Date.now() - ms0) / 1000).toFixed(0)}s run ${res.runStatus ?? "-"} steps ${steps.length} gates [${gates.map((g) => g.kind).join(",")}] cards ${msgs.length} calls ${usage.length}`);
@@ -336,7 +387,8 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       if (last && ENDED.has(last.status)) {
         await sleep(3000); // the result card lands just after the status
         const all = await chatCards(userId, t0);
-        res.cards = all.map((m) => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text }));
+        caseChat ??= orderChat(all);
+        res.cards = ownCards(all, ids, caseChat).map(toRow(rel));
         end = "run";
         runOutcome = last.outcome;
         break;
@@ -348,7 +400,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       if (quietAnswer > 0) { end = "chat"; break; }
       if (Date.now() - lastMove > STUCK_MS) {
         end = "stuck";
-        why = `No progress for ${STUCK_MS / 1000} s. Open gates [${gates.map((g) => `${g.kind}@${g.step_id}`).join(", ")}]; last words: ${msgs.at(-1)?.text.slice(0, 200) ?? "-"}`;
+        why = `No progress for ${STUCK_MS / 1000} s. Open gates [${gates.map((g) => `${g.kind}@${g.step_id}`).join(", ")}]; last words: ${lastWords(res.cards)}`;
         break;
       }
       if (Date.now() - ms0 > c.maxMs) { end = "timeout"; why = `Over the case's ${c.maxMs / 60_000} min.`; break; }
@@ -374,6 +426,11 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   await app.screenshot({ path: path.join(OUT, `${c.id}-app.png`), fullPage: true }).catch(() => undefined);
   if (sx) await sx.screenshot({ path: path.join(OUT, `${c.id}-site.png`), timeout: 5000 }).catch(() => undefined);
   await panel.screenshot(path.join(OUT, `${c.id}-panel.png`)).catch(() => undefined);
+  // Each case starts clean: this case's runs that did not end (waiting at a stop, stuck, out of time) are stopped the
+  // way a user stops one, on the app's run page. Read again first: a run may have started after the loop's last read.
+  const own = await q<{ id: string }>("select id from runs where user_id=$1 and created_at >= $2", [userId, t0]).catch(() => [] as { id: string }[]);
+  const stopped = await stopOpenRuns(app, appUrl, userId, [...new Set([...res.runIds, ...own.map((r) => r.id)])]).catch((e: Error) => [`stopping the case's runs failed: ${e.message.split("\n")[0]}`]);
+  if (stopped.length) { res.cleanup = [...(res.cleanup ?? []), ...stopped]; for (const n of stopped) say(`   ${n}`); }
   await closeSiteTabs(app);
   say(`   => ${res.verdict}: ${res.reason}`);
   return res;

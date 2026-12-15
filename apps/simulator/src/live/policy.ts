@@ -39,3 +39,12 @@ export function mentionsHost(text: string, host: string): boolean {
   const shared = /^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$|^(github\.io|blogspot\.com|appspot\.com|vercel\.app|netlify\.app)$/;
   return named.map((d) => d.replace(/^www\./, "")).some((d) => d === h || (h.endsWith(`.${d}`) && !shared.test(d)) || d.endsWith(`.${h}`));
 }
+
+/**
+ * The one dialog the harness ever accepts: the app's own run page asking "Stop this run? Steps already saved stay saved."
+ * after the harness pressed the run page's stop for a case's leftover run (run.ts stopRun). Only on the app's page
+ * (`pageUrl` under `appUrl`); any other dialog, and any dialog on a site, is not accepted here.
+ */
+export function acceptsStopConfirm(message: string, pageUrl: string, appUrl: string): boolean {
+  return pageUrl.startsWith(`${appUrl}/runs/`) && /^Stop this run\?/.test(message.trim());
+}

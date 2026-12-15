@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
-import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, lastWords, levelTotals, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
+import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -356,6 +356,24 @@ test("live run 4: a value the run's card shows is part of the answer; card words
   assert.equal(lastWords([]), "-");
 });
 
+test("live run 4: a case reads only its own runs' cards (an earlier case's open run no longer bleeds in)", () => {
+  // msg-send-l2: httpbin-submit-l2's run (waiting at its stop) posted your_turn / run_progress cards into msg-send's window.
+  const rows = [
+    { role: "assistant", kind: "your_turn", text: "[OTHER] httpbin", chatId: "old", runId: "httpbin-run" },
+    { role: "user", kind: "text", text: "on demoqa.com/text-box send 'hi Asha'", chatId: "new" },
+    { role: "assistant", kind: "run_progress", text: "On demoqa text-box queued", chatId: "new", runId: "msg-run" },
+    { role: "assistant", kind: "text", text: "I stopped before Submit. Press Yes on the card and I click it.", chatId: "new" },
+    { role: "assistant", kind: "your_turn", text: "[OTHER] httpbin", chatId: "new", runId: "httpbin-run" },
+    { role: "assistant", kind: "run_progress", text: "on httpbin forms/post queued", chatId: "old", runId: "httpbin-run" },
+    { role: "assistant", kind: "text", text: "The task waits for a payment step.", chatId: "old" },
+  ];
+  const own = ownCards(rows, ["msg-run"], "new");
+  assert.deepEqual(own.map((r) => r.text), ["on demoqa.com/text-box send 'hi Asha'", "On demoqa text-box queued", "I stopped before Submit. Press Yes on the card and I click it."]);
+  assert.equal(lastWords(own), "I stopped before Submit. Press Yes on the card and I click it.");
+  // Before the order lands the chat is unknown: still no foreign run's card.
+  assert.deepEqual(ownCards(rows, [], null).map((r) => r.runId ?? "-"), ["-", "-", "-"]);
+});
+
 test("live run 4: a question card (missing_data) is asking back at levels 3-4, never a pass at levels 1-2", () => {
   // wiki-open-l4 / gh-file-l4 / novice-no-site: a site-pick card plus "On it. My plan:", no run.
   const cards = [
@@ -382,4 +400,14 @@ test("live run 4: an attached file is seen by its write time (the app replaces a
   // putSessionFile (packages/db work-sessions.ts) updates the row of the same name: only updated_at moves.
   assert.match(STORED_FILE_SQL, /from session_files where user_id=\$1 and updated_at >= \$2/);
   assert.doesNotMatch(STORED_FILE_SQL, /created_at/);
+});
+
+test("live run 4: between cases the harness accepts only the app's own run-page stop confirm, never a site's dialog", () => {
+  const app = "http://localhost:3000";
+  assert.equal(acceptsStopConfirm("Stop this run? Steps already saved stay saved.", `${app}/runs/01a2`, app), true);
+  assert.equal(acceptsStopConfirm("Stop this run? Steps already saved stay saved.", "https://evil.example/runs/1", app), false, "a site's page");
+  assert.equal(acceptsStopConfirm("Stop this run? Steps already saved stay saved.", `${app}/`, app), false, "only on the run page");
+  assert.equal(acceptsStopConfirm("Submit the order?", `${app}/runs/01a2`, app), false);
+  // The stop is never a site press: mayPress still refuses stop / submit on any card.
+  assert.equal(mayPress({ label: "stop", cardText: "Stop this run?" }, ["demoqa.com"]), false);
 });
