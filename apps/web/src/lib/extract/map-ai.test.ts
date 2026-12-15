@@ -236,3 +236,13 @@ test("run 4: the map prompt and tool schema ask for pick on a highest / lowest q
   assert.match(r.system, /`pick`/);
   assert.ok(JSON.stringify(r.tool.input_schema).includes('"pick"'));
 });
+
+test("live run 6: the map prompt asks for pick on a one-fact goal (first in page order, latest year); the schema takes first", () => {
+  const r = mapPrompt("tell me its first meaning", page(), "xlsx");
+  assert.match(r.system, /When the goal asks for ONE fact/);
+  assert.match(r.system, /`want` = `first`/);
+  assert.match(r.system, /latest value of a series/);
+  assert.ok(JSON.stringify(r.tool.input_schema).includes('"first"'));
+  const ok = checkMap({ ...good(), pick: { header: "Amount", want: "first" } }, page());
+  assert.ok(ok.ok && ok.map.pick?.want === "first");
+});
