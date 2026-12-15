@@ -6,7 +6,7 @@
 import { benchEnv } from "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setFreeModeForTest, setLeanShots, setQualityFirst } from "@/lib/policy";
+import { setFreeModeForTest, setLeanShots, setQualityFirst, setStepCalls } from "@/lib/policy";
 import { modeForHosts } from "@/lib/gov";
 import { SIM } from "../../../../simulator/src/pages";
 import { q as sql } from "../harness/checks";
@@ -47,6 +47,7 @@ const SONNET = MODEL_IDS.sonnet;
 const reqs = (w: World, tool: string) => w.model.byTool(tool);
 
 q("models-map-all-opus-by-default", {}, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   // OPUS-ALL (owner 10 Dec 2026): a learning run's explore calls (page reading), checks, plans and chat replies are all Opus.
   await w.human.say(WA);
   const models = (tool: string) => [...new Set(reqs(w, tool).map((r) => r.model))];
@@ -66,6 +67,7 @@ q("models-map-all-opus-by-default", {}, async (w) => {
 });
 
 q("models-map-fast-tier-sonnet-for-pages", {}, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   setModelTier("fast");
   await w.human.say(WA);
   const models = (tool: string) => [...new Set(reqs(w, tool).map((r) => r.model))];
@@ -472,6 +474,7 @@ withQuality("scorecard-sees-a-weaker-page-reader", async () => {
 // M1: a step check that says "no" for a step that already acted never takes the step out and never invites a second act.
 // Fail-without-fix: remove the step on "no" and ask for another way (the old stepCheck).
 q("step-check-no-keeps-the-page-changing-step", {}, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "yes", reason: "ok" } : { happened: "no", reason: "cannot see it" }) });
   const run = await waOrder(w, WA, { save: "message a contact" });
   assert.ok(reqs(w, "effect_check").some((r) => !/whole task/.test(r.text)), "the step checks ran");

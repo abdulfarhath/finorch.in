@@ -119,7 +119,7 @@ export const setLeanShots = (v: boolean | null): void => { leanShotsOverride = v
  */
 export type StepCalls = "one" | "checked";
 /** The shipped default when FINORCH_STEP_CALLS is unset (D-fastA: decided by the fast-a bench). */
-export const STEP_CALLS_DEFAULT: StepCalls = "checked";
+export const STEP_CALLS_DEFAULT: StepCalls = "one";
 let stepCallsOverride: StepCalls | null = null;
 export const stepCalls = (): StepCalls => {
   if (stepCallsOverride) return stepCallsOverride;

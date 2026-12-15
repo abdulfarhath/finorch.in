@@ -16,6 +16,8 @@ export interface AppConfig {
   qualityFirst: boolean;
   leanShots: boolean;
   freeDefault: boolean;
+  /** D-fastA: "one" (one page-reading call per learning step) or "checked" (a step check per step); absent in older reports. */
+  stepCalls?: string;
   /** MODEL_SMALL / MODEL_LARGE and the like, as set in the env (model names, not secrets). */
   env: Record<string, string>;
   error?: string;

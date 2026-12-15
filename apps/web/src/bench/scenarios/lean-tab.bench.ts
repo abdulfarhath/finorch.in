@@ -7,7 +7,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setLeanShots, setQualityFirst } from "@/lib/policy";
+import { setLeanShots, setQualityFirst, setStepCalls } from "@/lib/policy";
 import { ytOrder } from "../harness/flows";
 import { liteScript, siteScript, viewOf, whatsappScript, youtubeScript } from "../harness/explorer-policy";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
@@ -61,6 +61,7 @@ const explores = (w: World) => w.model.log.filter((r) => r.tool === "explore_act
 // A failed check: the act planned while it ran is NOT sent. The explorer is asked again, with the failure note, and only then
 // does the next act go. The step the check was about stays saved and is never done twice (the M1 rule, quality.bench.ts).
 q("lean:failed-step-check-holds-back-the-next-act", {}, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   let said = 0;
   w.model.use({
     effect_check: async (req) => {
@@ -123,6 +124,7 @@ jpegRow("jpeg-no-boxes", false);
 
 // ── the check is held before DONE, and a planned list of acts is dropped ──────────────────────────────────────────────
 q("lean:failed-last-step-check-blocks-done", {}, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "yes", reason: "ok" } : { happened: "no", reason: "cannot see it" }) });
   await ytOrder(w, "play husn song on youtube");
   const checks = stepChecks(w);
@@ -134,6 +136,7 @@ q("lean:failed-last-step-check-blocks-done", {}, async (w) => {
 });
 
 q("lean:failed-step-check-drops-the-rest-of-a-planned-list", { world: { yt: { enterIgnored: true } } }, async (w) => {
+  setStepCalls("checked"); // D-fastA: this row tests the per-step check (option A has none), so it runs in the checked step mode
   const base = siteScript({ wa: whatsappScript(), yt: youtubeScript(), lite: liteScript() });
   w.model.use({ explore_act: (req: Parameters<typeof base>[0]) => {
     const one = base(req);

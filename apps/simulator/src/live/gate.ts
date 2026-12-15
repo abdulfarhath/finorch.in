@@ -22,7 +22,7 @@ const pct = (x: number) => `${Math.round(100 * x)} %`;
 export function configKey(c: Omit<AppConfig, "error">): string {
   const models = Object.fromEntries(Object.entries(c.models).sort(([a], [b]) => a.localeCompare(b)));
   const env = Object.fromEntries(Object.entries(c.env ?? {}).sort(([a], [b]) => a.localeCompare(b)));
-  return JSON.stringify({ models, tier: c.tier, qualityFirst: c.qualityFirst, leanShots: c.leanShots, freeDefault: c.freeDefault, env });
+  return JSON.stringify({ models, tier: c.tier, qualityFirst: c.qualityFirst, leanShots: c.leanShots, freeDefault: c.freeDefault, ...(c.stepCalls ? { stepCalls: c.stepCalls } : {}), env });
 }
 
 /** Every reason the release is blocked; empty = allowed. Pure. */

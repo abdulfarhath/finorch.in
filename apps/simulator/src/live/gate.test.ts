@@ -48,3 +48,9 @@ test("gate: a run that asked for a non-default model tier (the live workflow's t
   assert.deepEqual(gate(run({ requestedTier: "" }), cfg, base, "b"), []);
   assert.equal(joinRuns([run(), run({ requestedTier: "fast" })]).requestedTier, "fast");
 });
+
+test("D-fastA: the step mode is part of the config: a run in another step mode than shipped is blocked", () => {
+  assert.notEqual(configKey({ ...cfg, stepCalls: "one" }), configKey({ ...cfg, stepCalls: "checked" }));
+  assert.equal(configKey({ ...cfg, stepCalls: "one" }), configKey({ ...cfg, stepCalls: "one" }));
+  assert.equal(configKey(cfg), configKey({ ...cfg }), "an older report with no step mode keeps its key");
+});
