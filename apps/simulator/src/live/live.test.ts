@@ -8,7 +8,7 @@ import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage,
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
-import { unpackedExtensionId } from "./stack.ts";
+import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
 
@@ -354,4 +354,10 @@ test("live run 4: a value the run's card shows is part of the answer; card words
   assert.equal(finalAnswer([{ role: "assistant", kind: "text", text: "It has Stars: 251k", shows: "Stars: 251k" }]), "It has Stars: 251k");
   assert.equal(lastWords([{ role: "assistant", kind: "your_turn", text: "[SUBMIT] Press Submit." }]), "[SUBMIT] Press Submit.", "a stuck case with only a wait card still says its words");
   assert.equal(lastWords([]), "-");
+});
+
+test("live run 4: an attached file is seen by its write time (the app replaces a same-name file, created_at stays old)", () => {
+  // putSessionFile (packages/db work-sessions.ts) updates the row of the same name: only updated_at moves.
+  assert.match(STORED_FILE_SQL, /from session_files where user_id=\$1 and updated_at >= \$2/);
+  assert.doesNotMatch(STORED_FILE_SQL, /created_at/);
 });

@@ -19,7 +19,7 @@ import { mayPress } from "./policy.ts";
 import { cardWords, finalAnswer, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
-import { EXT_DIR, REPO, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
+import { EXT_DIR, REPO, STORED_FILE_SQL, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
 
 const STUCK_MS = Number(process.env.LIVE_STUCK_MS ?? 90_000);
 const DEMO_EMAIL = "demo@example.invalid";
@@ -242,7 +242,7 @@ async function attachFile(app: Page, userId: string, since: Date, name: string):
     await input.setInputFiles(file);
   });
   for (let i = 0; i < 30; i++) {
-    const [r] = await q<{ name: string }>("select name from session_files where user_id=$1 and created_at >= $2 order by created_at desc limit 1", [userId, since]);
+    const [r] = await q<{ name: string }>(STORED_FILE_SQL, [userId, since]);
     if (r) return `attached ${name} through the order box (FINORCH calls it ${r.name})`;
     await sleep(1000);
   }

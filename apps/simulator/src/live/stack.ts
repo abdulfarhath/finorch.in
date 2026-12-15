@@ -16,6 +16,14 @@ export function unpackedExtensionId(absPath: string): string {
   return [...hex].map((h) => String.fromCharCode(97 + parseInt(h, 16))).join("");
 }
 
+/**
+ * The case's file as the app stored it. Live run 4: every case shares the demo user's work session, and the app REPLACES a
+ * session file of the same name (putSessionFile updates the row: created_at stays from the first case, updated_at moves),
+ * so the second upload case never saw a "new" row although the app said "attached to this work". The upload is seen by
+ * its write time (updated_at), not by the row's first creation.
+ */
+export const STORED_FILE_SQL = "select name from session_files where user_id=$1 and updated_at >= $2 order by updated_at desc limit 1";
+
 /** The .env as a map (values stay in memory; never printed). */
 export function readEnv(file = path.join(REPO, ".env")): Record<string, string> {
   if (!fs.existsSync(file)) return {};
