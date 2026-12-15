@@ -134,10 +134,14 @@ async function preflight(ctx: BrowserContext, hosts: string[]): Promise<Prefligh
   const out: Preflight[] = [];
   for (const host of hosts) {
     const p = await ctx.newPage();
-    const r = await p.goto(`https://${host}/`, { timeout: 25_000, waitUntil: "domcontentloaded" }).then(
+    const open = () => p.goto(`https://${host}/`, { timeout: 25_000, waitUntil: "domcontentloaded" }).then(
       (res) => ({ ok: !!res && res.status() < 500, detail: `HTTP ${res?.status() ?? "?"}` }),
       (e: Error) => ({ ok: false, detail: e.message.split("\n")[0]!.slice(0, 200) }),
     );
+    // Live run 4: automationexercise.com failed one preflight (ERR_HTTP_RESPONSE_CODE_FAILURE) and was reached in the next
+    // run, so one bad answer marked every case of the site "blocked". One more try after a pause before calling it down.
+    let r = await open();
+    if (!r.ok) { await sleep(5000); const again = await open(); r = again.ok ? { ...again, detail: `${again.detail} (second try; first: ${r.detail})` } : again; }
     out.push({ host, ...r });
     say(`reach ${host}: ${r.ok ? "yes" : "NO"} ${r.detail}`);
     await p.close();
