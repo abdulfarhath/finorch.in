@@ -63,6 +63,8 @@ import { type GateScan, type SnapEl, type Snapshot, mergeFrames, verifyBlack } f
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunView } from "./run-ui.ts";
+import { actGate, controlRefusal, getHandBack, handBack, lookSent, setHandBack, userHasControl } from "./control.ts";
+import { clearBar, onPlanFrame, onTabCheck, updateBar } from "./progress.ts";
 import { waitTabReady } from "./tab-ready.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
@@ -186,6 +188,8 @@ async function endRunLocal(): Promise<void> {
   await forgetRunLocally(); // A4: closes the socket, forgets the run and starts the idle clock now
   await clearRunView();
   await clearGate();
+  await setHandBack(undefined); // panel 6: no hand-back guard outlives its run
+  await clearBar(); // panel 5
 }
 
 /**
@@ -242,7 +246,8 @@ function startAutoWatch(runId: string, kind: HandoverKind): void {
     if (autoWatch?.runId !== runId) return;
     const g = await getGate();
     if ((await getSession()).runId !== runId || !g || g.kind !== kind || Date.now() > until) return stopAutoWatch();
-    if (!g.paused) {
+    // Panel 6: while the user has control the watch only waits (no look, no continue); it goes on after the hand back.
+    if (!g.paused && !controlRefusal(await getRunView(), runId, "auto_continue")) {
       const tabId = await findRunTab();
       const snap = tabId === undefined ? null : await snapshotTab(tabId, null).catch(() => null);
       const look = snap && {
@@ -294,6 +299,24 @@ async function pairDevice(code: string, label: string): Promise<PanelReply> {
   return { ok: true };
 }
 
+/**
+ * Panel 6: the user took control in the app (`on`) or handed it back there. The same local state as the panel's own
+ * Take control / Hand back; the server already knows (it sent this).
+ */
+async function onUserControl(runId: string, on: boolean): Promise<void> {
+  if ((await getSession()).runId !== runId) return;
+  if (on) {
+    ownerHeldAt = Date.now();
+    await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
+    void cdp.release(); // B1: no trusted input, and the bar goes
+    await stopStuckRecorder();
+    return;
+  }
+  if (!userHasControl(await getRunView(), runId)) return;
+  await setHandBack(handBack(runId));
+  await updateRunView(runId, (v) => ({ ...v, phase: "running" }));
+}
+
 async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   if (msg.t === "pair") return pairDevice(msg.code, msg.label);
   if (msg.t === "unpair") {
@@ -333,6 +356,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   if (msg.t === "take_over") {
     if (!runId) return { ok: true };
     ownerHeldAt = Date.now();
+    void abortStep(runId); // panel 6: an act in flight stops now; from here every act in the tab is refused
     await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
     void cdp.release(); // B1: the user drives: no trusted input, and the bar goes
     await stopStuckRecorder();
@@ -341,6 +365,8 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "resume") {
     if (!runId) return { ok: true };
+    // Panel 6: a hand back (the user had control): no act runs until a fresh look of the tab went to the server.
+    if (userHasControl(await getRunView(), runId)) await setHandBack(handBack(runId));
     await updateRunView(runId, (v) => ({ ...v, phase: "running" }));
     await sendDurable(runId, { t: "control", action: "resume" });
     if (!(await getGate())) void queued(() => sendFresh(runId)); // the AI goes on from the page as it is now
@@ -440,6 +466,8 @@ chrome.storage.session.onChanged.addListener((changes) => {
   if (teach) endTeach(teach); // no token left to upload with: the recording is discarded
   void clearGate();
   void clearRunView();
+  void setHandBack(undefined);
+  void clearBar();
   void chrome.storage.session.remove(STUCK_STEP_KEY);
   void chrome.alarms.clear(TICK);
 });
@@ -1134,8 +1162,13 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   const prepare = mode === "prepare" || mode === "demo" || (mode === undefined && (sheet === null || sheet.mode === PREPARE_CHECK));
   let failure: ExecFailure | undefined;
   const before = page?.tabId === tabId && page?.epoch === x?.epoch ? page?.snapshot : undefined;
+  // Panel 6: after a hand back, only an act made on the fresh look runs (else `stale_target` + a fresh snapshot).
+  const hb = await getHandBack();
+  const look = actGate({ held: undefined, handBack: hb, runId: frame.run_id, act: act.success ? act.data : undefined, x });
+  if (look.run && look.next !== hb) await setHandBack(look.next);
   if (!act.success || !x) failure = "invalid_act";
   else if (prepare && act.data.op !== "WAIT") failure = "invalid_act";
+  else if (!look.run) failure = "stale_target";
   else if (tabId === undefined && (pinnedNow(view, frame.run_id) || act.data.op !== "OPEN" || x.back)) {
     // X13: the run tab is on an outside page: nothing runs and nothing is snapshotted there; the server waits.
     // D-rev20 (review 2): a pinned run with no tab never opens or picks another one: `tab_gone` (the server holds it).
@@ -1188,6 +1221,11 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
 
 /** Send the snapshot, remember it, run the gate detector on it, and fire the receipt moment. */
 async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExtra | null, polled: boolean, sheet: Sheet | null): Promise<void> {
+  // Panel 5 / 6: this snapshot is a tab read: the checklist may tick after it, and it is the fresh look after a hand back.
+  void updateBar((b) => onTabCheck(b, runId, Date.now()));
+  const hb = await getHandBack();
+  const armed = lookSent(hb, runId, snap.epoch, snap.snapshot.page_sig);
+  if (armed !== hb) await setHandBack(armed);
   // X12: the top frame's host (the tab URL), so the server can spot a new site. A host only, never a path or query.
   const url = (await chrome.tabs.get(tabId).catch(() => null))?.url;
   const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
@@ -1724,6 +1762,7 @@ setFrameHandler((msg, raw) => {
           await stopStuckRecorder();
           await chrome.storage.session.remove(STUCK_STEP_KEY);
         }
+        if (v.phase === "taken_over") await setHandBack(handBack(run_id)); // panel 6: handed back in the app
         await updateRunView(run_id, (r) => ({ ...r, phase: "running", stuck: undefined }));
       }
     });
@@ -1736,7 +1775,8 @@ setFrameHandler((msg, raw) => {
   if (msg.t === "extract") {
     return void queued(() => relayExtract(msg, {
       findTab: findRunTab,
-      gateOpen: async () => (await getGate()) !== undefined,
+      // Panel 6: a next-page click is an act: refused while the user has control, as while a gate is open.
+      gateOpen: async () => (await getGate()) !== undefined || (msg.op === "next" && !!controlRefusal(await getRunView(), msg.run_id, "extract_next")),
       ask: (tabId, m) => chrome.tabs.sendMessage(tabId, m, { frameId: 0 }),
       send: (frame) => void send(frame),
     }));
@@ -1750,8 +1790,14 @@ setFrameHandler((msg, raw) => {
     void queued(() => onSecretFill(msg, box, deadline)).finally(() => { box.value = undefined; });
     return;
   }
+  if (msg.t === "user_control") {
+    if (msg.on) void abortStep(msg.run_id); // not queued: the act in flight stops now (the queue waits for it)
+    return void queued(() => onUserControl(msg.run_id, msg.on));
+  }
   if (msg.t === "progress") {
-    const { run_id, saved, total, tokens, steps, thumb_step } = msg;
+    const { run_id, saved, total, tokens, steps, thumb_step, plan } = msg;
+    // Panel 5: the checklist; a new tick shows only after a tab read of ours since the frame before (progress.ts).
+    if (plan) void updateBar((b) => onPlanFrame(b, run_id, plan));
     void updateRunView(run_id, (v) => ({
       ...v,
       progress: { saved, steps, ...(total !== undefined ? { total } : {}), ...(tokens !== undefined ? { tokens } : {}) },
@@ -1856,6 +1902,7 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
   const g = await getGate();
   // D-stop (login by code): `login` = code's own press of the Login button of the open LOGIN gate after the saved password was filled.
   const login = f.login === true;
+  if (controlRefusal(await getRunView(), runId, "approve_click")) return void send({ t: "approved", ok: false, failure: "refused" }); // panel 6: the user has the tab
   if ((await getSession()).runId !== runId || !g || g.kind !== (login ? zHandoverKind.enum.LOGIN : zHandoverKind.enum.SUBMIT)) return void send({ t: "approved", ok: false, failure: "no_gate" });
   const look = await localLook();
   if (!look) return void send({ t: "approved", ok: false, failure: "no_page" });
@@ -1891,7 +1938,8 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
 async function onSecretFill(f: Extract<ServerFrame, { t: "secret_fill" }>, box: { value: string | undefined }, deadline: number): Promise<void> {
   const g = await getGate();
   const kindOk = g?.kind === zHandoverKind.enum.LOGIN || g?.kind === zHandoverKind.enum.CAPTCHA;
-  const look = box.value && kindOk && (await getSession()).runId === f.run_id ? await localLook() : null;
+  const mine = !controlRefusal(await getRunView(), f.run_id, "secret_fill"); // panel 6: never while the user has the tab
+  const look = box.value && kindOk && mine && (await getSession()).runId === f.run_id ? await localLook() : null;
   const m = look ? secretBoxIn(look.snap.snapshot, look.scan, f.page_sig) : null;
   const part = look && m && "id" in m ? partOf(look.snap, m.id) : undefined;
   let ok = false;
