@@ -43,6 +43,8 @@ const zEl = z.strictObject({
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   /** Live run 4: a draggable item or inside one (@orchesh/snapshot `SnapEl.drag`, markup only). */
   drag: z.literal(true).optional(),
+  /** Live run 7: a link to a playlist / Mix (@orchesh/snapshot `SnapEl.playlist`, markup only: a `list=` query). */
+  playlist: z.literal(true).optional(),
   /** Replay-lists: the list (markup descriptor) and item place of a link / button in a repeated list (`SnapEl.list` / `item`). */
   list: zListKey.optional(),
   item: z.int().min(0).max(10_000).optional(),

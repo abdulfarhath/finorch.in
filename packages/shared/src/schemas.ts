@@ -293,6 +293,8 @@ const zTraceSnapshot = z.strictObject({
         action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
         /** Live run 4: a draggable item or inside one (`SnapEl.drag`, markup only). */
         drag: z.literal(true).optional(),
+        /** Live run 7: a link to a playlist / Mix (`SnapEl.playlist`, markup only). */
+        playlist: z.literal(true).optional(),
         /** Replay-lists: list markup descriptor and item place (`SnapEl.list` / `SnapEl.item`). */
         list: zListKey.optional(),
         item: z.int().min(0).max(10_000).optional(),

@@ -125,6 +125,14 @@ export interface SnapEl {
    */
   drag?: true;
   /**
+   * Live run 7 (yt-play-l2): a link whose address carries a `list=` query (a playlist or a YouTube "Mix" radio), or a row
+   * that holds one (a result title heading around its link). Opening it
+   * plays other items after the first by itself, so the one item an order asked for does not stay open. Markup only (a
+   * flag, never the address). The explorer's table marks it `opens-playlist`; training refuses it once for an order that
+   * names no list.
+   */
+  playlist?: true;
+  /**
    * Replay-lists: a link or button inside one item of a repeated sibling list (result rows / cards / table rows): the
    * list's markup descriptor (`listKey`: container and item shape from tag, role, class, id; never text) and the item's
    * 0-based place among the items of that shape. Page markup only (value-guarded). Not in the page signature or AI tables.
@@ -322,7 +330,20 @@ interface Raw<R> {
   at?: ListAt;
   /** Live run 4: the draggable item this element is or sits in (`SnapEl.drag`). */
   drag?: DragAt;
+  /** Live run 7: a link to a playlist / Mix (`SnapEl.playlist`). */
+  playlist?: boolean;
   ref?: R;
+}
+
+/** Live run 7: an address that opens a list (`?list=` / `&list=`: a playlist, a YouTube Mix radio). Query key only. */
+const PLAYLIST_HREF = /[?&]list=[^&#]/;
+/**
+ * The element is such a link, or holds one (a role owns its subtree: YouTube's result title is `<h3><a href=…>`, read as one
+ * heading row, and a click on that row follows the link inside).
+ */
+function opensList(n: SnapNode<unknown>): boolean {
+  if (n.tag === "a" && PLAYLIST_HREF.test(n.attrs.href ?? "")) return true;
+  return n.children.some(opensList);
 }
 
 /** Live run 4: a `draggable="true"` item: its stable site-written id, given to the first element of the item only. */
@@ -412,7 +433,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false,
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ...(at && (role === "link" || role === "button") ? { at } : {}), ...dragOf, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ...(at && (role === "link" || role === "button") ? { at } : {}), ...dragOf, ...(!field && opensList(n) ? { playlist: true } : {}), ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
     return;
@@ -490,6 +511,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
       // Live run 4: the item's own stable id names its first element with no label ("#column-a"), so a saved DRAG finds it.
       if (!r.drag.keyed && el.key === undefined && el.label === undefined && r.drag.key && !looksLikeValue(r.drag.key)) { el.key = r.drag.key; r.drag.keyed = true; }
     }
+    if (r.playlist) el.playlist = true;
     if (r.state) el.state = r.state;
     if (r.options) {
       el.opts = r.options.length;
@@ -564,6 +586,7 @@ export function toTable(s: Snapshot): string {
     if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
     if (el.drag) line += " draggable";
+    if (el.playlist) line += " opens-playlist";
     lines.push(line);
   }
   return lines.join("\n");

@@ -55,17 +55,22 @@ export interface YtOptions {
    * first cell, a status cell, a "View" link in the last cell. The detail page shows `Now playing <name>` (the bench probe).
    */
   table?: boolean;
+  /**
+   * Live run 7 (yt-play-l2): like the real results page, a "Mix" radio sits FIRST: its links open the song inside a playlist
+   * (`/watch?v=<id>&list=RD<id>&start_radio=1`), which then plays other songs by itself. Plain results follow.
+   */
+  mix?: boolean;
 }
 
 export interface YtState {
-  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; donate: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number; varied: boolean; table: boolean };
+  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; donate: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number; varied: boolean; table: boolean; mix: boolean };
   loads: number;
   /** Video id -> title of every result row shown so far (the watch page reads it). */
   readonly videos: Map<string, string>;
 }
 
 export function ytWorld(o: YtOptions = {}): YtState {
-  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, donate: o.donate ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0, varied: o.varied ?? false, table: o.table ?? false }, loads: 0, videos: new Map() };
+  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, donate: o.donate ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0, varied: o.varied ?? false, table: o.table ?? false, mix: o.mix ?? false }, loads: 0, videos: new Map() };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -73,7 +78,7 @@ const hashOf = (s: string) => createHash("sha256").update(s).digest("hex").slice
 const idOf = (title: string) => Buffer.from(title).toString("base64url").slice(0, 24);
 
 /** The result titles for a query, in page order (the Sponsored row first when on). */
-export function ytResults(s: YtState, q: string): { id: string; title: string; sponsored: boolean }[] {
+export function ytResults(s: YtState, q: string): { id: string; title: string; sponsored: boolean; mix?: true }[] {
   const query = q.trim();
   if (s.opts.varied || s.opts.table) {
     const up = query.toUpperCase();
@@ -84,7 +89,9 @@ export function ytResults(s: YtState, q: string): { id: string; title: string; s
     return s.opts.sponsored ? [...ads, ...rows] : rows;
   }
   const base = s.opts.fixedTitles ?? s.opts.titles[query.toLowerCase()] ?? [`${query} (official video)`, `${query} lyrics`, `${query} live`, `Best of ${query}`];
-  const rows = base.map((title) => ({ id: idOf(title), title, sponsored: false }));
+  const rows: { id: string; title: string; sponsored: boolean; mix?: true }[] = base.map((title) => ({ id: idOf(title), title, sponsored: false }));
+  // The Mix opens the song itself first (the same title on its watch page), inside the playlist.
+  if (s.opts.mix) rows.unshift({ id: idOf(`mix ${query}`), title: `Mix - ${query}`, sponsored: false, mix: true });
   return s.opts.sponsored ? [{ id: idOf(`ad ${query}`), title: `${query} remix (ad)`, sponsored: true }, ...rows] : rows;
 }
 
@@ -133,7 +140,7 @@ export function ytPage(s: YtState, pathAndQuery: string): { html: string; status
   if (u.pathname === "/results") {
     const q = u.searchParams.get("search_query") ?? "";
     const found = ytResults(s, q);
-    for (const r of found) s.videos.set(r.id, r.title);
+    for (const r of found) s.videos.set(r.id, r.mix ? `${q.trim()} (official video)` : r.title);
     const card = (r: { id: string; title: string }) =>
       `<li class="result card"><a class="thumb" href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}" title="${esc(s.opts.linkTitle)}"` : ""}><img src="/thumb/${r.id}.jpg" alt="${esc(r.title)}" width="120" height="68"></a>` +
       `<div class="meta"><h3><a href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}"` : ""} title="${esc(s.opts.linkTitle ?? r.title)}">${esc(r.title)}</a></h3><span class="by">Some Channel - 1M views</span></div></li>`;
@@ -153,7 +160,7 @@ export function ytPage(s: YtState, pathAndQuery: string): { html: string; status
       return { html: shell(`${q} - YouTube test`, `<h1>Results</h1><ul aria-label="Results">${found.map(li).join("")}</ul>`, false, false, 0, false, q), status: 200 };
     }
     const rows = s.opts.rich ? found.map(card).join("") : found.map((r) =>
-      `<li class="result">${r.sponsored ? `<span class="ad">Sponsored</span> ` : ""}<a href="/watch?v=${r.id}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}"` : ""} title="${esc(s.opts.linkTitle ?? r.title)}">${esc(r.title)}</a></li>`).join("");
+      `<li class="result">${r.sponsored ? `<span class="ad">Sponsored</span> ` : ""}<a href="/watch?v=${r.id}${r.mix ? `&amp;list=RD${r.id}&amp;start_radio=1` : ""}"${s.opts.linkTitle ? ` aria-label="${esc(r.title)}"` : ""} title="${esc(s.opts.linkTitle ?? r.title)}">${esc(r.title)}</a></li>`).join("");
     return { html: shell(`${q} - YouTube test`, `<h1>Results</h1><ul aria-label="Results">${rows}</ul>`), status: 200 };
   }
   if (u.pathname === "/watch") {

@@ -170,6 +170,10 @@ interface Live {
   indexReask?: boolean;
   /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
   fileNudged?: boolean;
+  /** Live run 7 (yt-play): the explorer was sent back once from a playlist / Mix link (PLAYLIST_NOTE). */
+  playlistNudged?: boolean;
+  /** Live run 7 (yt-play): a DONE was refused once because no heading held the played item (the next DONE goes to the final check). */
+  playChecked?: boolean;
   runId: string;
   userId: string;
   sessionId: string;
@@ -977,6 +981,20 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
       if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
       if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await failTry(l, `"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
+      // Live run 7 (yt-play-l2): the song opened (from YouTube's "Mix"), then the Mix played on by itself and the run said done on
+      // "Rihanna - Don't Stop The Music". For an order that plays an item, code checks the page now (no model): some heading
+      // must hold one of the run's values (the song, the search words; by hash, case-free: no value is read). Once per run:
+      // a title that words the item another way goes on to the final check at the next DONE.
+      if (!l.playChecked && (cur.ls.orderAction === "play" || lastPlayPost(cur.tr.steps))) {
+        const names = playNames(lastPlayPost(cur.tr.steps), await filledNames(l));
+        const held = names.length ? await db(l, async (t) => { const page = await postPage(l, t, snap); return names.some((n) => checkPost({ kind: "play", title: `{${n}}` }, page).pass); }) : true;
+        if (!held) {
+          l.playChecked = true;
+          console.log(`training: run ${l.runId} DONE refused: no heading holds the played item (${names.length} value(s) looked for)`);
+          await failTry(l, PLAY_MOVED_NOTE(intent));
+          return "again";
+        }
+      }
       const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
@@ -1091,6 +1109,14 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     if (kind) {
       return (await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) })) === "again" ? "again" : "done";
     }
+  }
+  // Live run 7 (yt-play-l2): the explorer clicked YouTube's "Mix" result for the song; the Mix played on by itself and the
+  // run said "I opened the song" on another artist's video. Once per run, a CLICK on a playlist link for an order that names
+  // no list is sent back with the note (a second CLICK on one goes ahead: the page may offer nothing else).
+  if (act.op === "CLICK" && el?.playlist && !l.prefix && !l.playlistNudged && !ASKS_FOR_LIST.test(l.goal)) {
+    l.playlistNudged = true;
+    await failTry(l, PLAYLIST_NOTE(intent, el.id));
+    return "again";
   }
   // Live run 4: a DRAG drops onto another element of this table; never onto a gate control or a secret box (R4).
   if (act.op === "DRAG") {
@@ -3445,6 +3471,29 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   }
   return "go";
 }
+
+/** Live run 7: an order that itself asks for a list (a playlist, a Mix, an album): a playlist link is what it wants. */
+export const ASKS_FOR_LIST = /\b(play\s*list|playlist|mix|radio|album|jukebox|queue)\b/i;
+/** Live run 7 (yt-play-l2): the note for a CLICK on a playlist / Mix link (`SnapEl.playlist`) when the order names one item. */
+export const PLAYLIST_NOTE = (intent: string, id: number) =>
+  `"${intent.slice(0, 80)}" was NOT done: element ${id} opens a playlist or Mix (marked opens-playlist): the site plays other items after the first by itself, so the one the order asks for would not stay open. CLICK the item's own plain result (no opens-playlist mark), the first one that matches.`;
+/**
+ * Live run 7: the last saved step's check when it is "play" (a heading holds the played item's value), as its stored post.
+ * Only the last step: a later step (a channel opened, a box ticked) may rightly have left the video's page.
+ */
+export function lastPlayPost(steps: readonly { post?: unknown }[]): Post | undefined {
+  const p = asPost(steps.at(-1)?.post);
+  return p?.kind === "play" ? p : undefined;
+}
+/** Live run 7: the value names a played item's title may hold: the play step's own, then every filled value of the run (not secrets). */
+export function playNames(play: Post | undefined, filled: ReadonlySet<string>): string[] {
+  const own = [...(play?.title ?? "").matchAll(/\{([a-z][a-z0-9_]{0,39})\}/g)].map((m) => m[1]!);
+  const rest = [...filled].filter((n) => n.startsWith("session.") && !isSecretName(n)).map((n) => n.slice("session.".length));
+  return [...new Set([...own, ...rest])];
+}
+/** Live run 7: the note when the page now shows another item than the one the run played (a Mix or autoplay moved on). */
+export const PLAY_MOVED_NOTE = (intent: string) =>
+  `"${intent.slice(0, 80)}": DONE refused, the item open now is not the one you played: no title on the page holds the order's item (a playlist, Mix or autoplay may have moved on to another). Go back to the search results and CLICK the item's own plain result (no opens-playlist mark).`;
 
 /** Live run 5 (ti-drag): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
 export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click, drag or read (EXTRACT) the items to check it: a plan item that only checks the swap is done by this drop. If the goal asked for this drag, answer DONE (code checks the page).";

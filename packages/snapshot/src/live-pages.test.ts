@@ -62,3 +62,31 @@ test("live run 6 (demoqa-text): demoqa's refused email box reads as a field in e
   assert.equal(box(ok)?.state, "empty", "the same box before Submit is no error");
   assert.ok(!/field-error/.test(toBudgetTable(bad).text), "the class name itself never reaches the table");
 });
+
+// Live run 7 (yt-play-l2, main 9ba4593): youtube.com/results?search_query=Jai+Ho, trimmed. A "Mix" radio lockup sits among
+// the videos; its thumbnail and title links open /watch?v=…&list=RD…&start_radio=1 (a playlist that plays on by itself).
+const YT_RESULTS = `
+<ytd-video-renderer class="style-scope ytd-item-section-renderer"><div id="dismissible">
+<a id="thumbnail" class="yt-simple-endpoint" href="/watch?v=Yc5OyXmHD0w&amp;pp=ygUGSmFpIEhv"><img alt="" src="x.jpg"></a>
+<h3 class="title-and-badge"><a id="video-title" class="yt-simple-endpoint" title="A.R. Rahman - Jai Ho" href="/watch?v=Yc5OyXmHD0w&amp;pp=ygUGSmFpIEhv"><yt-formatted-string>A.R. Rahman - Jai Ho</yt-formatted-string></a></h3>
+</div></ytd-video-renderer>
+<yt-lockup-view-model class="ytd-item-section-renderer lockup"><div class="yt-lockup-view-model">
+<a href="/watch?v=Yc5OyXmHD0w&amp;list=RDYc5OyXmHD0w&amp;start_radio=1" class="yt-lockup-view-model__content-image" aria-hidden="true" tabindex="-1"><img alt="" src="y.jpg"></a>
+<div class="yt-lockup-metadata-view-model"><h3 title="Mix – Jai Ho"><a href="/watch?v=Yc5OyXmHD0w&amp;list=RDYc5OyXmHD0w&amp;start_radio=1" class="yt-lockup-metadata-view-model__title"><span>Mix – Jai Ho</span></a></h3></div>
+</div></yt-lockup-view-model>
+<a href="/playlist?list=PL0123456789abc">View full playlist</a>
+<a href="/watch?v=abc&amp;t=30s&amp;listen=1">Listen</a>`;
+
+test("live run 7 (yt-play): a row that opens a playlist / Mix is marked; a plain video result is not", () => {
+  const s = live(YT_RESULTS, "https://www.youtube.com/results?search_query=Jai+Ho");
+  // The result titles are <h3><a …></a></h3>: one heading row each (a click on it follows the link inside).
+  const row = (label: string) => s.els.find((e) => e.label === label);
+  assert.equal(row("Mix – Jai Ho")?.playlist, true, "the Mix title row is marked");
+  assert.equal(row("A.R. Rahman - Jai Ho")?.playlist, undefined, "the plain video result is not");
+  const links = s.els.filter((e) => e.role === "link");
+  assert.equal(links.filter((e) => e.playlist).length, 1, "the /playlist?list= link is marked; '&listen=' is not a list");
+  const table = toBudgetTable(s, 100_000, undefined, true).text;
+  assert.match(table, /"Mix – Jai Ho" opens-playlist/);
+  assert.doesNotMatch(table, /"A.R. Rahman - Jai Ho" opens-playlist/);
+  assert.doesNotMatch(table, /RDYc5|start_radio|list=/, "the address never reaches the table (a flag only)");
+});
