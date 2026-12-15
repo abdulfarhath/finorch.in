@@ -66,6 +66,8 @@ const zOut = z.object({
   answers: z.array(z.object({ name: z.string().max(120), quote: z.string().max(400).nullable(), role: z.enum(["person", "message", "other"]) })).max(20),
 });
 type OrderAnswer = z.output<typeof zOut>["answers"][number];
+/** Who a value of the order is: the person the thing goes to, the message that is said, or anything else. */
+export type ValueRole = OrderAnswer["role"];
 
 /** The order's own characters for `quote`, or null when the quote is not a piece of the order. */
 function verifyQuote(order: string, quote: string | null): string | null {
@@ -95,7 +97,16 @@ function withoutLabel(quote: string | null, label: string): string | null {
   return rest || quote;
 }
 
-type OrderFilled = { name: string; label: string; quote: string };
+const wordsIn = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** The value's words, all of them and in order, are words of the name (`session.chinnu` = "chinnu"). */
+export function nameIsValue(name: string, value: string): boolean {
+  const n = wordsIn(name.replace(/^session\./, "")), v = wordsIn(value);
+  if (!v.length) return false;
+  for (let i = 0; i + v.length <= n.length; i++) if (v.every((w, j) => n[i + j] === w)) return true;
+  return false;
+}
+
+type OrderFilled = { name: string; label: string; quote: string; role?: ValueRole };
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -145,7 +156,7 @@ export function acceptAnswers(
     taken.push(span);
     kept.add(c.it.name);
   }
-  return checked.filter((c) => kept.has(c.it.name)).map((c) => ({ name: c.it.name, label: c.it.label, quote: c.quote }));
+  return checked.filter((c) => kept.has(c.it.name)).map((c) => ({ name: c.it.name, label: c.it.label, quote: c.quote, role: c.role }));
 }
 
 /**
@@ -201,6 +212,10 @@ export async function fillFromOrder(
     if (opts.accept && !opts.accept(f)) continue;
     const c = checkValue(f.name, f.quote);
     if ("error" in c) continue;
+    // R2: a name that IS its own value ("session.chinnu" from a plan item "Search chinnu") would carry the value into
+    // recipes and every later AI call: never filled. All the value's words, in order, in the name ("session.song" for
+    // "husn song" is a kind, not the value).
+    if (nameIsValue(f.name, c.value)) continue;
     await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: f.name, value: c.value, source: "order", label: f.label });
     saved.push(f);
   }
@@ -266,16 +281,43 @@ const proposeTool: CodeTool = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["name", "label", "quote"],
-          properties: { name: { type: "string", maxLength: 80 }, label: { type: "string", maxLength: 60 }, quote: { type: "string", maxLength: 400 } },
+          required: ["name", "label", "quote", "role"],
+          properties: {
+            name: { type: "string", maxLength: 80 }, label: { type: "string", maxLength: 60 }, quote: { type: "string", maxLength: 400 },
+            // Owner 15 Dec ("send hi to <person>" typed "hi" into the contact search): who the value is, as in order_values.
+            role: { type: "string", enum: ["person", "message", "other"] },
+          },
         },
       },
     },
   },
 };
 const zPropose = z.object({
-  values: z.array(z.object({ name: z.string().max(80), label: z.string().max(60), quote: z.string().max(400) })).max(8),
+  values: z.array(z.object({ name: z.string().max(80), label: z.string().max(60), quote: z.string().max(400), role: z.enum(["person", "message", "other"]) })).max(8),
 });
+
+/** Order of who keeps a contested piece of the order: the message, then anything else, then a person (a person is never the message). */
+const roleRank = (r: ValueRole) => (r === "message" ? 0 : r === "person" ? 2 : 1);
+
+/**
+ * Pure (owner 15 Dec, "send hi to <person> on whatsapp": session.contact = "hi" was typed into the contact search): which
+ * proposals keep their piece of the order. A proposal whose quote can sit only on the SAME place of the order as a value
+ * of another role is dropped (contact "hi" and message "hi" for one "hi": the message keeps it, the contact is asked or
+ * read later from the step). The same word at two places fills both; two names of one role may share a place. The AI's
+ * roles decide, no word list. Returns the indexes of the proposals kept.
+ */
+export function keepProposals(text: string, props: readonly { quote: string; role: ValueRole }[]): Set<number> {
+  const taken: { span: [number, number]; role: ValueRole }[] = [];
+  const kept = new Set<number>();
+  const order = props.map((p, i) => ({ p, i })).sort((a, b) => roleRank(a.p.role) - roleRank(b.p.role) || a.i - b.i);
+  for (const { p, i } of order) {
+    const span = freeSpan(text, p.quote, taken.filter((t) => t.role !== p.role).map((t) => t.span));
+    if (!span) continue;
+    taken.push({ span, role: p.role });
+    kept.add(i);
+  }
+  return kept;
+}
 
 /**
  * A learning run (no saved skill) is created from an order: ONE small-model call names the values the order gives
@@ -302,24 +344,31 @@ export async function proposeFromOrder(
     throw e;
   }
   const held = new Map((await tx.select({ name: runValues.name, token: runValues.vaultToken, valid: runValues.valid }).from(runValues).where(eq(runValues.runId, ctx.runId))).map((r) => [r.name, r]));
-  const saved: OrderFilled[] = [];
+  const cands: { name: string; label: string; quote: string; value: string; role: ValueRole }[] = [];
   const seen = new Set<string>();
   for (const p of out.values) {
     const label = p.label.replace(FROM_ORDER, "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (seen.has(p.name) || !label || !isSessionValueName(p.name) || isBuiltInValue(p.name) || deniedName(p.name, label)) continue;
     seen.add(p.name);
-    const h = held.get(p.name);
-    if (h?.token && h.valid) continue; // never overwrite a value the run holds (the user's own typing wins)
     const quote = withoutLabel(verifyQuote(text, p.quote), label);
     if (!quote) continue;
     const c = checkValue(p.name, quote);
     if ("error" in c) continue;
     // R2: a name that holds the value ("session.chinnu") would carry it into recipes and every later AI call: dropped.
     if (textHoldsValue(p.name.slice("session.".length), c.value)) continue;
+    cands.push({ name: p.name, label, quote, value: c.value, role: p.role });
+  }
+  // One piece of the order is one value: a person never takes the message's place (keepProposals).
+  const kept = keepProposals(text, cands);
+  const saved: OrderFilled[] = [];
+  for (const [i, p] of cands.entries()) {
+    if (!kept.has(i)) continue;
+    const h = held.get(p.name);
+    if (h?.token && h.valid) continue; // never overwrite a value the run holds (the user's own typing wins)
     // A label that holds it ("chinnu") is replaced by the name's own words.
-    const safe = textHoldsValue(label, c.value) ? labelOfName(p.name) : label;
-    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: p.name, value: c.value, source: "order", label: safe });
-    saved.push({ name: p.name, label: safe, quote });
+    const safe = textHoldsValue(p.label, p.value) ? labelOfName(p.name) : p.label;
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: p.name, value: p.value, source: "order", label: safe });
+    saved.push({ name: p.name, label: safe, quote: p.quote, role: p.role });
   }
   return saved;
 }

@@ -259,6 +259,11 @@ export interface TrainingLoopState {
   /** ASK: value / file names the run waits for. */
   ask?: string[];
   /**
+   * Owner 15 Dec: who each value the order gave is, as the AI read it (person / message / other), by value NAME. Never a
+   * value. decide() refuses a TYPE of a `message` value into a search box (the contact is searched, not the message).
+   */
+  valueRoles?: Record<string, "person" | "message" | "other">;
+  /**
    * D-158: lines about files the site downloaded in this run (kept as evidence or skipped), newest last, max 3. Names
    * with digit parts masked and the type only, never the content (R2/R3); the explorer sees them as a note.
    */

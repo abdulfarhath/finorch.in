@@ -184,7 +184,7 @@ export interface HandleDeps {
    * (another task or another site: a new order), `same_task` (the words go to the run), `unknown` (no stored action, no
    * action from the brain: ask). Absent (tests of other rows): same_task.
    */
-  sameTask?(chatId: string, said: { action?: string; site?: string; waiting?: boolean }): Promise<"order" | "same_task" | "unknown">;
+  sameTask?(chatId: string, said: { action?: string; site?: string; waiting?: boolean; /** Owner 15 Dec: the user's own words (a site they name that is not the run's is a new order). */ words?: string }): Promise<"order" | "same_task" | "unknown">;
   /** D-rev28: the live run's short name for the question ("Is this for the running <name> task …?"). */
   runName?(chatId: string): Promise<string | null>;
   /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
@@ -535,7 +535,9 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   if (forRun && deps.sameTask) {
     // D-choices R4: the run waits for the owner (stuck, a question, their turn): words that name no other task are its.
     const waiting = view.wait !== null && OWNER_WAITS.has(view.wait);
-    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}), ...(waiting ? { waiting } : {}) });
+    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}), ...(waiting ? { waiting } : {}),
+      // Owner 15 Dec: a steer's own words are read for another site (an answer is a value: a site named in it is data).
+      ...(picked.intent.intent === "steer" ? { words: event.text } : {}) });
     if (v === "unknown") {
       return done(view, { intent: null, action: null, ok: false, ...(await whichTask(chatId, event.text, picked.intent.intent === "answer" ? "answer" : "steer", deps)) });
     }

@@ -151,9 +151,9 @@ const runValueRowsOf = async (w: World, runId: string) =>
 
 scenario("a-proposed-name-or-label-that-holds-the-value-is-not-kept", {
   world: { model: { order_propose: () => ({ values: [
-    { name: "session.chinnu", label: "chinnu", quote: "chinnu" },
-    { name: "session.contact", label: "chinnu", quote: "chinnu" },
-    { name: "session.message", label: "Message", quote: "hi" },
+    { name: "session.chinnu", label: "chinnu", quote: "chinnu", role: "person" },
+    { name: "session.contact", label: "chinnu", quote: "chinnu", role: "person" },
+    { name: "session.message", label: "Message", quote: "hi", role: "message" },
   ] }) } },
 }, async (w) => {
   await w.human.say(WA);
@@ -180,10 +180,10 @@ const ofRun = async (w: World) => {
 
 scenario("propose-refuses-built-in-secret-and-unquoted-values", {
   world: { model: { order_propose: () => ({ values: [
-    { name: "session.run_id", label: "Run id", quote: "hi" },
-    { name: "session.password", label: "Password", quote: "hi" },
-    { name: "session.card_holder", label: "Card holder", quote: "hi" },
-    { name: "session.contact", label: "Contact", quote: "bob" },
+    { name: "session.run_id", label: "Run id", quote: "hi", role: "other" },
+    { name: "session.password", label: "Password", quote: "hi", role: "other" },
+    { name: "session.card_holder", label: "Card holder", quote: "hi", role: "other" },
+    { name: "session.contact", label: "Contact", quote: "bob", role: "person" },
   ] }) } },
 }, async (w) => {
   await w.human.say(WA); // the run creation made the same proposals
@@ -198,7 +198,7 @@ scenario("propose-refuses-built-in-secret-and-unquoted-values", {
 // invariants off: the run was driven with the wrong value on purpose (I3), and the order text a correction is read from holds the new value (I9).
 scenario("a-correction-changes-the-order-values-of-the-run", {
   invariants: false,
-  world: { model: { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }] }) } },
+  world: { model: { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi", role: "person" }] }) } },
 }, async (w) => {
   await w.human.say(WA);
   const ctx = await ofRun(w);
@@ -236,7 +236,7 @@ scenario("propose-keeps-a-value-the-user-typed", {}, async (w) => {
   await w.human.say(WA);
   const ctx = await ofRun(w);
   await putRunValue(w.db.owner as unknown as Tx, { userId: ctx.userId, runId: ctx.runId, name: "session.contact", value: "Ravi", source: "you", label: "Contact" });
-  w.model.use({ order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "chinnu" }] }) });
+  w.model.use({ order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "chinnu", role: "person" }] }) });
   const got = await proposeFromOrder(w.db.owner as unknown as Tx, ctx, "message chinnu saying hi on whatsapp");
   assert.deepEqual(got, [], "nothing saved over it");
   assert.equal((await runValueRowsOf(w, ctx.runId)).find((r) => r.name === "session.contact")?.source, "you");
@@ -309,13 +309,16 @@ const stuckAfterSearch = (): ExplorerScript => {
     return !hinted && v.done.some((d) => /search/i.test(d)) && !v.noPage ? { op: "STUCK", reason: "the search shows no chat" } : base(v);
   };
 };
-const WRONG_CONTACT = { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi" }, { name: "session.message", label: "Message", quote: "hi" }] }) };
+// Owner 15 Dec: a contact and a message on the same "hi" can no longer both be proposed (the message keeps it). The wrong
+// contact here is the case code cannot see: the AI said "hi" is the person and nothing else claimed it.
+const WRONG_CONTACT = { order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "hi", role: "person" }] }) };
+const MESSAGE_HI = { name: "session.message", quote: "hi", role: "message" };
 const steerWords = (msg: string, _state: string, req: Parameters<typeof intentReply>[0]) =>
   /^(search for chinnu|click the search icon)/i.test(msg) ? intentReply(req, { intent: "steer", hint: msg }) : null;
 
 scenario("a-spoken-correction-changes-the-value-says-so-and-redoes-the-type", {
   invariants: false,
-  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }] }), } , brainWords: steerWords },
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "chinnu", role: "person" }, MESSAGE_HI] }), } , brainWords: steerWords },
 }, async (w) => {
   await w.human.say(WA);
   const run = (await lastRun(w))!;
@@ -334,7 +337,7 @@ scenario("a-spoken-correction-changes-the-value-says-so-and-redoes-the-type", {
 
 scenario("a-spoken-step-hint-changes-no-value-and-says-no-value-changed", {
   invariants: false,
-  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }] }), } , brainWords: steerWords },
+  world: { explorer: { wa: stuckAfterSearch() }, model: { ...WRONG_CONTACT, order_values: () => ({ answers: [{ name: "session.contact", quote: "hi", role: "person" }, MESSAGE_HI] }), } , brainWords: steerWords },
 }, async (w) => {
   await w.human.say(WA);
   const run = (await lastRun(w))!;
