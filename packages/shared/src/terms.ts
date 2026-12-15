@@ -1041,6 +1041,24 @@ export const FREE_TERMS = {
   failed: "Could not save. Try again.",
 } as const;
 
+/** D-stop (15 Dec 2026): Settings › Security › Saved logins (host, user name, a write-only password). Words only; the rule is lib/saved-logins.ts. */
+export const SAVED_LOGIN_TERMS = {
+  heading: "Saved logins",
+  help: "FINORCH fills these on the site's login page and presses Login when the page asks for no captcha or OTP. The password is stored encrypted and never shown again.",
+  none: "No saved logins yet.",
+  noUser: "(no user name)",
+  host: "Site (for example portal.example.com)",
+  username: "User name",
+  password: "Password",
+  save: "Save login",
+  delete: "Delete",
+  saved: "Saved.",
+  forgotten: "Deleted.",
+  fillAll: "Fill in the site, the user name and the password.",
+  badHost: "That does not look like a site address.",
+  failed: "Could not save. Try again.",
+} as const;
+
 /** D-stop (15 Dec 2026): code filled the saved login and pressed Login (a plain login page: no captcha, no OTP). Never a value. */
 export const LOGIN_PRESS_TERMS = {
   pressed: (site: string) => `I filled your saved login and pressed Login on ${site}.`,
