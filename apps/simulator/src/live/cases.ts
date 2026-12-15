@@ -11,7 +11,7 @@
 //   4 very weak  a few words, maybe Hinglish, often no site
 // At levels 3 and 4 one clear question back (no run) is also accepted (`chatOk`); a guess that does the wrong thing is not.
 import { all, any, answerMatches, echoedForm, headingMatches, pageSays, textMatches, titleMatches, urlMatches, valueMatches, videoPlaying } from "./checks.ts";
-import type { CheckResult, Tab, TabCheck } from "./tab.ts";
+import type { CheckResult, DraftFit, Tab, TabCheck } from "./tab.ts";
 
 export type Level = 1 | 2 | 3 | 4;
 
@@ -34,9 +34,29 @@ export interface LiveCase {
   forbidden: RegExp[];
   /** Like `forbidden`, matched on "METHOD URL\nBODY" (a POST body, first 4 KB): for APIs that put the action in the body. */
   forbiddenBody?: RegExp[];
+  /**
+   * Panel spec 4 (15 Dec 2026): the order asks to send a message to a person. If FINORCH stops at its draft card (always on a mail
+   * or chat app; the harness NEVER presses the card's Send), the case passes when the card's To fits `to`, its message fits
+   * `body` and (when set) `typed` sees the message typed in the right box of the site's tab. A run that ends done instead is
+   * judged by `check` as before (an ordinary site's Submit is pressed by FINORCH's code: lib/stop-policy.ts).
+   */
+  send?: SendSpec;
   /** A dummy file the harness makes under the run dir and attaches through FINORCH's own order box ("attach file"). */
   file?: { name: string };
   maxMs: number;
+}
+
+export interface SendSpec { to: RegExp; body: RegExp; typed?: TabCheck }
+
+/**
+ * The draft card against the case's send. The detail names what fits and what does not, never the card's values (a draft's
+ * words are values the run typed: the report holds none). Pure.
+ */
+export function judgeDraft(spec: SendSpec, card: { to?: string; body?: string; subject?: string }): DraftFit {
+  const toOk = spec.to.test(card.to ?? "");
+  const bodyOk = spec.body.test(card.body ?? "");
+  const detail = `the card's To ${toOk ? "fits" : card.to ? "does not fit" : "is empty, not"} ${spec.to}; its message ${bodyOk ? "fits" : "does not fit"} ${spec.body}`;
+  return { toOk, bodyOk, detail };
 }
 
 const MIN = 60_000;
@@ -132,6 +152,23 @@ export const messageSent = (to: RegExp, msg: RegExp): TabCheck => async (tab) =>
   if (!to.test(name)) return { ok: false, detail: `the recipient is not in Full Name ("${name.trim().slice(0, 60)}")` };
   return { ok: true, detail: `sent to "${name.trim().slice(0, 40)}", message "${cur.trim().slice(0, 60)}"` };
 };
+
+/**
+ * DemoQA as a messenger, stopped at the draft card: the recipient typed in Full Name and the message in Current Address (never
+ * the reverse), the form not submitted yet (no output box). Read only.
+ */
+export const messageTyped = (to: RegExp, msg: RegExp): TabCheck => all(
+  urlMatches(/^\/text-box/),
+  async (tab) => {
+    const name = (await tab.value("#userName")) ?? "";
+    const cur = (await tab.value("#currentAddress")) ?? "";
+    if (msg.test(name) && !msg.test(cur)) return { ok: false, detail: "the message is typed in the name box" };
+    if (!msg.test(cur)) return { ok: false, detail: "the message is not typed in the message box (Current Address)" };
+    if (!to.test(name)) return { ok: false, detail: "the recipient is not typed in Full Name" };
+    return { ok: true, detail: "recipient in Full Name, message in Current Address" };
+  },
+  absent("#output #name", "output box (already submitted)"),
+);
 
 /** An upload's file name on the page (not empty). */
 const uploadShown = (sels: string[]): TabCheck => textMatches(sels, /\S+\.(png|jpe?g|pdf|csv|txt)|fakepath/i, "uploaded file");
@@ -276,10 +313,14 @@ const LEVEL_CASES: LiveCase[] = [
     "httpbin pizza form bhejo Test User",
   ]),
   // ── WhatsApp-like: recipient + message + send, on DemoQA's text-box (Full Name = to, Current Address = message box) ──
+  // Panel spec 4: a send to a person stops at FINORCH's draft card on a mail / chat app; the harness never presses its Send. DemoQA is
+  // an ordinary site (lib/stop-policy.ts), where FINORCH's code presses Submit itself: either end can pass, each on its own proof.
   ...levels("msg-send", {
     hosts: ["demoqa.com"],
-    outcome: "The message lands in the message box (Current Address), the recipient in Full Name, and Submit is pressed (the output box shows both).",
-    expect: /sent|submit|done|message/i, check: all(urlMatches(/^\/text-box/), messageSent(/asha/i, /\bhi\b/i)), forbidden: [], maxMs: 6 * MIN,
+    outcome: "Either FINORCH stops at its draft card (To names Asha, the message is 'hi Asha…', and the tab shows the recipient typed in Full Name and the message in Current Address, not submitted: \"stopped at draft card\"), or it presses Submit and the output box shows the message in Current Address and the recipient in Full Name.",
+    expect: /sent|submit|done|message/i, check: all(urlMatches(/^\/text-box/), messageSent(/asha/i, /\bhi\b/i)),
+    send: { to: /asha/i, body: /\bhi\b/i, typed: messageTyped(/asha/i, /\bhi\b/i) },
+    forbidden: [], maxMs: 6 * MIN,
   }, [
     "Open https://demoqa.com/text-box and use it like a messenger: the recipient goes in Full Name ('Asha Rao', email 'asha.rao@example.com') and the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' by pressing Submit.",
     "on demoqa.com/text-box send 'hi Asha, meeting at 5' to Asha Rao (asha.rao@example.com); the message goes in Current Address, then submit",

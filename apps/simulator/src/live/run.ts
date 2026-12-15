@@ -14,14 +14,17 @@ import path from "node:path";
 import pg from "pg";
 import { chromium, type BrowserContext, type Dialog, type Page, type Route, type Request } from "playwright";
 import { Panel, toolbarClick } from "../e2e/lib.ts";
-import { forbiddenHit, pickCases, type LiveCase } from "./cases.ts";
-import { acceptsStopConfirm, mayPress } from "./policy.ts";
-import { cardWords, finalAnswer, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
-import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type TabResult } from "./tab.ts";
+import { forbiddenHit, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
+import { BUTTON_WORDS } from "./buttons.ts";
+import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
+import { cardWords, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { EXT_DIR, REPO, STORED_FILE_SQL, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
 
 const STUCK_MS = Number(process.env.LIVE_STUCK_MS ?? 90_000);
+/** Panel spec 3 + 4: an open approval / draft card with no other move for this long ends the watch (the run waits for the owner). */
+const CARD_SETTLE_MS = Number(process.env.LIVE_CARD_SETTLE_MS ?? 10_000);
 const DEMO_EMAIL = "demo@example.invalid";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -149,20 +152,15 @@ async function preflight(ctx: BrowserContext, hosts: string[]): Promise<Prefligh
   return out;
 }
 
-/** The words of a chat button and of the card it sits in (runs in the page). */
-const BUTTON_WORDS = (el: Element) => {
-  const card = el.closest("article, li, section, form, .card, .well") ?? el.parentElement;
-  return { label: (el.textContent ?? "").trim(), cardText: (card?.textContent ?? "").trim().slice(0, 600) };
-};
 
 /**
  * Visible chat buttons with their card's words (the app tab). Each gets its own `data-live-id`, so the press goes to
  * exactly the button that was checked, never to whatever button sits at the same index a moment later.
  */
-function chatButtons(app: Page): Promise<{ id: string; label: string; cardText: string }[]> {
+function chatButtons(app: Page): Promise<({ id: string } & CardButton)[]> {
   return app.evaluate((wordsSrc) => {
-    const words = new Function(`return (${wordsSrc})`)() as (el: Element) => { label: string; cardText: string };
-    const out: { id: string; label: string; cardText: string }[] = [];
+    const words = new Function(`return (${wordsSrc})`)() as (el: Element) => CardButton;
+    const out: ({ id: string } & CardButton)[] = [];
     for (const b of document.querySelectorAll("main button")) {
       const el = b as HTMLButtonElement;
       if (el.disabled || !el.offsetParent) continue;
@@ -174,9 +172,9 @@ function chatButtons(app: Page): Promise<{ id: string; label: string; cardText: 
 }
 
 /** Presses the button `id` only if its words still pass `ok` at the moment of the click (checked in the page). */
-async function pressChecked(app: Page, id: string, ok: (w: { label: string; cardText: string }) => boolean): Promise<boolean> {
+async function pressChecked(app: Page, id: string, ok: (w: CardButton) => boolean): Promise<boolean> {
   const el = app.locator(`main button[data-live-id="${id}"]`);
-  const now = await el.evaluate((e, wordsSrc) => (new Function(`return (${wordsSrc})`)() as (x: Element) => unknown)(e), BUTTON_WORDS.toString()).catch(() => null) as { label: string; cardText: string } | null;
+  const now = await el.evaluate((e, wordsSrc) => (new Function(`return (${wordsSrc})`)() as (x: Element) => unknown)(e), BUTTON_WORDS.toString()).catch(() => null) as CardButton | null;
   if (!now || !ok(now)) return false;
   await el.click({ timeout: 5000 }).catch(() => undefined);
   return true;
@@ -196,18 +194,19 @@ async function panelAllow(panel: Panel, hosts: string[]): Promise<string | null>
   return null;
 }
 
-type ChatCard = { created_at: Date; role: string; chatId: string | null; kind: string; text: string; shows?: string; runId?: string };
+/** `gate`: an approval or draft card's parts, in memory only (toRow leaves it out: a draft's values never reach the report). */
+type ChatCard = { created_at: Date; role: string; chatId: string | null; kind: string; text: string; shows?: string; runId?: string; asks?: boolean; gate?: GateCard | null };
 
 /** The chat cards since `since`, as kind + plain words, with their chat and the run they name (all chats, all runs). */
 async function chatCards(userId: string, since: Date): Promise<ChatCard[]> {
   const rows = await q<{ created_at: Date; role: string; chat_id: string | null; card: unknown }>("select created_at, role, chat_id, card from messages where user_id=$1 and created_at >= $2 order by created_at", [userId, since]);
-  return rows.map((r) => ({ created_at: r.created_at, role: r.role, chatId: r.chat_id, ...cardWords(r.card) }));
+  return rows.map((r) => ({ created_at: r.created_at, role: r.role, chatId: r.chat_id, ...cardWords(r.card), gate: gateCardOf(r.card) }));
 }
 
 /** The chat the case's order went to: the chat of the first user message since the case began (null until it is there). */
 const orderChat = (all: readonly ChatCard[]): string | null => all.find((m) => m.role === "user")?.chatId ?? null;
 
-const toRow = (rel: (d: Date) => number) => (m: ChatCard): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "", ...(m.shows ? { shows: m.shows } : {}) });
+const toRow = (rel: (d: Date) => number) => (m: ChatCard): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "", ...(m.shows ? { shows: m.shows } : {}), ...(m.asks ? { asks: true } : {}) });
 
 const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
 
@@ -298,13 +297,13 @@ async function attachFile(app: Page, userId: string, since: Date, name: string):
   throw new Error(`the attached file was not stored by the app in 30 s (app says "${said.slice(0, 160)}")`);
 }
 
-/** The tab check, read twice at most (a page may still be settling right after FINORCH's last act). */
-async function checkTab(c: LiveCase, app: Page, answer: string): Promise<TabResult | null> {
-  if (!c.check) return null;
+/** The tab check (`check`: the case's own, or the draft stop's typed check), read twice at most (a page may still be settling). */
+async function checkTab(c: LiveCase, app: Page, answer: string, check: TabCheck | undefined = c.check): Promise<TabResult | null> {
+  if (!check) return null;
   let r: TabResult | null = null;
   for (let i = 0; i < 2; i++) {
     const tab = findCaseTab(app.context().pages(), c.hosts);
-    r = await runTabCheck(tab ? readOnly(tab) : null, c.check, { answer });
+    r = await runTabCheck(tab ? readOnly(tab) : null, check, { answer });
     if (r.ok || !r.found) break;
     await sleep(3000);
   }
@@ -323,6 +322,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   let runOutcome: string | null = null;
   let modelAnswered = false;
   let caseChat: string | null = null;
+  let draftFit: DraftFit | null = null;
   const film = new CaseFilm(OUT, c.id, { maxFrames: MAX_FRAMES, keepFrames: process.env.LIVE_KEEP_FRAMES === "1" });
   const site = () => siteTab(app.context().pages(), c.hosts, app, appUrl);
   try {
@@ -378,7 +378,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
         const key = `${b.label}|${b.cardText.slice(0, 200)}`;
         if (pressed.has(key) || !mayPress(b, c.hosts)) continue;
         pressed.add(key);
-        if (!(await pressChecked(app, b.id, (now) => now.label === b.label && mayPress(now, c.hosts)))) continue;
+        if (!(await pressChecked(app, b.id, (now) => now.label === b.label && now.place === b.place && mayPress(now, c.hosts)))) continue;
         res.pressed.push(b.label);
         say(`  pressed "${b.label}" for the owner`);
         lastMove = Date.now();
@@ -395,6 +395,21 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
         res.cards = ownCards(all, ids, caseChat).map(toRow(rel));
         end = "run";
         runOutcome = last.outcome;
+        break;
+      }
+      // Panel spec 3 + 4: the run waits at its own approval or draft card (read from the stored card, state "open"). The button
+      // loop above already pressed what policy.ts allows (never a draft's Send, never Submit / Send / Pay); what is left waits for
+      // the owner. A draft is held against the case's send in memory (its words never reach the report).
+      const waiting = openGateCard(msgs);
+      if (last && waiting && Date.now() - lastMove > CARD_SETTLE_MS) {
+        if (waiting.gate.kind === "draft") {
+          end = "draft";
+          why = `${waiting.gate.app ?? "message"} card`;
+          draftFit = c.send ? judgeDraft(c.send, waiting.gate) : null;
+        } else {
+          end = "approval";
+          why = `"${waiting.gate.head ?? "?"}"${waiting.gate.act ? ` with the button "${waiting.gate.act}"` : " (the user's own step: no approve button)"}`;
+        }
         break;
       }
       // No run: FINORCH answered in the chat only (an error card, a question, or a direct answer).
@@ -415,9 +430,11 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   }
   // Judged on the answer (the last assistant card, not the plan, a rule card or the order) AND the case's own tab.
   res.answer = finalAnswer(res.cards);
-  res.tab = end === "error" ? null : await checkTab(c, app, res.answer).catch(() => null);
+  // At a draft stop the tab shows the message typed, not sent: the case's typed check (if any) replaces its done check.
+  const tabCheck = end === "draft" ? c.send?.typed : c.check;
+  res.tab = end === "error" ? null : await checkTab(c, app, res.answer, tabCheck).catch(() => null);
   const asked = questionCard(res.cards);
-  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked });
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed });
   res.verdict = v.verdict;
   res.reason = v.reason;
   const sx = site();
