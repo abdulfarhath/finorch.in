@@ -146,7 +146,14 @@ export function starCount(s: StarSpot): number {
 /** GitHub's star count is on the page (starSpots) and FINORCH's number is within 5 % of it. */
 export const starsMatch: TabCheck = async (tab, ctx) => {
   const spots = (await tab.read(starSpots, null)) ?? [];
-  const hit = spots.map((s) => ({ s, n: starCount(s) })).find((x) => x.n > 0);
+  let hit = spots.map((s) => ({ s, n: starCount(s) })).find((x) => x.n > 0);
+  if (!hit) {
+    // Live runs 6 and 7 (15 Dec 2026): the page showed "251.4k stars" in its sidebar, but the element read found 0 places.
+    // The page's own visible text is read as a second way ("251.4k stars", "Star 251k").
+    const body = await tab.text("body");
+    const m = body.match(/(\d[\d,.]*\s*k?)\s+stars?\b/i) ?? body.match(/\bStar\s+(\d[\d,.]*\s*k?)\b/i);
+    if (m) hit = { s: { from: "page text", title: "", label: "", text: m[1]!.replace(/\s+/g, "") }, n: parseCount(m[1]!.replace(/\s+/g, "")) };
+  }
   if (!hit) return { ok: false, detail: `no star count on the page (${spots.length} star place${spots.length === 1 ? "" : "s"} read, none with a number)` };
   const exact = hit.n;
   const said = [...ctx.answer.matchAll(/(\d[\d,.]*)\s*(k|thousand|lakh|m\b|million)?/gi)].map((m) => parseCount(`${m[1]}${m[2] ?? ""}`));
