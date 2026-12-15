@@ -24,7 +24,11 @@ import {
 } from "@orchesh/shared";
 import { zTemplateAction, type TemplateAction } from "@/components/templates/actions";
 import { gateCardOf, setGateCard, settleGateCards } from "@/lib/cards/gate-card-state";
-import { GATE_CARD_TERMS } from "@/lib/engine/gate-cards";
+import { GATE_CARD_TERMS, stateLine, userStepFacts } from "@/lib/engine/gate-cards";
+import { writeUserStepCard } from "@/lib/engine/gate-card-write";
+import { isUserStepCard, userStepVerdict, type UserStepPress } from "@/lib/cards/user-step-press";
+import { writeReplayCard } from "@/lib/engine/replay-cards";
+import { scanGates } from "@orchesh/snapshot";
 import { holdDraftPress } from "@/lib/engine/draft-press";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
@@ -1883,6 +1887,90 @@ async function draftSend(a: Extract<TemplateAction, { type: "draft_send" }>, whe
   return r;
 }
 
+/** The page the server last read of a live run's tab (training or replay), or undefined (no live engine holds the run). */
+const livePage = (runId: string) => (trainingHeld(runId) ?? replayHeld(runId))?.page();
+
+/**
+ * Owner 15 Dec 2026 ("Switch it on"): the verdict for a press of a PAYMENT / DSC / EVC card's own button (user-step-press.ts). A press
+ * for another page cancels the card and shows a new one for the page as it is now. Undefined: the gate has no such card (the press
+ * is another card's: the caller keeps its own path).
+ */
+async function userStepPress(runId: string, press: UserStepPress): Promise<{ error?: string; card?: true } | undefined> {
+  return withRequestUser(async (tx, user) => {
+    const card = (await gateCardOf(tx, runId, press.gateId))?.approval;
+    if (!isUserStepCard(card)) return undefined;
+    const [gate] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+    const page = livePage(runId);
+    const v = userStepVerdict(card, press, { gate: gate ?? null, pageSig: page?.snap?.page_sig });
+    if (v.ok) return { card: true as const };
+    if (v.why === "away") return { error: "The FINORCH extension is not connected. Open the run's tab, then press Take control again." };
+    if (v.why === "old") return { error: CONTROL_TERMS.oldQuestion };
+    // Another page: this card is cancelled in place and the open gate gets a new card for the page as it is now.
+    await setGateCard(tx, runId, card.gateId, "cancelled");
+    const snap = page?.snap;
+    if (gate && gate.id === card.gateId && snap && /^[0-9a-f]{16}$/.test(snap.page_sig)) {
+      const own = scanGates(snap).gates.find((g) => g.kind === card.kind)?.elementIds ?? [];
+      await writeUserStepCard(tx, {
+        runId, gateId: gate.id, pageSig: snap.page_sig, kind: card.kind, site: page?.host ?? null, facts: userStepFacts(snap, card.kind, own),
+        write: (c) => writeReplayCard(tx, user.id, null, c, runId),
+      });
+    }
+    return { error: GATE_CARD_TERMS.pageChanged };
+  });
+}
+
+/**
+ * [Take control] on a PAYMENT / DSC / EVC card: the tab is the user's (takeOverRun through the controller: the run pauses as taken over,
+ * the extension refuses every act in the tab) and the card updates in place ("The tab is yours …", [Hand back]). Nothing is pressed on
+ * the page: paying, signing and verifying stay the user's own acts.
+ */
+async function userStepTakeControl(a: Extract<TemplateAction, { type: "gate_take_control" }>, where: Where): Promise<ChatResult> {
+  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig });
+  if (!pre) return { error: CONTROL_TERMS.oldQuestion };
+  if (pre.error) return { error: pre.error };
+  const r = await runButton(a.runId, where, { intent: "pause" }, {
+    takeOver: true, id: `take:${a.gateId}`,
+    // A run paused already (the user's own pause): only its reason changes to taken over, as the run card's take over does.
+    other: async () => {
+      await withRequestUser((tx, user) => takeOverRun(tx, user, a.runId));
+      return {};
+    },
+  });
+  if (r.error) return r;
+  const moved = await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "pressed", { from: ["open"] }));
+  if (moved) sendToRun(a.runId, { t: "focus_tab" }); // the run's tab in front: the user does the step there
+  return { ...r, status: "The tab is yours. Press Hand back on the card when you are done." };
+}
+
+/**
+ * [Hand back] on a PAYMENT / DSC / EVC card the user took control from: the user's own "done" through the controller (a taken-over run:
+ * resume, then the gate closes; a run handed back in the side panel already: the gate closes). The agent then reads the tab FIRST (the
+ * extension's look guard, the engine's fresh look) and ticks the step only when the page shows it done; else a new card asks again.
+ */
+async function userStepHandBack(a: Extract<TemplateAction, { type: "gate_hand_back" }>, where: Where): Promise<ChatResult> {
+  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig });
+  if (!pre) return { error: CONTROL_TERMS.oldQuestion };
+  if (pre.error) return { error: pre.error };
+  // In place first ("Handed back. I am reading the page …"): the page check that follows the close writes "Done" or a new card.
+  if (!(await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "handed", { from: ["pressed"] })))) return { error: CONTROL_TERMS.oldQuestion };
+  const r = await runButton(a.runId, where, { intent: "confirm_done" }, { id: `handback:${a.gateId}` });
+  if (r.error) await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "pressed", { from: ["handed"] })); // nothing closed: the tab is still the user's
+  return r.error ? r : { ...r, status: "Handed back. I am reading the page to check it." };
+}
+
+/** [Not now] on a PAYMENT / DSC / EVC card: the card says so in place; the gate stays open (the step is still the user's). Nothing is pressed. */
+async function userStepNotNow(a: Extract<TemplateAction, { type: "reject_click" }>): Promise<ChatResult | undefined> {
+  const pre = await userStepPress(a.runId, { type: "reject_click", gateId: a.gateId });
+  if (!pre) return undefined; // not a user-step card: the approval / draft card's own "Not now"
+  if (pre.error) return { error: pre.error };
+  return withRequestUser(async (tx, user) => {
+    const card = (await gateCardOf(tx, a.runId, a.gateId))?.approval;
+    if (!(await setGateCard(tx, a.runId, a.gateId, "declined", { from: ["open"] }))) return { error: CONTROL_TERMS.oldQuestion };
+    await auditAs(tx, who(user), "run.reject_click", a.runId, a.gateId);
+    return { status: card ? stateLine({ approval: card }, "declined") : "Not now." };
+  });
+}
+
 /**
  * CORE2-2 phase 2: the run page's buttons (pause, resume, stop, "I did it", confirm the values) as controller events.
  * The run must be its chat's current run; otherwise `notCurrent` and the run page keeps its own path (an old run, or a
@@ -2249,7 +2337,15 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         return runButton(a.runId, where, { intent: "approve", gateId: a.gateId, ...(a.cover === true ? { cover: true as const } : {}), ...(a.pageSig ? { pageSig: a.pageSig } : {}) }, { id: `approve:${a.gateId}` });
       case "draft_send":
         return draftSend(a, where);
-      case "reject_click":
+      case "gate_take_control":
+        return userStepTakeControl(a, where);
+      case "gate_hand_back":
+        return userStepHandBack(a, where);
+      case "reject_click": {
+        // Owner 15 Dec: "Not now" on a PAYMENT / DSC / EVC card (the step stays the user's; nothing closes, nothing is pressed).
+        const own = await userStepNotNow(a);
+        if (own) return own;
+      }
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
         return runButton(a.runId, where, { intent: "decline", gateId: a.gateId, ...(a.words?.trim() ? { instead: a.words.trim().slice(0, 200) } : {}) }, { id: `decline:${a.gateId}` });
 
