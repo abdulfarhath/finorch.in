@@ -10,6 +10,10 @@ on:
         description: "Case ids, comma separated (apps/simulator/src/live/cases.ts); also prefix* (yt-play-*) and level:N (1 clear .. 4 very weak). Empty = the safe default list."
         required: false
         default: ""
+      repeat:
+        description: "Send each order this many times (2 = first run, then a repeat a saved skill can replay). Pass rates count first runs only."
+        required: false
+        default: "1"
   # The release gate (release-gate.yml) runs this same job on the full suite, then gate.ts on its report.
   workflow_call:
     inputs:
@@ -63,6 +67,7 @@ jobs:
       - name: Live test
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LIVE_REPEAT: ${{ inputs.repeat || '1' }}
           LIVE_CASES: ${{ inputs.cases || 'youtube-play,wikipedia-fact,mdn-fact,wiktionary-meaning,docs-three-pages,news-headlines,weather-hyderabad' }}
         run: scripts/live/run.sh
       - name: Release gate (shipped config, this commit, no pass-rate drop against docs/review/live/baseline.json)

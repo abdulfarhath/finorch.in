@@ -456,14 +456,20 @@ async function main(): Promise<void> {
         report.cases.push({ id: c.id, level: c.level, order: c.order, outcome: c.outcome, verdict: "blocked", reason: `Site not reachable from this container: ${down.map((h) => `${h} (${reach.get(h)?.detail})`).join("; ")}`, ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] });
         continue;
       }
-      const r = await runCase(c, b.app, b.panel, appUrl, userId);
-      // No key in this container: the first model call is where every case must stop; that is "blocked", not a FINORCH fault.
-      if (!keyPresent && r.verdict !== "pass" && r.cards.some((k) => k.text.includes("[KEY_FAILED]"))) {
-        r.verdict = "blocked";
-        r.reason = `[no Anthropic key: the plumbing reached the first model call] ${r.reason}`;
+      // LIVE_REPEAT=N (owner, 15 Dec 2026: measure first run vs replay): the same order again, N-1 more times.
+      const reps = Math.min(5, Math.max(1, Number(process.env.LIVE_REPEAT ?? 1) || 1));
+      for (let k = 1; k <= reps; k++) {
+        const r = await runCase(k === 1 ? c : { ...c, id: `${c.id}-r${k}` }, b.app, b.panel, appUrl, userId);
+        if (k > 1) r.repeat = k;
+        // No key in this container: the first model call is where every case must stop; that is "blocked", not a FINORCH fault.
+        if (!keyPresent && r.verdict !== "pass" && r.cards.some((x) => x.text.includes("[KEY_FAILED]"))) {
+          r.verdict = "blocked";
+          r.reason = `[no Anthropic key: the plumbing reached the first model call] ${r.reason}`;
+        }
+        if (down.length && r.verdict !== "pass") { r.reason = `[plumbing probe; site blocked: ${down.join(", ")}] ${r.reason}`; r.verdict = "blocked" as Verdict; }
+        report.cases.push(r);
+        if (k === 1 && r.verdict !== "pass") break; // nothing was learned to replay
       }
-      if (down.length && r.verdict !== "pass") { r.reason = `[plumbing probe; site blocked: ${down.join(", ")}] ${r.reason}`; r.verdict = "blocked" as Verdict; }
-      report.cases.push(r);
     }
     if (b.errors.length) log(true, "Browser page errors (for reading, not a check)", b.errors.slice(0, 5).join(" || "));
   } catch (e) {

@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, messageSent, parseCount, pickCases, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, levelTotals, renderReport, reportJson, type CaseResult } from "./report.ts";
+import { cardWords, cell, finalAnswer, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -297,4 +297,14 @@ test("live film: missing site frames are filled from neighbours; ffmpeg puts app
   assert.ok(fs.statSync(path.join(dir, "c1.mp4")).size > 0);
   assert.equal(fs.existsSync(film.frameDir), false, "frames removed after a good encode");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("live report: repeats (LIVE_REPEAT) are left out of pass rates and compared with the first run", () => {
+  const mk = (id: string, repeat: number | undefined, method: string, inT: number): CaseResult => ({ id, level: 1, order: "o", outcome: "x", verdict: "pass", reason: "", ms: 1, runIds: [], runStatus: "done", steps: [{ at: 1, stepId: "s", ok: true, method, failure: null, ms: 1, aiTurns: 0 }], calls: [{ at: 1, purpose: "page", model: "claude-opus-5-5", inT, outT: 10, ms: 1 }], cards: [], pressed: [], urls: [], ...(repeat ? { repeat } : {}) });
+  const cases = [mk("a-l1", undefined, "ai", 1000), mk("a-l1-r2", 2, "replay", 100), mk("b-l1", undefined, "ai", 500)];
+  assert.deepEqual(levelTotals(cases).map((l) => [l.level, l.n, l.pass]), [[1, 2, 2]]);
+  const rep = replayTotals(cases);
+  assert.deepEqual(rep.map((x) => [x.id, x.repeat, x.tokens, x.methods]), [["a-l1", 1, 1010, { ai: 1 }], ["a-l1-r2", 2, 110, { replay: 1 }]]);
+  const md = renderReport({ date: "d", appUrl: "u", extId: "e", keyPresent: true, freeMode: true, preflight: [], plumbing: [], cases, ownerTodo: [] });
+  assert.match(md, /## First run vs repeat[\s\S]*\| a-l1-r2 \| repeat 2 \| pass \| 1 \| 110 \| replay 1 \|/);
 });

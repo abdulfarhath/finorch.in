@@ -47,6 +47,8 @@ export interface CaseResult {
   video?: FilmRow | null;
   /** The file the harness gave FINORCH through the app's own "attach file" (not through the site). */
   attached?: string;
+  /** LIVE_REPEAT: 2+ for the same order sent again after the first run (a saved skill can replay it). */
+  repeat?: number;
 }
 
 export interface Preflight { host: string; ok: boolean; detail: string }
@@ -78,7 +80,9 @@ const tabCell = (t: TabRow | null | undefined) => (!t ? "-" : !t.found ? "no tab
 const videoCell = (v: FilmRow | null | undefined) => (!v?.file ? "-" : v.how === "mp4" ? v.file : `${v.file} (frames)`);
 
 /** Totals per prompt level: cases, passes, pass rate, false-done and blocked counts. Pure. */
-export function levelTotals(cases: CaseResult[]): { level: number; n: number; pass: number; falseDone: number; blocked: number; rate: string }[] {
+export function levelTotals(all: CaseResult[]): { level: number; n: number; pass: number; falseDone: number; blocked: number; rate: string }[] {
+  // Pass rates count first runs only; repeats are measured in "First run vs repeat" (replayTotals).
+  const cases = all.filter((c) => (c.repeat ?? 1) === 1);
   const lv = [...new Set(cases.map((c) => c.level))].sort((a, b) => a - b);
   return lv.map((level) => {
     const at = cases.filter((c) => c.level === level);
@@ -117,6 +121,12 @@ export function renderReport(r: ReportInput): string {
   }
   out.push("## Totals per prompt level", "", "| Level | Cases | Passed | Pass rate | False done | Blocked |", "|---|---|---|---|---|---|");
   for (const l of levelTotals(r.cases)) out.push(`| ${l.level} ${LEVEL_NAME[l.level] ?? ""} | ${l.n} | ${l.pass} | ${l.rate} | ${l.falseDone} | ${l.blocked} |`);
+  const rep = replayTotals(r.cases);
+  if (rep.length) {
+    out.push("", "## First run vs repeat (LIVE_REPEAT)", "", "The same order sent again after the first run. A saved skill replays by code; model calls left are checks and repairs.", "", "| Case | Run | Verdict | Model calls | Tokens | Steps by method | Tokens by model |", "|---|---|---|---|---|---|---|");
+    const kv = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ") || "-";
+    for (const x of rep) out.push(`| ${x.id} | ${x.repeat === 1 ? "first" : `repeat ${x.repeat}`} | ${x.verdict} | ${x.calls} | ${x.tokens} | ${kv(x.methods)} | ${kv(x.models)} |`);
+  }
   out.push("", "## Plumbing", "", "| Check | OK | Detail |", "|---|---|---|");
   for (const p of r.plumbing) out.push(`| ${cell(p.what)} | ${p.ok ? "yes" : "NO"} | ${cell(p.detail, 300)} |`);
   out.push("", "## Site reach (from the test browser, through the container's proxy)", "", "| Host | Reached | Detail |", "|---|---|---|");
@@ -152,6 +162,19 @@ export function renderReport(r: ReportInput): string {
   return out.join("\n");
 }
 
+/** Tokens and steps of a case's first run against its repeats (LIVE_REPEAT), by the method each step used. Pure. */
+export function replayTotals(cases: CaseResult[]): { id: string; repeat: number; verdict: Verdict; tokens: number; calls: number; methods: Record<string, number>; models: Record<string, number> }[] {
+  const base = (id: string) => id.replace(/-r\d+$/, "");
+  const withRepeats = new Set(cases.filter((c) => (c.repeat ?? 1) > 1).map((c) => base(c.id)));
+  return cases.filter((c) => withRepeats.has(base(c.id))).map((c) => {
+    const methods: Record<string, number> = {};
+    for (const st of c.steps) methods[st.method] = (methods[st.method] ?? 0) + 1;
+    const models: Record<string, number> = {};
+    for (const k of c.calls) models[k.model] = (models[k.model] ?? 0) + k.inT + k.outT;
+    return { id: c.id, repeat: c.repeat ?? 1, verdict: c.verdict, tokens: tokens(c), calls: c.calls.length, methods, models };
+  });
+}
+
 /** report.json: the report input plus the per-level totals and the false-done count (RegExps as strings). */
 export function reportJson(r: ReportInput): string {
   const summary = {
@@ -160,6 +183,7 @@ export function reportJson(r: ReportInput): string {
     falseDone: r.cases.filter((c) => c.verdict === "false_done").length,
     blocked: r.cases.filter((c) => c.verdict === "blocked").length,
     levels: levelTotals(r.cases),
+    replay: replayTotals(r.cases),
   };
   return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);
 }
