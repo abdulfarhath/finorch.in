@@ -1,0 +1,56 @@
+# Live real-site test of FINORCH (apps/simulator/src/live). Runs only when started by hand (Actions tab, or the API).
+# The Anthropic key comes from the repository secret ANTHROPIC_API_KEY. The harness types it into Settings and never
+# prints it. Public sites only, read and navigate only: the harness blocks carts, payments, sign-ins and sign-ups.
+name: live-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Case ids, comma separated (apps/simulator/src/live/cases.ts). Empty = the safe default list."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-test
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Local .env with fresh dev secrets (never the API key)
+        run: |
+          cp .env.example .env
+          sed -i "s|^LOCAL_MASTER_KEY=.*|LOCAL_MASTER_KEY=$(openssl rand -base64 32)|" .env
+          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
+          sed -i "s|^RUN_JWT_SECRET=.*|RUN_JWT_SECRET=$(openssl rand -base64 48)|" .env
+      - name: Chromium for the extension
+        run: pnpm --filter @orchesh/simulator exec playwright install --with-deps chromium
+      - name: Live test
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LIVE_CASES: ${{ inputs.cases || 'youtube-play,wikipedia-fact,mdn-fact,wiktionary-meaning,docs-three-pages,news-headlines,weather-hyderabad' }}
+        run: scripts/live/run.sh
+      - name: Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-report
+          path: |
+            docs/review/live/
+            .data/live/**/*.md
+            .data/live/**/*.png
+          if-no-files-found: warn
+          retention-days: 14
