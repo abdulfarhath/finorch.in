@@ -1,6 +1,6 @@
 ---
 id: extraction-map
-version: 1.1.0
+version: 1.2.0
 model_class: large
 schema: prompts/schemas/extraction-map.schema.json
 used_by: data extraction (lib/extract/map-ai.ts): a new map, and a repair of a saved map
@@ -21,7 +21,8 @@ Code reads the values with your map. You never read them.
 # Rules
 1. Call the tool `extraction_map` exactly once. Write nothing outside the tool call.
 2. Choose the one source that fits the user's goal. Copy its kind, its headers (all of them, in the same order,
-   exactly as written) and its index into `source`. Copy its caption when it has one.
+   exactly as written) and its index into `source`. Copy its caption when it has one. A `fields` source of one row
+   holds single facts (a label and its value, such as a count): when the goal asks for one fact, map only its header.
 3. `columns`: one entry for each header the goal needs. `header` must be a header from the list, exactly as
    written. Never invent a header. `field` is a short snake_case name for the output column. Each field is unique.
 4. `type` comes from the header meaning and the counts. When most cells are number-like use `number`, or `money`
