@@ -58,3 +58,16 @@ h3 { font-size: var(--text-md); margin: var(--space-sm) 0 var(--space-2xs); colo
 .xp-step.is-more { font-size: var(--text-xs); color: var(--color-muted); padding-left: calc(14px + var(--space-xs)); }
 @keyframes xp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .xp-step.is-now .xp-step__mark::before { animation: none; } }
+/* Panel 5: the checklist (a thin bar, X of Y steps, Updated <time>, Waiting for you; rows reuse .xp-step). */
+.xp-bar { display: flex; flex-direction: column; gap: var(--space-2xs, 4px); margin: 0 0 var(--space-sm); }
+.xp-bar__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-xs); font-size: var(--text-sm); }
+.xp-bar__updated { font-size: var(--text-xs); color: var(--color-muted); }
+.xp-bar__meter { height: 4px; border-radius: var(--radius-bar); background: color-mix(in oklab, var(--color-ink) 10%, transparent); overflow: hidden; }
+.xp-bar__fill { display: block; height: 100%; width: 0; background: var(--color-live); transition: width var(--dur-micro, 120ms) var(--ease-out, ease-out); }
+.xp-bar__waiting { margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--color-accent); }
+.xp-bar__list { margin: 0; }
+.xp-step.is-todo .xp-step__mark { color: var(--color-muted); }
+.xp-step__why { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--color-error); }
+/* Panel 6: "Your turn: <step>" with Take control. */
+.xp-turn { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); margin: 0 0 var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-card); background: color-mix(in oklab, var(--color-accent) 10%, transparent); }
+.xp-turn__title { margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); }

@@ -42,7 +42,7 @@ export type ExtStartMsg = {
   run_id: string; mode: "training" | "replay" | "demo" | "prepare"; start_url?: string; title?: string; who?: string;
   tab_id?: number; tab_origin?: string; tab_hint?: number; use_tab?: true;
 };
-type Phase = "running" | "stuck" | "paused";
+type Phase = "running" | "stuck" | "paused" | "taken_over";
 
 export interface ActLog { runId: string; tabId: number | undefined; url: string; op: string; label?: string; role?: string; reply: string; at: number }
 export interface ProgressLog { runId: string; frame: Extract<ServerFrame, { t: "progress" }>; page: Record<string, unknown> | null; at: number }
@@ -430,6 +430,11 @@ export class FakeExtension {
         this.acts.push({ runId, tabId: t?.id, url: t?.url ?? "", op: "SECRET_FILL", reply: ok ? "ok" : "refused", at: tick() });
         return this.send({ t: "secret_filled", ok });
       }
+      case "user_control":
+        // Panel feature 6 (background.ts): the user took control in the app: every act is refused until a hand back.
+        if (f.on) this.phase = "taken_over";
+        else if (this.phase === "taken_over") this.phase = "running";
+        return;
       case "abort_step":
       case "progress":
         return;
@@ -491,6 +496,7 @@ export class FakeExtension {
     if (this.gate) return "gate";
     if (this.phase === "stuck") return "human_step";
     if (this.phase === "paused") return "paused";
+    if (this.phase === "taken_over") return "taken_over";
     return undefined;
   }
 
@@ -732,7 +738,8 @@ export class FakeExtension {
   control(action: "pause" | "resume" | "stop" | "skip" | "take_over"): Promise<void> {
     return this.queued(async () => {
       if (action === "pause") this.phase = "paused";
-      if (action === "resume" && this.phase === "paused") this.phase = "running";
+      if (action === "take_over") this.phase = "taken_over";
+      if (action === "resume" && (this.phase === "paused" || this.phase === "taken_over")) this.phase = "running";
       this.send({ t: "control", action });
       if (action === "resume" || action === "skip") await this.sendFresh();
     });

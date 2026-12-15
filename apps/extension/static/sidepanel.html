@@ -37,6 +37,21 @@
         </section>
         <!-- Calm chat: the run's steps in a few lines (the last done ✓, the step now, yours); the full list is in the app. -->
         <ul id="now-steps" class="xp-steps" aria-label="steps" hidden></ul>
+        <!-- Panel 6: a step only the user may do (captcha, OTP, password, DSC / EVC, a step they said not now to). -->
+        <section id="turn" class="xp-turn" aria-labelledby="turn-h" hidden>
+          <h3 id="turn-h" class="xp-turn__title"></h3>
+          <button type="button" id="btn-take" class="btn btn--secondary btn--sm">Take control</button>
+        </section>
+        <!-- Panel 5: the run's checklist. A tick only after FINORCH read the tab (never from its own words). -->
+        <section id="bar" class="xp-bar" aria-label="progress" hidden>
+          <div class="xp-bar__head">
+            <span id="bar-count" class="readout"></span>
+            <span id="bar-updated" class="xp-bar__updated" hidden></span>
+          </div>
+          <div id="bar-meter" class="xp-bar__meter" role="progressbar" aria-label="steps done" aria-valuemin="0"><span id="bar-fill" class="xp-bar__fill"></span></div>
+          <p id="bar-waiting" class="xp-bar__waiting" hidden></p>
+          <ul id="bar-list" class="xp-steps xp-bar__list" aria-label="steps"></ul>
+        </section>
         <p id="live" class="note" role="status"></p>
 
         <!-- Only when a site still needs the browser's ok (site access "ask"): the click must happen in this panel. -->
@@ -60,6 +75,7 @@
       <footer class="xp-foot">
         <button type="button" id="btn-primary" class="btn btn--primary" hidden></button>
         <div class="btns">
+          <button type="button" id="btn-control" class="btn btn--secondary btn--sm" hidden>Take control</button>
           <button type="button" id="btn-stop" class="btn btn--secondary btn--sm" hidden>stop</button>
           <a id="open-app" class="link small" target="_blank" rel="noopener noreferrer">open app</a>
         </div>

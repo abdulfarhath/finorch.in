@@ -98,7 +98,7 @@ import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, lookAgainWords, passwordLabel, pressedLoginCard, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { PM_USERNAME_NAME, hasPmSource, loginPassword, noteLoginTyped, type PmRunner } from "../pwmgr/source";
-import { progressFrame, type ProgressStep } from "./progress-frame";
+import { planOf, planWaitOf, progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, messageLeftInBox, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, listTargetOf, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
@@ -308,13 +308,16 @@ export { progressFrame };
 /** Side panel text for a run that waits for values in the chat (no gate frame: the tab is not the user's turn). */
 const WAITING_FOR_DATA = "waiting for data in the chat";
 
-function sendProgress(l: Live, tr: TrainingLoopState) {
+function sendProgress(l: Live, cur: { tr: TrainingLoopState; ls: RunLoopState; status: string; openGate: string | null }) {
+  const tr = cur.tr;
   const current: ProgressStep | undefined = tr.inFlight ? { intent: tr.inFlight.reason, state: "working", method: "ai" }
     : tr.phase === "ask" ? { intent: WAITING_FOR_DATA, state: "next_gate" }
     : tr.phase === "rule" ? { intent: `waiting for your choice on ${tr.rule ?? "the new site"} in the chat`, state: "next_gate" }
     : tr.phase === "away" ? { intent: `your turn on ${tr.away?.host || "the outside page"}; I go on when the tab is back`, state: "next_gate" }
     : undefined;
-  sendToRun(l.runId, progressFrame(tr.steps, current));
+  // Panel feature 5: the plan as a checklist; its ticks are planDone's (tab checks), never the model's words.
+  const plan = planOf(cur.ls, planWaitOf({ status: cur.status, openGate: cur.openGate, phase: tr.phase, held: tr.held, stuck: tr.stuck }));
+  sendToRun(l.runId, progressFrame(tr.steps, current, plan));
 }
 
 /** `do` WAIT 0: the extension answers with result + a fresh snapshot (no act runs). */
@@ -637,7 +640,7 @@ async function quickPlan(l: Live, tr: TrainingLoopState) {
   if (!steps?.length) return;
   await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { if (!ls.plan?.length) { ls.plan = steps; ls.planDone = 0; } }));
   const now = await current(l);
-  if (now) sendProgress(l, now.tr);
+  if (now) sendProgress(l, now);
 }
 
 /**
@@ -1395,7 +1398,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     return "done";
   }
   const cur = await current(l);
-  if (cur) sendProgress(l, cur.tr);
+  if (cur) sendProgress(l, cur);
   const id = cur?.tr.inFlight?.id;
   clearTimeout(l.timer);
   l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, id)), REPLY_MS);
@@ -1996,7 +1999,7 @@ async function askFor(l: Live, all: { name: string; label: string; choices?: str
   await notify(l);
   brainEventLater(l.userId, l.runId, "value", items.map((i) => i.name).join(",")); // M10 I8
   const cur = await current(l);
-  if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
+  if (cur) sendProgress(l, cur); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
 }
 
@@ -2601,7 +2604,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     await moveTo(l, t, S.running);
   });
   const now = await current(l);
-  if (now) sendProgress(l, now.tr);
+  if (now) sendProgress(l, now);
   if (still) return void await openTrainingGate(l, still, { announce: false }); // OTP after login: a new gate on a new page
   return advance(l);
 }
@@ -2685,7 +2688,7 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
   });
   await notify(l);
   const cur = await current(l);
-  if (cur) sendProgress(l, cur.tr);
+  if (cur) sendProgress(l, cur);
 }
 
 // ── Human step (FX5.5, TRAINING_LOOP §5) ───────────────────────────────────
@@ -2801,7 +2804,7 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
     await moveTo(l, t, S.running);
   });
   const cur = await current(l);
-  if (cur) sendProgress(l, cur.tr);
+  if (cur) sendProgress(l, cur);
 }
 
 /**
@@ -2904,7 +2907,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
     await moveTo(l, t, S.running);
   });
   const now = await current(l);
-  if (now) sendProgress(l, now.tr);
+  if (now) sendProgress(l, now);
   return true;
 }
 
@@ -3105,7 +3108,7 @@ async function ruleFlow(l: Live, host: string, url: string, intent: string, o: {
   });
   await notify(l);
   const cur = await current(l);
-  if (cur) sendProgress(l, cur.tr);
+  if (cur) sendProgress(l, cur);
   // Own transaction: it may fetch the terms page and make one AI call; its rule_confirm card lands in the chat.
   void db(l, (t) => askForSiteRule(t, { id: l.userId }, host, l.runId)).catch((e: unknown) => logErr("site check", l.runId, e));
 }
@@ -3228,7 +3231,7 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false,
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", "away"); // M10 I8
   const now = await current(l);
-  if (now) sendProgress(l, now.tr);
+  if (now) sendProgress(l, now);
   l.snap = undefined;
   pollAway(l);
 }
@@ -3595,7 +3598,7 @@ async function onOpen(runId: string) {
     // Never-stuck: a failed try (an act whose connection drops every time must reach the owner, not loop).
     if (cur.tr.inFlight) await clearInFlight(l, `"${cur.tr.inFlight.reason}": the connection dropped while it ran. Look at the page before acting again.`, true);
     const now = (await current(l))!;
-    sendProgress(l, now.tr);
+    sendProgress(l, now);
     if (now.tr.phase === "stuck" && now.tr.stuck?.done) {
       // M8 F3: "done" was pressed before the socket dropped: the panel leaves its human step, the page is checked.
       sendToRun(runId, { t: "gate_closed" });
@@ -3669,7 +3672,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
   }
   const now = await current(l);
-  if (now) sendProgress(l, now.tr);
+  if (now) sendProgress(l, now);
   await advance(l);
 }
 

@@ -151,6 +151,8 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on. **D-rev11**: also the ack of an `auto` continue (the extension then drops its gate and sends a fresh snapshot) |
 | **EXT** `stuck` | `intent` (1–120 chars, plain words), `step_id?`, `tries?` | 3 failed tries or explorer `STUCK`: the user does one step (§7) |
 | **EXT** `progress` | `saved` (int), `total?`, `tokens?`, `steps: [{ intent, state, method?, turns? }]` (≤ 12, newest last) | After every saved / done step and after each reconnect. `state`: `working` \| `saved` \| `done` \| `failed` \| `next_gate` \| `you`; `method`: `replay` \| `cache` \| `rule` \| `ai` \| `repair` \| `human`. Shown in the side panel only; intents must not hold values |
+| **EXT D-panel56** `progress.plan` | `plan?: { items: [{ text, state, why? }] (1–12), done }` inside `progress`; `state`: `done` \| `now` \| `todo` \| `you` \| `fail` (`why` ≤ 60 chars) | The run's plan as the side panel's checklist. The first `done` items are ticked; `done` is the engine's `planDone`, moved only by a passed tab check (never the model's words). The extension shows a new tick only after it sent a snapshot since the previous frame. A bad value parses to absent |
+| **EXT D-panel56** `user_control` | `on` (bool) | The user took control of the run's tab in the app (`on`), or handed it back. While on, the extension refuses every act in the tab (as with `take_over`) and stops the act in flight |
 | **EXT M12** `approve_click` | `page_sig` (16 hex), `target: { role, label? , key? }` (label or key) | J3 (D-cc2): the user said **Yes** to "Click <label> on <site>?" in the app (server action, signed in, RLS). Only while the extension's own SUBMIT gate is open: a fresh LOCAL look (never sent) must show the same `page_sig` and exactly ONE element with that role + label (or key) that is a SUBMIT control; the content script clicks it once (pointer way only, no retry, never a PAYMENT / OTP / LOGIN / signing label, never a password box). Answer `approved`; on ok the extension then sends `continue` and a fresh snapshot, as after its own button |
 | **EXT M12** `secret_fill` | `page_sig`, `host` (D-rev12: the login page's hostname, no port), `value_ttl_ms?`; extra `value` (top level, as in `do`; never in the schema) | J4 (D-cc1): while a LOGIN / CAPTCHA gate is open, type the saved password into the page's ONE password box (`<input type=password>`, a secret LOGIN control of a fresh local look on the same `page_sig`; two boxes = none). D-rev12: the top frame only, and only when its `location.hostname` equals `host` (the secret is named by that host: never site A's password on site B or in an iframe). The value is taken out of the raw frame at once, used once, never stored, logged or echoed. Answer `secret_filled` |
 | **EXT M12** `abort_step` | — | J6 (D-cc7): the user steered or said stop while a step runs. Not queued behind the act: the act in flight stops at its next wait (click effect look, retry way, `do WAIT`) and its `result` is `{ok:false, failure:"aborted"}` with **no snapshot**. D-rev12: a CLICK stopped AFTER its press answers `{ok:true, way}` (a snapshot follows), so the AI never clicks twice. No act in flight: ignored |
@@ -339,6 +341,14 @@ extension sends `gate` instead and the human step is over (the server treats it 
 (after pause or take over; the extension sends a fresh `snapshot` unless a gate is open), `take_over` (AI off; the
 user works by hand; nothing is recorded; the extension refuses `do` with `taken_over`), `skip` (skip the stuck
 step), `stop` (also `POST /stop`; the extension forgets the run).
+
+**D-panel56 Take control / Hand back.** While the user has control (`take_over` from the panel, or `user_control
+{on}` from the app) the worker refuses every way it can touch the tab: `do` (`taken_over`, no snapshot), the approved
+click and the password fill (`refused` / not ok), an extraction's `next`, trusted CDP input and the gate's
+auto-continue; Take control also aborts the act in flight. Hand back (`resume` from the panel, `state_changed`
+running or `user_control {on:false}`) arms a look guard: no act runs until the extension has sent a fresh
+`snapshot`, and the first act must carry that snapshot's `epoch` (and `page_sig` when given); an older act gets
+`stale_target` (nothing ran) and a fresh snapshot follows. The server also looks first (`onRunning`: `do WAIT`).
 
 **(a) training step ok**: S `do {act, epoch, value?}` → E acts → E `result {ok:true, check}` → E `snapshot {epoch'}`
 → S: expectCheck ok → save step → S `progress` → next `do` on `epoch'`.
