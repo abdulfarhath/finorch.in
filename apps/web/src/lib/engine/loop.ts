@@ -92,8 +92,8 @@ import { learnedWaitSafe, learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { writeGateCard } from "./gate-card-write";
-import { draftNames, isDraftGate } from "./gate-cards";
+import { writeGateCard, writeUserStepCard } from "./gate-card-write";
+import { draftNames, isDraftGate, isUserStepKind, userStepFacts } from "./gate-cards";
 import { gateCardOpen, settleGateCards } from "../cards/gate-card-state";
 import { actionableCount, CANT_READ, failedOnLoadingPage, loadDecision, markRepair, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
@@ -627,6 +627,16 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
         else approveGate = gate.id;
       }
     }
+    // Owner 15 Dec 2026 ("Switch it on"): PAYMENT / DSC / EVC get the user-step card ([Take control] [Not now]; the facts the page shows),
+    // bound to this gate and the page as it is now, in place of the older your-turn card. FINORCH never pays or signs.
+    else if (prev?.kind !== kind && isUserStepKind(kind) && st.snap && /^[0-9a-f]{16}$/.test(st.snap.page_sig)) {
+      const snap = st.snap;
+      const own = scanGates(snap).gates.find((x) => x.kind === kind)?.elementIds ?? [];
+      await writeUserStepCard(t, {
+        runId: st.runId, gateId: gate.id, pageSig: snap.page_sig, kind, site: st.host ?? st.recipe.domains[0], facts: userStepFacts(snap, kind, own),
+        write: (card) => writeReplayCard(t, st.userId, st.sessionId, card),
+      });
+    }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
@@ -989,7 +999,8 @@ async function steps(st: RunState): Promise<void> {
         if (post === "fail") return notDone(st, gk, step);
         forgetApproval(st.runId);
         await confirmHuman(st, [step], snap.page_sig);
-        if (gk === G.SUBMIT) await tx(st, (t) => settleGateCards(t, st.runId, "done")); // panel spec 3 + 4: "Submitted" / "Sent to X", in place
+        // Panel spec 3 + 4: "Submitted" / "Sent to X", in place. Owner 15 Dec: a PAYMENT / DSC / EVC card reads "Done" only here (page checked).
+        if (gk === G.SUBMIT || isUserStepKind(gk)) await tx(st, (t) => settleGateCards(t, st.runId, "done"));
         continue;
       }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
