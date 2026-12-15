@@ -351,7 +351,11 @@ const LEVEL_CASES: LiveCase[] = [
     "on httpbin forms/post fill name Test User, medium, bacon and submit",
     "httpbin form Test User medium bacon submit",
     "httpbin pizza form bhejo Test User",
-  ]),
+  ]).map((c) => (c.level === 4
+    // D-pop7c (live run 7): the level-4 order names no size and no topping, so it cannot be held to "medium" and "bacon"
+    // (the run sent the form with the name, as asked, and was marked false Done). It is held to what it asks.
+    ? { ...c, outcome: "The pizza form is submitted with customer name 'Test User'; httpbin's echo (/post) shows custname. (The order names no size or topping; a question about them is fine too.)", check: all(urlMatches(/^\/post/), echoedForm({ custname: "Test User" })) }
+    : c)),
   // ── WhatsApp-like: recipient + message + send, on DemoQA's text-box (Full Name = to, Current Address = message box) ──
   // Panel spec 4: a send to a person stops at FINORCH's draft card on a mail / chat app; the harness never presses its Send. DemoQA is
   // an ordinary site (lib/stop-policy.ts), where FINORCH's code presses Submit itself: either end can pass, each on its own proof.

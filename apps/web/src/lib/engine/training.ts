@@ -73,6 +73,7 @@ import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
+import { ORDER_CHOICES_NOTE, unchosenOrderChoices } from "./order-choices";
 import { pickPopupClose, POPUP_IGNORE_NOTE, POPUP_STEP, popupClosedNote, type PopupMode } from "./popup";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
 import { openQuestion } from "../open-question";
@@ -279,6 +280,8 @@ interface Live {
   popupIgnored?: boolean;
   /** D-pop7b: the last act failed because another element covered its target (the extension's "occluded"). */
   occluded?: boolean;
+  /** D-pop7c: the page on which a Submit was sent back because options the order names were not chosen (once per page). */
+  choicesNudged?: string;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -1198,6 +1201,16 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (act.target_id !== undefined && !el) { await failTry(l, `"${intent}": element ${act.target_id} is not on this page.`); return "again"; }
   if (el) {
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
+    // D-pop7c (httpbin-submit): a Submit while a radio / checkbox the order names is not chosen is sent back once per page.
+    if (kind === "SUBMIT" && act.op === "CLICK" && !l.prefix && l.choicesNudged !== snap.page_sig) {
+      const miss = unchosenOrderChoices(l.goal, snap);
+      if (miss.length) {
+        l.choicesNudged = snap.page_sig;
+        console.log(`training: run ${l.runId} Submit held: ${miss.length} option(s) the order names are not chosen`);
+        await failTry(l, ORDER_CHOICES_NOTE(intent, miss));
+        return "again";
+      }
+    }
     // R4: never act on a gate control. M12 J3: a SUBMIT control becomes the approve gate on this very element.
     if (kind) {
       return (await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) })) === "again" ? "again" : "done";

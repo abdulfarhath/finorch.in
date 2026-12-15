@@ -223,3 +223,55 @@ scenario("stop5:same-page-after-the-press-is-never-pressed-twice-or-asked", { in
   const said = await texts(w);
   assert.ok(!said.some((t) => /^Click \*\*|Press Yes/.test(t)), JSON.stringify(said));
 });
+
+/**
+ * D-pop7c (live run 7, httpbin-submit): httpbin's pizza form. The explorer pressed Submit with the size and topping the order named
+ * left unchosen, and the JSON echo is value-blind to the final check, so the run said Done. Code now sends that Submit back once
+ * ("choose Medium, Bacon first"); the form goes with the order's choices. Markup as httpbin.org/forms/post.
+ */
+const PIZZA = `<!doctype html><html><head><title>httpbin pizza</title></head><body><form method="post" action="/post" onsubmit="return false">
+<p><label>Customer name: <input name="custname"></label></p>
+<fieldset><legend> Pizza Size </legend>
+<p><label> <input type="radio" name="size" value="small"> Small </label></p>
+<p><label> <input type="radio" name="size" value="medium"> Medium </label></p>
+<p><label> <input type="radio" name="size" value="large"> Large </label></p></fieldset>
+<fieldset><legend> Pizza Toppings </legend>
+<p><label> <input type="checkbox" name="topping" value="bacon"> Bacon </label></p>
+<p><label> <input type="checkbox" name="topping" value="cheese"> Extra Cheese </label></p>
+<p><label> <input type="checkbox" name="topping" value="onion"> Onion </label></p></fieldset>
+<p><button type="button" onclick="const f = document.forms[0]; window.__fixture.log('submitted', { size: (f.querySelector('input[name=size]:checked') || {}).value || '', topping: [...f.querySelectorAll('input[name=topping]:checked')].map((x) => x.value).join(',') }); document.getElementById('out').textContent = 'Order sent'">Submit order</button></p>
+<p id="out"></p></form></body></html>`;
+
+/** As the live model did: Submit at once; once told to choose the order's options, it chooses them, then presses Submit again. */
+const pizzaScript = (v: ExplorerView) => {
+  if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" };
+  if (v.done.some((d) => /submit/i.test(d))) return { op: "DONE", reason: "the order is sent" };
+  const told = /CLICK each of these options first/.test(v.req.text) || v.done.some((d) => /^choose /.test(d));
+  for (const want of ["Medium", "Bacon"]) {
+    const row = v.rows.find((r) => (r.role === "radio" || r.role === "checkbox") && r.label === want);
+    if (told && row && !v.done.some((d) => d.includes(want))) return { op: "CLICK", target_id: row.id, reason: `choose ${want}` };
+  }
+  const submit = v.rows.find((r) => r.role === "button" && /^submit order$/i.test(r.label ?? ""));
+  return submit ? { op: "CLICK", target_id: submit.id, reason: "press submit order" } : { op: "DONE", reason: "the order is sent" };
+};
+
+scenario("pop7c:order-named-options-are-chosen-before-submit", { invariants: { skip: ["I6"] } }, async (w) => {
+  shippedStopList();
+  w.browser.serve("forms.test", () => ({ html: PIZZA }));
+  w.model.use({ explore_act: (req) => pizzaScript(viewOf(req)) });
+  const id = await startOn(w, "forms.test", "on forms.test pick medium and bacon on the pizza form and submit");
+  const sent = events(w, "submitted");
+  assert.equal(sent.length, 1, `Submit is pressed once, after the choices: ${JSON.stringify(sent.map((e) => e.data))}`);
+  assert.deepEqual(sent[0]!.data, { size: "medium", topping: "bacon" }, "the form goes with the order's size and topping");
+  assert.ok(w.model.byTool("explore_act").some((r) => /"Medium", "Bacon"/.test(r.text)), "the explorer is told which options the order names");
+  assert.notEqual((await runById(w, id))?.status, "waiting_human", "no question to the user");
+});
+
+scenario("pop7c:submit-is-held-only-once-per-page", { invariants: { skip: ["I6"] } }, async (w) => {
+  shippedStopList();
+  w.browser.serve("forms.test", () => ({ html: PIZZA }));
+  // An explorer that never chooses: the second Submit goes (the hold is a nudge, never a wall).
+  w.model.use({ explore_act: (req) => { const v = viewOf(req); const s = pizzaScript(v); return /^choose /.test(s.reason) ? { op: "CLICK", target_id: v.rows.find((r) => /^submit order$/i.test(r.label ?? ""))!.id, reason: "press submit order" } : s; } });
+  await startOn(w, "forms.test", "on forms.test pick medium and bacon on the pizza form and submit");
+  assert.equal(events(w, "submitted").length, 1, "the second press goes through");
+});

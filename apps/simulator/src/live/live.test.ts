@@ -203,6 +203,26 @@ test("live tabs: readOnly reads through page.evaluate only, with a time cap; run
   assert.ok(Date.now() - t0 < 1500, "a hung page never hangs the harness");
 });
 
+test("live cases: httpbin-submit-l4 is held to its own order (name only); levels 1-3 still need medium and bacon (D-pop7c)", async () => {
+  const echo = (form: string) => readOnly({
+    url: () => "https://httpbin.org/post",
+    title: async () => "",
+    evaluate: async <R, A>(_fn: (a: A) => R, arg: A) => (typeof arg === "string" && arg === "body" ? `{"form": ${form}}` : null) as R,
+  });
+  // Live run 7: the level-4 run sent the name (plus the profile's e-mail and phone) and no size or topping.
+  const nameOnly = '{"custname": "Test User", "custemail": "x@example.com", "custtel": "", "delivery": "", "comments": ""}';
+  const full = '{"custname": "Test User", "size": "medium", "topping": ["bacon"]}';
+  const byLevel = (n: number) => CASES.find((c) => c.id === `httpbin-submit-l${n}`)!;
+  assert.doesNotMatch(byLevel(4).order, /medium|bacon/i, "the level-4 order names no size or topping");
+  assert.equal((await runTabCheck(echo(nameOnly), byLevel(4).check!, { answer: "" })).ok, true);
+  assert.equal((await runTabCheck(echo('{"custname": ""}'), byLevel(4).check!, { answer: "" })).ok, false, "an empty name is still a fail");
+  for (const n of [1, 2, 3]) {
+    assert.match(byLevel(n).order, /medium/i);
+    assert.equal((await runTabCheck(echo(nameOnly), byLevel(n).check!, { answer: "" })).ok, false, `l${n} still needs medium + bacon`);
+    assert.equal((await runTabCheck(echo(full), byLevel(n).check!, { answer: "" })).ok, true, `l${n} passes on the full echo`);
+  }
+});
+
 test("live checks: video playing, echo, message box vs name box, GitHub stars", async () => {
   const ctx = { answer: "" };
   assert.equal((await videoPlaying(fakeTab({ url: "u", read: { paused: false, ended: false, t: 4.2, ready: 4 } }), ctx)).ok, true);
