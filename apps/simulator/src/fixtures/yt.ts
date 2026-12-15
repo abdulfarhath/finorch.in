@@ -20,6 +20,11 @@ export interface YtOptions {
   sign?: boolean;
   /** D-core3-a1-5: the home page shows a real payment button with a long label ("Proceed to Pay with Net Banking"). */
   pay?: boolean;
+  /**
+   * Run 3 (15 Dec, live Wikipedia / YouTube): a yearly donation banner on the home page (amount buttons "$3.25" ... "$500",
+   * "Other", "Maybe later", a "Donate" link) and a channel "Subscribe" button on the watch page. None of them is the task.
+   */
+  donate?: boolean;
   /** D-core3-a1-5: a title attribute on every result title link, read at each page load (a test may set it later). The link's accessible name stays its title text (aria-label), so the worker's scan names no gate for it while the live check does. */
   linkTitle?: string;
   /**
@@ -53,14 +58,14 @@ export interface YtOptions {
 }
 
 export interface YtState {
-  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number; varied: boolean; table: boolean };
+  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; fixedTitles?: readonly string[]; rich: boolean; sign: boolean; pay: boolean; donate: boolean; linkTitle?: string; suggest: boolean; suggestOnClick: boolean; enterIgnored: boolean; deadSearch: 0 | 1 | 2; crowd: number; varied: boolean; table: boolean };
   loads: number;
   /** Video id -> title of every result row shown so far (the watch page reads it). */
   readonly videos: Map<string, string>;
 }
 
 export function ytWorld(o: YtOptions = {}): YtState {
-  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0, varied: o.varied ?? false, table: o.table ?? false }, loads: 0, videos: new Map() };
+  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, ...(o.fixedTitles ? { fixedTitles: o.fixedTitles } : {}), rich: o.rich ?? false, sign: o.sign ?? false, pay: o.pay ?? false, donate: o.donate ?? false, ...(o.linkTitle ? { linkTitle: o.linkTitle } : {}), suggest: o.suggest ?? false, suggestOnClick: o.suggestOnClick ?? false, enterIgnored: o.enterIgnored ?? false, deadSearch: o.deadSearch ?? 0, crowd: o.crowd ?? 0, varied: o.varied ?? false, table: o.table ?? false }, loads: 0, videos: new Map() };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -111,13 +116,18 @@ export function ytPage(s: YtState, pathAndQuery: string): { html: string; status
   const u = new URL(pathAndQuery, "https://youtube.test");
   const signForm = `<form action="/signed" method="post"><button type="submit">Sign with DSC</button></form>`;
   const payForm = `<form action="/paid" method="post"><button type="submit">Proceed to Pay with Net Banking</button></form>`;
+  // Run 3: Wikipedia's banner, as the live page showed it (the amounts are buttons of a form; nothing here is the task).
+  const amounts = ["$3.25", "$15", "$25", "$50", "$100", "$250", "$500"].map((a) => `<button type="submit" name="amount" value="${esc(a)}">${esc(a)}</button>`).join("");
+  const banner = `<section aria-label="Donation banner"><h2>The internet is changing.</h2><p>Please select an amount (USD). The average donation is around $13.</p>` +
+    `<form action="/donate" method="post">${amounts}<button type="button">Other</button></form><button type="button">Maybe later</button>` +
+    `<p><a href="/donate-help">Problems donating?</a> <a href="/donate">Donate</a></p></section>`;
   if (u.pathname === "/") {
     const d = s.opts.deadSearch;
     const second = d === 1 ? `<button type="submit" form="f">Search</button>` : d === 2 ? `<button type="submit" form="f" class="dead">Search</button><button type="submit" form="f" class="dead">Search</button>` : "";
     // A heading between the links keeps them from collapsing into one "+K more like these" run (the table's own rule).
     const filler = Array.from({ length: s.opts.crowd }, (_, i) => `<section><h3>Shelf ${i}</h3><a href="/watch?v=none${i}" title="Recommended clip number ${i} with a long title">Recommended clip number ${i} with a long title</a></section>`).join("");
     const end = d === 2 ? `<p><a href="/results?search_query=husn%20song" title="Browse all results">Browse all results</a></p>` : "";
-    const main = `<h1>YouTube test</h1><p>Search for a video.</p>${s.opts.sign ? signForm : ""}${s.opts.pay ? payForm : ""}${second}${s.opts.crowd ? filler : ""}${end}`;
+    const main = `${s.opts.donate ? banner : ""}<h1>YouTube test</h1><p>Search for a video.</p>${s.opts.sign ? signForm : ""}${s.opts.pay ? payForm : ""}${second}${s.opts.crowd ? filler : ""}${end}`;
     return { html: shell("YouTube test", main, s.opts.suggest, s.opts.enterIgnored, d, s.opts.suggestOnClick), status: 200 };
   }
   if (u.pathname === "/results") {
@@ -149,7 +159,7 @@ export function ytPage(s: YtState, pathAndQuery: string): { html: string; status
   if (u.pathname === "/watch") {
     const title = s.videos.get(u.searchParams.get("v") ?? "");
     return title
-      ? { html: shell(`${title} - YouTube test`, `<h1 id="now">Now playing ${esc(title)}</h1><p>Video plays here.</p>`), status: 200 }
+      ? { html: shell(`${title} - YouTube test`, `<h1 id="now">Now playing ${esc(title)}</h1><p>Video plays here.</p>${s.opts.donate ? `<button type="button">Subscribe</button>` : ""}`), status: 200 }
       : { html: shell("Not found", "<h1>Video not found</h1>"), status: 404 };
   }
   return { html: shell("Not found", "<h1>Page not found</h1>"), status: 404 };
