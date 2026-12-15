@@ -42,3 +42,9 @@ test("joinRuns: levels run side by side add up; mixed configs or commits block",
   assert.match(gate(joinRuns([a, { ...b, commit: "z" }]), cfg, base, "b").join(" "), /not b/);
   assert.match(gate(joinRuns([a, { ...b, appConfig: { ...cfg, tier: "fast" } }]), cfg, base, "b").join(" "), /different configs/);
 });
+
+test("gate: a run that asked for a non-default model tier (the live workflow's tier input) blocks, joined runs too", () => {
+  assert.match(gate(run({ requestedTier: "fast" }), cfg, base, "b").join(" "), /asked for model tier "fast"/);
+  assert.deepEqual(gate(run({ requestedTier: "" }), cfg, base, "b"), []);
+  assert.equal(joinRuns([run(), run({ requestedTier: "fast" })]).requestedTier, "fast");
+});

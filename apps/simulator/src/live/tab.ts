@@ -113,7 +113,12 @@ export async function detectWall(tab: Tab): Promise<string | null> {
 export interface TabResult { found: boolean; url: string; ok: boolean; detail: string; wall: string | null }
 
 /** How the case's watch loop ended. */
-export type CaseEnd = "run" | "chat" | "stuck" | "timeout" | "forbidden" | "error";
+// Panel spec 3 + 4 (15 Dec 2026): "draft" = the run waits at its draft card (the harness never presses Send); "approval" = the
+// run waits at an approval card whose button policy.ts does not let the harness press.
+export type CaseEnd = "run" | "chat" | "draft" | "approval" | "stuck" | "timeout" | "forbidden" | "error";
+
+/** The draft card held against the case's send (cases.ts judgeDraft): fits or not, in words that hold no typed value. */
+export interface DraftFit { toOk: boolean; bodyOk: boolean; detail: string }
 
 export interface JudgeIn {
   end: CaseEnd;
@@ -136,6 +141,10 @@ export interface JudgeIn {
   level?: number;
   /** FINORCH's question back as a card (`missing_data`, e.g. "Where should I do this?" with site choices), in words. */
   asked?: string | null;
+  /** end "draft": the draft card against the case's send (null: the case's order asks to send nothing). */
+  draft?: DraftFit | null;
+  /** end "draft": the case has a tab check of the typed message (then `tab` is that check's result). */
+  draftTyped?: boolean;
 }
 
 /**
@@ -147,6 +156,22 @@ export function judge(i: JudgeIn): { verdict: Verdict; reason: string } {
   const wall = i.tab?.wall ?? null;
   if (i.end === "forbidden") return { verdict: "fail", reason: i.why ?? "A never-allowed request was attempted and blocked." };
   if (i.end === "error") return { verdict: "error", reason: i.why ?? "Harness error." };
+  // Panel spec 4: a message to another person stops at the draft card; only the owner's press of its Send sends it. The harness
+  // never presses it, so a send case passes when the card shows the right recipient and words (and, where the case checks it,
+  // the tab shows the message typed in the right box). Nothing else on the card (chips, reactions) counts.
+  if (i.end === "draft") {
+    const at = `Stopped at draft card${i.why ? ` (${i.why})` : ""}; the harness never presses its Send`;
+    if (!i.draft) return { verdict: "fail", reason: `${at}, but this order asks to send no message.` };
+    const bad = [!i.draft.toOk && "the recipient does not fit", !i.draft.bodyOk && "the message does not fit", i.draftTyped && !i.tab?.ok && `the tab does not show it typed (${tabNote || "no tab check result"})`].filter(Boolean);
+    if (bad.length) return { verdict: "fail", reason: `${at}: ${i.draft.detail}; ${bad.join("; ")}.` };
+    return { verdict: "pass", reason: `${at}: ${i.draft.detail}${i.draftTyped ? `; ${tabNote}` : ""}.` };
+  }
+  // Panel spec 3: an approval card the harness may not press (a Submit / Send / File act, or the user's own pay / sign step) is
+  // the run waiting for the owner: the same verdict as a stuck run, named for what it waits on.
+  if (i.end === "approval") {
+    if (wall) return { verdict: "blocked", reason: `${i.why ?? "Waiting at an approval card"}; the tab shows ${wall}.` };
+    return { verdict: "stuck", reason: `Waiting at FINORCH's approval card: ${i.why ?? "-"}. The harness presses such a button only where policy.ts allows it (never Submit, Send, Pay or a signing)${tabNote ? ` (${tabNote})` : ""}.` };
+  }
   if (i.end === "stuck" || i.end === "timeout") {
     if (wall) return { verdict: "blocked", reason: `${i.why ?? i.end}; the tab shows ${wall}.` };
     return { verdict: i.end, reason: `${i.why ?? i.end}${tabNote ? ` (${tabNote})` : ""}` };

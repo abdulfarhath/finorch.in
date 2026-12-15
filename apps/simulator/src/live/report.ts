@@ -23,7 +23,8 @@ export interface AppConfig {
 
 export interface StepRow { at: number; stepId: string; ok: boolean; method: string; failure: string | null; ms: number | null; aiTurns: number | null }
 export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number }
-export interface CardRow { at: number; role: string; kind: string; text: string; shows?: string }
+/** `asks`: a card that puts a question to the owner with answers to tap (reply chips or ask_choice options); the chips' words are never read. */
+export interface CardRow { at: number; role: string; kind: string; text: string; shows?: string; asks?: boolean }
 
 export interface CaseResult {
   id: string;
@@ -66,6 +67,8 @@ export interface ReportInput {
   appConfig?: AppConfig | null;
   /** The git commit the run tested (release gate: must be the commit being released). */
   commit?: string | null;
+  /** The workflow's tier input (LIVE_TIER): "" = the shipped default, "fast"; unset = a local run. appConfig has the effective one. */
+  requestedTier?: string;
   preflight: Preflight[];
   plumbing: { what: string; ok: boolean; detail: string }[];
   cases: CaseResult[];
@@ -107,6 +110,7 @@ export function renderReport(r: ReportInput): string {
   else {
     if (cfg.error) out.push(`Could not read the app's config: ${cell(cfg.error, 300)}`, "");
     out.push("| Setting | Value |", "|---|---|");
+    if (r.requestedTier !== undefined) out.push(`| Tier asked by the workflow (tier input) | ${r.requestedTier || "shipped default"} |`);
     out.push(`| Quality mode (QUALITY_FIRST) | ${cfg.qualityFirst ? "ON" : "OFF"} |`, `| Model tier (FINORCH_MODEL_TIER) | ${cfg.tier} |`, `| Lean screenshots (QUALITY_SHOTS) | ${cfg.leanShots ? "yes" : "every step"} |`);
     out.push(`| Free mode (demo user) | ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"} (default for a new user: ${cfg.freeDefault ? "ON" : "OFF"}) |`);
     out.push(`| Stop before final submit (demo user) | ${r.stopFinal == null ? "unknown" : r.stopFinal ? "ON" : "OFF"} |`);
@@ -200,10 +204,20 @@ const plainOf = (v: unknown): string => (typeof v === "string" ? v.trim() : type
  * (`data.extract.answer`, "label: value"), so "tell me the number" can be judged on the number the card shows.
  * `runId`: the run the card is about (`data.runId`), so a case reads only its own runs' cards.
  */
-export function cardWords(card: unknown): { kind: string; text: string; shows?: string; runId?: string } {
+export function cardWords(card: unknown): { kind: string; text: string; shows?: string; runId?: string; asks?: boolean } {
   const c = (card ?? {}) as { t?: unknown; card?: unknown; text?: unknown; data?: Record<string, unknown> };
-  const kind = String(c.t ?? c.card ?? "?");
   const d = (c.data && typeof c.data === "object" ? c.data : {}) as Record<string, unknown>;
+  // Panel spec 3 + 4: the approval and draft cards read as their own kinds. Their words are the header, the facts and the
+  // state; a draft's To, subject and body (values the run typed) are never put in the report (gateCardOf reads them in memory).
+  const gc = gateCardOf(card);
+  if (gc) {
+    const words = gc.kind === "approval"
+      ? [gc.head ?? "", ...(gc.facts ?? []), gc.act ? `[button: ${gc.act}]` : "[no approve button: the user's step]", `(${gc.state})`]
+      : [plainOf(d.markdown) || `Message on ${gc.app ?? "?"}`, `(draft card, ${gc.state})`];
+    return { kind: gc.kind, text: words.filter(Boolean).join(" "), ...(gc.runId ? { runId: gc.runId } : {}) };
+  }
+  // Panel feature 2: the one question after a 👎 is FINORCH's feedback ask, never an answer or a question back about the order.
+  const kind = d.feedbackAsk ? "feedback_ask" : String(c.t ?? c.card ?? "?");
   const facts = (d.facts && typeof d.facts === "object" ? d.facts : {}) as Record<string, unknown>;
   const parts: string[] = [];
   if (typeof d.code === "string") parts.push(`[${d.code}]`);
@@ -229,7 +243,55 @@ export function cardWords(card: unknown): { kind: string; text: string; shows?: 
   if (!parts.length && typeof c.text === "string" && c.text.trim()) parts.push(c.text.trim());
   if (!parts.length) parts.push(`(${kind} card)`);
   const runId = typeof d.runId === "string" ? d.runId : undefined;
-  return { kind, text: parts.join(" "), ...(values ? { shows: values } : {}), ...(runId ? { runId } : {}) };
+  // Panel feature 1: reply chips (or ask_choice options) mark a question with answers to tap; their words are not read.
+  const asks = (Array.isArray(d.chips) && d.chips.length > 0) || (Array.isArray(d.buttons) && d.buttons.length > 0 && (d.buttons as { action?: { type?: unknown } }[]).every((b) => b?.action?.type === "say"));
+  return { kind, text: parts.join(" "), ...(values ? { shows: values } : {}), ...(runId ? { runId } : {}), ...(asks ? { asks: true } : {}) };
+}
+
+/** An approval or draft card (panel spec 3 + 4) as the harness reads it, in memory only (a draft's values never reach the report). */
+export interface GateCard {
+  kind: "approval" | "draft";
+  /** open | pressed | done | declined | cancelled | failed (the server changes it in place). */
+  state: string;
+  runId?: string;
+  /** approval: the header ("Submit on demoqa.com"), the facts, the primary button's words (absent: the user's step), the gate kind. */
+  head?: string;
+  facts?: string[];
+  act?: string;
+  gate?: string;
+  /** draft: the app, who gets it, the subject and the full body as the card shows them. */
+  app?: string;
+  to?: string;
+  subject?: string;
+  body?: string;
+}
+
+/** The approval or draft part of a stored card (`data.approval` / `data.draft` on a text card), or null. Pure. */
+export function gateCardOf(card: unknown): GateCard | null {
+  const d = ((card ?? {}) as { data?: unknown }).data as Record<string, unknown> | undefined;
+  if (!d || typeof d !== "object") return null;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const dr = d.draft as Record<string, unknown> | undefined;
+  if (dr && typeof dr === "object") {
+    const g: GateCard = { kind: "draft", state: str(dr.state) ?? "?", app: str(dr.app), to: str(dr.to) ?? "", body: str(dr.body) ?? "" };
+    if (str(dr.runId)) g.runId = str(dr.runId);
+    if (str(dr.subject) !== undefined) g.subject = str(dr.subject);
+    return g;
+  }
+  const ap = d.approval as Record<string, unknown> | undefined;
+  if (ap && typeof ap === "object") {
+    const g: GateCard = { kind: "approval", state: str(ap.state) ?? "?", head: str(ap.head) ?? "", facts: Array.isArray(ap.facts) ? ap.facts.map(plainOf).filter(Boolean) : [], gate: str(ap.kind) };
+    if (str(ap.runId)) g.runId = str(ap.runId);
+    if (str(ap.act)) g.act = str(ap.act);
+    return g;
+  }
+  return null;
+}
+
+/** The newest approval or draft card still waiting for a press (state "open"), or null. Pure. */
+export function openGateCard<T extends { gate?: GateCard | null }>(rows: readonly T[]): (T & { gate: GateCard }) | null {
+  const open = rows.filter((r): r is T & { gate: GateCard } => !!r.gate && r.gate.state === "open");
+  return open.at(-1) ?? null;
 }
 
 /** A chat card row as the harness reads it: its chat, and the run it names (none for a plain text card). */
@@ -244,8 +306,9 @@ export function ownCards<T extends ChatCardRow>(rows: readonly T[], ownRunIds: r
   return rows.filter((r) => (!chatId || !r.chatId || r.chatId === chatId) && (!r.runId || ownRunIds.includes(r.runId)));
 }
 
-/** Cards that are no answer: a site rule question, a wait card, the run's live progress. */
-const NOT_ANSWER = new Set(["rule_confirm", "your_turn", "run_progress"]);
+/** Cards that are no answer: a site rule question, a wait card, the run's live progress, an approval or draft card (a stop, not
+ *  FINORCH's words about the result) and the 👎 feedback question. */
+const NOT_ANSWER = new Set(["rule_confirm", "your_turn", "run_progress", "approval", "draft", "feedback_ask"]);
 
 /**
  * The run's answer: the words of the last assistant card that is not a site rule question, a wait card or the progress
@@ -266,7 +329,11 @@ export function lastWords(cards: { role: string; kind: string; text: string; sho
   return w.replace(/\s+/g, " ").trim().slice(0, max) || "-";
 }
 
-/** FINORCH's question back as a card (a `missing_data` card, e.g. "Where should I do this?" with site choices), or null. */
-export function questionCard(cards: { role: string; kind: string; text: string }[]): string | null {
-  return cards.filter((k) => k.role === "assistant" && k.kind === "missing_data").at(-1)?.text ?? null;
+/**
+ * FINORCH's question back as a card, or null: a `missing_data` card (e.g. "Where should I do this?" with site choices), or
+ * (panel feature 1) a card that asks a question and offers answers to tap (reply chips). The chips are never the question's
+ * words and never an answer; an approval / draft card is a stop, not a question about the order.
+ */
+export function questionCard(cards: { role: string; kind: string; text: string; asks?: boolean }[]): string | null {
+  return cards.filter((k) => k.role === "assistant" && (k.kind === "missing_data" || (k.asks === true && !NOT_ANSWER.has(k.kind) && /\?/.test(k.text)))).at(-1)?.text ?? null;
 }

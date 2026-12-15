@@ -14,6 +14,10 @@ on:
         description: "Send each order this many times (2 = first run, then a repeat a saved skill can replay). Pass rates count first runs only."
         required: false
         default: "1"
+      tier:
+        description: "Model tier for the app. Empty = the shipped default. \"fast\" = FINORCH_MODEL_TIER=fast (cheaper page reads). report.json records the tier and models used; the release gate blocks any run that is not the shipped default."
+        required: false
+        default: ""
   # The release gate (release-gate.yml) runs this same job on the full suite, then gate.ts on its report.
   workflow_call:
     inputs:
@@ -29,6 +33,10 @@ on:
         type: string
         required: false
         default: live-report
+      tier:
+        type: string
+        required: false
+        default: ""
     secrets:
       ANTHROPIC_API_KEY:
         required: true
@@ -38,7 +46,7 @@ permissions:
 
 # Runs with different case lists (one per prompt level) go side by side; the same list waits for the one before.
 concurrency:
-  group: live-test-${{ inputs.cases || 'default' }}
+  group: live-test-${{ inputs.cases || 'default' }}-${{ inputs.tier || 'shipped' }}
   cancel-in-progress: false
 
 jobs:
@@ -68,8 +76,12 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LIVE_REPEAT: ${{ inputs.repeat || '1' }}
+          # Empty = the shipped default (run.ts clears any FINORCH_MODEL_TIER); "fast" sets FINORCH_MODEL_TIER=fast for the app.
+          # Any other word stops the harness before the app starts (tier.ts).
+          LIVE_TIER: ${{ inputs.tier || '' }}
           LIVE_CASES: ${{ inputs.cases || 'youtube-play,wikipedia-fact,mdn-fact,wiktionary-meaning,docs-three-pages,news-headlines,weather-hyderabad' }}
         run: scripts/live/run.sh
+      # A run with a tier input other than empty never passes: its config differs from the shipped one (gate.ts).
       - name: Release gate (shipped config, this commit, no pass-rate drop against docs/review/live/baseline.json)
         if: ${{ always() && inputs.gate }}
         run: |
