@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { isSecretName, zRecipeStep } from "@orchesh/shared";
 import { zTemplateAction } from "../../components/templates/actions";
 import { text } from "../../components/templates/schemas";
-import { approveCard, clickedWords, declinedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, declinedWords, filledLoginCard, lookAgainWords, passwordLabel, reaskWords } from "./hands-cards";
 import { approveRunOk, secretSaveOk, secretsToForget } from "./hands-rules";
 import { approveStep, approveTargetFor, approveTargetOf, gateStep } from "./step-saver";
 
@@ -38,6 +38,12 @@ test("J3: the answer words name the control, never anything else", () => {
   assert.equal(clickedWords({ label: "Send" }), "I clicked Send.");
   assert.match(reaskWords({ label: "Submit" }), /did not click Submit/);
   assert.match(declinedWords(true), /instead/);
+});
+
+test("D-stop5: a press code could not make (the page changed) asks nothing: it looks again, no Yes", () => {
+  const w = lookAgainWords({ label: "Submit" });
+  assert.match(w, /did not click Submit yet/);
+  assert.doesNotMatch(w, /Yes|card/i);
 });
 
 test("J3: an approve gate is saved as a SUBMIT gate step with its control; replay reads the control back", () => {

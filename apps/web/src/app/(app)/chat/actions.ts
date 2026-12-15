@@ -466,8 +466,11 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       throw e;
     }
   };
-  /** The error card's words when the order ended on it and nothing started (live test L1), else null. */
-  const startIn = async (c: string, order: string): Promise<string | null> => {
+  /**
+   * The error card's words when the order ended on it and nothing started (live test L1), else null. `started` (D-stop5): a run
+   * started: only then is the brain's "On it. My plan:" true (a site question, a rule card or a saved-skill offer starts none).
+   */
+  const startIn = async (c: string, order: string): Promise<{ failed: string | null; started: boolean }> => {
     const task = await chatTaskStateOf(tx, c);
     const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, out.ended) : null;
     const turn = chatTurn({ text: order, hosts: extractHosts(order), task, chatRun });
@@ -476,8 +479,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       ? await nextRun(tx, user, c, { text: order, agentId: out.agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
       : await firstOrder(tx, user, c, { text: order, agentId: out.agentId, sessionId: out.sessionId, echo: false });
     merge(o);
-    await planOn(("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id);
-    return "failed" in o && typeof o.failed === "string" ? o.failed : null;
+    const runId = ("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id;
+    await planOn(runId);
+    return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || !!o.resumed };
   };
   const statusOf = async (runId: string) => (await tx.select({ status: runs.status, mode: runs.mode, goal: runs.goal, ls: runs.loopState, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1))[0];
   const openGateOf = async (runId: string) => (await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
@@ -503,8 +507,11 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     start: async (c, order) => {
       // Live test L1 (I8): the error card above is the reply; the brain's fallback words ("so I start your task as
       // you wrote it") would be a false promise, so an empty say replaces them. The order and the card stay (ok).
-      const failed = await startIn(c, order);
+      const { failed, started } = await startIn(c, order);
       if (failed !== null) return { ok: true, say: "", noStart: failed };
+      // D-stop5 (live run 4, novice-no-site): no run started (the start asks which site, waits for a site rule, offers a saved
+      // skill): the card is the question, so the brain's "On it. My plan:" (a plan with no run) is not said.
+      if (!started) return { ok: true, say: "" };
       return ok();
     },
     newChat: async (order) => {

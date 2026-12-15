@@ -471,6 +471,10 @@ function notify(runId: string, status: RunStatus) {
 
 /** Step number (1-based recipe position) and intent, for plain-words cards ("step 4 (choose district)"). */
 const stepNoOf = (st: RunState, stepId: string | null | undefined) => st.recipe.steps.findIndex((s) => s.id === stepId) + 1;
+
+/** D-stop5: the why line of a code press that did not finish a step (replay; no Yes is asked on a site that is no stop). */
+const pressedOnceWords = (target: { label?: string }) => `I pressed ${controlWords(target)} once and the page looks the same. I do not press it twice.`;
+const lookAgainLine = (target: { label?: string }) => `The page changed, so I did not press ${controlWords(target)}.`;
 const stepWords = (st: RunState, stepId: string | null | undefined) => {
   const no = stepNoOf(st, stepId);
   const s = st.recipe.steps[no - 1];
@@ -591,6 +595,13 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     if (prev?.kind !== kind && approve && free && !livePay && !(st.freeTried ??= new Set()).has(freeKey)) {
       st.freeTried.add(freeKey);
       covered = { gateId: gate.id, used: 0, free: true };
+      // D-stop5: code's own press is the approval of this step (the extension's `approved` may come after its continue): the step
+      // is then judged by its post, not asked again as an unapproved press.
+      if (stepId) markApproved(st.runId, stepId);
+    } else if (prev?.kind !== kind && approve && free && !livePay) {
+      // D-stop5 (live run 4): pressed once already on this same page: never pressed twice, and never asked "Click Submit?" (on this
+      // site the Send / Submit is no stop). The step is handed over as a step the run could not finish, with the reason.
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), G.BLOCKED, st.recipe.steps.find((s) => s.id === stepId)?.intent, pressedOnceWords(approve)));
     } else if (prev?.kind !== kind && approve) {
       // EXT / D-cc2 (7 Dec): a Send inside a declared loop. The first one asks once for all N ([Yes, N] [one at a time] [No]);
       // a later one is approved by the cover while it still holds (same run, step, count and values), else asked as usual.
@@ -728,8 +739,14 @@ async function gatePost(st: RunState, step: RecipeStep, snap: Snapshot, at: Read
   const n = st.postPolls ?? 0;
   if (n < POST_POLL_MS.length) { st.postPolls = n + 1; poll(st, POST_POLL_MS[n]!); return "poll"; }
   st.postPolls = 0;
+  // D-stop5 (live run 4, demoqa): code pressed this Submit itself (the site is no stop) and the page shows its answer as text only:
+  // the press is not asked again ("Press Yes and I click Submit" was the bug); the run goes on, as learning did.
+  if (post.kind === "submit" && step.gate === G.SUBMIT && freePressed(st, step.id)) return "pass";
   return "fail";
 }
+
+/** D-stop5: code pressed this saved Send / Submit by the stop list in this run (no card). */
+const freePressed = (st: RunState, stepId: string) => [...(st.freeTried ?? [])].some((k) => k.startsWith(`${stepId}|`));
 
 /** CORE2-4 (PC-1, Prepare + check): a step the user did counts only when its postcondition holds on the page. */
 async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
@@ -2064,6 +2081,9 @@ async function onGate(st: RunState, kind: HandoverKind) {
   if (v.rp.status === S.ready_to_submit) return;
   const step = v.step;
   const own = step && gateOf(st, step);
+  // D-stop5: the Submit code just pressed at this saved step (the site is no stop) still shows (its answer is text on the same page):
+  // the extension's gate for it is no hand-over; the step's own check goes on and the run ends or moves on.
+  if (kind === G.SUBMIT && step && own === G.SUBMIT && freePressed(st, step.id) && !(await tx(st, (t) => submitStops(t, st)))) return;
   if (!own) {
     // A final-submit gate the saved steps do not mark: the field_review stop comes first (F-09).
     if (kind === G.SUBMIT && (await reviewStop(st, `page:${st.snap?.page_sig ?? "submit"}`))) return;
@@ -2122,6 +2142,11 @@ async function onApproved(st: RunState, ok: boolean) {
     if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await endCover(t, st.runId); // EXT: the page is not as it was: the one Yes for the loop is over, every send asks again
+    // D-stop5: code's own press (no stop here) did not land: no "Click Submit?" (the owner never asked to be asked); the step is
+    // handed over with the reason, as any step the run could not do.
+    if (g.kind === G.SUBMIT && g.stepId && freePressed(st, g.stepId) && !(await submitStops(t, st))) {
+      return writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, g.stepId), G.BLOCKED, st.recipe.steps.find((s) => s.id === g.stepId)?.intent, lookAgainLine(target)));
+    }
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
     sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again

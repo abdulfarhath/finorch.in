@@ -301,6 +301,8 @@ export interface TrainingLoopState {
     target?: { role: string; label?: string; key?: string };
     /** M12 J3: the extension clicked it after the user's Yes: the gate step is saved as an approve step. */
     clicked?: true;
+    /** D-stop5: SUBMIT pressed by code because the stop list lets it (no card): never asked, the same page after it is no re-ask. */
+    auto?: true;
     /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
     filled?: "sent" | "ok" | "failed";
     /** D-rev35: what the page showed when a SUBMIT gate opened (flags and a count, no text): the hand-send proof. */

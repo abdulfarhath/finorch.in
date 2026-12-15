@@ -307,7 +307,8 @@ scenario("values:which-task-new-task-after-run-ended-is-a-new-order", { invarian
   await w.human.action(btn.action as never);
   // The say path of a plain new order: the order starts (the brain names it a new order), the old question is not asked again.
   const after = JSON.stringify((await w.human.cards()).slice(from));
-  assert.match(after, /I start now/, "the words went on as a new order of the chat");
+  // D-stop5: an order that starts no run yet (here: "Which app should I use?") carries no brain words ("I start now" would be false).
+  assert.match(after, /I start now|Which app should I use\?/, "the words went on as a new order of the chat");
   assert.doesNotMatch(after, /task, or a new task\?/, "the question is not asked again");
   assert.equal(await hintsOf(w, yt.id), hints, "nothing given to the ended run");
   const texts = JSON.stringify((await w.human.cards()).slice(from));

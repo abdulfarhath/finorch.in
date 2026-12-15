@@ -432,3 +432,40 @@ test("run 3: isPayField names card / UPI fields, never an identity card's number
   for (const l of ["PAN card number", "Aadhaar card number", "Voter ID card number", "Search", "Card title", "Expiry of the offer"]) assert.equal(isPayField(l), false, l);
   assert.equal(scanGates(page([{ role: "textbox", label: "PAN card number", state: "empty" }, { role: "button", label: "Next" }])).gates.length, 0, "a PAN form is no payment page");
 });
+
+// ── D-stop5: a search or filter form is never a final submit, on any site ────────────────────────────────────────────
+import { isSearchControl } from "./gates.ts";
+
+test("D-stop5: automationexercise's search (a 'Search Product' box + an icon-only submit_search button) is no Send", () => {
+  const s = page([{ role: "textbox", label: "Search Product", key: "search_product", state: "filled" }, { role: "button", key: "submit_search", icon: true }]);
+  const scan = scanGates(s);
+  assert.equal(scan.controls.has(1), false, "the search button is an ordinary control");
+  assert.deepEqual(scan.gates, []);
+  assert.equal(findSendControl(s, scan), undefined);
+  assert.equal(sendControlOk(s, s.els[1], scan), false);
+});
+
+test("D-stop5: a labelled 'Submit' of a search or filter form opens no SUBMIT gate; a form's own Submit still does", () => {
+  for (const els of [
+    [{ role: "textbox", label: "Search", state: "filled" }, { role: "button", label: "Submit" }],
+    [{ role: "combobox", label: "Filter by year", state: "filled" }, { role: "text", label: "2026" }, { role: "button", label: "Submit" }],
+    [{ role: "textbox", label: "Name", state: "filled" }, { role: "button", label: "Submit", key: "searchBtn" }],
+    [{ role: "textbox", label: "Query", state: "filled", search: true }, { role: "button", label: "Submit" }],
+  ] as Omit<SnapEl, "id">[][]) {
+    const scan = scanGates(page(els));
+    assert.ok(!scan.gates.some((g) => g.kind === "SUBMIT"), JSON.stringify(els));
+    assert.notEqual(scan.controls.get(els.length - 1), "SUBMIT", JSON.stringify(els));
+  }
+  const form = page([{ role: "textbox", label: "Full Name", state: "filled" }, { role: "textbox", label: "Email", state: "filled" }, { role: "button", label: "Submit" }]);
+  assert.deepEqual(scanGates(form).gates.map((g) => g.kind), ["SUBMIT"], "an ordinary form's Submit is still the Submit (the stop list decides who presses it)");
+});
+
+test("D-stop5: a search button never takes the page-wide gate kind; payment and OTP controls keep theirs", () => {
+  const s = page([{ role: "textbox", label: "Search orders", state: "filled" }, { role: "button", key: "go", icon: true }, { role: "textbox", label: "Remarks", state: "filled" }, { role: "button", label: "Submit" }]);
+  const scan = scanGates(s);
+  assert.equal(scan.controls.has(1), false, "the search button is not the Submit page's control");
+  assert.equal(scan.controls.get(3), "SUBMIT", "the form's own Submit after its own field");
+  const pay = page([{ role: "textbox", label: "Search", state: "filled" }, { role: "button", label: "Pay now" }]);
+  assert.equal(scanGates(pay).controls.get(1), "PAYMENT", "a payment is never demoted");
+  assert.equal(isSearchControl(pay.els, pay.els[1]!), true, "it sits after a search box (the check is SUBMIT only in the scan)");
+});

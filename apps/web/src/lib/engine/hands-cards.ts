@@ -48,7 +48,11 @@ export function approveCard(
 export const reaskWords = (target: { label?: string }) =>
   `The page changed, so I did not click ${controlWords(target)}. I look again and ask once more.`;
 
-/** J3: the approved click was made. */
+/** D-stop5: code's own press (the stop list: no card) was not made: the page changed. Nothing is asked: the run looks again. */
+export const lookAgainWords = (target: { label?: string }) =>
+  `The page changed, so I did not click ${controlWords(target)} yet. I look at the page again.`;
+
+/** J3: the approved click was made (said once the page after it was checked). */
 export const clickedWords = (target: { label?: string }) => `I clicked ${controlWords(target)}.`;
 
 /** J3: "No, do this instead" taken. */

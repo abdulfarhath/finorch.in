@@ -205,6 +205,32 @@ const sendArrow = (e: SnapEl) => e.role === "button" && !e.row && !e.search && !
 /** How many snapshot rows around a message box a Send control may sit and still be "next to the box". */
 export const SEND_NEAR = 4;
 
+/** D-stop5: a search / filter word in a box's or a button's label, or in a site key ("Search Product", "submit_search", "filterBtn"). */
+const SEARCH_LABEL = /\b(?:search|filter|look ?up)\b/i;
+const SEARCH_KEY = /search|filter|query|lookup/i;
+/** D-stop5: a search or filter box: by markup (`search`), or its own label or site key names a search / filter. */
+const searchBox = (e: SnapEl) => (e.role === "textbox" || e.role === "combobox") && !e.secret
+  && (e.search === true || SEARCH_LABEL.test(normLabel(e.label ?? "")) || (!!e.key && SEARCH_KEY.test(e.key)));
+
+/**
+ * D-stop5 (live run 4: "Click the submit button on automationexercise.com?" for a product search): the button of a search or
+ * filter form is never a Send / final Submit, on any site. A search button by markup (`search`), by its own label or site key
+ * ("Search", "submit_search"), or the button right after a search / filter box (only static text between, within SEND_NEAR
+ * rows). SUBMIT only: a payment, OTP, login or signing control keeps its kind.
+ */
+export function isSearchControl(els: readonly SnapEl[], el: SnapEl): boolean {
+  if (el.role !== "button" && el.role !== "link") return false;
+  if (el.search === true || (!!el.key && SEARCH_KEY.test(el.key)) || SEARCH_LABEL.test(normLabel(el.label ?? ""))) return true;
+  const i = els.indexOf(el);
+  // Only static text between: a list of rows (WhatsApp's chats, buttons) between the search box and a header arrow parts them.
+  for (let j = i - 1; j >= 0 && j >= i - SEND_NEAR; j--) {
+    const p = els[j]!;
+    if (CONTEXT.has(p.role)) continue;
+    return searchBox(p);
+  }
+  return false;
+}
+
 /**
  * Part A (send-word): the Send / Submit control of the page, by the same rules that guard it. A button or link the scan marks
  * SUBMIT (a labelled "Submit" that opens a gate, a "Send" or an icon-only arrow that only guards), not disabled, with a name code
@@ -213,7 +239,8 @@ export const SEND_NEAR = 4;
  */
 export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(snapshot)): SnapEl | undefined {
   // A list row (a chat in the list) or a search button is never a Send, even when a gate page marks every button SUBMIT.
-  const named = (e: SnapEl) => (e.role === "button" || e.role === "link") && e.state !== "disabled" && !e.secret && !e.row && !e.search && (!!e.label?.trim() || !!e.key);
+  const named = (e: SnapEl) => (e.role === "button" || e.role === "link") && e.state !== "disabled" && !e.secret && !e.row && !e.search && (!!e.label?.trim() || !!e.key)
+    && !isSearchControl(snapshot.els, e); // D-stop5
   const all = snapshot.els.filter((e) => named(e) && scan.controls.get(e.id) === K.SUBMIT);
   // The gate's own order (the control that names the gate first), as the detector always took it.
   if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return undefined; // another gate owns this page (OTP, captcha, payment, login, signing)
@@ -236,6 +263,7 @@ export function findSendControl(snapshot: Snapshot, scan: GateScan = scanGates(s
  */
 export function sendControlOk(snapshot: Snapshot, el: SnapEl | undefined, scan: GateScan = scanGates(snapshot)): el is SnapEl {
   if (!el || (el.role !== "button" && el.role !== "link") || el.state === "disabled" || el.secret || el.row || el.search) return false;
+  if (isSearchControl(snapshot.els, el)) return false; // D-stop5: a search / filter button is never a Send
   if (!el.label?.trim() && !el.key) return false;
   if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return false; // another gate owns this page
   const kind = scan.controls.get(el.id);
@@ -291,6 +319,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
 
   for (const el of live) {
     const g = gateOfControl(el.role, el.label ?? "", el.secret, !!(el.icon || el.row));
+    if (g?.kind === K.SUBMIT && isSearchControl(els, el)) continue; // D-stop5: a search / filter form's button is no Submit
     // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
     // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages. A list row
     // (a WhatsApp chat "Amazon Pay") is named by user content: it guards only too.
@@ -312,7 +341,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   // after a box that is itself a gate control.
   els.forEach((box, i) => {
     if (found.size > 0 || declaration || controls.has(box.id)) return;
-    if (box.role !== "textbox" || box.secret || box.search || box.state !== "filled") return;
+    if (box.role !== "textbox" || box.secret || box.search || box.state !== "filled" || searchBox(box)) return; // D-stop5: a search box has no Send
     for (let j = i + 1; j < els.length; j++) {
       const e = els[j]!;
       if (CONTEXT.has(e.role)) continue;
@@ -333,6 +362,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
         : el.role === "combobox" && found.has(K.DSC) && CERTIFICATE.test(el.label ?? "") ? K.DSC
         : undefined;
       if (!gate) continue;
+      if (gate === K.SUBMIT && isSearchControl(els, el)) continue; // D-stop5: a search / filter button is never the gate's Submit
       if (found.has(gate)) open(gate, el);
       else controls.set(el.id, gate);
     }
