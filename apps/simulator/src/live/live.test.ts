@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starsMatch, type LiveCase } from "./cases.ts";
+import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
@@ -210,7 +210,7 @@ test("live checks: video playing, echo, message box vs name box, GitHub stars", 
   assert.equal(parseCount("243k"), 243000);
   assert.equal(parseCount("2.4 lakh"), 240000);
   assert.equal(parseCount("243,512"), 243512);
-  const gh = fakeTab({ url: "https://github.com/facebook/react", read: { title: "243,512", text: "244k" } });
+  const gh = fakeTab({ url: "https://github.com/facebook/react", read: [{ from: "counter", title: "243,512", label: "", text: "244k" }] });
   assert.equal((await starsMatch(gh, { answer: "It has about 244k stars." })).ok, true);
   assert.equal((await starsMatch(gh, { answer: "It has 12 stars." })).ok, false);
 });
@@ -324,7 +324,7 @@ test("live run 4: the React repo's current home (react/react) counts, but only t
   assert.equal((await reactRepoPage(fakeTab({ url: "https://github.com/react/react", title: "Page not found · GitHub" }), { answer: "" })).ok, false);
   // The whole gh-stars check on the l2 run's end: the page and the star count the run's card showed.
   const ghCase = CASES.find((c) => c.id === "gh-stars-l2")!;
-  const tab = fakeTab({ url: "https://github.com/react/react", title, read: { title: "251,412", text: "251k" } });
+  const tab = fakeTab({ url: "https://github.com/react/react", title, read: [{ from: "counter", title: "251,412", label: "", text: "251k" }] });
   const answer = finalAnswer([
     { role: "assistant", kind: "text", text: "Here is what the page shows: Stars: 251k", shows: "Stars: 251k" },
     { role: "assistant", kind: "result", text: "1 steps saved, 0 yours" },
@@ -438,4 +438,31 @@ test("live run 5: a page function with a named helper runs in the page (tsx's __
   // jsdom has no layout, so innerText is undefined: give the two lines one.
   const tab = readOnly({ ...out, evaluate: async <R, A>(fn: ((a: A) => R) | string, arg: A) => out.evaluate(typeof fn === "string" ? fn.replace(/\.innerText/g, ".textContent") : fn, arg) as Promise<R> });
   assert.equal((await messageSent(/asha/i, /\bhi\b/i)(tab, { answer: "" })).ok, true);
+});
+
+test("live run 5: the React repo's star count is read where GitHub shows it now (sidebar link, counter, label)", async () => {
+  const title = "GitHub - react/react: The library for web and native user interfaces. · GitHub";
+  const answer = "Done. The star count of the React repo is on the result card. stars: 251.4k";
+  // What run 5's tab showed: "Star 251k" on the button (no #repo-stars-counter-star / .js-social-count) and "251.4k stars" in About.
+  const html = `<div id="repository-container-header"><strong itemprop="name">react</strong>
+    <a href="/login?return_to=%2Freact%2Freact" aria-label="You must be signed in to star a repository">Star <span class="prc-Counter">251k</span></a></div>
+    <div class="about"><a href="/react/react/stargazers" class="Link--muted"><strong>251.4k</strong> stars</a>
+    <a href="/someone/else/stargazers">9 stars</a></div>`;
+  const tab = readOnly(await jsdomPage("https://github.com/react/react", html, title));
+  const r = await starsMatch(tab, { answer });
+  assert.equal(r.ok, true, r.detail);
+  assert.match(r.detail, /stargazers link/);
+  for (const id of ["gh-stars-l3", "gh-stars-l4", "novice-github-stars"]) {
+    const c = CASES.find((x) => x.id === id)!;
+    assert.equal((await c.check!(tab, { answer })).ok, true, id);
+  }
+  // Still strict: a wrong number fails; another repo's stargazers link is never read; no count at all fails.
+  assert.equal((await starsMatch(tab, { answer: "It has 12 stars." })).ok, false);
+  const other = readOnly(await jsdomPage("https://github.com/react/react", `<a href="/someone/else/stargazers">251.4k stars</a>`, title));
+  assert.match((await starsMatch(other, { answer })).detail, /no star count/);
+  // The classic counter keeps the exact count in its title; a label "N users starred" too.
+  assert.equal(starCount({ from: "counter", title: "251,412", label: "", text: "251k" }), 251412);
+  assert.equal(starCount({ from: "label", title: "", label: "251412 users starred this repository", text: "251k" }), 251412);
+  assert.equal(starCount({ from: "stargazers link", title: "", label: "", text: "251.4k stars" }), 251400);
+  assert.equal(starCount({ from: "counter", title: "", label: "", text: "Star" }), 0);
 });

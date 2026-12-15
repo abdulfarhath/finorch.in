@@ -106,17 +106,47 @@ export function parseCount(s: string): number {
   return Math.round(Number(m[1]) * mul);
 }
 
-/** GitHub's star counter is on the page and FINORCH's number is within 5 % of it (the counter's title is the exact count). */
+/** One place a GitHub repo page shows its star count (read in the page; `title` / `label` hold the exact count when GitHub gives it). */
+export interface StarSpot { from: string; title: string; label: string; text: string }
+
+/**
+ * Where the repo page shows its stars, read only: the star button's counter (`#repo-stars-counter-star`, `.js-social-count`),
+ * the sidebar's "251.4k stars" link to THIS repo's /stargazers, and a label that says how many starred it. Live run 5
+ * (15 Dec 2026): the /react/react page showed "Star 251k" and "251.4k stars" but the counter selector alone found nothing.
+ */
+export const starSpots = (): StarSpot[] => {
+  const out: StarSpot[] = [];
+  const add = (from: string, el: Element) => out.push({ from, title: el.getAttribute("title") ?? "", label: el.getAttribute("aria-label") ?? "", text: (el.textContent ?? "").replace(/\s+/g, " ").trim() });
+  for (const el of document.querySelectorAll("#repo-stars-counter-star, #repo-stars-counter-unstar, [id^='repo-stars-counter'], .js-social-count")) add("counter", el);
+  const here = location.pathname.replace(/\/+$/, "").toLowerCase();
+  for (const a of document.querySelectorAll("a[href]")) {
+    let p = "";
+    try { p = new URL(a.getAttribute("href") ?? "", location.href).pathname.replace(/\/+$/, "").toLowerCase(); } catch { continue; }
+    if (p === `${here}/stargazers`) add("stargazers link", a);
+  }
+  for (const el of document.querySelectorAll("[aria-label]")) if (/\d[\d,]*\s+users?\s+starred\b/i.test(el.getAttribute("aria-label") ?? "")) add("label", el);
+  return out.slice(0, 20);
+};
+
+/** The star count one spot shows: the exact count in its title or label first, else its text ("251.4k stars"). 0 = none. Pure. */
+export function starCount(s: StarSpot): number {
+  const exact = (t: string) => (/^[\d,.\s]+$/.test(t.trim()) ? Number(t.replace(/[^\d]/g, "")) : 0);
+  const said = s.label.match(/(\d[\d,]*)\s+users?\s+starred/i);
+  const n = exact(s.title) || (said ? Number(said[1]!.replace(/,/g, "")) : 0);
+  if (n > 0) return n;
+  return /\d/.test(s.text) ? parseCount(s.text) : 0;
+}
+
+/** GitHub's star count is on the page (starSpots) and FINORCH's number is within 5 % of it. */
 export const starsMatch: TabCheck = async (tab, ctx) => {
-  const c = await tab.read(() => {
-    const el = document.querySelector("#repo-stars-counter-star, .js-social-count");
-    return el ? { title: el.getAttribute("title") ?? "", text: (el.textContent ?? "").trim() } : null;
-  }, null);
-  if (!c) return { ok: false, detail: "no star counter on the page" };
-  const exact = Number(c.title.replace(/[^\d]/g, "")) || parseCount(c.text);
+  const spots = (await tab.read(starSpots, null)) ?? [];
+  const hit = spots.map((s) => ({ s, n: starCount(s) })).find((x) => x.n > 0);
+  if (!hit) return { ok: false, detail: `no star count on the page (${spots.length} star place${spots.length === 1 ? "" : "s"} read, none with a number)` };
+  const exact = hit.n;
   const said = [...ctx.answer.matchAll(/(\d[\d,.]*)\s*(k|thousand|lakh|m\b|million)?/gi)].map((m) => parseCount(`${m[1]}${m[2] ?? ""}`));
-  const close = said.some((n) => exact > 0 && Math.abs(n - exact) / exact <= 0.05);
-  return close ? { ok: true, detail: `stars ${exact}; the answer says it` } : { ok: false, detail: `stars ${exact} (${c.text}); the answer has ${said.slice(0, 4).join(", ") || "no number"}` };
+  const close = said.some((n) => Math.abs(n - exact) / exact <= 0.05);
+  const where = `${hit.s.from} "${(hit.s.text || hit.s.title).slice(0, 40)}"`;
+  return close ? { ok: true, detail: `stars ${exact} (${where}); the answer says it` } : { ok: false, detail: `stars ${exact} (${where}); the answer has ${said.slice(0, 4).join(", ") || "no number"}` };
 };
 
 /**
