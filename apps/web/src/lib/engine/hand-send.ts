@@ -8,6 +8,7 @@
  */
 import type { RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
+import { isSearchBox } from "./learn-v4";
 
 /** What the page showed when the gate opened: the box flag and, per region, the item tokens (side + length; no text). */
 export interface HandSeen {
@@ -37,7 +38,7 @@ export function regionItems(snap: Snapshot): Map<string, string[]> {
 }
 
 /** Is the box (role + label of the last TYPE step) on the page, and is it filled? undefined: the box is not found. */
-function boxFilled(snap: Snapshot, box: { role: string; label: string }): boolean | undefined {
+export function boxFilled(snap: Snapshot, box: { role: string; label: string }): boolean | undefined {
   const el = snap.els.find((e) => !e.secret && e.role === box.role && norm(e.label) === box.label);
   return el ? el.state === "filled" : undefined;
 }
@@ -89,4 +90,26 @@ export function handSent(steps: readonly Pick<RecipeStep, "op" | "target">[], se
     }
   }
   return false;
+}
+
+/** The order asks to send something (a message, a reply, a form), and does not say "don't send / don't submit". */
+export function asksToSend(goal: string): boolean {
+  if (/\b(?:don'?t|do not|never|without|not)\s+(?:send|sending|submit|submitting|post|posting)\b/i.test(goal)) return false;
+  return /\b(?:send|sends|message|msg|reply|text|whatsapp|post|submit|dm|email|mail|ping|wish)\b/i.test(goal);
+}
+
+/**
+ * WhatsApp bug 2 (Dec 2026): the explorer said DONE right after typing the message, with the message still in the box and
+ * Send never pressed. True when the order asks to send, the LAST saved step is a TYPE of a session value into a box that is
+ * not a search box (and not a search-and-Enter step), and that box is still filled on the page now. Value-blind: role,
+ * label and the box's filled flag only.
+ */
+export function messageLeftInBox(steps: readonly Pick<RecipeStep, "op" | "target" | "gate" | "value" | "submit" | "extract">[], snap: Snapshot, goal: string): boolean {
+  if (!asksToSend(goal)) return false;
+  const last = [...steps].reverse().find((s) => !s.extract);
+  if (!last || last.gate || last.op !== "TYPE" || last.submit || !last.value?.startsWith("session.")) return false;
+  const role = last.target?.role ?? "";
+  if (isSearchBox(role, last.target?.name ?? last.target?.label[0])) return false;
+  const box = typedBox([last]);
+  return !!box && boxFilled(snap, box) === true;
 }

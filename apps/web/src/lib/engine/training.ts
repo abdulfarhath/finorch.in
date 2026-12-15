@@ -98,7 +98,7 @@ import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { PM_USERNAME_NAME, hasPmSource, loginPassword, loginUsername, noteLoginTyped, type PmRunner } from "../pwmgr/source";
 import { progressFrame, type ProgressStep } from "./progress-frame";
-import { handSeenOf, handSent, refreshSeen } from "./hand-send";
+import { handSeenOf, handSent, messageLeftInBox, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, listTargetOf, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
@@ -869,6 +869,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const errors = snap.els.filter((e) => e.role === "error").length;
       if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
       if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
+      if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await failTry(l, `"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
       const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.

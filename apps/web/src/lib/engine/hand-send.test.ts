@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
-import { handSeenOf, handSent, refreshSeen } from "./hand-send";
+import { asksToSend, handSeenOf, handSent, messageLeftInBox, refreshSeen } from "./hand-send";
 
 const steps = [{ op: "TYPE" as const, target: { role: "textbox", label: ["Type a message"] } }];
 type It = [dir: "in" | "out" | "-", len: number, reg?: string, num?: boolean];
@@ -64,4 +64,23 @@ test("D-rev36 refreshSeen: a later ask while the box is filled replaces the fact
   assert.equal(refreshSeen(first, later), later);
   assert.equal(refreshSeen(later, handSeenOf(steps, snap("empty", [...OLD, ["in", 3]]))), later);
   assert.equal(refreshSeen(undefined, first), first);
+});
+
+test("WhatsApp bug 2: DONE is refused while the typed message is still in the box", () => {
+  const typed = [{ op: "TYPE" as const, value: "session.message", target: { role: "textbox", label: ["Type a message"] } }];
+  const order = "send hi to Chinnu on WhatsApp";
+  assert.equal(messageLeftInBox(typed, snap("filled", OLD), order), true, "typed, never sent");
+  assert.equal(messageLeftInBox(typed, snap("empty", [...OLD, ["out", 2]]), order), false, "box empty: it went");
+  assert.equal(messageLeftInBox([...typed, { op: "CLICK" as const, target: { role: "button", label: ["Send"] } }], snap("filled", OLD), order), false, "a Send click came after");
+  assert.equal(messageLeftInBox([...typed, { gate: { kind: "SUBMIT" } } as never], snap("filled", OLD), order), false, "a SUBMIT gate came after");
+  assert.equal(messageLeftInBox(typed, snap("filled", OLD), "fill the form on httpbin but don't submit"), false, "the order says not to send");
+  assert.equal(messageLeftInBox(typed, snap("filled", OLD), "open youtube and play a song"), false, "the order sends nothing");
+  const search = [{ op: "TYPE" as const, value: "session.contact", target: { role: "textbox", label: ["Search or start a new chat"] } }];
+  const searchSnap: Snapshot = { page_sig: "s", url_path: "/", text_hashes: [], els: [{ id: 0, role: "textbox", label: "Search or start a new chat", state: "filled" } as SnapEl] };
+  assert.equal(messageLeftInBox(search, searchSnap, order), false, "a search box is not the message box");
+});
+
+test("asksToSend: send words yes, a no-send order no", () => {
+  for (const g of ["send hi to amma", "reply ok to the last mail", "whatsapp ravi happy birthday", "post this on the form and submit"]) assert.equal(asksToSend(g), true, g);
+  for (const g of ["fill the form but do not submit", "type my name without sending", "on wikipedia find the population of Hyderabad"]) assert.equal(asksToSend(g), false, g);
 });
