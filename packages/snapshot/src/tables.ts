@@ -506,6 +506,44 @@ function readFacts(root: DomLike, rd: Reader): Got | undefined {
   return { kind: "fields", headers, rows: [found.map((f) => clipTo(f.value, EXTRACT_LIMITS.cell))], rowCount: 1, cut: false, data: [] };
 }
 
+// ---------- lead paragraph (live run 6) ----------
+// "Tell me its first sentence" (wikipedia), "what the <dialog> element is for, in one line" (MDN): the answer is the article's
+// opening paragraph, which is no table, list or count, so EXTRACT found no source and the run handed the user "read the
+// first sentence" (L1 stuck, runs 5 and 6). The page's lead paragraph is now one more `fields` source. Its header is our own
+// fixed word (never page text, R3); its caption is the page's main heading (a heading is always shown in the AI table
+// anyway), dropped when it looks like a value. The paragraph itself is read by code and shown on the owner's card only (R2).
+export const LEAD_HEADER = "Lead paragraph";
+/** Shorter than this, a paragraph is a caption, a date line or an empty placeholder (wikipedia's p.mw-empty-elt). */
+const LEAD_MIN_CHARS = 40;
+/** A paragraph inside one of these is page furniture or another source, not the article's opening. */
+const LEAD_SKIP_TAGS = new Set(["nav", "header", "footer", "aside", "form", "figure", "figcaption", "blockquote", "li", "dl", "button", "a"]);
+const LEAD_SKIP_ROLES = new Set(["navigation", "banner", "contentinfo", "complementary", "search", "dialog", "alert", "menu", "list", "listitem"]);
+
+/** The first shown paragraph of at least LEAD_MIN_CHARS after the page's first shown h1 (or undefined: no h1, no such paragraph). */
+function readLead(root: DomLike, rd: Reader): (Got & { caption?: string; el: DomLike }) | undefined {
+  let h1: DomLike | undefined;
+  let found: { el: DomLike; text: string } | undefined;
+  const visit = (n: DomLike, skip: boolean) => {
+    if (found || !isEl(n)) return;
+    const tag = tagOf(n);
+    if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
+    // A closed <details> shows its <summary> only (MDN's "Baseline" box sits between the heading and the lead).
+    if (tag === "details" && attr(n, "open") === null) return;
+    const out = skip || LEAD_SKIP_TAGS.has(tag) || LEAD_SKIP_ROLES.has(roleAttr(n)) || isTableEl(n) || isListEl(n);
+    if (!h1 && tag === "h1") { if (rd.sq(n)) h1 = n; return; }
+    if (h1 && tag === "p" && !out) {
+      const t = rd.sq(n);
+      if (t.length >= LEAD_MIN_CHARS) { found = { el: n, text: t }; return; }
+    }
+    for (const c of kidsOf(n)) visit(c, out);
+  };
+  visit(root, false);
+  if (!h1 || !found) return undefined;
+  const head = rd.sq(h1);
+  const caption = head && !looksLikeValue(head) ? clipTo(head, EXTRACT_LIMITS.label) : undefined;
+  return { kind: "fields", headers: [LEAD_HEADER], rows: [[clipTo(found.text, EXTRACT_LIMITS.cell)]], rowCount: 1, cut: false, data: [], el: found.el, ...(caption ? { caption } : {}) };
+}
+
 /** Every source of the page in page order (internal: carries the cell texts). The page's facts come last (readFacts). */
 function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const rd = makeReader(opts);
@@ -528,6 +566,10 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   if (out.length < EXTRACT_LIMITS.sources) {
     const facts = readFacts(root, rd);
     if (facts) out.push({ ...facts, index: out.length, el: root });
+  }
+  if (out.length < EXTRACT_LIMITS.sources) {
+    const lead = readLead(root, rd);
+    if (lead) out.push({ ...lead, index: out.length });
   }
   return out;
 }

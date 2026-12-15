@@ -8,5 +8,5 @@ export const withExtract = (goal: string, orderAction: string | undefined) =>
   orderAction === "download"
     ? `${goal}\n\nIf the site gives the asked file itself (its own download or export button), use that. Only to copy data the page shows that the site gives no file for: use op \`EXTRACT\` on that page (code reads the data and writes the file; you never see it), then \`DONE\`.`
     : orderAction === "extract"
-    ? `${goal}\n\nTo get data the page shows (a table, list or fields) into a file, or to tell the user a fact the page shows (a count, a number, a name, or which row of a table has the highest or lowest value), use op \`EXTRACT\` on the page that shows it (code reads the data, writes the file and shows a single fact or that one row to the user; you never see it), then \`DONE\`.`
+    ? `${goal}\n\nTo get data the page shows (a table, list or fields) into a file, or to tell the user a fact the page shows (a count, a number, a name, which row of a table has the highest or lowest value, or what an article or reference page says first: its opening sentence or summary), use op \`EXTRACT\` on the page that shows it (code reads the data, writes the file and shows a single fact or that one row to the user; you never see it), then \`DONE\`.`
     : goal;

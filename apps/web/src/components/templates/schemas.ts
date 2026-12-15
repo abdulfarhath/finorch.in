@@ -424,7 +424,7 @@ const textBase = withFacts(
        * Run 3: a one-row read (a fact the order asked for, "251k stars") shown to the owner beside its page label. Code only;
        * never in `markdown`, so the brain's one line for this card (cardLine) never holds a value (R2).
        */
-      answer: z.array(z.strictObject({ label: z.string().max(120), value: z.string().max(200) })).min(1).max(8).optional(),
+      answer: z.array(z.strictObject({ label: z.string().max(120), value: z.string().max(600) })).min(1).max(8).optional(),
     }).optional(),
     /** M8 F3: "done" but the page did not change: [yes] continues anyway (done_anyway), [no] keeps waiting. */
     doneAsk: z.strictObject({ runId: Id, stepId: z.string().min(1).max(64).optional() }).optional(),

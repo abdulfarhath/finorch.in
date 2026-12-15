@@ -280,7 +280,7 @@ test("round-6 MED-B: the same table with its caption dropped or reworded on a re
 
 // ── Run 3: "githb react repo how many stars": a one-row read is told on the card, never to a model ────────────────────
 import { cardLine } from "../brain/context";
-import { answerOf } from "./step";
+import { ANSWER_TEXT_MAX, answerOf } from "./step";
 
 test("run 3: a fact read (one row) is shown on the card beside its label; the brain's line of the card holds no value", async () => {
   setExtractFileStore(memoryFileStore());
@@ -306,6 +306,25 @@ test("run 3: answerOf only for one row of at most 8 columns, empty cells left ou
   assert.equal(answerOf(m(2), [["1", "2"], ["3", "4"]]), undefined, "a table is the file");
   assert.equal(answerOf(m(9), [Array(9).fill("1")]), undefined, "too many values for a card");
   assert.equal(answerOf(m(1), [[""]]), undefined, "nothing read");
+});
+
+// Live run 6 (wiki-open-l1, mdn-fact): the article's lead paragraph is read by code and shown whole on the owner's card (one
+// column: up to ANSWER_TEXT_MAX), so "tell me its first sentence" gets the sentence; the map AI and the brain never read it.
+test("run 6: a lead paragraph read is the card's answer, never a model's input", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const lead = "The Charminar (lit. 'four minarets') is a monument located in Hyderabad, Telangana, India. " + "It was built in 1591 as a mosque and a symbol of the city, and it stands at the centre of the old town. ".repeat(3);
+  const st: PageStructure = { url_path: "/wiki/Charminar", sources: [{ index: 0, kind: "fields", caption: "Charminar", headers: ["Lead paragraph"], rows: 1, shapes: [shape({})] }], controls: [] };
+  const p: ExtractPort = { scan: async () => st, read: async () => ({ ok: true, missing: [], rows: [[lead]], next: "absent", page_key: KEY(1) }), next: async () => false };
+  const map = { v: 1, source: { kind: "fields", headers: ["Lead paragraph"], index: 0, caption: "Charminar" }, columns: [{ header: "Lead paragraph", field: "lead", type: "text" }], format: "xlsx" };
+  const r = await extractOnce({ ...base, goal: "open the article Charminar and tell me its first sentence", port: p, ask: { reason: "read article first sentence" }, mapAsk: mapAsk(map) });
+  assert.ok(r.ok);
+  const card = r.card.data as { markdown: string; extract: { answer?: { label: string; value: string }[] } };
+  assert.equal(card.extract.answer?.[0]?.value, lead.trim().slice(0, ANSWER_TEXT_MAX), "the paragraph, not cut at 200");
+  assert.ok(lead.trim().length > 200);
+  const { text } = await import("@/components/templates/schemas");
+  assert.ok(text.data.safeParse(r.card.data).success, "the text card's schema takes it");
+  assert.deepEqual(assertNoValues([card.markdown, cardLine(r.card), asks[0]!.user, asks[0]!.system], ["four minarets"]), [], "no model ever reads it");
 });
 
 // ── Live run 4: "who owes the most" / "sabse zyada due kiska": code picks the row, the model names only the column ─────

@@ -383,3 +383,40 @@ test("run 3: factOf takes one count and 1-4 words of page wording", () => {
   assert.equal(factOf("mail me at a@b.co 2"), undefined, "a value-like name");
   assert.equal(factOf("x".repeat(70) + " 2"), undefined, "too long");
 });
+
+// Live run 6 (wiki-open-l1, mdn-fact; also run 5): "tell me its first sentence" / "what <dialog> is for, in one line". The answer is
+// the article's opening paragraph, no table, list or count: EXTRACT found no source 3 times and the run handed the user the step.
+const WIKI = `<header><h1 id="firstHeading">Charminar</h1></header>
+<div class="mw-parser-output"><div class="hatnote">For other uses, see Charminar (disambiguation).</div>
+<table class="infobox"><tbody><tr><th>Location</th><td>Hyderabad, Telangana, India</td></tr><tr><th>Height</th><td>56 m</td></tr></tbody></table>
+<p class="mw-empty-elt"> </p>
+<p>The <b>Charminar</b> (lit. 'four minarets') is a monument located in Hyderabad, Telangana, India. Constructed in 1591, it is a symbol of the city.</p>
+<p>A second paragraph about its history and its place in the old city.</p></div>`;
+const MDN = `<nav><p>Skip to main content and other links to many places of the site.</p></nav>
+<main><article><h1>&lt;dialog&gt;: The Dialog element</h1>
+<details class="baseline-indicator"><summary>Baseline Widely available</summary><div><p>This feature is well established and works across many devices and browser versions.</p></div></details>
+<div class="section-content"><p>The <code>&lt;dialog&gt;</code> HTML element represents a modal or non-modal dialog box or other interactive component, such as a dismissible alert, inspector, or subwindow.</p></div>
+<ul><li><p>Some list item text that is long enough to count as a paragraph here.</p></li></ul></article></main>`;
+
+test("run 6: an article's lead paragraph is a fields source under the main heading; its text is never in the structure (R3)", () => {
+  const st = scanStructure(body(WIKI), { url_path: "/wiki/Charminar" });
+  zPageStructure.parse(st);
+  const lead = st.sources.find((s) => s.headers.includes("Lead paragraph"));
+  assert.ok(lead, JSON.stringify(st.sources.map((s) => s.headers)));
+  assert.equal(lead.kind, "fields");
+  assert.equal(lead.caption, "Charminar");
+  assert.equal(lead.rows, 1);
+  assert.ok(!JSON.stringify(st).includes("monument"), "no paragraph text in the structure");
+  const r = readSource(body(WIKI), mk({ source: { kind: "fields", headers: ["Lead paragraph"], index: lead.index, caption: "Charminar" }, columns: [col("Lead paragraph", "lead")] }));
+  zReadResult.parse(r);
+  assert.ok(r.ok);
+  assert.match(r.rows[0]![0]!, /^The Charminar \(lit\. 'four minarets'\) is a monument located in Hyderabad/);
+});
+
+test("run 6: the lead skips nav, a closed details box and list items; no h1 means no lead", () => {
+  const r = readSource(body(MDN), mk({ source: { kind: "fields", headers: ["Lead paragraph"], index: 0 }, columns: [col("Lead paragraph", "lead")] }));
+  assert.ok(r.ok);
+  assert.match(r.rows[0]![0]!, /HTML element represents a modal or non-modal dialog box/);
+  const none = scanStructure(body(`<p>A long paragraph with no main heading above it on the whole page at all.</p>`));
+  assert.ok(!none.sources.some((s) => s.headers.includes("Lead paragraph")));
+});

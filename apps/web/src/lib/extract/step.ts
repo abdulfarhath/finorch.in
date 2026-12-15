@@ -131,6 +131,8 @@ export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.hea
 
 /** At most this many values are shown on the card itself (a fact, a few counts); a bigger read is the file only. */
 export const ANSWER_MAX = 8;
+/** The longest single answer value shown on the card (one column read: a lead paragraph, a summary line). */
+export const ANSWER_TEXT_MAX = 600;
 /**
  * Run 3 ("githb react repo how many stars"): ONE row read (a fact, a field set) is shown on the card for the owner, each value
  * (run 4: or the one row `pickedRow` chose for "who owes the most" out of many)
@@ -141,7 +143,9 @@ export function answerOf(map: ExtractionMap, rows: readonly (readonly string[])[
   if (map.columns.length > ANSWER_MAX) return undefined;
   const row = map.pick ? pickedRow(map, rows) : rows.length === 1 ? rows[0] : undefined;
   if (!row) return undefined;
-  const got = map.columns.map((c, i) => ({ label: c.header.slice(0, 120), value: (row[i] ?? "").trim().slice(0, 200) })).filter((a) => a.value !== "");
+  // Live run 6: one asked text (an article's lead paragraph) is shown whole up to ANSWER_TEXT_MAX; several values stay short.
+  const cut = map.columns.length === 1 ? ANSWER_TEXT_MAX : 200;
+  const got = map.columns.map((c, i) => ({ label: c.header.slice(0, 120), value: (row[i] ?? "").trim().slice(0, cut) })).filter((a) => a.value !== "");
   return got.length ? got : undefined;
 }
 
