@@ -375,10 +375,16 @@ test("live run 7: a done sentence names the page the run ended on (prompt fact, 
   assert.match(log.prompts[0]!.page!, /page open at the end: "Charminar" on "en\.wikipedia\.org"/);
   assert.match(promptText(log.prompts[0]!), /When the event is done, say what I did and name the page or item/);
   assertBlind(log.prompts[0]!);
-  // The heading is a stored value that the order itself names ("charminar" as the search term): the order's words pass.
+  // The heading is a stored value that the order itself names ("charminar" as the search term): the model never gets it
+  // (bench I9: no value in a brain request), it is told to use the order's words; the user's line names it (their own word),
+  // and the brain's later view of that line drops the heading again.
   const charminar = (w: string) => w.trim().toLowerCase() === "charminar" || isValue(w);
-  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), charminar, fakeThink(newLog(), { reply: "The task ended.", tools: [] }));
+  log = newLog();
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), charminar, fakeThink(log, { reply: "The task ended.", tools: [] }));
   assert.equal(s!.text, "The task ended. The page open now is “Charminar” (en.wikipedia.org).");
+  assert.match(log.prompts[0]!.page!, /page open at the end: a page whose heading is a value of the order \(say it with the order's own words\) on "en\.wikipedia\.org"/);
+  assert.doesNotMatch(log.prompts[0]!.page!, /Charminar/);
+  assert.equal(cardLine({ t: "text", data: { markdown: s!.text } }, charminar), "The task ended. The page open now is the one the task asked for (en.wikipedia.org).");
   // The model named it: nothing added.
   log = newLog();
   s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "I opened the Charminar article on Wikipedia.", tools: [] }));

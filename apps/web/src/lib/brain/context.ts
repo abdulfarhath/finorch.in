@@ -288,7 +288,7 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
       const buttons = Array.isArray(d.buttons) ? (d.buttons as { action?: { type?: unknown } }[]) : [];
       // #14: a workflow's "send to a new address?" card lists the address on its second line (for the owner only).
       if (buttons.some((b) => b?.action?.type === "approve_tool" || b?.action?.type === "wf_ask_answer")) return `[approve card: ${blind(str("markdown").split("\n")[0] ?? "", isValue, 120)} Yes / No]`;
-      return blind(str("markdown"), isValue);
+      return blind(withoutEndHeading(str("markdown")), isValue);
     }
     case "run_progress": return "[the task card: live steps]";
     case "your_turn": return `[your-turn card: ${blind(String(d.kind ?? "a step"), isValue, 40)}]`;
@@ -422,12 +422,18 @@ const pageItem = (s: string, isValue: IsValue | undefined, max: number) => `"${b
  * in hand, the last error, the stuck step), in one capped block the prompt marks as untrusted data, never
  * instructions. "(none)" when there is nothing.
  */
-function pageData(f: BrainFacts, isValue?: IsValue): string {
+function pageData(f: BrainFacts, isValue?: IsValue, strict?: IsValue): string {
   const r = f.run;
   if (!r) return "(none)";
   const lines: string[] = [];
-  // Live run 7: the page a done run ended on, first (the cap never cuts it): the done sentence names it.
-  if (r.status === "done" && r.endPage) lines.push(`page open at the end: ${r.endPage.heading ? `${pageItem(r.endPage.heading, isValue, 100)} on ` : ""}${pageItem(r.endPage.host, isValue, 80)}`);
+  // Live run 7: the page a done run ended on, first (the cap never cuts it): the done sentence names it. The heading is
+  // checked against EVERY stored value (`strict`, not the order-words exception): a heading that is a value (the order's
+  // search term, a contact's chat) is never sent; the brain names it with the order's own words.
+  if (r.status === "done" && r.endPage) {
+    const h = r.endPage.heading?.replace(/\s+/g, " ").trim();
+    const named = !h ? "" : blind(h, strict, 200) === h ? `${pageItem(h, isValue, 100)} on ` : "a page whose heading is a value of the order (say it with the order's own words) on ";
+    lines.push(`page open at the end: ${named}${pageItem(r.endPage.host, isValue, 80)}`);
+  }
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
   if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (action and value label by code; element name from the page): ${pageItem(r.lastStep, isValue, 120)}`);
@@ -443,6 +449,9 @@ const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").tr
  * sentence that does not name the page the run ended on: "The page open now is “Charminar” (en.wikipedia.org)." The
  * heading and host pass `blind` (a value-like or secret-like heading gives no line). null: nothing to add.
  */
+/** Code's end-page line as the brain reads it later in <chat>: the page heading (page text, maybe a value) never goes back. */
+const withoutEndHeading = (text: string) => text.replace(/The page open now is “[^”]*” \(([^)]*)\)\./g, "The page open now is the one the task asked for ($1).");
+
 export function endPageLine(r: BrainRun | null | undefined, reply: string, valueCheck?: IsValue, goal?: string | null): string | null {
   const isValue = exceptOrder(valueCheck, goal); // the order's own words ("charminar") are the task, as in brainVars
   const p = r?.status === "done" ? r.endPage : undefined;
@@ -518,7 +527,7 @@ export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue):
     // M12 J9: the older turns, folded by summary.ts; scrubbed like the history (each sentence passes `blind`).
     summary: f.summary ? f.summary.split(/(?<=[.!?])\s+|\n+/).map((x) => blind(x, isValue, 600)).filter((x) => x && x !== HIDDEN_SECRET && x !== HIDDEN_VALUE).join(" ").slice(0, 700) || "(none)" : "(none)",
     state: stateText(f, isValue),
-    page: pageData(f, isValue),
+    page: pageData(f, isValue, valueCheck),
     rules: f.rules.map((r) => `- ${blind(r, isValue, 200)}`).join("\n") || "(none)",
     event: f.event ?? "(none)",
     connectors: connectorsText(f.connectors, isValue),
