@@ -22,6 +22,7 @@ import { bare, zIntent, type Intent, type IntentName } from "./intent";
 import { checkWait, waitFacts, type CheckWait } from "./check-wait";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
+import { orderNamesFinal } from "../stop-policy";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
 export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction } | { t: "approve"; gateId: string };
@@ -358,6 +359,13 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     await deps.appendUser(chatId, text);
     const intent = slashIntent(text);
     return intent ? { intent } : { reply: CONTROL_TERMS.useButtons };
+  }
+  // D-stop (15 Dec, owner: "when I ask it to click on send it should do it"): at an open approve card (a Send / Submit wait), words
+  // whose own verb names the act ("click send", "submit it", "file it") ARE the Yes for that gate. Code reads the verb (stop-policy
+  // orderNamesFinal: never words inside a message body, never a negation); no model call decides it. A Pay is never an approve wait.
+  if (stateKey(s) === "wait:approve" && allowed.includes("approve") && orderNamesFinal(text)) {
+    await deps.appendUser(chatId, text);
+    return { intent: { intent: "approve", ...(s.gateId ? { gateId: s.gateId } : {}) } };
   }
   if (!deps.brainOn) {
     await deps.appendUser(chatId, text);

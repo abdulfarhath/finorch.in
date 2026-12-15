@@ -808,3 +808,30 @@ test("EXT: the brain's steer repeat_count (1..20) goes to the run; another numbe
     assert.deepEqual(w.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 25", undefined, "stop after 25"], `${String(bad)} dropped`);
   }
 });
+
+// ── D-stop (15 Dec, owner): words that name the act at an open approve card ARE the Yes (code reads the verb, no model) ──
+
+test("D-stop: \"click send\" / \"submit it\" at an open approve card approve it directly, with no model call", async () => {
+  for (const text of ["click send", "submit it", "file it now", "please press the submit button"]) {
+    const w = world(ROWS["wait:approve"], () => ({ intent: "question" }));
+    await handleUserEvent("chat-1", say(text), w.deps);
+    assert.deepEqual(w.calls, [["approveClick", "run-1", "g-submit"]], text);
+    assert.deepEqual(w.offered, [], `${text}: the model was not asked`);
+    assert.deepEqual(w.users, [text], "the owner's words are kept in the chat");
+  }
+});
+
+test("D-stop: words inside a message body or a negation are not the Yes (the model reads them as before)", async () => {
+  for (const text of ["tell ravi to submit it", "message chinnu saying send it", "do not submit", "no, change the message to hello"]) {
+    const w = world(ROWS["wait:approve"], ownerBrain);
+    await handleUserEvent("chat-1", say(text), w.deps);
+    assert.equal(w.offered.length, 1, `${text}: the model picks the intent`);
+    assert.ok(!w.calls.some((c) => c[0] === "approveClick"), `${text}: nothing clicked by the verb rule`);
+  }
+  // Not at an approve wait: "submit it" is not a Yes for anything (a payment wait, a running run): the model picks as before.
+  for (const key of ["wait:manual", "running"] as const) {
+    const w = world(ROWS[key], () => ({ intent: "question" }));
+    await handleUserEvent("chat-1", say("submit it"), w.deps);
+    assert.ok(!w.calls.some((c) => c[0] === "approveClick"), key);
+  }
+});

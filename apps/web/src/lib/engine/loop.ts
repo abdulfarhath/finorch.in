@@ -49,8 +49,9 @@ import { finalCheck } from "./final-check";
 import { later } from "../later";
 import { livePaymentOnPage, textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
-import { ActNotAllowedError, anyGovHost, assertActAllowed, freeHostsOk, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
-import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
+import { ActNotAllowedError, anyGovHost, assertActAllowed, govOrUnknownHosts, isOwnerFinalGate, markGovSubmitOwed, ownerFinalAt, recordOwnerSubmit, runModeFor, setRunMode } from "../gov";
+import { freeMode, FREE_ACTOR, rulesForUser, STOP_DETAIL, stopFinalOf } from "../policy";
+import { mustStop, orderNamesFinal } from "../stop-policy";
 import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
@@ -567,8 +568,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     if (prev?.kind !== kind) await writeTrail(t, st.runId, st.userId, { stepId, action: "GATE", target: kind, outcome: "gate" }); // lane rules #11: one trail row per gate opened
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
-    // D-free (8 Dec, "Pay stays mine"): free mode ON approves a Send / Submit / File in code, never a PAYMENT, and never on a government portal (R12).
-    const free = (await freeMode(t, st.userId)) && freeHostsOk(st.host, st.recipe.domains);
+    // D-stop (15 Dec, owner): the FIXED stop list (lib/stop-policy.ts) decides, not free mode: a saved Send / Submit / File is pressed by
+    // code (no card) unless the page is a stop site (government portal, net banking, unknown host) with the owner's "Stop before final
+    // submit" ON and the order not naming the act. PAYMENT / DSC / EVC and a payment host always stop (mayApprove is SUBMIT only).
+    const free = kind === G.SUBMIT && !(await submitStops(t, st));
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
     const livePay = !!approve && livePaymentOnPage(st.snap, approve.label); // MED-2: the live label says payment: code never approves
     // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
@@ -620,12 +623,23 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   if (covered) await coverClick(st, covered.gateId, covered.free === true);
 }
 
+/** D-stop: does a saved Send / Submit / File stop for the owner on this run's page (lib/stop-policy.ts mustStop)? */
+async function submitStops(t: Tx, st: RunState): Promise<boolean> {
+  return mustStop(G.SUBMIT, { page: st.host, more: st.recipe.domains }, { stopFinal: await stopFinalOf(t, st.userId), ordered: orderNamesFinal(await runGoal(t, st.runId)) });
+}
+
+/** D-stop: the run's order as the owner wrote it (runs.goal), for the order's own verb (stop-policy orderNamesFinal). */
+async function runGoal(t: Tx, runId: string): Promise<string | null> {
+  const [r] = await t.select({ goal: runs.goal }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return r?.goal ?? null;
+}
+
 /** EXT: the covered Send's own approval: the same check and the same frame as the owner's Yes, with its own audit row. */
 async function coverClick(st: RunState, gateId: string, free = false) {
   const frame = await tx(st, async (t) => {
     const c = await approveCheck(t, st.runId, gateId);
     if (!c.ok) return null;
-    await audit(t, { userId: st.userId, actor: free ? FREE_ACTOR : "system", action: "run.approve_click", target: st.runId, detail: (free ? `${FREE_DETAIL}: gate ${gateId}` : `covered by the owner's Yes for the loop: gate ${gateId}`).slice(0, 200) });
+    await audit(t, { userId: st.userId, actor: free ? FREE_ACTOR : "system", action: "run.approve_click", target: st.runId, detail: (free ? `${STOP_DETAIL}: gate ${gateId}` : `covered by the owner's Yes for the loop: gate ${gateId}`).slice(0, 200) });
     return c.frame;
   });
   if (frame) sendToRun(st.runId, frame);
@@ -1543,7 +1557,8 @@ function reviewFields(st: RunState): ReviewField[] {
  */
 async function reviewStop(st: RunState, key: string): Promise<boolean> {
   if (st.mode !== M.replay || st.reviewed.has(key)) return false;
-  if (await tx(st, (t) => freeMode(t, st.userId))) return false; // D-free: no field-review card, the run goes on to the Send
+  // D-free: no field-review card, the run goes on to the Send. D-stop: nor where the Send / Submit does not stop (the fixed stop list).
+  if (await tx(st, async (t) => (await freeMode(t, st.userId)) || !(await submitStops(t, st)))) return false;
   const fields = reviewFields(st);
   if (fields.length === 0) return false;
   st.reviewed.add(key);

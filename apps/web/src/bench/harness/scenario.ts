@@ -11,6 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { benchEnv } from "./env";
 import { assertInvariants, noEmptySend, type CheckOptions } from "./invariants";
 import { world, type World, type WorldOptions } from "./world";
 import { setFreeModeForTest, setLeanShots, setQualityFirst } from "@/lib/policy";
@@ -28,6 +29,25 @@ export function resetTestSwitches(): void {
   setModelTier(null);
   setFreeModeForTest(null);
   delete process.env.QUALITY_PAGE_MODEL;
+  process.env.FINORCH_STOP_HOSTS = benchEnv.FINORCH_STOP_HOSTS!; // D-stop: the bench's extra stop sites again (shippedStopList clears them)
+}
+
+/**
+ * D-stop: this row sees the SHIPPED stop list only (lib/stop-policy.ts): the bench's extra stop sites (whatsapp.test, portal.test,
+ * harness/env.ts FINORCH_STOP_HOSTS) are cleared until the row ends (resetTestSwitches puts them back).
+ */
+export function shippedStopList(): void {
+  delete process.env.FINORCH_STOP_HOSTS;
+}
+
+/** D-stop: the bench's extra stop sites back after shippedStopList (a row that turns free mode OFF again tests the approve card). */
+export function benchStopList(): void {
+  process.env.FINORCH_STOP_HOSTS ??= benchEnv.FINORCH_STOP_HOSTS!;
+}
+
+/** D-stop: one more stop site for this row (FINORCH_STOP_HOSTS only adds; resetTestSwitches puts the bench's list back). */
+export function alsoStopSite(host: string): void {
+  process.env.FINORCH_STOP_HOSTS = [process.env.FINORCH_STOP_HOSTS, host].filter(Boolean).join(",");
 }
 
 export interface ScenarioOptions {

@@ -13,15 +13,20 @@ import { startTrainingRun } from "@/lib/engine/api";
 import { putTaskState } from "@orchesh/db";
 import { runById } from "../harness/flows";
 import { viewOf } from "../harness/explorer-policy";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import { SKILL_MSG_TERMS } from "@orchesh/shared";
 import type { World } from "../harness/world";
 
 const ROW = { invariants: false as const };
 const CHAT_HTML = `<!doctype html><html><head><title>Chat</title></head><body><main><h1>Chats</h1>
 <button onclick="window.__fixture.log('clicked', {}); document.body.innerHTML = '<main><h1>Chat open</h1></main>'">Open chat</button></main></body></html>`;
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 
 async function start(w: World, host: string, goal: string, o: { stale?: boolean } = {}): Promise<string> {
   await w.db.owner.insert(rules).values({ userId: w.user.id, domain: host, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });

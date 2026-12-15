@@ -31,6 +31,9 @@ const BENCH_ENV: Record<string, string> = {
   ORCHESH_GOV_AUTOMATION: "off",
   // D-free: the bench default is free mode OFF, so every old row keeps testing the restrictions; a free-mode row switches it ON per user.
   FINORCH_FREE_DEFAULT: "off",
+  // D-stop: the test WhatsApp and portal hosts are stop sites here (FINORCH_STOP_HOSTS only adds stop sites), so the older rows keep
+  // testing the approve card; a stop-list row (stop.bench.ts, whatsapp:send-*-no-pause) clears it and sees the shipped list.
+  FINORCH_STOP_HOSTS: "whatsapp.test,portal.test",
   // fix6: how long a click with no page change waits for its download (production 3000 ms).
   FINORCH_DOWNLOAD_GRACE_MS: "600",
 };

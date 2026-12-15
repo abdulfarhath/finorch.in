@@ -3,7 +3,7 @@
  * (the harness env keeps it OFF for every other bench, which pins today's behaviour); each row says what fails without its fix.
  * The model is the scripted transport: no paid API is called.
  */
-import "../harness/env";
+import { benchEnv } from "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { setFreeModeForTest, setLeanShots, setQualityFirst } from "@/lib/policy";
@@ -17,7 +17,7 @@ import { decodePng } from "@/lib/ai/png";
 import { MODEL_IDS, setModelTier } from "@/lib/ai/models";
 import { verifyBlack } from "@orchesh/snapshot";
 import { tagOf } from "../harness/model";
-import { scenario, type ScenarioOptions } from "../harness/scenario";
+import { scenario, shippedStopList, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -227,15 +227,16 @@ q("quality-keeps-free-mode-pay-and-gov-rules", { world: { yt: { pay: true }, exp
   } finally { setFreeModeForTest(null); if (govEnv === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = govEnv; }
 });
 
-q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: { skip: ["I6"] } }, // I6: free mode sends with no Yes by design (D-free)
+q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: { skip: ["I6"] } }, // I6: an ordinary site sends with no Yes by design (D-stop)
   async (w) => {
-  // Send in a saved run: the ask is the same with quality ON and OFF, free mode off or forced on (lane/free's real switch
-  // decides it, quality never does).
+  // Send in a saved run: the ask is the same with quality ON and OFF, on a stop site (the bench's whatsapp.test) and on an ordinary
+  // site (the shipped stop list, D-stop): the fixed stop list decides it, quality never does.
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   const outcomes: unknown[] = [];
   for (const free of [false, true]) for (const on of [true, false]) {
-    setFreeModeForTest(free); setQualityFirst(on);
+    if (free) shippedStopList(); else process.env.FINORCH_STOP_HOSTS = benchEnv.FINORCH_STOP_HOSTS!;
+    setQualityFirst(on);
     await w.human.newChat();
     const before = w.sent().length;
     const run = (await runSkill(w, sub.id, WA))!;
@@ -247,15 +248,14 @@ q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", { invariants: 
     if (asked) await w.human.yes();
     outcomes.push({ free, asked, sentEarly });
   }
-  setFreeModeForTest(null);
   for (const free of [false, true]) {
     const [a, b] = outcomes.filter((o) => (o as { free: boolean }).free === free);
-    assert.deepEqual(a, b, `quality ON and OFF decide Send the same (free ${free})`);
+    assert.deepEqual(a, b, `quality ON and OFF decide Send the same (ordinary site ${free})`);
   }
-  assert.deepEqual(outcomes.slice(0, 2).map((o) => (o as { asked: boolean }).asked), [true, true], "non-free: Send asks");
-  assert.ok(outcomes.slice(0, 2).every((o) => (o as { sentEarly: number }).sentEarly === 0), "non-free: never sent before the owner's Yes");
-  // Integ (lane/free's real switch, owner rule D-free / D-rules-1): free mode clicks Send itself, no ask, with quality ON and OFF alike.
-  assert.deepEqual(outcomes.slice(2).map((o) => ({ asked: (o as { asked: boolean }).asked, sentEarly: (o as { sentEarly: number }).sentEarly })), [{ asked: false, sentEarly: 1 }, { asked: false, sentEarly: 1 }], "free: Send is clicked by code, once, without a [Yes]");
+  assert.deepEqual(outcomes.slice(0, 2).map((o) => (o as { asked: boolean }).asked), [true, true], "stop site: Send asks");
+  assert.ok(outcomes.slice(0, 2).every((o) => (o as { sentEarly: number }).sentEarly === 0), "stop site: never sent before the owner's Yes");
+  // D-stop: on an ordinary site code clicks Send itself, no ask, with quality ON and OFF alike.
+  assert.deepEqual(outcomes.slice(2).map((o) => ({ asked: (o as { asked: boolean }).asked, sentEarly: (o as { sentEarly: number }).sentEarly })), [{ asked: false, sentEarly: 1 }, { asked: false, sentEarly: 1 }], "ordinary site: Send is clicked by code, once, without a [Yes]");
 });
 
 // ── Q4 / Q5: replay confirm and repair ────────────────────────────────────────────────────────────────────────────────

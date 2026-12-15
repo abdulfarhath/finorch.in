@@ -36,8 +36,9 @@ import { diffSnapshots, findSendControl, scanGates, textHash, urlPattern, withou
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
-import { freeHostsOk, govOrUnknownHosts, isGovHost, isPayHost, modeForHosts } from "../gov";
-import { freeMode, FREE_ACTOR, FREE_DETAIL } from "../policy";
+import { govOrUnknownHosts, isGovHost, isPayHost, modeForHosts } from "../gov";
+import { freeMode, FREE_ACTOR, STOP_DETAIL, stopFinalOf } from "../policy";
+import { mustStop, orderNamesFinal } from "../stop-policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
@@ -397,7 +398,7 @@ async function advance(l: Live): Promise<void> {
     const shownGate = scan?.gates[0];
     if (snap && shownGate && !scan.fillFirst && !(shownGate.kind === "SUBMIT" && tr.declinedSig === snap.page_sig)) {
       logGate(l.runId, snap, shownGate);
-      return openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
+      return void await openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
     }
 
     // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
@@ -924,8 +925,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       return "done";
     }
     case "GATE":
-      await openTrainingGate(l, act.gate!, { announce: true, intent });
-      return "done";
+      // D-stop: the model never decides a "final submit" (openTrainingGate `model`: "again" = it was no gate here, the explorer CLICKs).
+      return (await openTrainingGate(l, act.gate!, { announce: true, intent, model: true })) === "again" ? "again" : "done";
     case "ASK": {
       const a = act.ask!;
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
@@ -1945,7 +1946,7 @@ const withPlan = (goal: string, plan: readonly string[] | undefined) =>
  * a your_turn card goes to the chat. A SUBMIT gate is preceded by field review (ready_to_submit, F-09) when the run
  * typed values. `announce`: the server found it (explorer GATE, a gate control, the detector) and tells the extension.
  */
-async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean; target?: SnapEl }) {
+async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean; target?: SnapEl; model?: boolean }): Promise<"again" | void> {
   await clearInFlight(l, undefined, false);
   await db(l, (t) => updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; })); // CORE3-A2: a gate ends any list
   if (!isStepGate(kind)) return humanStep(l, o.intent ?? "the next step"); // BLOCKED / MISSING_DATA / PORTAL_DOWN: not a gate
@@ -1964,16 +1965,18 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
   let freeGate = false; // D-free: coverGate was opened by free mode (approved by code, no card)
-  // D-free (8 Dec, "Pay stays mine"): free mode approves a Send / Submit / File in code, never a PAYMENT, never on a government portal (R12).
-  // M1: it needs a known, clean host that is not a gov or payment host (the tab, the page, the run's domains, the start URL); no host = it asks.
-  const cur0 = await current(l);
-  const free = (await db(l, (t) => freeMode(t, l.userId))) &&
-    freeHostsOk(l.host, [host, ...(cur0?.tr.domains ?? []), cur0?.tr.startUrl ? openHost(cur0.tr.startUrl) : null]);
+  // D-stop (15 Dec, owner): the FIXED stop list (lib/stop-policy.ts) decides, not the model and not free mode. A Send / Submit / File
+  // is pressed by code (no card) unless the page is a stop site (government portal, net banking, unknown host) with the owner's
+  // "Stop before final submit" ON and the order not naming the act. PAYMENT / DSC / EVC and a payment host always stop.
+  const free = kind === "SUBMIT" && (await submitAuto(l));
   // Part A (send-word): a SUBMIT gate always asks for the page's Send control (the GATE answer of the explorer too). None found by
   // structure: in free mode the order's own words name it (AI id, checked by code); else the owner's words do, later (attachSendFromWords).
   if (kind === "SUBMIT" && !o.target && snap && scan) {
     const found = submitControl(snap, scan) ?? (free ? await db(l, (t) => pickSendControl(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, snap, l.goal)) : undefined);
     if (found) o = { ...o, target: found };
+    // D-stop: the explorer called it a "final submit" on a site where nothing stops and no control fits: it is no gate here. The
+    // explorer is told to CLICK the control itself (a failed try, counted); the user is never handed a step that is not theirs.
+    else if (free && o.model) { await failTry(l, NOT_A_GATE_NOTE(o.intent ?? "the step")); return "again"; }
   }
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
@@ -2083,7 +2086,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     const frame = await db(l, async (t) => {
       const c = await approveCheck(t, l.runId, coverGate!);
       if (!c.ok) return null;
-      if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${FREE_DETAIL}: gate ${coverGate}`.slice(0, 200));
+      if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${STOP_DETAIL}: gate ${coverGate}`.slice(0, 200));
       else await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
       return c.frame;
     });
@@ -2095,6 +2098,21 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     await sendSecret(l, snap.page_sig, host, value);
   }
 }
+
+/**
+ * D-stop (15 Dec, owner): may code press a Send / Submit / File on this page with no card? The fixed stop list (lib/stop-policy.ts)
+ * over the live page host, the login page host, the run's domains and its start URL; the owner's "Stop before final submit" and the
+ * order's own verb ("submit it") lift only the government / bank stop. Never a PAYMENT / DSC / EVC (those are other gate kinds).
+ */
+async function submitAuto(l: Live): Promise<boolean> {
+  const cur = await current(l);
+  const hosts = { page: l.host, more: [pageHost(l.host), ...(cur?.tr.domains ?? []), cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null] };
+  return !mustStop("SUBMIT", hosts, { stopFinal: await db(l, (t) => stopFinalOf(t, l.userId)), ordered: orderNamesFinal(l.goal) });
+}
+
+/** D-stop: the explorer's note when it called a plain control a "final submit" on a site where nothing stops (it presses it itself). */
+const NOT_A_GATE_NOTE = (intent: string) =>
+  `"${intent.slice(0, 60)}": not a gate on this site. Nothing here waits for the user: CLICK the Send / Submit / Save control yourself (name its id). GATE only for a captcha, OTP, Aadhaar, signing, payment or a government / bank final filing.`;
 
 /** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
 const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined, noButton = false) => yourTurnCard(runId, stepNo, kind, [
@@ -2366,7 +2384,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // D-rev11: the gate's own page again (also as fill-first after a failed sign-in) = not done: no step is saved.
   const after = afterGate(g0, snap);
   if (after.shown) logGate(l.runId, snap, after.shown);
-  if (after.t === "reopen") return openTrainingGate(l, after.kind, { announce: after.announce });
+  if (after.t === "reopen") return void await openTrainingGate(l, after.kind, { announce: after.announce });
   // CORE2-4 (SPEC-5 §5.3, 6.1 WAIT_APPROVE): Send / Submit is done only when the page shows it (the message in the
   // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
   const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
@@ -2401,7 +2419,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   });
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
-  if (still) return openTrainingGate(l, still, { announce: false }); // OTP after login: a new gate on a new page
+  if (still) return void await openTrainingGate(l, still, { announce: false }); // OTP after login: a new gate on a new page
   return advance(l);
 }
 
@@ -2469,7 +2487,7 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
     // says to send it in the tab.
     const shown = !snap || snap.els.some((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.key === target.key));
     await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", shown ? controlWords(target) : undefined, kind === "unknown")), l.runId));
-    return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
+    return void await openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
   }
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "review"; });

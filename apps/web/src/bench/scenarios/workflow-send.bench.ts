@@ -16,7 +16,7 @@ import { addAllowedHost, makeHttpExecutor } from "@/lib/workflows/http";
 import { onOwnerAnswered, answerOwnerAsk, type OwnerAnswer } from "@/lib/workflows/owner-ask";
 import { normalizeAddress, targetHash } from "@/lib/workflows/targets";
 import type { BlockResult, HttpTransport, MailSender, OutgoingMail, WorkflowCtx, WorkflowScope } from "@/lib/workflows/types";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 type EmailBlock = Extract<WorkflowBlock, { kind: "email" }>;
@@ -27,8 +27,13 @@ const OTHER = "second.person@example.org";
 const NAME = "Chinnu Kumar";
 const PERIOD = "November 2026";
 
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 const as = <T>(w: World, fn: (tx: Tx) => Promise<T>, userId = w.user.id) => w.as(() => withUser(appDb(), userId, fn));
 
 const emailBlock = (o: Partial<EmailBlock> = {}): EmailBlock => ({

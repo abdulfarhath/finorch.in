@@ -21,7 +21,7 @@ import { GOV_VALUES, govSubmits, learnGov, serveGov, withGov } from "../harness/
 import { resumeFromRun } from "@/lib/workflows/engine";
 import { apiRun } from "@/lib/api/runs";
 import { workflowsJob } from "@/lib/jobs/workflows";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -29,8 +29,13 @@ const NO_ROTATE = { wa: { rotate: false, newOnTop: false } } as const;
 const SKIP = { skip: ["I6" as const] };
 
 const inTx = <T>(w: World, fn: (tx: Tx) => Promise<T>) => w.as(() => withUser(appDb(), w.user.id, fn));
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 
 type Download = { slot: string; name: string; mime: string; type: string; body: string };
 const csvFile = (slot: string, head: string[], rows: string[][]): Download => ({ slot, name: `${slot.slice(5)}.csv`, mime: "text/csv", type: "csv", body: plainCsv(head, rows) });

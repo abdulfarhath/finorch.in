@@ -47,7 +47,7 @@ export const PROOFS: Proof[] = [
   { row: "send-word:a-control-far-from-the-box-is-never-pressed-asks", break: "no distance check, the extension takes any control", patches: [P(GATES, "Math.abs(k - i) <= SEND_NEAR", "true"), NO_EXT] },
   { row: "send-word:free-mode-with-no-control-picks-from-the-order", break: "free mode never asks the picker at the gate", patches: [P(TRAINING, "(free ? await db(l, (t) => pickSendControl(", "(false ? await db(l, (t) => pickSendControl(")] },
   { row: "send-word:payment-is-never-pressed-even-if-the-model-names-it", break: "code, extension and the live element check let a payment control pass", patches: [NO_PAY_A, NO_PAY_B, NO_EXT, NO_LIVE] },
-  { row: "send-word:gov-submit-still-asks", break: "free mode ignores the government host", patches: [P(TRAINING, "const free = (await db(l, (t) => freeMode(t, l.userId))) &&", "const free = true ||")] },
+  { row: "send-word:gov-submit-still-asks", break: "the stop list ignores the government host", patches: [P(TRAINING, 'const free = kind === "SUBMIT" && (await submitAuto(l));', 'const free = kind === "SUBMIT";')] },
   { row: "send-word: on an OTP / captcha / payment page an unnamed arrow", break: "structural rule ignores the page's own gate", unit: "packages/snapshot/src/gates.test.ts", patches: [P(GATES, "if (found.size > 0 || declaration || controls.has(box.id)) return;", "if (false) return;")] },
   { row: "send-word: a control the scan marks PAYMENT is refused by its kind", break: "scan kind not checked in sendControlOk", unit: "packages/snapshot/src/gates.test.ts", patches: [NO_PAY_A, P(GATES, "  if (scan.gates.some((g) => g.kind !== K.SUBMIT)) return false; // another gate owns this page\n", ""), NO_PAY_B] },
   // Unit rows (snapshot / extension packages).

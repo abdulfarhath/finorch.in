@@ -15,7 +15,7 @@ import { workflowsJob } from "@/lib/jobs/workflows";
 import { workflowStore } from "@/lib/workflows/store";
 import { savedSubagent, waOrder } from "../harness/flows";
 import { intentReply } from "../harness/brain-policy";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -23,8 +23,13 @@ const NO_ROTATE = { wa: { rotate: false, newOnTop: false } } as const;
 const SKIP = { skip: ["I6" as const] };
 
 const inTx = <T>(w: World, fn: (tx: Tx) => Promise<T>) => w.as(() => withUser(appDb(), w.user.id, fn));
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 
 /** The saved WhatsApp skill; free mode on (the replay sends by itself); the run starter = the fake extension. */
 async function savedWa(w: World): Promise<string> {

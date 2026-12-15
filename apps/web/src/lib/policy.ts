@@ -47,6 +47,19 @@ export async function rulesForUser(tx: Tx, userId: string, o: Parameters<typeof 
 export const FREE_ACTOR = "code";
 export const FREE_DETAIL = "auto (free mode)";
 
+/** D-stop: the audit words of a Send / Submit / File that the fixed stop list let code press (lib/stop-policy.ts). */
+export const STOP_DETAIL = "auto (stop list)";
+
+/**
+ * D-stop (15 Dec 2026): the owner's "Stop before final submit" (`users.settings.stopFinal`). Default ON. It controls ONLY the stop at
+ * a SUBMIT on a government / bank site (lib/stop-policy.ts mustStop); PAYMENT, DSC and EVC stop whatever it says.
+ */
+export async function stopFinalOf(tx: Tx, userId: string): Promise<boolean> {
+  const [row] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
+  const v = (row?.settings as { stopFinal?: unknown } | undefined)?.stopFinal;
+  return typeof v === "boolean" ? v : true;
+}
+
 /** Saves the switch: ONE atomic jsonb merge (the other settings are kept; no read-modify-write) and one audit row. False = no such user. */
 export async function setFreeMode(tx: Tx, userId: string, on: boolean): Promise<boolean> {
   const done = await tx.update(users).set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ freeMode: on })}::jsonb` })

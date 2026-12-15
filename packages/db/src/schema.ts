@@ -355,6 +355,11 @@ export interface UserSettings {
   sessionRetentionDays?: number;
   /** D-free: free mode (lib/policy.ts). Absent = the default (ON, unless FINORCH_FREE_DEFAULT=off). */
   freeMode?: boolean;
+  /**
+   * D-stop: "Stop before final submit" (lib/policy.ts stopFinalOf, lib/stop-policy.ts). Absent = ON. Controls only the stop at a
+   * Submit / File on a government or bank site; payments and DSC / EVC signing always wait for the owner.
+   */
+  stopFinal?: boolean;
   /** Lane rules #11: run trail rows older than this many days are deleted by the retention job. 0 = only while the run exists. */
   trailRetentionDays?: number;
   /** Feature #12: which login source wins at a site login: the FINORCH vault (default) or a password manager. */

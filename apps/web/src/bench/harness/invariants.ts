@@ -5,7 +5,7 @@
  * Each returns a list of plain-words problems; `assertInvariants` fails with all of them.
  */
 import assert from "node:assert/strict";
-import { aiUsage, eq, sql } from "@orchesh/db";
+import { aiUsage, and, auditLog, eq, sql } from "@orchesh/db";
 import { SESSION_TAG_NOTE } from "@/lib/engine/explorer";
 import { orderOf } from "./brain-policy";
 import { HOSTS, type World } from "./world";
@@ -115,14 +115,22 @@ export function i4(w: World): string[] {
   return bad;
 }
 
-/** I6: every Send happened after the user's go-ahead ([Yes] or the user's own press), one go-ahead per Send. */
-export function i6(w: World): string[] {
+/**
+ * I6: every Send happened after the user's go-ahead ([Yes] or the user's own press), one go-ahead per Send, OR (D-stop, 15 Dec) was
+ * pressed by code under the fixed stop list: then its own audit row (run.approve_click, actor "code") is that Send's go-ahead, one
+ * row per Send. A Send with neither is a break.
+ */
+export async function i6(w: World): Promise<string[]> {
   const bad: string[] = [];
   const asks = [...w.human.goAheads].sort((a, b) => a - b);
+  const [n] = await w.db.owner.select({ n: sql<number>`count(*)::int` }).from(auditLog)
+    .where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, "run.approve_click"), eq(auditLog.actor, "code")));
+  let byCode = n?.n ?? 0;
   for (const e of w.browser.events.filter((x) => x.kind === "sent")) {
     const i = asks.findIndex((t) => t < e.at);
-    if (i < 0) bad.push(`I6: "${String(e.data.text)}" was sent to ${String(e.data.contact)} with no Yes from the user`);
-    else asks.splice(i, 1);
+    if (i >= 0) asks.splice(i, 1);
+    else if (byCode > 0) byCode -= 1;
+    else bad.push(`I6: "${String(e.data.text)}" was sent to ${String(e.data.contact)} with no Yes from the user and no code approval`);
   }
   return bad;
 }
@@ -220,7 +228,7 @@ export async function checkAll(w: World, o: CheckOptions = {}): Promise<string[]
     ...(skip.has("I2") ? [] : i2(w, runs)),
     ...(skip.has("I3") ? [] : i3(w, runs)),
     ...(skip.has("I4") ? [] : i4(w)),
-    ...(skip.has("I6") ? [] : i6(w)),
+    ...(skip.has("I6") ? [] : await i6(w)),
     ...(skip.has("I6b") ? [] : noEmptySend(w)),
     ...(skip.has("I9") ? [] : i9(w, runs, o.secrets)),
     ...(skip.has("I10") ? [] : await i10(w)),

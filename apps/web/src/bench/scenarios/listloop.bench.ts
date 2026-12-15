@@ -21,7 +21,7 @@ import { toCsv } from "@/lib/list/sheet";
 import { routeSkillPolicy } from "../harness/brain-policy";
 import { approveSend, lastRun, runById, savedSubagent, typedOn, waOrder } from "../harness/flows";
 import { tagOf, type ModelRequest } from "../harness/model";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { xlsxBytes } from "../harness/xlsx";
@@ -33,8 +33,13 @@ const NO_ROTATE = { wa: { rotate: false, newOnTop: false } } as const;
 const CSV = "text/csv";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 
 /** The owner's sheet as the upload route stores it: a blob under the user's key prefix + a session_files row. Returns the file id. */
 async function storeSheet(w: World, name: string, body: Buffer | string, mime = CSV, userId = w.user.id): Promise<string> {

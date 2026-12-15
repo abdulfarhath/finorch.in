@@ -29,7 +29,7 @@ import { GOV_VALUES, govSubmits, learnGov, serveGov, statusSite, withGov as govM
 import { resumeFromRun } from "@/lib/workflows/engine";
 import { ownerSubmitPressed } from "@/lib/owner-submit";
 import { viewOf, type ExplorerView } from "../harness/explorer-policy";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -61,8 +61,13 @@ function launchInBench(w: World) {
   setApiLauncher(async (_userId, start) => { await w.ext.start(start); return { ok: true }; });
 }
 
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 
 /** A second user (RLS: a stranger to the bench owner). */
 async function stranger(w: World): Promise<string> {

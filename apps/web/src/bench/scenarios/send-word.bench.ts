@@ -17,7 +17,7 @@ import { SEND_TERMS } from "@orchesh/shared";
 import { lastCard, runById } from "../harness/flows";
 import { did, whatsappScript, viewOf, type ExplorerView } from "../harness/explorer-policy";
 import { tagOf } from "../harness/model";
-import { scenario } from "../harness/scenario";
+import { scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -26,13 +26,18 @@ const gateAtSend = (v: ExplorerView) =>
   did(v, /type the message/i) && !did(v, /send/i) ? { op: "GATE", gate: "SUBMIT", reason: "this is the final send" } : whatsappScript()(v);
 const wa = (iconSend?: "named" | "unnamed", sendMoved = false) => ({ wa: { rotate: false, newOnTop: false, ...(iconSend ? { iconSend } : {}), sendMoved }, explorer: { wa: gateAtSend } });
 
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
-const autoRows = async (w: World) => (await w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, "run.approve_click")))).filter((r) => r.actor === "code" && /auto \(free mode\)/.test(r.target ?? ""));
-/** Free mode OFF: the field review comes first (values were typed); the owner confirms it, then the gate opens. */
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
+const autoRows = async (w: World) => (await w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, "run.approve_click")))).filter((r) => r.actor === "code" && /auto \((?:free mode|stop list)\)/.test(r.target ?? ""));
+/** A stop site (the bench's whatsapp.test): the field review comes first (values were typed); the owner's "yes" says the values are
+ * right (confirm_review, harness/states.ts WAIT_APPROVE), then the SUBMIT gate opens. The card's own button is "I pressed Send". */
 const toGate = async (w: World) => {
-  const card = await lastCard(w, "field_review");
-  if (card) await w.human.action({ type: "field_review_confirm", runId: card.data.runId as string }, w.human.chatId);
+  if (await lastCard(w, "field_review")) await w.human.say("yes");
   await w.idle();
 };
 /** The open SUBMIT gate holds a control and the Yes check passes with it (learning with free mode OFF waits for the owner at the field review first). */
@@ -91,11 +96,13 @@ scenario("send-word:icon-arrow-free-mode-off-attaches-it-and-waits", { invariant
 // ── 2. No control found by code: the owner's words name it (the arrow is in the header, before the box) ───────────
 
 // Free mode ON here: the field review never comes first, so the gate is the first thing the owner meets.
+// D-stop: a Send / Submit with no control is a wait only where the run stops (a stop site: the bench's whatsapp.test). On an ordinary
+// site the explorer's GATE is no gate (stop.bench.ts stop:gate-answer-on-an-ordinary-site-is-no-gate).
 scenario("send-word:no-control-shows-press-it-in-the-tab-never-a-yes", { invariants: { skip: ["I6"] }, world: wa("unnamed", true) }, async (w) => {
-  await setFree(w, true);
   w.model.use({ pick_control: () => ({ none_reason: "not sure" }) });
   await w.human.say(WA);
   await w.idle();
+  await toGate(w);
   assert.equal(w.sent().length, 0);
   await noYes(w);
   assert.ok((await texts(w)).includes(SEND_TERMS.pressInTab), "the wait says: press it in the tab");
@@ -105,24 +112,30 @@ scenario("send-word:no-control-shows-press-it-in-the-tab-never-a-yes", { invaria
 const laterArrow = () => { let n = 0; return (req: { text: string }) => (++n === 1 ? { none_reason: "not sure yet" } : arrow(req)); };
 
 scenario("send-word:send-it-after-a-gate-with-no-control-presses-it", { invariants: { skip: ["I6"] }, world: wa("unnamed", true) }, async (w) => {
-  await setFree(w, true);
+  // D-stop: on a stop site (the bench's whatsapp.test) the gate waits with no control; "send it" is the owner's Yes (code reads the
+  // verb), and the AI names the arrow from the owner's words.
   w.model.use({ pick_control: laterArrow() });
   await w.human.say(WA);
   await w.idle();
+  await toGate(w);
   assert.equal(w.sent().length, 0, "no control found yet: nothing sent");
+  await w.human.say("send it"); // the first pick answers none: nothing is pressed, the gate still waits
+  await w.idle();
+  assert.equal(w.sent().length, 0, "the picker named nothing: nothing sent");
   const r = await w.human.say("send it");
   await w.idle();
   assert.deepEqual(w.sent().map((s) => s.text), ["hi"], "the owner's words named the arrow and it was pressed");
   assert.ok(!JSON.stringify(r).includes("don't know which button"), "no 'I don't know which button'");
-  assert.ok(w.model.log.filter((q) => q.tool === "pick_control").length >= 2, "the AI was asked at the gate and again with the owner's words");
+  assert.ok(w.model.log.filter((q) => q.tool === "pick_control").length >= 2, "the AI was asked with the owner's words each time");
 });
 
 scenario("send-word:a-far-control-is-refused", { invariants: { skip: ["I6"] }, world: wa("unnamed", true) }, async (w) => {
-  await setFree(w, true);
+  // D-stop: on a stop site (the bench's whatsapp.test) the gate waits with no control; the owner's "send it" asks the AI for it.
   // The model names a chat row of the list (the contact, shown by its value tag): not the Send control, not next to the box.
   w.model.use({ pick_control: pickRow((r) => r.role === "button" && !!r.label && /session\.contact|^Amma/.test(r.label)) });
   await w.human.say(WA);
   await w.idle();
+  await toGate(w);
   await w.human.say("send it");
   await w.idle();
   assert.equal(w.sent().length, 0, "a control far from the box is never pressed");

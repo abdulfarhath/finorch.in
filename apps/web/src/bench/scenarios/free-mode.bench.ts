@@ -18,17 +18,22 @@ import { scopeRunValues } from "@/lib/start-values";
 import { proposeFromOrder } from "@/lib/order-values";
 import { lastRun, runById, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { did, viewOf, type ExplorerView } from "../harness/explorer-policy";
-import { scenario } from "../harness/scenario";
+import { alsoStopSite, scenario, benchStopList, shippedStopList } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
 const NO_ROTATE = { wa: { rotate: false, newOnTop: false } } as const;
 const ASK_RULE = "Before any final send, show me the message and ask me to confirm.";
 
-const setFree = (w: World, on: boolean) =>
-  w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+// D-stop: free mode no longer decides a Send / Submit (the fixed stop list does). A row that turns free mode ON tests a send with no
+// question, so it also runs on the SHIPPED stop list, where whatsapp.test is an ordinary site (harness/scenario.ts shippedStopList).
+const setFree = (w: World, on: boolean) => {
+  if (on) shippedStopList();
+  else benchStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: on })}::jsonb where id = ${w.user.id}`);
+};
 const audits = (w: World, action: string) => w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, action)));
-const autoRows = async (w: World, action: string) => (await audits(w, action)).filter((r) => r.actor === "code" && /auto \(free mode\)/.test(r.target ?? ""));
+const autoRows = async (w: World, action: string) => (await audits(w, action)).filter((r) => r.actor === "code" && /auto \((?:free mode|stop list)\)/.test(r.target ?? ""));
 const cards = async (w: World) => w.human.cards();
 const noYesCard = async (w: World) => assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card");
 const askRule = (w: World) => w.db.owner.insert(memories).values({ userId: w.user.id, scope: "me", scopeKey: null, text: ASK_RULE, status: "approved", source: "command" });
@@ -387,8 +392,9 @@ scenario("free-mode-replay-live-label-with-amount-still-asks", { invariants: { s
     const b = v.rows.find((r) => r.role === "button" && /^(next|submit)/i.test(r.label ?? "") && !did(v, new RegExp(`press ${r.label}`, "i")));
     return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
   } });
+  alsoStopSite("amt.test"); // D-stop: the learning run asks at Submit (a stop site); setFree(true) below clears it for the replay
   const id = await startOn(w, "amt.test", "file the return on amt.test");
-  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (free mode OFF) asks at Submit");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (a stop site) asks at Submit");
   await w.human.yes();
   await w.idle();
   await w.human.save("file the return");
@@ -416,8 +422,9 @@ scenario("free-mode-snapshot-without-host-submit-still-asks", { invariants: { sk
     const b = v.rows.find((r) => r.role === "button" && /^(next|submit)$/i.test(r.label ?? "") && !did(v, new RegExp(`press ${r.label}`, "i")));
     return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
   } });
+  alsoStopSite("shop.test"); // D-stop: the learning run asks at Submit (a stop site); setFree(true) below clears it for the replay
   const id = await startOn(w, "shop.test", "file the return on shop.test");
-  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (free mode OFF) asks at Submit");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (a stop site) asks at Submit");
   await w.human.yes();
   await w.idle();
   await w.human.save("file the return");
