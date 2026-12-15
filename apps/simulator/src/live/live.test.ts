@@ -498,3 +498,20 @@ test("live run 5: a weak order's run waiting at FINORCH's question for a value t
   assert.equal(judge({ ...at, asked: "File name. The AI needs this to go on." }).verdict, "stuck");
   for (const x of CASES.filter((k) => k.askOk)) assert.ok(x.level >= 3, `${x.id}: only levels 3-4 may be asked back`);
 });
+
+test("live run 5: ti-tables-l4's choice question (\"Where do you keep your dues?\" with options) is a clear question back", () => {
+  const c = CASES.find((x) => x.id === "ti-tables-l4")!;
+  // The stored cards as the app wrote them (lib/brain/tools.ts choiceCard: a text card, one `say` button per option).
+  const stored = [
+    { t: "text", v: 1, data: { markdown: "Where do you keep your dues?\n\nOr type your answer.", buttons: ["An accounting site", "A bank site", "A sheet or file", "Other"].map((o) => ({ label: o, action: { type: "say", text: o } })) } },
+    { t: "text", v: 1, data: { markdown: "I can find who owes you the most. I do not know where your dues list is yet. Tell me the site, or connect the app on the connectors page." } },
+  ];
+  const cards = [{ role: "user", kind: "text", text: c.order }, ...stored.map((s) => ({ role: "assistant", ...cardWords(s) }))];
+  assert.equal(cards[1]!.asks, true);
+  const v = judge({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: c.expect, chatOk: c.chatOk, hasCheck: true, tab: null, level: c.level, asked: questionCard(cards) });
+  assert.equal(v.verdict, "pass", v.reason);
+  assert.match(v.reason, /Where do you keep your dues\?/);
+  // A clear order (level 1-2) asked back the same way still fails.
+  const l2 = CASES.find((x) => x.id === "ti-tables-l2")!;
+  assert.equal(judge({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: l2.expect, chatOk: l2.chatOk, hasCheck: true, tab: null, level: 2, asked: questionCard(cards) }).verdict, "fail");
+});
