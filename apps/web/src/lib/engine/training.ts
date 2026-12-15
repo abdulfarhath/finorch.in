@@ -52,8 +52,9 @@ import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./ex
 import { isGatePage } from "../ai/shot";
 import { checkEffect, qualityPlan } from "./quality";
 import { shotIds } from "../ai/shot";
-import { leanShots, qualityFirst } from "../policy";
-import { doneLookAllowed, shotNeededForExplore } from "./shot-policy";
+import { leanShots, oneCallSteps, qualityFirst } from "../policy";
+import { doneLookAllowed, shotNeededForExplore, tableThin } from "./shot-policy";
+import { badIndex, badIndexNote } from "./index-check";
 import { knownStartSig, noteStartSig, startPath, tabIsOnStartPage } from "./start-reload";
 import { startCheck, takeVerdict, wakeIfHeld, type PendingCheck } from "./step-check";
 import { filesNote } from "../evidence-download";
@@ -163,6 +164,10 @@ interface Live {
   doneLooks?: number;
   /** Q2: the plan call was made for this connection (once). */
   planTried?: boolean;
+  /** D-fastA: the saved-step count at the explorer's last bad element index (a second one at the same count goes to the owner). */
+  badIndexAt?: number;
+  /** D-fastA: the next explorer call is the one re-ask after a bad index: the full table (and, as a failed try, a screenshot). */
+  indexReask?: boolean;
   /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
   fileNudged?: boolean;
   runId: string;
@@ -503,7 +508,7 @@ async function advance(l: Live): Promise<void> {
     }
 
     // CORE3-A2 (plan row 3): a failed click goes down the retry ladder in code before the model is asked again.
-    let full = tr.ladder?.kind === "stuck"; // the re-ask after a STUCK also gets the full table
+    let full = tr.ladder?.kind === "stuck" || !!l.indexReask; // the re-ask after a STUCK (or a bad index, D-fastA) also gets the full table
     let lastError = tr.lastError;
     if (snap && l.backNote) { lastError = [lastError, l.backNote].filter(Boolean).join(" ").slice(0, 400); l.backNote = undefined; } // run 4
     if (snap && tr.ladder?.go) {
@@ -593,7 +598,8 @@ async function advance(l: Live): Promise<void> {
 
     // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value). Lean tab: only
     // after a failure or a doubt (shot-policy.ts); the end-of-task check asks for its own (decide, DONE).
-    if (snap && (shotNeededForExplore(tr) || !leanShots()) && (await wantShot(l, snap))) return;
+    // D-fastA: one call per step reads the table alone unless the table is not enough (an icon-only / image-only page).
+    if (snap && (shotNeededForExplore(tr) || !leanShots() || (oneCallSteps() && tableThin(snap))) && (await wantShot(l, snap))) return;
     l.shotTries = 0;
 
     // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
@@ -631,6 +637,7 @@ async function advance(l: Live): Promise<void> {
         throw e;
       }
     });
+    l.indexReask = undefined; // D-fastA: the one re-ask was made
     if (res instanceof AiError) {
       if (res.code === "cap_run" || res.code === "cap_month") {
         return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: res.code === "cap_run" });
@@ -929,6 +936,25 @@ async function askAttached(l: Live, slot: string, intent: string): Promise<boole
 }
 
 /**
+ * D-fastA: the explorer chose an element index that is not a real, usable node of this table. The first time for this step:
+ * a failed try with the note (the re-ask gets the full table, and the failed try brings a masked screenshot: shot-policy.ts).
+ * A second bad index for the same step: the owner does the step (no third guess).
+ */
+async function badIndexAgain(l: Live, intent: string, why: string): Promise<"again" | "done"> {
+  const at = (await current(l))?.tr.steps.length ?? 0;
+  console.log(`training: run ${l.runId} bad element index (${why.replace(/\d+/g, "#")})`); // code words and roles only
+  if (l.badIndexAt === at) {
+    l.badIndexAt = undefined;
+    await humanStep(l, intent);
+    return "done";
+  }
+  l.badIndexAt = at;
+  l.indexReask = true;
+  await failTry(l, badIndexNote(intent, why));
+  return "again";
+}
+
+/**
  * Validates one explorer act and acts on it (TRAINING_LOOP §2 validate): op known (zod), target id in the snapshot,
  * value name known in the session (else ASK), OPEN only to a site with a confirmed allow rule (new site -> rule flow).
  * "again" = a failed try was counted; the caller asks the explorer once more.
@@ -1049,6 +1075,11 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   const cur = await current(l);
   if (!cur) return "done";
   if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
+  // D-fastA: the explorer's own act is checked first: its index must be a real, usable node of this table (asked again once).
+  if (l.ownAct && oneCallSteps()) {
+    const why = badIndex(snap, act);
+    if (why) return badIndexAgain(l, intent, why);
+  }
   const el = act.target_id !== undefined ? snap.els.find((e) => e.id === act.target_id) : undefined;
   if (act.target_id !== undefined && !el) { await failTry(l, `"${intent}": element ${act.target_id} is not on this page.`); return "again"; }
   if (el) {
@@ -1882,7 +1913,7 @@ async function settleAct(l: Live, after: Snapshot) {
       // L2 (MED-2): in a savepoint: a failing memory write never aborts the transaction that saves the step.
       await t.transaction((sp) => learnSaved(sp, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1))
         .catch((e) => console.warn(`[learn] learnSaved skipped: ${e instanceof Error ? e.message.slice(0, 120) : "error"}`)); // L2: site step memory (the page the element was on)
-      if (qualityFirst() && before) {
+      if (qualityFirst() && !oneCallSteps() && before) { // D-fastA: one call per step: no per-step check (the final check stays)
         const d = diffSnapshots(before, after);
         if (d.fresh.size > 0 || d.gone > 0 || d.newPage) checkJob = { stepId: id, intent: inf.reason, after };
       }

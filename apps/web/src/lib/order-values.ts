@@ -17,6 +17,7 @@ import { z } from "zod";
 import { REPEAT_COUNT_NAME } from "./engine/extend-types";
 import { FROM_ORDER, checkValue } from "./sessions";
 import { modelOpt } from "./ai/models";
+import { oneCallSteps } from "./policy";
 import { hiddenValueNames } from "./brain/context";
 
 export { FROM_ORDER };
@@ -198,7 +199,8 @@ export async function fillFromOrder(
   try {
     ({ output: out } = await call(
       {
-        purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool, ...modelOpt("route"),
+        // D-fastA (option A): the text to type is looked up by the small model (MODEL_SMALL; code verifies every quote below).
+        purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool, ...(oneCallSteps() ? { tier: "small" as const } : modelOpt("route")),
         // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
         // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
         vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },

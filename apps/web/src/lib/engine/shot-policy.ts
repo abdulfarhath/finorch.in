@@ -22,3 +22,22 @@ export function shotNeededForExplore(s: ShotState): boolean {
 /** End-of-task looks (a look with a masked screenshot before DONE is decided) per run: a page that keeps changing under it must not loop. */
 export const DONE_LOOKS_MAX = 2;
 export const doneLookAllowed = (looksSoFar: number): boolean => looksSoFar < DONE_LOOKS_MAX;
+
+/** D-fastA: the clickable roles whose names make the table useful (a field is named by its label, never by its value). */
+const CLICKABLE = new Set<string>(["button", "link", "tab"]);
+/** D-fastA: a page with at least this many clickables, of which at least half have no name, is read with a screenshot. */
+export const THIN_MIN_CLICKABLES = 2;
+export const THIN_UNNAMED_SHARE = 0.5;
+
+/**
+ * D-fastA (option A): the element table is not enough to read this page: most of its clickable elements have no name (an
+ * icon-only or image-only toolbar, tiles drawn as pictures, a canvas app's few unnamed controls). Only then does a routine
+ * step's page read get a masked screenshot too; a page whose controls are named is read from the table alone.
+ * Structure only (roles and whether a label exists): no page text is read here.
+ */
+export function tableThin(s: { els: readonly { role: string; label?: string; drag?: true }[] }): boolean {
+  const clickables = s.els.filter((e) => CLICKABLE.has(e.role) || e.drag);
+  if (clickables.length < THIN_MIN_CLICKABLES) return false;
+  const unnamed = clickables.filter((e) => !(e.label ?? "").trim()).length;
+  return unnamed / clickables.length >= THIN_UNNAMED_SHARE;
+}
