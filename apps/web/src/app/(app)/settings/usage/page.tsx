@@ -47,13 +47,13 @@ function Nums({ s }: { s: Split }) {
 /**
  * D-168 / U10: Settings › Usage (was the /usage page, FX8.3): the API key and the monthly limit (they set what is used),
  * this month against the limit, then raw tokens per session, run and subagent. No billing. key_ciphertext is never
- * selected.
+ * selected (D-provider1: the model ids are shown; the base URL stays on the server).
  */
 export default async function SettingsUsagePage({ searchParams }: { searchParams: Promise<{ by?: string | string[] }> }) {
   const by = zBy.parse((await searchParams).by);
   const data = await withRequestUser(async (tx, user) => ({
     keys: await tx
-      .select({ id: apiKeys.id, label: apiKeys.label, last4: apiKeys.keyLast4, status: apiKeys.status })
+      .select({ id: apiKeys.id, label: apiKeys.label, last4: apiKeys.keyLast4, status: apiKeys.status, provider: apiKeys.provider, modelSmall: apiKeys.modelSmall, modelLarge: apiKeys.modelLarge })
       .from(apiKeys)
       .orderBy(asc(apiKeys.createdAt)),
     settings: (await tx.select({ settings: users.settings }).from(users).where(eq(users.id, user.id)).limit(1))[0]?.settings,
@@ -72,7 +72,7 @@ export default async function SettingsUsagePage({ searchParams }: { searchParams
 
   return (
     <>
-      <KeysPanel keys={data.keys} />
+      <KeysPanel keys={data.keys} active={data.settings?.aiProvider ?? "anthropic"} />
       <LimitCard monthlyTokenLimit={data.settings?.monthlyTokenLimit ?? 2_000_000} alertPct={data.settings?.alertPct ?? 80} used={data.used} />
 
       <section className="well card" aria-labelledby="month-h">
