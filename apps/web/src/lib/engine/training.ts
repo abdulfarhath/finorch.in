@@ -95,7 +95,7 @@ import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
-import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, pressedLoginCard, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, filledLoginCard, lookAgainWords, passwordLabel, pressedLoginCard, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { PM_USERNAME_NAME, hasPmSource, loginPassword, noteLoginTyped, type PmRunner } from "../pwmgr/source";
 import { progressFrame, type ProgressStep } from "./progress-frame";
@@ -137,8 +137,11 @@ const AWAY_POLL_MS = 3_000;
 const MAX_IDLE_CALLS = 4;
 
 interface Live {
-  /** D-free: gates auto-approved this run (stepId|page_sig): the same gate asked again is NOT clicked a second time (no double send). */
-  freeTried?: Set<string>;
+  /**
+   * D-stop5: the last Send / Submit code pressed by the stop list (no card): its page and the saved step count then. The same page
+   * with no step saved since but that press is never pressed again (no double send) and never asked: the explorer reads the page.
+   */
+  freePressed?: { sig: string; steps: number };
   /** Q6: the newest snapshot's screenshot frame, UNCHECKED and in memory only (explore() / quality.ts run acceptShot on it). */
   shot?: unknown;
   /** Q6: looks asked for a screenshot before this explorer call (at most 2), and whether the look in flight is one (it keeps `changedFrom`). */
@@ -396,7 +399,11 @@ async function advance(l: Live): Promise<void> {
     const scan = snap ? scanGates(snap) : undefined;
     // M12 J3: after "No, do this instead" the SUBMIT gate of that page waits until the AI asks to click it again.
     const shownGate = scan?.gates[0];
-    if (snap && shownGate && !scan.fillFirst && !(shownGate.kind === "SUBMIT" && tr.declinedSig === snap.page_sig)) {
+    // D-stop5 (live run 4: demoqa's Submit was pressed before the form was filled, then asked): where the stop list lets code press
+    // a Send / Submit (an ordinary site, or the order names the act), a Submit button on the page is no gate of its own. The
+    // explorer fills the form and CLICKs it when the form is ready; that click is pressed by code (no card).
+    const holdSubmit = shownGate?.kind === "SUBMIT" && (tr.declinedSig === snap?.page_sig || (await submitAuto(l)));
+    if (snap && shownGate && !scan.fillFirst && !holdSubmit) {
       logGate(l.runId, snap, shownGate);
       return void await openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
     }
@@ -972,8 +979,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
     // R4: never act on a gate control. M12 J3: a SUBMIT control becomes the approve gate on this very element.
     if (kind) {
-      await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) });
-      return "done";
+      return (await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) })) === "again" ? "again" : "done";
     }
   }
   let file: string | undefined;
@@ -1996,6 +2002,12 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // explorer is told to CLICK the control itself (a failed try, counted); the user is never handed a step that is not theirs.
     else if (free && o.model) { await failTry(l, NOT_A_GATE_NOTE(o.intent ?? "the step")); return "again"; }
   }
+  // D-stop5: code pressed this Send / Submit on this very page and nothing was done since: never a second press (no double send)
+  // and never a question. The explorer reads the page (the result, or an error to fix first).
+  if (free && snap && l.freePressed?.sig === snap.page_sig) {
+    const steps = (await current(l))?.tr.steps.length ?? 0;
+    if (steps <= l.freePressed.steps + 1) { await failTry(l, PRESSED_ONCE_NOTE(o.target?.label ?? o.intent ?? "Submit")); return "again"; }
+  }
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -2007,7 +2019,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       // M12 J3: the element a Yes clicks: the one the AI or the detector named, else the one named before review.
       const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
-        kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
+        kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}), ...(free && target ? { auto: true as const } : {}),
         // D-integ-review2 (LOW-3): the live page host the gate opened on (approveCheck refuses a cover on a government host).
         ...(l.host ? { host: l.host } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
@@ -2036,11 +2048,11 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // M12 J3 (D-cc2): SUBMIT asks "Click <label> on <site>?" [Yes] [No, do this instead]. The user may still press it
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
     if (mayApprove(kind) && g?.target) {
-      // D-free: free mode ON approves it in code: no card, no panel button; the same check, frame and a "code" audit row follow below.
-      // The same gate (step + page) is auto-approved ONCE per run: a click that did not land is asked as usual, never clicked twice.
-      const key = `${g.stepId}|${g.sig}`;
-      if (free && !(l.freeTried ??= new Set()).has(key)) {
-        l.freeTried.add(key);
+      // D-stop: the stop list lets code press it: no card, no panel button; the same check, frame and a "code" audit row follow below.
+      // D-stop5: never a card on such a site (the owner: asking on a clear order is a bug). A second press of the same page with
+      // nothing done since is refused above (freePressed), so a Send is never pressed twice.
+      if (free) {
+        l.freePressed = { sig: g.sig, steps: cur.training?.steps.length ?? 0 };
         coverGate = gate.id;
         freeGate = true;
         return;
@@ -2091,7 +2103,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     await appendRunCard(t, l.userId, l.sessionId, gateTurnCard(l.runId, stepNo, kind, site, kind === "SUBMIT" && !g?.target));
   });
   await notify(l);
-  brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
+  if (!freeGate) brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8. D-stop5: a code press is no wait for the owner: no words about a card
   if (coverGate) {
     // EXT: a covered Send has no [Yes] card and no panel approve button (no gate id, no focus): the worker only learns the gate is open.
     sendToRun(l.runId, { t: "gate", gate: kind });
@@ -2127,6 +2139,13 @@ async function submitAuto(l: Live): Promise<boolean> {
   const hosts = { page: l.host, more: [pageHost(l.host), ...(cur?.tr.domains ?? []), cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null] };
   return !mustStop("SUBMIT", hosts, { stopFinal: await db(l, (t) => stopFinalOf(t, l.userId)), ordered: orderNamesFinal(l.goal) });
 }
+
+/** D-stop5: the explorer asked to press a Send / Submit that code already pressed on this page, with nothing done since. */
+const PRESSED_ONCE_NOTE = (what: string) =>
+  `"${what.slice(0, 40)}" was already pressed on this page and nothing changed since. Do NOT press it again. Read the page: DONE when it shows the result; else fix what it shows first.`;
+/** D-stop5: code pressed the Send / Submit and the page looks the same (no new page, no receipt). */
+const PRESSED_SAME_PAGE_NOTE = (what: string) =>
+  `${what.slice(0, 40)} was pressed once; the page looks the same. Read it: DONE when it shows the result (a message, the values below the form). Do not press it again unless you change a field first.`;
 
 /** D-stop: the explorer's note when it called a plain control a "final submit" on a site where nothing stops (it presses it itself). */
 const NOT_A_GATE_NOTE = (intent: string) =>
@@ -2337,13 +2356,13 @@ async function onApproved(l: Live, ok: boolean) {
   }
   if (!cur || cur.tr.phase !== "gate" || !mayApprove(cur.openGate) || !g?.target) return;
   const target = g.target;
+  // D-stop5 (live run 4: "I clicked Submit." came before "Click Submit on demoqa.com?"): the press is only marked here. The chat
+  // says "I clicked ..." once the page check after it is done (gateChecked), never before.
   if (ok) {
-    await db(l, async (t) => {
-      await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.clicked = true; });
-      await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(target)), l.runId);
-    });
+    await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.clicked = true; }));
     return;
   }
+  if (g.auto) l.freePressed = undefined; // D-stop5: nothing was pressed: the next press of this page is a first one
   const run = await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => {
       tr.gate = undefined;
@@ -2354,7 +2373,8 @@ async function onApproved(l: Live, ok: boolean) {
     });
     const r = await closeGate(t, l.runId);
     await endCover(t, l.runId); // EXT: the page is not as it was: the one Yes for the loop is over
-    await appendRunCard(t, l.userId, l.sessionId, textCard(reaskWords(target)), l.runId);
+    // D-stop5: a code press asks nothing: the run looks again and presses when the explorer clicks it again.
+    await appendRunCard(t, l.userId, l.sessionId, textCard(g.auto ? lookAgainWords(target) : reaskWords(target)), l.runId);
     return r;
   });
   sendToRun(l.runId, { t: "gate_closed" });
@@ -2415,7 +2435,7 @@ async function onGateFrame(l: Live, kind: HandoverKind) {
   const shown = l.snap ? scanGates(l.snap).gates.find((g) => g.kind === kind) : undefined;
   if (l.snap && shown) logGate(l.runId, l.snap, shown);
   else console.log(`gate: run ${l.runId} kind ${kind} by extension (refused act or guarded control)`);
-  await openTrainingGate(l, kind, { announce: false });
+  if ((await openTrainingGate(l, kind, { announce: false })) === "again") askSnapshot(l); // D-stop5: not pressed twice: the explorer looks again
 }
 
 /**
@@ -2453,10 +2473,14 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const cur = await current(l);
   if (!cur?.tr.gate || cur.openGate) return;
   const g0 = cur.tr.gate;
+  // D-stop5: code pressed this Send / Submit by the stop list (no card) and the extension did press it. The same page after it
+  // (demoqa writes its answer as text: no control changes) is no reason to ask: the press is saved and the explorer reads the page.
+  const auto = g0.kind === "SUBMIT" && g0.auto === true && g0.clicked === true;
+  let unseen = false;
   // D-rev11: the gate's own page again (also as fill-first after a failed sign-in) = not done: no step is saved.
   const after = afterGate(g0, snap);
   if (after.shown) logGate(l.runId, snap, after.shown);
-  if (after.t === "reopen") return void await openTrainingGate(l, after.kind, { announce: after.announce });
+  if (after.t === "reopen" && !(auto && after.kind === "SUBMIT")) return void await openTrainingGate(l, after.kind, { announce: after.announce });
   // CORE2-4 (SPEC-5 §5.3, 6.1 WAIT_APPROVE): Send / Submit is done only when the page shows it (the message in the
   // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
   const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
@@ -2473,20 +2497,24 @@ async function gateChecked(l: Live, snap: Snapshot) {
     const n = l.polls ?? 0;
     if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
     l.polls = 0;
-    if (!v.pass) return notSent(l, post.kind, g0, snap);
+    if (!v.pass && !auto) return notSent(l, post.kind, g0, snap);
+    unseen = !v.pass;
   }
   const still = after.next;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       if (isStepGate(g0.kind)) {
         const step = approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0);
-        await saveStep(t, l, tr, ls, post ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
+        // D-stop5: a press the page did not prove keeps no postcondition (a replay must not wait for a result it never saw).
+        await saveStep(t, l, tr, ls, post && !unseen ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
       }
       tr.gate = undefined;
       tr.phase = "explore";
       tr.tries = 0;
-      tr.lastError = undefined;
+      tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
     });
+    // D-stop5: the act is said once it happened and the page was looked at: the extension pressed it (`clicked`) and the step is saved.
+    if (g0.kind === "SUBMIT" && g0.clicked && g0.target) await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(g0.target)), l.runId);
     await moveTo(l, t, S.running);
   });
   const now = await current(l);
