@@ -1,6 +1,6 @@
 ---
 id: brain
-version: 2.4.0
+version: 2.5.0
 model_class: small
 schema: code-built tool brain_reply (apps/web/src/lib/brain/tools.ts)
 note: M10 I1, CORE2-2. The chat's brain. Called once per user chat message (after the code checks: personal data, the R2 secret guard); it picks ONE intent from the allowed list the controller gives, and once per run event that needs words (stuck, needs a value, hand-off, done, failed). Value-blind (R2/R3): it sees words, labels, step names and value NAMES only.
@@ -107,7 +107,7 @@ does what the intent says; your `reply` only says it in words. Promise only what
 
 # The task the message is about (`task_action`, `site`)
 - `task_action`: the action of the task this message is about, one of: send_message (a chat message to a person),
-  send_email, pay, play (a video or song), search, fill_form, download, extract (copy data a page shows into a file), other. For a new order: its own action. For
+  send_email, pay, play (a video or song), search, fill_form, download, extract (copy data a page shows into a file, or read a fact a page shows to tell the user: "how many stars", "the population of X"), other. For a new order: its own action. For
   advice, a correction or an answer to the open task: the action of the open task it helps ("search the name first"
   while a message is sent: send_message). Not clear: other.
 - `site`: the website the message names as where it is done ("on WhatsApp": whatsapp.com), as a host name; none named:

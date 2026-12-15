@@ -416,7 +416,14 @@ const textBase = withFacts(
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
     /** Feature #7 (D-ext4): the file an extract step wrote: one [Download] link to /api/extract/<id> (the owner's own file, RLS). Code only. */
-    extract: z.strictObject({ fileId: z.uuid() }).optional(),
+    extract: z.strictObject({
+      fileId: z.uuid(),
+      /**
+       * Run 3: a one-row read (a fact the order asked for, "251k stars") shown to the owner beside its page label. Code only;
+       * never in `markdown`, so the brain's one line for this card (cardLine) never holds a value (R2).
+       */
+      answer: z.array(z.strictObject({ label: z.string().max(120), value: z.string().max(200) })).min(1).max(8).optional(),
+    }).optional(),
     /** M8 F3: "done" but the page did not change: [yes] continues anyway (done_anyway), [no] keeps waiting. */
     doneAsk: z.strictObject({ runId: Id, stepId: z.string().min(1).max(64).optional() }).optional(),
     /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */

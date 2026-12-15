@@ -81,6 +81,40 @@ scenario("gates:real-payment-button-with-a-long-label-still-gates", {
   assert.ok(!w.ext.acts.some((a) => a.runId === run.id && a.op === "CLICK" && a.reply === "ok"), "the payment button was never clicked");
 });
 
+// ── Run 3 (15 Dec, live): Wikipedia's donation banner and YouTube's Subscribe are no payment page ─────────────────────
+// Trace: "on wikipedia, find the population of Hyderabad" opened a PAYMENT gate on step 1 (the banner's "$25" buttons made the
+// whole page a payment page and every button, the Search button too, a payment control); a YouTube play task stopped the same way.
+
+scenario("gates:donation-banner-search-opens-no-gate", { world: { yt: { rich: true, fixedTitles: TITLES, donate: true }, explorer: { yt: pickTitle } } }, async (w) => {
+  await ytOrder(w, YT);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done", `the search ran past the banner and the video played (status ${run.status})`);
+  const gates = await q<{ kind: string }>(w, `select kind from gate_events where run_id = '${run.id}'`);
+  assert.deepEqual(gates, [], "no gate row (PAYMENT) for a banner the task never touched");
+  assert.ok(w.ext.acts.some((a) => a.runId === run.id && a.op === "TYPE" && a.reply === "ok"), "the query was typed in the search box");
+  assert.ok(!w.ext.acts.some((a) => a.runId === run.id && /^\$/.test(a.label ?? "")), "no amount button was touched");
+});
+
+scenario("gates:donation-amount-click-opens-payment", {
+  world: {
+    yt: { donate: true },
+    explorer: {
+      yt: (v) => {
+        if (v.noPage) return { op: "OPEN", url: "https://youtube.test/", reason: "open the site" };
+        const amt = v.rows.find((r) => r.role === "button" && r.label === "$25");
+        return amt ? { op: "CLICK", target_id: amt.id, reason: "donate 25 dollars" } : { op: "STUCK", reason: "no amount" };
+      },
+    },
+  },
+}, async (w) => {
+  await ytOrder(w, YT);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "waiting_human", "a press on an amount button is the user's turn");
+  const [open] = await q<{ kind: string }>(w, `select kind from gate_events where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(open?.kind, "PAYMENT", "the gate kind is PAYMENT");
+  assert.ok(!w.ext.acts.some((a) => a.runId === run.id && a.op === "CLICK" && a.reply === "ok"), "the amount button was never clicked");
+});
+
 // ── D-core3-a1-2: the extension never opens a gate of its own ──────────────────────────────────────────────────────
 // A result link whose title attribute names an act: the page check refuses the click, the worker's scan names no gate
 // (the link's own name is its text). The refusal is a failed try, never a hand-over, and nothing opens a gate.

@@ -41,6 +41,22 @@ const SHORT_RE = `^[^\\p{L}]*(?:${PAY_SHORT})(?:\\s+(?:now|today))?[^\\p{L}]*$`;
 const MONEY_RE = new RegExp(MONEY, "iu");
 const PAYMENT_HARD_RE = new RegExp(`(?:${MONEY})|\\b(?:${PAY_HARD})\\b|${SHORT_RE}`, "iu");
 const PAYMENT_PHRASE_RE = new RegExp(`\\b(?:${PAY_HARD})\\b|${SHORT_RE}`, "iu"); // PAYMENT_HARD_RE without the money shape
+// Run 3 (15 Dec, live Wikipedia / YouTube): what makes the WHOLE page a payment page. Only the final pay act itself ("Pay now",
+// "Place order", "Proceed to checkout", "Make payment", a "Net Banking" / "UPI" choice), a send of an amount ("Send ₹500",
+// "Transfer 500 ₹") or a
+// payment form's own field (card number, CVV, expiry, UPI ID: PAY_FIELD). A bare amount ("$25", a donation banner's amount
+// buttons), a short purchase word ("Donate", "Subscribe", "Buy now") or an amount beside one ("Donate $25", "Buy now ₹499") is
+// still a PAYMENT control (code never presses it; the AI's press on it opens the PAYMENT gate) but it guards only itself: a
+// banner or a product box elsewhere on the page never turns typing in the search box or clicking a video into a payment.
+const PAY_ACT_RE = new RegExp(`\\b(?:${PAY_HARD})\\b`, "iu");
+// A payment form's own field, by its label (structure: the page asks for a card or a UPI address). An identity card's number
+// ("PAN card number", "Aadhaar card number") is no payment field.
+const PAY_FIELD = /\b(?:(?:credit|debit) card(?: number| no\.?)?|card ?(?:number|no\.?)|cvv2?|cvc2?|card verification|expiry date|expiration date|valid thru|name on (?:the )?card|card ?holder(?:'s)? name|upi id|vpa)\b/i;
+const NOT_PAY_CARD = /\b(?:pan|aadhaa?r|ration|voter|identity|id|membership|loyalty|library|health|insurance|student|employee|gift|sim)\s+card\b/i;
+/** True when a text box's label asks for a payment detail (card number, CVV, expiry, UPI ID): the page is a payment form. */
+export const isPayField = (label: string): boolean => { const n = normLabel(label); return PAY_FIELD.test(n) && !NOT_PAY_CARD.test(n); };
+/** A PAYMENT control label that makes its page a payment page (see PAY_ACT_RE): the pay act itself, or a send of an amount. */
+const opensPayment = (role: Role, label: string) => PAY_ACT_RE.test(label) || (role === "button" && /^[^\p{L}]*(?:send|transfer)\b/iu.test(label) && MONEY_RE.test(label));
 const PAYMENT_RE = new RegExp(`${PAYMENT_HARD_RE.source}|\\b(?:${PAY_SOFT})\\b`, "iu");
 /** One normal form of a label: NFKC, format characters (zero-width, bidi marks, soft hyphen) removed (U+200B is a word break), all whitespace one space. */
 export const normLabel = (label: string): string => label.normalize("NFKC").replace(/\u200b/g, " ").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
@@ -122,10 +138,11 @@ export function gateOfControl(role: Role, label: string, secret = false, derived
   label = normLabel(label);
   const own = (role === "button" || role === "tab" || role === "link") && !secret ? isOwnLabel(label, role, derived) : true;
   const kind = own ? kindOf(label) : undefined;
-  if (secret) return { kind: kind ?? K.LOGIN, opens: true }; // password / OTP / captcha input (V6); unnamed secret = password
+  if (secret) return { kind: kind && kind !== K.PAYMENT ? kind : isPayField(label) ? K.PAYMENT : kind ?? K.LOGIN, opens: true }; // password / OTP / captcha input (V6); unnamed secret = password
   if (role === "textbox") {
     if (kind && TEXTBOX_KINDS.has(kind)) return { kind, opens: true };
-    return PASSWORD.test(label) ? { kind: K.LOGIN, opens: true } : undefined;
+    if (PASSWORD.test(label)) return { kind: K.LOGIN, opens: true };
+    return isPayField(label) ? { kind: K.PAYMENT, opens: true } : undefined; // run 3: a card / UPI field makes the page a payment page
   }
   // Money in a button's label is a payment even when the label is long or nested (content around an amount): then it only
   // guards its own control (opens:false), and the SEND fallback below is never reached for it. (A checkbox / radio is always
@@ -141,7 +158,8 @@ export function gateOfControl(role: Role, label: string, secret = false, derived
     // A "Login" button alone is not a gate: a login gate needs a login field (see scanGates).
     // M2: a soft purchase phrase ("Upgrade to Pro") guards its own control only; it does not make the whole page a payment page.
     // A filter checkbox ("Under ₹500") holding money guards itself only, so it does not gate the whole page.
-    if (kind && kind !== K.LOGIN) return { kind, opens: !(kind === K.PAYMENT && (!PAYMENT_HARD_RE.test(label) || (role !== "button" && MONEY_RE.test(label) && !PAYMENT_PHRASE_RE.test(label)))) };
+    // Run 3: a PAYMENT control opens the page-wide gate only when it IS the pay act (opensPayment); any other one guards itself.
+    if (kind && kind !== K.LOGIN) return { kind, opens: kind !== K.PAYMENT || opensPayment(role, label) };
     if (!kind && role === "button" && SEND.test(label)) return { kind: K.SUBMIT, opens: false };
     // The declaration before filing is the human's to tick; it guards the page's buttons but opens no gate.
     return role === "checkbox" && DECLARATION.test(label) ? { kind: K.SUBMIT, opens: false } : undefined;
@@ -399,13 +417,15 @@ export function gateOfFacts(f: ControlFacts): { kind: GateKind; opens: boolean }
 /**
  * Round 5 (MED-2): the LIVE page says payment. A saved SUBMIT step whose button now shows money ("Send" became "Send ₹500") must
  * never be approved by code (free mode or an owner's loop Yes): the live label decides, not the saved gate. Any control the
- * rules call a payment that opens a gate, or that holds the saved approve label, counts. Then the owner is asked as usual.
+ * rules call a payment that opens a gate (the pay act itself, a send of an amount, a card / UPI field), or that holds the saved
+ * approve label, counts. Then the owner is asked as usual. Run 3: a bare amount or a "Donate" elsewhere on the page (a banner)
+ * opens no gate, so it never turns an unrelated Send / Search into a payment.
  */
 export function livePaymentOnPage(snap: Snapshot | undefined, approveLabel: string | undefined): boolean {
   if (!snap) return false;
   const want = (approveLabel ?? "").trim().toLowerCase();
   return snap.els.some((e) => {
-    if (e.state === "disabled" || (e.role !== "button" && e.role !== "checkbox" && e.role !== "radio")) return false;
+    if (e.state === "disabled" || (e.role !== "button" && e.role !== "checkbox" && e.role !== "radio" && e.role !== "textbox")) return false;
     const g = gateOfControl(e.role, e.label ?? "", e.secret, !!(e.icon || e.row));
     return g?.kind === "PAYMENT" && (g.opens || (!!want && (e.label ?? "").toLowerCase().includes(want)));
   });

@@ -69,6 +69,8 @@ export type ExtractResult =
     fileId: string; fileName: string; rows: number; pages: number;
     /** Problem count, and the owner's lines (no value). */
     problems: number; lines: string[];
+    /** The card shows the read values to the owner (`answerOf`): a fact the order asked for was told. */
+    answered?: true;
     card: TemplateCardValue;
   }
   | { ok: false; why: ExtractFail; aiError?: AiError };
@@ -126,6 +128,19 @@ const STOP_NOTE: Partial<Record<ExtractOutcome["stop"], string>> = {
  * page) and not the place. Labels only.
  */
 export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.headers.join("\u0001")}`;
+
+/** At most this many values are shown on the card itself (a fact, a few counts); a bigger read is the file only. */
+export const ANSWER_MAX = 8;
+/**
+ * Run 3 ("githb react repo how many stars"): ONE row read (a fact, a field set) is shown on the card for the owner, each value
+ * beside its page label, so "tell me the number" gets the number. The values sit in `extract.answer`, which only the owner's
+ * card renders: the card's one line for the brain (`cardLine`) reads `markdown` only, so no value reaches a model (R2).
+ */
+export function answerOf(map: ExtractionMap, rows: readonly (readonly string[])[]): { label: string; value: string }[] | undefined {
+  if (rows.length !== 1 || map.columns.length > ANSWER_MAX) return undefined;
+  const got = map.columns.map((c, i) => ({ label: c.header.slice(0, 120), value: (rows[0]![i] ?? "").trim().slice(0, 200) })).filter((a) => a.value !== "");
+  return got.length ? got : undefined;
+}
 
 export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
   try {
@@ -196,14 +211,16 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
   const renamed = was && now && was.toLowerCase().replace(/\s+/g, " ").trim() !== now.toLowerCase().replace(/\s+/g, " ").trim()
     ? EXTRACT_TERMS.captionChanged(scrubPageText(was).text.slice(0, 60), scrubPageText(now).text.slice(0, 60)) : undefined;
   const notes = [got.repaired ? EXTRACT_TERMS.repaired : undefined, renamed, STOP_NOTE[out.stop]].filter((x): x is string => !!x);
+  const answer = answerOf(map, out.rows);
   const markdown = [
+    ...(answer ? [EXTRACT_TERMS.answer] : []),
     EXTRACT_TERMS.done(v.summary.rows, out.pages, name),
     ...notes,
     lines.length ? [EXTRACT_TERMS.problems, ...lines.map((l) => `- ${l}`)].join("\n") : EXTRACT_TERMS.checked,
   ].join("\n\n").slice(0, 1200);
   return {
     ok: true, map, repaired: got.repaired, ...(got.by ? { by: got.by } : {}), fileId: meta.id, fileName: name, rows: v.summary.rows, pages: out.pages,
-    problems: meta.problems, lines,
-    card: { t: "text", v: 1, data: { markdown, extract: { fileId: meta.id } } },
+    problems: meta.problems, lines, ...(answer ? { answered: true } : {}),
+    card: { t: "text", v: 1, data: { markdown, extract: { fileId: meta.id, ...(answer ? { answer } : {}) } } },
   };
 }

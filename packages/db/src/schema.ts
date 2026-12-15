@@ -153,6 +153,8 @@ export interface TrainingExtend {
 export interface TrainingLoopState {
   /** Feature #7: sources already copied into a file in this run (page signature + the table's place, caption and headers): the same one again is refused, another table on the same page is not. */
   extractedOn?: string[];
+  /** Run 3: the last saved EXTRACT showed its values to the owner on its card (a fact the order asked for): the page signature it read. */
+  answeredOn?: string;
   /** Feature #7 (W6): the EXTRACT being retried after a lost connection. `key` = next step id + intent; another step or intent starts again. Page keys are hashes, never a value. */
   /** `source`: which table `firstKey` belongs to (kind, caption, headers): another table of the same step starts clean. */
   extractTry?: { key: string; lost: number; firstKey?: string; source?: string };

@@ -83,6 +83,11 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
         </div>
       )}
+      {data.extract?.answer && (
+        <dl className="tpl-answer">
+          {data.extract.answer.map((a, i) => <Fragment key={i}><dt>{a.label}</dt><dd>{a.value}</dd></Fragment>)}
+        </dl>
+      )}
       {data.extract && (
         <div className="btns">
           <a className="btn tpl-btn btn--primary" href={`/api/extract/${encodeURIComponent(data.extract.fileId)}`} style={{ textDecoration: "none" }} download>{EXTRACT_TERMS.download}</a>

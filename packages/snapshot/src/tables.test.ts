@@ -329,3 +329,57 @@ test("M7 rows stop at the JSON budget and the read is cut", () => {
   assert.equal(r.cut, true);
   assert.ok(r.rows.length < 2000 && r.rows.length > 100);
 });
+
+// ── Run 3 (15 Dec, live): "githb react repo how many stars": a count beside its name is a readable fact ───────────────
+import { factOf } from "./tables.ts";
+
+/** github.com/facebook/react as run 3 saw it (signed out), trimmed: header counters, the file table, the About side bar. */
+const REPO = `
+<nav><a href="/facebook/react/issues">Issues <span class="Counter">910</span></a>
+<a href="/facebook/react/pulls">Pull requests <span class="Counter">836</span></a></nav>
+<ul class="pagehead-actions">
+  <li><a href="/login" aria-label="You must be signed in to change notification settings">Notifications</a></li>
+  <li><a href="/login" aria-label="You must be signed in to fork a repository">Fork <span class="Counter">51.9k</span></a></li>
+  <li><a href="/login" aria-label="You must be signed in to star a repository">Star <span id="repo-stars-counter-star" aria-label="251234 users starred this repository" title="251,234" class="Counter">251k</span></a></li>
+</ul>
+<table aria-label="Folders and files"><thead><tr><th>Name</th><th>Last commit message</th><th>Last commit date</th></tr></thead><tbody>
+<tr><td><a href="/x">.github</a></td><td>fix 2 tests</td><td>11 months ago</td></tr>
+<tr><td><a href="/y">compiler</a></td><td>bump to 3 workers</td><td>9 hours ago</td></tr>
+</tbody></table>
+<div class="about"><h2>About</h2><p>The library for web and native user interfaces.</p>
+  <div><a href="/facebook/react/stargazers"><svg></svg> <strong>251k</strong> stars</a></div>
+  <div><a href="/facebook/react/watchers"><svg></svg> <strong>6.6k</strong> watching</a></div>
+  <div><a href="/facebook/react/forks"><svg></svg> <strong>51.9k</strong> forks</a></div>
+  <div><button type="button">Releases <span>137</span></button></div>
+  <div><a href="/u/chinnu">Chinnu Kumar <span>3</span></a></div>
+  <form><label>Note <input value="pay 500 now"></label></form>
+</div>`;
+
+test("run 3: the page's facts are one fields source (names + shapes for the AI, the counts read by code only)", () => {
+  const st = scanStructure(body(REPO), { url_path: "/facebook/react" });
+  zPageStructure.parse(st);
+  const facts = st.sources.find((s) => s.kind === "fields")!;
+  assert.ok(facts, `a facts source: ${JSON.stringify(st.sources.map((s) => s.headers))}`);
+  assert.deepEqual(facts.headers, ["stars", "watching", "forks", "Releases"], "lower-case page wording and a button's own text; no capitalised link text, no table cell");
+  assert.equal(facts.rows, 1);
+  const text = JSON.stringify(st);
+  for (const v of ["251k", "6.6k", "51.9k", "251234", "pay 500"]) assert.ok(!text.includes(v), `${v} never reaches the AI's structure (sources or controls)`);
+  assert.ok(!JSON.stringify(st.sources).includes("Chinnu"), "a capitalised link text is no fact name");
+  const map = mk({ source: { kind: "fields", headers: facts.headers, index: facts.index }, columns: [col("stars", "stars")] });
+  const r = readSource(body(REPO), map);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.rows, [["251k"]], "code reads the star count for the user");
+});
+
+test("run 3: factOf takes one count and 1-4 words of page wording", () => {
+  assert.deepEqual(factOf("251k stars"), { label: "stars", value: "251k" });
+  assert.deepEqual(factOf("21,853 commits"), { label: "commits", value: "21,853" });
+  assert.deepEqual(factOf("Star 251k", true), { label: "Star", value: "251k" }, "a button's own text");
+  assert.deepEqual(factOf("humidity 45%"), { label: "humidity", value: "45%" });
+  assert.equal(factOf("Star 251k"), undefined, "a capitalised link text could be a name: not shown to the AI");
+  assert.equal(factOf("Chinnu Kumar 3"), undefined);
+  assert.equal(factOf("251k"), undefined, "no name");
+  assert.equal(factOf("page 1 of 3"), undefined, "two numbers");
+  assert.equal(factOf("mail me at a@b.co 2"), undefined, "a value-like name");
+  assert.equal(factOf("x".repeat(70) + " 2"), undefined, "too long");
+});

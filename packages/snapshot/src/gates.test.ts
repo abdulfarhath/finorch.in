@@ -148,10 +148,17 @@ const PAY_LABELS = ["Submit payment", "Submit order", "Place order", "Place your
   "Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer",
   "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Submitting the order", "Placing the order",
   "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now", "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay"];
+// Run 3 (15 Dec, live Wikipedia / YouTube): a short purchase word or an amount guards ITS control only (the AI's press on it opens
+// the PAYMENT gate); only the final pay act opens the page-wide gate. Every one of them is still a PAYMENT control.
+const GUARD_ONLY = new Set(["Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer", "🔒 Buy now", "🛒 Checkout", "• Check out",
+  "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now",
+  "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay",
+  "Buy now ₹ 499", "Buy now Rs 499", "Buy now INR 499", "Buy now $4.99/mo", "Buy now (₹499)", "Checkout (₹499)", "Subscribe for ₹199", "Subscribe ₹199/month",
+  "Buy for ₹499", "Buy Now →", "Checkout →", "Buy · ₹499", "Buy now\u200f", "Buy\u00a0now", "Bu\u00ady now", "ＢＵＹ ＮＯＷ"]);
 test("gates: every pay / purchase label is PAYMENT (one test per label)", () => {
   for (const l of PAY_LABELS) {
     assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
-    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfControl("button", l)?.opens, !GUARD_ONLY.has(l), l);
     assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
   }
 });
@@ -177,7 +184,7 @@ const MONEY_LABELS = ["Send ₹500", "Send $50", "Send €5", "Submit transactio
 test("gates: a currency amount or an anchored money phrase in any control label is PAYMENT (H1, M1, L1, L2)", () => {
   for (const l of MONEY_LABELS) {
     assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
-    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfControl("button", l)?.opens, !GUARD_ONLY.has(l), l);
     assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
   }
 });
@@ -194,7 +201,7 @@ test("gates: soft purchase phrases guard their own control and open no page-wide
   assert.equal(s.controls.get(1), "PAYMENT", "the Upgrade control itself is guarded (asks)");
   assert.equal(s.controls.has(2), false, "Next is ordinary");
   assert.equal(s.controls.has(3), false, "Save is ordinary");
-  assert.deepEqual(gateOfControl("button", "Upgrade to Pro ₹499"), { kind: "PAYMENT", opens: true }, "with an amount it is a hard payment");
+  assert.deepEqual(gateOfControl("button", "Upgrade to Pro ₹499"), { kind: "PAYMENT", opens: false }, "run 3: an amount beside a purchase word still guards only its control");
 });
 
 // Round 5b (Opus re-review): money in a long / nested / padded label is still a payment; never SUBMIT from the SEND fallback.
@@ -365,4 +372,63 @@ test("D-stop: findLoginControl refuses a captcha / OTP page, an empty user name,
   assert.equal(findLoginControl(page([user("filled"), pass, { role: "button", label: "Login", state: "disabled" }])), undefined, "disabled");
   assert.equal(findLoginControl(page([user("filled"), pass, { role: "button", label: "Pay and login" }])), undefined, "a payment word is never a login press");
   assert.equal(findLoginControl(page([{ role: "textbox", label: "Message", state: "filled" }, { role: "button", label: "Send" }])), undefined, "no login gate");
+});
+
+// ── Run 3 (15 Dec, live): a donation banner / a purchase word elsewhere on the page is no payment page ─────────────────
+import { isPayField } from "./gates.ts";
+
+/** Wikipedia's home page with its yearly donation banner (amount buttons, "Donate" link, "Maybe later"), as run 3 saw it. */
+const WIKI_BANNER: Omit<SnapEl, "id">[] = [
+  { role: "textbox", label: "Search Wikipedia", state: "empty", search: true },
+  { role: "button", label: "Search", search: true },
+  { role: "link", label: "Donate" }, { role: "link", label: "Create account" }, { role: "link", label: "Log in" },
+  { role: "heading", label: "The internet is changing." },
+  { role: "text", label: "Please select an amount (USD). The average donation in the United States is around $13." },
+  ...["$3.25", "$15", "$25", "$50", "$100", "$250", "$500"].map((label): Omit<SnapEl, "id"> => ({ role: "button", label })),
+  { role: "button", label: "Other" }, { role: "button", label: "Maybe later" },
+  { role: "link", label: "Problems donating?" }, { role: "link", label: "Other ways to give" },
+  { role: "heading", label: "Welcome to Wikipedia," },
+];
+const idOf = (s: Snapshot, label: string) => s.els.find((e) => e.label === label)!.id;
+
+test("run 3: a donation banner's amount buttons open no page-wide gate; search stays ordinary, each amount guards itself", () => {
+  const s = page(WIKI_BANNER);
+  const scan = scanGates(s);
+  assert.deepEqual(scan.gates, [], "no PAYMENT gate on the home page");
+  assert.equal(scan.controls.has(0), false, "typing in the search box is ordinary");
+  assert.equal(scan.controls.has(1), false, "the Search button is ordinary (no 'every button takes the gate kind')");
+  assert.equal(scan.controls.has(idOf(s, "Maybe later")), false, "Maybe later is ordinary");
+  for (const amt of ["$3.25", "$25", "$500"]) assert.equal(scan.controls.get(idOf(s, amt)), "PAYMENT", `${amt}: code never presses it; the AI's press opens PAYMENT`);
+  assert.equal(scan.controls.get(idOf(s, "Donate")), "PAYMENT", "the Donate link guards itself");
+  assert.equal(livePaymentOnPage(s, "Search"), false, "a saved Search / Send step is not turned into a payment by the banner");
+  assert.equal(livePaymentOnPage(s, "$25"), true, "but a saved step on the amount button itself is");
+});
+
+test("run 3: 'Donate $25', 'Subscribe', 'Buy now ₹499' guard their control; 'Pay now', 'Place order ₹79,900' and a card form open the page", () => {
+  for (const l of ["Donate $25", "$25", "Donate", "Subscribe", "Buy now ₹499", "Join"]) {
+    const s = page([{ role: "textbox", label: "Search", state: "empty", search: true }, { role: "button", label: "Search" }, { role: "button", label: l }, { role: "link", label: "Some video title" }]);
+    const scan = scanGates(s);
+    assert.deepEqual(scan.gates, [], `${l}: no page-wide gate`);
+    assert.equal(scan.controls.has(1), false, `${l}: Search stays ordinary`);
+    assert.equal(scan.controls.has(3), false, `${l}: a video link stays ordinary`);
+    if (l !== "Join") assert.equal(scan.controls.get(2), "PAYMENT", `${l}: the control itself is a payment`);
+  }
+  for (const l of ["Pay now", "Place order ₹79,900", "Proceed to checkout", "Send ₹500", "Make payment"]) {
+    const scan = scanGates(page([{ role: "button", label: l }, { role: "button", label: "Continue" }]));
+    assert.deepEqual(scan.gates.map((g) => g.kind), ["PAYMENT"], `${l}: a checkout page`);
+    assert.equal(scan.controls.get(1), "PAYMENT", `${l}: every button of a payment page is the user's`);
+  }
+  const card = scanGates(page([{ role: "textbox", label: "Card number", state: "empty" }, { role: "textbox", label: "CVV", state: "empty" }, { role: "button", label: "Continue" }]));
+  assert.deepEqual(card.gates.map((g) => g.kind), ["PAYMENT"], "a card form is a payment page");
+  assert.equal(card.controls.get(2), "PAYMENT", "its Continue is the user's");
+  const upi = scanGates(page([{ role: "textbox", label: "UPI ID", state: "empty" }, { role: "button", label: "Verify and continue" }]));
+  assert.deepEqual(upi.gates.map((g) => g.kind), ["PAYMENT"], "a UPI form is a payment page");
+  const cvv = scanGates(page([{ role: "textbox", label: "CVV", secret: true }, { role: "button", label: "Next" }]));
+  assert.deepEqual(cvv.gates.map((g) => g.kind), ["PAYMENT"], "a secret CVV box is a payment, not a login");
+});
+
+test("run 3: isPayField names card / UPI fields, never an identity card's number", () => {
+  for (const l of ["Card number", "Debit card number", "CVV", "CVC", "Expiry date", "Name on card", "Cardholder name", "UPI ID", "VPA"]) assert.equal(isPayField(l), true, l);
+  for (const l of ["PAN card number", "Aadhaar card number", "Voter ID card number", "Search", "Card title", "Expiry of the offer"]) assert.equal(isPayField(l), false, l);
+  assert.equal(scanGates(page([{ role: "textbox", label: "PAN card number", state: "empty" }, { role: "button", label: "Next" }])).gates.length, 0, "a PAN form is no payment page");
 });

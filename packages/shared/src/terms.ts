@@ -1273,6 +1273,8 @@ export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go
 /** Feature #7 (D-ext4): the extract result card's words. The file name and counts come from code (never a cell value). */
 export const EXTRACT_TERMS = {
   download: "Download",
+  /** Run 3: the card shows the values it read (one row: a fact the order asked for), each beside its page label. */
+  answer: "Here is what the page shows:",
   done: (rows: number, pages: number, name: string) => `Saved ${rows} ${rows === 1 ? "row" : "rows"} from ${pages} ${pages === 1 ? "page" : "pages"} to ${name}.`,
   checked: "No problems found in the data.",
   problems: "Please check these before you use the file:",

@@ -254,11 +254,23 @@ export function invoicesTwoTablesScript(o: { format?: "csv" | "xlsx" } = {}): Ex
   };
 }
 
+// ── books.test/facebook/react: tell the user a count the page shows (run 3, "githb react repo how many stars") ──────────
+
+/** Opens the repo page, reads the star count with EXTRACT (code reads it, the AI never sees it), then DONE. */
+export function repoScript(): ExplorerScript {
+  return (v) => {
+    if (v.noPage || !v.url.startsWith("/facebook/react")) return { op: "OPEN", url: "https://books.test/facebook/react", reason: "open the react repo page" };
+    if (did(v, /star count/i)) return { op: "DONE", reason: "the star count is told" };
+    return { op: "EXTRACT", reason: "read the star count" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
-export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
+export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript; repo?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
     const v = viewOf(req);
     const goal = v.goal.toLowerCase();
+    if (v.url.startsWith("/facebook") || (/\brepo\b/.test(goal) && /\bstars\b/.test(goal))) return (scripts.repo ?? repoScript())(v);
     const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
       : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt

@@ -428,7 +428,85 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
 }
 const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
 
-/** Every source of the page in page order (internal: carries the cell texts). */
+// ---------- facts (run 3: "githb react repo how many stars") ----------
+//
+// A public fact the page shows outside any table or list: a count beside its name in ONE short element ("Star 251k",
+// "251k stars", "Issues 910", "21,853 Commits"). Before, no source held it: EXTRACT found no table with the star count, the
+// run's final check could not see the masked number, and the run stopped with "I could not read the star count". The facts
+// of a page are one `fields` source (headers = the names, one row = the counts), read by code like any cell (R2); the AI
+// sees only the names and the shape counts (R3). Structure only, no word list: one number token (digits with separators, an
+// optional k / M / B, %, ° or currency mark), 1 to 4 words of letters beside it, the whole element at most FACT_TEXT_MAX
+// characters, and the innermost element that holds that text. Never inside a table (its cells are the table's), never a
+// field's value (text() skips inputs), never a name that looks like a value (looksLikeValue: an email, a PAN, an id).
+// The name reaches the map AI, so it must be page wording, not user content ("Chinnu Kumar 3" is a chat's unread badge): it
+// counts when its holder is a button or tab (the value-blind snapshot shows a button's text to the AI anyway) or when every
+// word of it starts with a small letter ("251k stars", "6.6k watching"; a person's or a firm's name starts with a capital,
+// and a script without letter case never counts). Residual risk (documented, accepted): a lower-case name beside a number.
+const FACT_TEXT_MAX = 60;
+const FACT_WORDS_MAX = 4;
+const FACT_LABEL_MAX = 40;
+const FACTS_MAX = 30;
+const COUNT_TOKEN = /^[+\-−]?\p{Sc}?\d[\d,.]*(?:[kKmMbB]|%|°[CcFf]?|\p{Sc})?\+?$/u;
+/** The (name, count) a short text holds, or undefined: exactly one count token and 1..4 words with letters and no digit. */
+export function factOf(text: string, button = false): { label: string; value: string } | undefined {
+  const t = squash(text);
+  if (t === "" || t.length > FACT_TEXT_MAX) return undefined;
+  const toks = t.split(" ");
+  const nums = toks.filter((w) => COUNT_TOKEN.test(w));
+  if (nums.length !== 1) return undefined;
+  const words = toks.filter((w) => !COUNT_TOKEN.test(w)).map((w) => w.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "")).filter(Boolean);
+  if (words.length === 0 || words.length > FACT_WORDS_MAX || words.some((w) => /\d/.test(w))) return undefined;
+  const label = words.join(" ");
+  if (label.length > FACT_LABEL_MAX || valueLike(label)) return undefined;
+  if (!button && !words.every((w) => /^\p{Ll}/u.test(w))) return undefined; // page wording, never a name (see above)
+  return { label, value: nums[0]! };
+}
+const FACT_BUTTON_ROLES = new Set(["button", "tab", "menuitem"]);
+const buttonish = (n: DomLike) => {
+  const r = roleAttr(n);
+  if (r) return FACT_BUTTON_ROLES.has(r);
+  const t = tagOf(n);
+  return t === "button" || (t === "input" && BUTTON_INPUTS.has((attr(n, "type") ?? "").toLowerCase()));
+};
+
+/** The facts source of the page (see factOf), or undefined when the page shows none. */
+function readFacts(root: DomLike, rd: Reader): Got | undefined {
+  const found: { label: string; value: string }[] = [];
+  /** Squashed static text of `n` (capped: past the cap no ancestor can be a fact), recording the innermost facts below. */
+  const walk = (n: DomLike, inTable: boolean): string => {
+    if (n.nodeType === TEXT) return n.nodeValue ?? "";
+    if (!isEl(n)) return "";
+    const tag = tagOf(n);
+    if (SKIP_TAGS.has(tag) || VALUE_TAGS.has(tag) || n.isContentEditable || editable(n) || VALUE_ROLES.has(roleAttr(n))) return "";
+    const h = rd.hid(n);
+    if (h === 1) return "";
+    const table = inTable || isTableEl(n);
+    const parts: string[] = [];
+    const kids: string[] = [];
+    for (const c of kidsOf(n)) {
+      const t = walk(c, table);
+      if (c.nodeType === TEXT) { if (h !== 2) parts.push(t); } else { parts.push(t); kids.push(squash(t)); }
+    }
+    const own = squash(parts.join(" ")).slice(0, 2 * FACT_TEXT_MAX);
+    if (!table && found.length < FACTS_MAX && !kids.includes(own)) {
+      const f = factOf(own, buttonish(n));
+      if (f && !found.some((x) => x.label === f.label && x.value === f.value)) found.push(f);
+    }
+    return own;
+  };
+  walk(root, false);
+  if (found.length === 0) return undefined;
+  const seen = new Map<string, number>();
+  const headers = found.map((f) => {
+    const k = tableLabel(f.label);
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    return clipTo(n === 1 ? f.label : `${f.label} (${n})`, EXTRACT_LIMITS.label);
+  });
+  return { kind: "fields", headers, rows: [found.map((f) => clipTo(f.value, EXTRACT_LIMITS.cell))], rowCount: 1, cut: false, data: [] };
+}
+
+/** Every source of the page in page order (internal: carries the cell texts). The page's facts come last (readFacts). */
 function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const rd = makeReader(opts);
   const out: Raw[] = [];
@@ -447,6 +525,10 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
     for (const c of kidsOf(n)) visit(c);
   };
   visit(root);
+  if (out.length < EXTRACT_LIMITS.sources) {
+    const facts = readFacts(root, rd);
+    if (facts) out.push({ ...facts, index: out.length, el: root });
+  }
   return out;
 }
 
@@ -557,7 +639,8 @@ function listControls(root: DomLike, opts: TableOpts, lo: ListOpts = {}): Contro
     const c = controlOf(n, rd);
     if (c) {
       const label = clipTo(c.labels[0] ?? "", EXTRACT_LIMITS.label);
-      if (label && !valueLike(label)) {
+      // Run 3: a label that holds a count ("251k stars", "Issues 910") carries a value: never listed for the AI (R3).
+      if (label && !valueLike(label) && !squash(label).split(" ").some((w) => COUNT_TOKEN.test(w))) {
         const disabled = attr(n, "disabled") !== null || n.disabled === true || attr(n, "aria-disabled") === "true";
         const key = `${c.role}|${tableLabel(label)}|${disabled}`;
         if (lo.all || !seen.has(key)) {

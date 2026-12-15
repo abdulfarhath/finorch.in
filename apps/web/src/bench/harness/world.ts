@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { agents, asc, chats, eq, messages, rules, runs, sql, uuidv7, type Db } from "@orchesh/db";
 import { liteRoute } from "../../../../simulator/src/lite";
 import { invoicesPage, type InvoiceOptions } from "../../../../simulator/src/invoices";
+import { repoPage } from "../../../../simulator/src/repo";
 import { waPage, waWorld, ytPage, ytWorld, type WaOptions, type WaState, type YtOptions, type YtState } from "../../../../simulator/src/fixtures/index";
 import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
 import { resetGuard, sweep } from "@/lib/ws/act-guard";
@@ -36,7 +37,7 @@ export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.te
 export interface WorldOptions {
   wa?: WaOptions;
   yt?: YtOptions;
-  explorer?: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript };
+  explorer?: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript; repo?: ExplorerScript };
   /** Feature #7: the books.test page variant the world starts with (change it later with `w.invoices`). */
   invoices?: InvoiceOptions;
   brainWords?: BrainWords;
@@ -81,10 +82,11 @@ export class World {
       return { html: r.html, status: r.status ?? 200 };
     });
     // The site root goes to the list (the run opens the site by its address; a real portal redirects the same way).
-    this.browser.serve(HOSTS.inv, ({ url }) => (url.pathname === "/" ? { go: "/invoices" } : invoicesPage(url, this.invoices)));
+    // Run 3: a GitHub-like repository page under /facebook/ (simulator/src/repo.ts).
+    this.browser.serve(HOSTS.inv, ({ url }) => (url.pathname === "/" ? { go: "/invoices" } : url.pathname.startsWith("/facebook/") ? repoPage(url.pathname) : invoicesPage(url, this.invoices)));
     const ex = o.explorer ?? {};
     this.model = new ScriptedModel({
-      explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript(), ...(ex.inv ? { inv: ex.inv } : {}) }),
+      explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript(), ...(ex.inv ? { inv: ex.inv } : {}), ...(ex.repo ? { repo: ex.repo } : {}) }),
       extraction_map: extractMapPolicy,
       brain_reply: brainPolicy(o.brainWords),
       show_card: routePolicy,
