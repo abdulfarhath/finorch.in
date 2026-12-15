@@ -224,6 +224,11 @@ scenario("run4:bot-wall-says-the-site-blocks-automated-browsing", ROW, async (w)
   // Live run 5: the card said it, but the chat's last words were "I stopped after the search step, and I do not know why":
   // the brain's state said "the exact reason is not known". Code keeps the refusal, and the stop fact names it.
   assert.equal(run?.loopState.training?.refused, "bot_wall", "code keeps why the run stopped");
+  // Live run 6 (main without the fix): the chat's own words right after the stop, with no question asked, were still "The
+  // task stopped, and I do not know why" (yt-play-l1..l4, youtube-play, novice-youtube-typo). That is the run event's sentence.
+  const event = w.model.byTool("brain_reply");
+  assert.ok(event.length > 0, "the stop got the brain's own sentence (the run event)");
+  for (const r of event) assert.match(r.text, /Why it stopped: the site refuses automated browsing/, "the event sentence is told the real reason");
   w.model.use({ brain_reply: (req) => intentReply(req, { intent: "question" }, { reply: "The site refuses automated browsing." }) });
   await w.human.say("why did it stop?");
   const asked = w.model.byTool("brain_reply");
