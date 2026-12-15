@@ -12,7 +12,7 @@
 import { scanPii } from "@orchesh/ai-proxy";
 import { MEMORY_TEXT_MAX, type MemoryRow } from "@orchesh/db";
 import type { MemoryScope } from "@orchesh/shared";
-import { gateKindOfText } from "@orchesh/snapshot";
+import { gateKindOfText, isOrderSubmitText } from "@orchesh/snapshot";
 import { followUpGuide } from "../chat-turn";
 import { isGovHost } from "../gov";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
@@ -95,6 +95,8 @@ export const asksBeforeSend = (text: string): boolean => {
   if (!ASKS.test(text) || !FINAL.test(text)) return false;
   const kind = gateKindOfText(text);
   if (kind !== undefined && kind !== "SUBMIT") return false;
+  if (isOrderSubmitText(text)) return false; // run 4: "Submit order" on a button is a plain submit; a taught rule about orders stays the owner's
+
   return !(text.toLowerCase().match(/[a-z0-9.-]+/g) ?? []).some((w) => isGovHost(w));
 };
 

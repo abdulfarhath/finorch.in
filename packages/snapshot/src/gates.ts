@@ -80,6 +80,8 @@ export function pageShowsAmount(snap: Pick<Snapshot, "els">): boolean {
 }
 /** "Submit order" and the like: SUBMIT by its words, PAYMENT on a page that shows an amount (see pageShowsAmount). */
 const isOrderSubmit = (label: string) => ORDER_SUBMIT.test(normLabel(label));
+/** Run 4: the text names submitting / sending an order ("ask before submitting the order"): a taught rule about it stays kept. */
+export const isOrderSubmitText = (text: string): boolean => isOrderSubmit(text);
 const PAYMENT_RE = new RegExp(`${PAYMENT_HARD_RE.source}|\\b(?:${PAY_SOFT})\\b`, "iu");
 /** One normal form of a label: NFKC, format characters (zero-width, bidi marks, soft hyphen) removed (U+200B is a word break), all whitespace one space. */
 export const normLabel = (label: string): string => label.normalize("NFKC").replace(/\u200b/g, " ").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
