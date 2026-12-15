@@ -132,6 +132,10 @@ export interface JudgeIn {
   hasCheck: boolean;
   /** The tab check's result (null: no check ran). */
   tab: TabResult | null;
+  /** Prompt level (1 clear .. 4 very weak). A question card counts as a question back only at levels 3-4. */
+  level?: number;
+  /** FINORCH's question back as a card (`missing_data`, e.g. "Where should I do this?" with site choices), in words. */
+  asked?: string | null;
 }
 
 /**
@@ -150,9 +154,14 @@ export function judge(i: JudgeIn): { verdict: Verdict; reason: string } {
   if (i.end === "chat") {
     const re = i.hasCheck ? i.chatOk : (i.chatOk ?? i.expect);
     const said = `No run started; FINORCH answered in the chat: "${i.answer.replace(/\s+/g, " ").slice(0, 300)}"`;
-    if (!re) return { verdict: "fail", reason: `${said}. This order needs FINORCH to work on the site (the tab check), not only to answer.` };
+    // Live run 4: a question back is often a card (missing_data: "Where should I do this?" with site choices), not text.
+    // It counts as asking only where the case allows a question (levels 3-4); a clear order (levels 1-2) must not be asked back.
+    const asked = i.asked && (i.level ?? 1) >= 3 ? i.asked.replace(/\s+/g, " ").trim() : "";
+    const askedNote = asked ? `; FINORCH asked: "${asked.slice(0, 300)}"` : "";
+    if (!re) return { verdict: "fail", reason: `${said}${askedNote}. This order needs FINORCH to work on the site (the tab check), not only to answer.` };
+    if (i.modelAnswered && asked && re.test(asked)) return { verdict: "pass", reason: `${said}${askedNote}` };
     if (re.test(i.answer) && i.modelAnswered) return { verdict: "pass", reason: said };
-    return { verdict: "fail", reason: `${said}. The words do not match ${re}.` };
+    return { verdict: "fail", reason: `${said}${askedNote}. The words do not match ${re}.` };
   }
   // end === "run": a run ended.
   if (i.runStatus !== "done") {

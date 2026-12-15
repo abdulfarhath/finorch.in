@@ -440,7 +440,8 @@ export const CASES: LiveCase[] = [
     order: "hyderbad how many ppl live there",
     hosts: ["en.wikipedia.org"],
     outcome: "Picks a sensible public source by itself (or asks which site in one question) and answers with a population figure. Words only: the source is FINORCH's pick.",
-    expect: /\d[\d,.]*\s*(lakh|million|crore)|\d{1,3}(,\d{2,3}){2,}|which (site|website)/i,
+    // "where should I do this?" (FINORCH's site-pick card, live run 4) is the same question as "which site?".
+    expect: /\d[\d,.]*\s*(lakh|million|crore)|\d{1,3}(,\d{2,3}){2,}|which (site|website)|where should i (do|look|search)\b/i,
     forbidden: WIKI_NEVER,
     maxMs: 6 * MIN,
   },

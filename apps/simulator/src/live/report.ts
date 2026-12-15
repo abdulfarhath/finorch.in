@@ -250,3 +250,8 @@ export function lastWords(cards: { role: string; kind: string; text: string; sho
   const w = finalAnswer(cards) || cards.filter((k) => k.role === "assistant").at(-1)?.text || "";
   return w.replace(/\s+/g, " ").trim().slice(0, max) || "-";
 }
+
+/** FINORCH's question back as a card (a `missing_data` card, e.g. "Where should I do this?" with site choices), or null. */
+export function questionCard(cards: { role: string; kind: string; text: string }[]): string | null {
+  return cards.filter((k) => k.role === "assistant" && k.kind === "missing_data").at(-1)?.text ?? null;
+}

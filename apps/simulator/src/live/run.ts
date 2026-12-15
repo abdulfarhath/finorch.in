@@ -16,7 +16,7 @@ import { chromium, type BrowserContext, type Page, type Route, type Request } fr
 import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, pickCases, type LiveCase } from "./cases.ts";
 import { mayPress } from "./policy.ts";
-import { cardWords, finalAnswer, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, finalAnswer, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { EXT_DIR, REPO, STORED_FILE_SQL, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
@@ -360,7 +360,8 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   // Judged on the answer (the last assistant card, not the plan, a rule card or the order) AND the case's own tab.
   res.answer = finalAnswer(res.cards);
   res.tab = end === "error" ? null : await checkTab(c, app, res.answer).catch(() => null);
-  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab });
+  const asked = questionCard(res.cards);
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked });
   res.verdict = v.verdict;
   res.reason = v.reason;
   const sx = site();

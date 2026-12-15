@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, messageSent, parseCount, pickCases, reactRepoPage, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, lastWords, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { cardWords, cell, finalAnswer, lastWords, levelTotals, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -354,6 +354,28 @@ test("live run 4: a value the run's card shows is part of the answer; card words
   assert.equal(finalAnswer([{ role: "assistant", kind: "text", text: "It has Stars: 251k", shows: "Stars: 251k" }]), "It has Stars: 251k");
   assert.equal(lastWords([{ role: "assistant", kind: "your_turn", text: "[SUBMIT] Press Submit." }]), "[SUBMIT] Press Submit.", "a stuck case with only a wait card still says its words");
   assert.equal(lastWords([]), "-");
+});
+
+test("live run 4: a question card (missing_data) is asking back at levels 3-4, never a pass at levels 1-2", () => {
+  // wiki-open-l4 / gh-file-l4 / novice-no-site: a site-pick card plus "On it. My plan:", no run.
+  const cards = [
+    { role: "user", kind: "text", text: "charminar ka page kholo" },
+    { role: "assistant", kind: "missing_data", text: "Where should I do this? (YouTube — www.youtube.com / Wikipedia — en.wikipedia.org)" },
+    { role: "assistant", kind: "text", text: "On it. My plan:" },
+  ];
+  const asked = questionCard(cards);
+  assert.match(asked ?? "", /^Where should I do this\?/);
+  const chat = (c: LiveCase): JudgeIn => ({ end: "chat", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: null, level: c.level, asked });
+  for (const id of ["wiki-open-l4", "gh-file-l4", "wiki-open-l3", "novice-no-site", "novice-github-stars"]) {
+    const v = judge(chat(CASES.find((c) => c.id === id)!));
+    assert.equal(v.verdict, "pass", id);
+    assert.match(v.reason, /FINORCH asked: "Where should I do this\?/);
+  }
+  for (const id of ["wiki-open-l1", "wiki-open-l2", "gh-file-l2", "wikipedia-fact"]) assert.equal(judge(chat(CASES.find((c) => c.id === id)!)).verdict, "fail", `${id}: a clear order must not be asked back`);
+  const l4 = CASES.find((c) => c.id === "wiki-open-l4")!;
+  assert.equal(judge({ ...chat(l4), modelAnswered: false }).verdict, "fail", "a failed model call is no question");
+  assert.equal(judge({ ...chat(l4), asked: null }).verdict, "fail", "no question card: the plan words alone are no answer");
+  assert.equal(questionCard([{ role: "assistant", kind: "text", text: "Where?" }]), null);
 });
 
 test("live run 4: an attached file is seen by its write time (the app replaces a same-name file, created_at stays old)", () => {
