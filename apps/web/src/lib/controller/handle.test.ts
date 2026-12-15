@@ -211,7 +211,9 @@ test("the brain is offered exactly allowedIntents; a model that ignores the list
         assert.deepEqual(w.calls, [], `${key} ${name}`);
         assert.equal(w.txs, 0, "no transaction for a refused pick");
         assert.equal(h.ok, false);
-        assert.match(w.replies[0]!, /^I cannot do that now\. You can /);
+        // Owner 15 Dec 2026: an approve at a PAYMENT / DSC / EVC wait points to the card's own buttons instead (nothing runs either way).
+        if (name === "approve" && deriveState(ROWS[key]).wait === "manual" && ["PAYMENT", "DSC", "EVC"].includes(deriveState(ROWS[key]).gateKind ?? "")) assert.equal(w.replies[0], GATE_CARD_TERMS.pressUserStep);
+        else assert.match(w.replies[0]!, /^I cannot do that now\. You can /);
       }
     }
   }

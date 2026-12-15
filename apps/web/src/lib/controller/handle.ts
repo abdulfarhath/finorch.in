@@ -24,7 +24,7 @@ import { deriveState, stateKey, type ControllerFacts, type ControllerState } fro
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
 import { orderNamesFinal } from "../stop-policy";
 import { chipIntents, replyChips } from "./chip-words";
-import { GATE_CARD_TERMS } from "../engine/gate-cards";
+import { GATE_CARD_TERMS, isUserStepKind } from "../engine/gate-cards";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
 export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction } | { t: "approve"; gateId: string };
@@ -342,6 +342,8 @@ export function slashIntent(text: string): Intent | null {
 /** States with no open run: plain words with no model are an order (brain off). */
 const NO_ACTIVE_RUN: ReadonlySet<string> = new Set(["idle", "done", "failed", "parked"]);
 
+/** Owner 15 Dec 2026: the run waits for the user's own PAYMENT / DSC / EVC step (its card's buttons are the only ones that act). */
+const userStepWait = (s: ControllerState) => s.wait === "manual" && isUserStepKind(s.gateKind);
 const notNow = (allowed: readonly IntentName[]) => CONTROL_TERMS.notNow(allowed.map((i) => CONTROL_TERMS.intent[i]).join(", "));
 
 type Picked = { intent: Intent; words?: string; tools?: readonly unknown[]; action?: string; site?: string; chips?: readonly unknown[] } | { reply: string; buttons?: ReplyButton[]; thinkFailed?: true };
@@ -389,7 +391,8 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
   if ("failed" in out) return { reply: CONTROL_TERMS.thinkFailed[out.failed] ?? CONTROL_TERMS.thinkFailed.other!, thinkFailed: true };
   const p = zIntent.safeParse(dropBadCount(out.intent));
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
-  if (!p.success || !offer.includes(p.data.intent)) return { reply: notNow(offer) };
+  // Owner 15 Dec 2026: an approve picked at a PAYMENT / DSC / EVC wait: the reply points to the card's own buttons (nothing runs).
+  if (!p.success || !offer.includes(p.data.intent)) return { reply: p.success && p.data.intent === "approve" && userStepWait(s) ? GATE_CARD_TERMS.pressUserStep : notNow(offer) };
   return {
     intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}), ...(out.chips?.length ? { chips: out.chips } : {}),
     ...(out.action ? { action: out.action } : {}), ...(out.site ? { site: out.site } : {}),
@@ -592,6 +595,9 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (words && !sameView(view, state)) return { state, action: null, ok: false, reply: CONTROL_TERMS.movedOn };
       if (oldCard(event, intent, state)) return { state, action: null, ok: false, reply: CONTROL_TERMS.oldQuestion };
       const action = decide(state, intent);
+      // Owner 15 Dec 2026: at a PAYMENT / DSC / EVC wait a typed "yes" (or a chip, a reaction) acts on nothing: the step is the user's on
+      // the page, and only the card's own [Take control] / [Hand back] act. The reply says so.
+      if (words && intent.intent === "approve" && userStepWait(state)) return { state, action: null, ok: false, reply: GATE_CARD_TERMS.pressUserStep };
       if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
       // Panel spec 3 + 4 (owner, 15 Dec): ONLY a press of the card's own button approves a stop-list step or sends a message.
       // Typed words ("yes", "send it"), a chip (it sends its words as the user's message) or a reaction never do: nothing runs.
