@@ -21,6 +21,8 @@ const zGateView = z.strictObject({
    * panel's main button is then that [Yes]: it sends `approve` with this id; the server clicks only for this gate.
    */
   approveId: z.string().min(1).max(64).optional(),
+  /** Panel spec 4: the gate is a Send whose draft card waits in the chat. The panel then has no send button (draft-card.ts). */
+  draft: z.literal(true).optional(),
 });
 export type GateView = z.infer<typeof zGateView>;
 
@@ -37,6 +39,15 @@ export async function onGate(kind: HandoverKind, guard?: GateView["guard"]): Pro
 export async function setGateApprove(kind: HandoverKind, gateId: string): Promise<void> {
   const open = await getGate();
   if (open?.kind === kind && kind === "SUBMIT") await chrome.storage.session.set({ [GATE_KEY]: { ...open, approveId: gateId } satisfies GateView });
+}
+
+/** Worker: the server announced the open SUBMIT gate as a draft gate (panel spec 4): only the chat card's Send sends it. */
+export async function setGateDraft(kind: HandoverKind): Promise<void> {
+  const open = await getGate();
+  if (open?.kind === kind && kind === "SUBMIT") {
+    const { approveId: _drop, ...rest } = open;
+    await chrome.storage.session.set({ [GATE_KEY]: { ...rest, draft: true } satisfies GateView });
+  }
 }
 
 /** Worker: the user pressed Pause. */

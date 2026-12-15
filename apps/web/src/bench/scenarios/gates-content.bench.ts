@@ -206,7 +206,7 @@ scenario("gates:approved-click-judges-each-label-alone", { invariants: false, ti
   await w.idle();
   const review = await lastCard(w, "field_review");
   if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
-  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  assert.ok(await w.human.approveAsk(), "the replay asks \"Click Send?\" [Yes]");
   // The live Send button is now NAMED by its text (aria-labelledby: the snapshot label and the page signature stay "Send")
   // while its aria-label and title carry a payment: judged one by one the aria-label is a PAYMENT; joined with the title and
   // the text it would pass the length cap and hide the gate (the old joined-label rule).
@@ -235,7 +235,7 @@ scenario("gates:approved-click-strongest-label-wins-over-send", { invariants: fa
   await w.idle();
   const review = await lastCard(w, "field_review");
   if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
-  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  assert.ok(await w.human.approveAsk(), "the replay asks \"Click Send?\" [Yes]");
   const send = w.ext.tab!.document.querySelector('button[aria-label="Send"]')!;
   send.setAttribute("title", "Proceed to pay"); // aria-label stays "Send"
   const before = w.ext.acts.length;

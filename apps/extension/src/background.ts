@@ -60,7 +60,7 @@ import {
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames, verifyBlack } from "@orchesh/snapshot";
-import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
+import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove, setGateDraft } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunView } from "./run-ui.ts";
 import { waitTabReady } from "./tab-ready.ts";
@@ -1689,12 +1689,13 @@ function queued(job: () => Promise<void>): Promise<void> {
 setFrameHandler((msg, raw) => {
   if (msg.t === "gate") {
     // Queued behind the act in flight, so a final-submit gate is captured (moment 2) before it opens.
-    const { run_id, gate, step_id, gate_id, approve } = msg;
+    const { run_id, gate, step_id, gate_id, approve, draft } = msg;
     void queued(async () => {
       await stopStuckRecorder(); // a gate wins over a human step
       await updateRunView(run_id, (v) => (v.phase === "stuck" ? { ...v, phase: "running", stuck: undefined } : v));
       await openGate(run_id, [gate], step_id ?? lastStep, false, step_id);
       if (approve && gate_id) await setGateApprove(gate, gate_id); // D-core2-2d: the panel's button is [Yes]
+      else if (draft) await setGateDraft(gate); // panel spec 4: the chat's draft card sends; the panel has no send button
     });
     return;
   }

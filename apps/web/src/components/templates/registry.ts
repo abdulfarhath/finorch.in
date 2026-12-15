@@ -3,7 +3,7 @@ import type { OnTemplateAction } from "./actions";
 import { CATALOG, type CatalogEntry } from "./catalog";
 import { OldCard } from "./renderers/orchestrator";
 import { ErrorTemplate, FieldReview, MissingData, Result, RuleConfirm, RunProgress, YourTurn } from "./renderers/run";
-import { TextWithMemory } from "./renderers/memory";
+import { TextCard } from "./renderers/gate-cards";
 import type { Template } from "./shared-shim";
 import type { RendererProps } from "./ui";
 
@@ -45,5 +45,5 @@ export const REGISTRY: Record<Template, { latest: number; versions: Record<numbe
   chart: { latest: 1, versions: { 1: bind(1, C.chart.versions[1], OldCard) } },
   compare: { latest: 1, versions: { 1: bind(1, C.compare.versions[1], OldCard) } },
   file_card: { latest: 1, versions: { 1: bind(1, C.file_card.versions[1], OldCard) } },
-  text: { latest: 1, versions: { 1: bind(1, C.text.versions[1], TextWithMemory) } },
+  text: { latest: 1, versions: { 1: bind(1, C.text.versions[1], TextCard) } },
 };

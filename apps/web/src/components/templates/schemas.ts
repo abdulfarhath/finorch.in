@@ -3,6 +3,7 @@ import { ENUMS } from "./shared-shim";
 import { zReplyChips } from "@orchesh/shared";
 import { zTemplateAction } from "./actions";
 import { ROUTE_ACTIONS, ROUTE_EXTRAS } from "../../lib/route-skill-check";
+import { zApprovalPart, zDraftPart } from "./gate-card-schemas";
 
 /**
  * The 17 answer templates (docs/product/TEMPLATES.md §3), v1.
@@ -516,8 +517,10 @@ const textBase = withFacts(
 // M12 J8: max 4 (ask_choice gives 2-4 options, each a `say` button).
 export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(4);
 /**
+/**
  * Panel feature 1: the agent's reply chips (1-3, <= 24 chars, none naming a stop-list act; @orchesh/shared reply-chips).
- * Code only (the brain's reply, checked by the controller): never on an AI-sent card (`ai` has no such field).
+ * Panel spec 3 + 4: the approval card and the draft card (gate-card-schemas.ts). Code only (in `data`, never in the `ai` schema);
+ * their state changes in place (lib/cards/gate-card-state.ts).
  */
 export const text = {
   ...textBase,
@@ -526,6 +529,8 @@ export const text = {
     chips: zReplyChips.optional(),
     /** Panel feature 2: this card is the one question after a 👎 on message `messageId` (code only; no chips, no details). */
     feedbackAsk: z.strictObject({ messageId: Id }).optional(),
+    approval: zApprovalPart.optional(),
+    draft: zDraftPart.optional(),
   }),
 };
 

@@ -389,7 +389,7 @@ scenario("replay:redo-at-submit-gate-asks-again-then-yes-sends", { invariants: f
   assert.equal(w.sent().length, sent, "nothing is sent by a redo");
   assert.ok(!["done", "stopped", "failed"].includes(now.status), `the run still waits (${now.status})`);
   assert.equal(w.probe(w.ext.tab)?.composerText, "hi", "the box holds the text once");
-  assert.ok(await w.human.button("Yes"), "\"Click Send?\" is asked again");
+  assert.ok(await w.human.approveAsk(), "\"Click Send?\" is asked again");
   await w.human.yes();
   assert.deepEqual(w.sent().slice(sent).map((s) => [s.contact, s.text]), [["chinnu", "hi"]], "[Yes] sends it once");
   assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "done");
@@ -417,7 +417,7 @@ scenario("replay:approve-done-with-nothing-sent-keeps-the-wait", { invariants: f
   assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
   const texts = (await w.human.cards()).slice(from).map(textOf).join(" ");
   assert.match(texts, /not see|no sent/i, "one reply says it is not sent");
-  assert.ok(await w.human.button("Yes"), "[Yes] is still asked");
+  assert.ok(await w.human.approveAsk(), "[Yes] is still asked");
   await w.human.yes();
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
 });
@@ -441,7 +441,7 @@ scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invar
   const steps = ((now.loopState as { training?: { steps: { gate?: string; post?: unknown }[] } }).training?.steps ?? []);
   assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on words");
   assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page whether it was sent/i, "one reply says the page cannot show it");
-  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+  assert.ok(await w.human.approveAsk(), "[Yes] is asked again");
   await w.human.yes();
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
 });
@@ -464,7 +464,7 @@ scenario("training:approve-hand-typed-page-changed-nothing-sent-keeps-the-wait",
   const steps = ((now.loopState as { training?: { steps: { gate?: string }[] } }).training?.steps ?? []);
   assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on a changed page signature");
   assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page whether it was sent/i);
-  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+  assert.ok(await w.human.approveAsk(), "[Yes] is asked again");
 });
 
 // D-rev35: the same hand-typed gate (no `post`), the user sends by hand in the tab, then "its done": the page proves it
@@ -575,7 +575,7 @@ scenario("training:approve-no-check-hand-send-done-offers-only-yes", { invariant
   // The box is empty after the send, so Send is hidden: the line says to send it in the tab (D-rev36), not [Yes].
   assert.match(texts, /Send it in the tab, then say done/i);
   assert.doesNotMatch(texts, /yourself/i, "no \"do it yourself\" where it can never pass");
-  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+  assert.ok(await w.human.approveAsk(), "[Yes] is asked again");
 });
 
 // D-rev22 (5): a card press is one event (its card's message id + the action): a double click runs it once.

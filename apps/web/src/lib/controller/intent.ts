@@ -40,6 +40,8 @@ export const zIntent = z.discriminatedUnion("intent", [
     intent: z.literal("approve"), gateId: gateId.optional(),
     /** EXT (D-cc2, 7 Dec): the card's [Yes, N]: one Yes for the N sends of the run's loop. A flag only; the count is the run's own. */
     cover: z.boolean().optional(),
+    /** Panel spec 3: the page the approval card was made for (a press on another page is refused). Buttons only. */
+    pageSig: z.string().regex(/^[0-9a-f]{16}$/).optional(),
   }),
   /** "no", "no, change the message to hello": `instead` = the words of what to do instead. `gateId` as for approve. */
   z.object({ intent: z.literal("decline"), instead: words(200).optional(), gateId: gateId.optional() }),

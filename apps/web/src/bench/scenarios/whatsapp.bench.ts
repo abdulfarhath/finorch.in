@@ -66,7 +66,7 @@ scenario("whatsapp:send-only-after-yes", { world: { wa: { rotate: false, newOnTo
   assert.equal(run?.status, "ready_to_submit", "the replay stops before Send");
   await w.human.action({ type: "field_review_confirm", runId: run!.id });
   assert.equal(w.sent().length, 1, "the replay waits for Yes");
-  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  assert.ok(await w.human.approveAsk(), "the replay asks \"Click Send?\" [Yes]");
   await w.human.yes();
   assert.deepEqual(w.sent().map((s) => s.text), ["hi", "hi"]);
   assert.equal(w.probe(w.ext.tab)?.lastBubble, "hi", "after Yes the last bubble is hi");

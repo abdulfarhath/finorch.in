@@ -48,7 +48,7 @@ const gateTarget = async (w: World) => {
   const check = open ? await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, run.id, open.id))) : undefined;
   return { target: tg?.target, check };
 };
-const noYes = async (w: World) => assert.equal(await w.human.button(/^Yes/), undefined, "no Yes card");
+const noYes = async (w: World) => assert.equal(await w.human.approveAsk(), undefined, "no Yes card");
 const texts = async (w: World) => JSON.stringify(await w.human.cards());
 
 /** A picker that reads the page table it is shown (labels only) and names the control it was told to (a test double for the model). */
@@ -112,8 +112,8 @@ scenario("send-word:no-control-shows-press-it-in-the-tab-never-a-yes", { invaria
 const laterArrow = () => { let n = 0; return (req: { text: string }) => (++n === 1 ? { none_reason: "not sure yet" } : arrow(req)); };
 
 scenario("send-word:send-it-after-a-gate-with-no-control-presses-it", { invariants: { skip: ["I6"] }, world: wa("unnamed", true) }, async (w) => {
-  // D-stop: on a stop site (the bench's whatsapp.test) the gate waits with no control; "send it" is the owner's Yes (code reads the
-  // verb), and the AI names the arrow from the owner's words.
+  // D-stop: on a stop site (the bench's whatsapp.test) the gate waits with no control; the AI names the arrow from the owner's words
+  // ("send it"), and the card that follows is pressed (panel spec 3: words never press).
   w.model.use({ pick_control: laterArrow() });
   await w.human.say(WA);
   await w.idle();
@@ -124,7 +124,12 @@ scenario("send-word:send-it-after-a-gate-with-no-control-presses-it", { invarian
   assert.equal(w.sent().length, 0, "the picker named nothing: nothing sent");
   const r = await w.human.say("send it");
   await w.idle();
-  assert.deepEqual(w.sent().map((s) => s.text), ["hi"], "the owner's words named the arrow and it was pressed");
+  // Panel spec 3 + 4 (owner, 15 Dec): the words NAME the arrow (a card for it is posted); only the card's own button presses it.
+  assert.equal(w.sent().length, 0, "the words never press it");
+  assert.ok(await w.human.approveAsk(), "the card for the named arrow is asked");
+  await w.human.yes();
+  await w.idle();
+  assert.deepEqual(w.sent().map((s) => s.text), ["hi"], "the owner's words named the arrow and the card's press pressed it");
   assert.ok(!JSON.stringify(r).includes("don't know which button"), "no 'I don't know which button'");
   assert.ok(w.model.log.filter((q) => q.tool === "pick_control").length >= 2, "the AI was asked with the owner's words each time");
 });
@@ -212,7 +217,7 @@ scenario("send-word:gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
   process.env.ORCHESH_GOV_AUTOMATION = "fill";
   try { await startOn(w, "reg.gov.in", "file the return on reg.gov.in"); } finally { if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old; }
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code on a government portal");
-  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.ok(await w.human.approveAsk(), "Click Submit? [Yes] is asked");
   assert.equal((await autoRows(w)).length, 0);
 });
 

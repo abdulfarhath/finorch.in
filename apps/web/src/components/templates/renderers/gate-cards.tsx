@@ -1,0 +1,100 @@
+"use client";
+/** @jsxRuntime automatic */
+
+/**
+ * Panel spec 3 + 4: the approval card and the draft card (code-built `text` cards with `data.approval` / `data.draft`). An open
+ * card shows its buttons; any other state shows one line in place of them (the server changes the state in place). The draft's
+ * Send carries the words AS SHOWN in the boxes and one press id per card (made once, kept for a retry of the same press).
+ */
+import { useId, useRef, useState } from "react";
+import type { ApprovalPart, DraftPart } from "../gate-card-schemas";
+import type { TextData } from "../schemas";
+import { Btn, type RendererProps } from "../ui";
+import { TextWithMemory } from "./memory";
+import { GATE_CARD_TERMS, stateLine } from "../../../lib/engine/gate-cards";
+
+/** The registry's text renderer: an approval or draft card, else the plain text card as before. */
+export function TextCard({ data, onAction }: RendererProps<TextData>) {
+  if (data.draft) return <DraftCard data={data} draft={data.draft} onAction={onAction} />;
+  if (data.approval) return <ApprovalCard data={data} approval={data.approval} onAction={onAction} />;
+  return <TextWithMemory data={data} onAction={onAction} />;
+}
+
+function ApprovalCard({ data, approval: a, onAction }: RendererProps<TextData> & { approval: ApprovalPart }) {
+  const id = useId();
+  const [sent, setSent] = useState(false);
+  const open = a.state === "open";
+  const yes = data.buttons?.find((b) => b.action.type === "approve_click");
+  const no = data.buttons?.find((b) => b.action.type === "reject_click");
+  return (
+    <article className="well card tpl-gate" aria-labelledby={id} data-state={a.state}>
+      <h3 id={id} className="tpl-title">{a.head}</h3>
+      <ul className="tpl-list tpl-gate__facts">
+        {a.facts.map((f, i) => <li key={i}>{f}</li>)}
+      </ul>
+      {open ? (
+        <div className="btns tpl-acts">
+          {a.kind === "SUBMIT" && a.act && yes && (
+            <Btn primary disabled={sent} onClick={() => { setSent(true); onAction(yes.action); }}>{a.act}</Btn>
+          )}
+          {no && <Btn disabled={sent} onClick={() => { setSent(true); onAction({ type: "reject_click", runId: a.runId, gateId: a.gateId }); }}>{GATE_CARD_TERMS.notNow}</Btn>}
+        </div>
+      ) : (
+        <p className="note" role="status">{stateLine({ approval: a }, a.state)}</p>
+      )}
+    </article>
+  );
+}
+
+const pressIdOf = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
+function DraftCard({ data, draft: d, onAction }: RendererProps<TextData> & { draft: DraftPart }) {
+  const id = useId();
+  const bodyId = useId();
+  const subjectId = useId();
+  const [body, setBody] = useState(d.body);
+  const [subject, setSubject] = useState(d.subject ?? "");
+  const [sent, setSent] = useState(false);
+  // One press id per card: a second press (or a resend of the same request) is the same press; the server sends once.
+  const press = useRef<string | null>(null);
+  const send = data.buttons?.find((b) => b.action.type === "draft_send");
+  return (
+    <article className="well card tpl-gate tpl-draft" aria-labelledby={id} data-state={d.state}>
+      <h3 id={id} className="tpl-title">{`Message on ${d.app}`}</h3>
+      <p className="tpl-wrap"><strong>To:</strong> {d.to || "the open chat"}</p>
+      {d.subject !== undefined && (
+        <p className="tpl-wrap">
+          <label htmlFor={subjectId}><strong>Subject:</strong></label>{" "}
+          {d.state === "open" ? <input id={subjectId} className="input" value={subject} maxLength={300} onChange={(e) => setSubject(e.target.value)} /> : <span>{d.subject}</span>}
+        </p>
+      )}
+      <label htmlFor={bodyId} className="sr-only">Message</label>
+      {d.state === "open" ? (
+        <textarea id={bodyId} className="input tpl-draft__body" value={body} maxLength={4096} rows={Math.min(10, Math.max(3, body.split("\n").length + 1))} onChange={(e) => setBody(e.target.value)} />
+      ) : (
+        <p id={bodyId} className="tpl-wrap tpl-draft__body">{d.body}</p>
+      )}
+      {d.state === "open" && send ? (
+        <div className="btns tpl-acts">
+          <Btn
+            primary
+            disabled={sent || !body.trim()}
+            onClick={() => {
+              press.current ??= pressIdOf();
+              setSent(true);
+              onAction({
+                type: "draft_send", runId: d.runId, gateId: d.gateId, pageSig: d.pageSig, pressId: press.current, body,
+                ...(d.subject !== undefined ? { subject } : {}),
+              });
+            }}
+          >
+            {GATE_CARD_TERMS.send}
+          </Btn>
+          <Btn disabled={sent} onClick={() => { setSent(true); onAction({ type: "reject_click", runId: d.runId, gateId: d.gateId }); }}>{GATE_CARD_TERMS.notNow}</Btn>
+        </div>
+      ) : d.state !== "open" ? (
+        <p className="note" role="status">{stateLine({ draft: d }, d.state, d.note)}</p>
+      ) : null}
+    </article>
+  );
+}

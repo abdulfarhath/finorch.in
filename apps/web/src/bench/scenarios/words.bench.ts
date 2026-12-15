@@ -81,7 +81,7 @@ scenario("words:review-after-end-no-run-not-found", { invariants: false }, async
 // D-core2-2d: green. At the approve card the side panel's main button is [Yes] for that gate id (`approve` frame with
 // the gate id from the server's `gate` frame); it reaches the controller as the socket's user, as the chat's [Yes].
 scenario("words:buttons-and-side-panel-same-path", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
-  // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.
+  // The same send answered three ways: the card's button, the word "yes" (refused: words never press), the side panel's button.
   const outcome: Record<string, { sent: number; status: string }> = {};
   // Each way in its own chat; the run of the way before is ended first.
   for (const way of ["button", "word", "panel"] as const) {
@@ -95,7 +95,8 @@ scenario("words:buttons-and-side-panel-same-path", { invariants: false, timeout:
     outcome[way] = { sent: w.sent().length - sent, status: end.status };
     await leave(w, end);
   }
-  assert.deepEqual(outcome.word, outcome.button, "the word \"yes\" = [Yes]");
+  // Panel spec 3 + 4 (owner, 15 Dec): a typed "yes" never presses (only the card's own button does): nothing sent, the run still waits.
+  assert.deepEqual(outcome.word, { sent: 0, status: "waiting_human" }, "the word \"yes\" presses nothing");
   assert.deepEqual(outcome.panel, outcome.button, "the side panel = [Yes]");
   assert.deepEqual(outcome.button, { sent: 1, status: "done" });
 });
@@ -162,7 +163,7 @@ scenario("words:connector-value-name-not-secret", { invariants: false, world: { 
   await w.human.say("send my note with demo");
   const texts = (await w.human.cards()).map(textOf).join(" / ");
   assert.doesNotMatch(texts, /looked like personal data|did not pass that on/i, "the value name is not refused");
-  assert.ok(await w.human.button("Yes"), `the send asks "Send … with Demo?" [Yes]: ${texts}`);
+  assert.ok(await w.human.approveAsk(), `the send asks "Send … with Demo?" [Yes]: ${texts}`);
   void runSkill;
   void savedSubagent;
 });
@@ -209,7 +210,7 @@ for (const variant of ["format3", "v4-no-post"] as const) {
     assert.equal(replies.length, 1, `one reply: ${replies.join(" / ")}`);
     assert.doesNotMatch(replies[0]!, /yourself/i, "a hand send cannot pass here: no \"do it yourself\"");
     assert.match(replies[0]!, /Press Yes/, "[Yes] is the way");
-    assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+    assert.ok(await w.human.approveAsk(), "[Yes] is asked again");
     await leave(w, run);
   });
 }

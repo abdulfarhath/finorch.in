@@ -6,12 +6,15 @@
  *   SUBMIT on a payment host   always stop too (a Submit on a checkout / gateway page is a payment).
  *   SUBMIT on a stop site      (a government portal, a bank's net banking, or a host code cannot read) stops when the owner's
  *                              "Stop before final submit" toggle is ON (default) and the order does not itself name the act.
+ *   SUBMIT on a send site      (a mail or chat app: WhatsApp, Gmail, Outlook, …) always stops: the draft card (panel spec 4, owner
+ *                              15 Dec: "only a press of the card's Send sends it"; neither the toggle nor the order's words lift it).
  *   SUBMIT anywhere else       never stops: code presses it (no approve card).
  *   CAPTCHA, OTP, AADHAAR, GSK always the owner's (human gates). LOGIN is the code-login path (engine), never an approve here.
  *
  * Pure: no database, no DOM. Hosts may carry a port ("localhost:3100").
  */
 import { isGovHost, isPayHost } from "./gov";
+import { isSendSite } from "../components/templates/handoff"; // relative: node:test has no "@/" alias
 
 /** Gate kinds that stop on every site, always. */
 export const ALWAYS_STOP: ReadonlySet<string> = new Set(["PAYMENT", "DSC", "EVC"]);
@@ -109,6 +112,7 @@ export interface StopOpts {
 export function mustStop(kind: string | null | undefined, hosts: StopHosts, o: StopOpts): boolean {
   if (!kind || kind !== "SUBMIT") return true; // PAYMENT / DSC / EVC (ALWAYS_STOP) and every human gate
   if (anyPayHost(hosts)) return true; // a Submit on a checkout page is a payment: never lifted
+  if (isSendSite(cleanHost(hosts.page))) return true; // panel spec 4: a message to another person waits for the draft card's Send
   if (!stopSite(hosts)) return false;
   return o.stopFinal && !o.ordered;
 }

@@ -39,14 +39,14 @@ export async function approveSend(w: World, chatId?: string): Promise<void> {
   const run = await lastRun(w);
   if (run?.mode === "training") {
     if (run.status === "ready_to_submit") await pressSendAndConfirm(w, chatId);
-    else if (await w.human.button("Yes", chatId)) await w.human.yes(chatId ? { chatId } : {});
+    else if (await w.human.approveAsk(chatId)) await w.human.yes(chatId ? { chatId } : {});
     return;
   }
   const review = await lastCard(w, "field_review", chatId);
   if (run?.status === "ready_to_submit" && review?.data.runId === run.id) {
     await w.human.action({ type: "field_review_confirm", runId: run.id }, chatId ?? w.human.chatId);
   }
-  if (await w.human.button("Yes", chatId)) await w.human.yes(chatId ? { chatId } : {});
+  if (await w.human.approveAsk(chatId)) await w.human.yes(chatId ? { chatId } : {});
 }
 
 /** A WhatsApp order from the chat to the end (Send included). `save`: [Save] on the result card. */
