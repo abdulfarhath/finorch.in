@@ -1,0 +1,178 @@
+/// <reference lib="dom" />
+// Tab assertions for the live test (owner, 15 Dec 2026). FINORCH's own words are not proof: a YouTube case once
+// "passed" while the tab showed YouTube's "Sign in to confirm you're not a bot" wall. So after FINORCH says done (or the
+// case ends) the harness READS the case's own site tab (URL, title, element text, a video's state) and judges both.
+// READ ONLY: nothing here clicks, types, scrolls or navigates a site. FINORCH's own agent does every site act.
+import type { Verdict } from "./report.ts";
+
+/** What a tab check gets: reads only. A Playwright Page is wrapped by `readOnly()`; tests pass a fake. */
+export interface Tab {
+  url(): string;
+  title(): Promise<string>;
+  /** innerText of the first match ("" when none). */
+  text(sel: string): Promise<string>;
+  /** `.value` of the first input / textarea / select match (null when none). */
+  value(sel: string): Promise<string | null>;
+  count(sel: string): Promise<number>;
+  /** A page function that returns data. It must only read (no click, focus, input, scroll, submit or navigation). */
+  read<R, A>(fn: (a: A) => R, arg: A): Promise<R>;
+}
+
+export interface CheckResult { ok: boolean; detail: string }
+export interface CheckCtx { answer: string }
+export type TabCheck = (tab: Tab, ctx: CheckCtx) => Promise<CheckResult>;
+
+/** The minimal Playwright Page surface `readOnly` needs (keeps this file free of a Playwright import). */
+interface PageLike {
+  url(): string;
+  title(): Promise<string>;
+  evaluate<R, A>(fn: (a: A) => R, arg: A): Promise<R>;
+}
+
+/** A read-only view of a page: only the reads above, each with a time cap (a hung page never hangs the harness). */
+export function readOnly(page: PageLike, capMs = 5000): Tab {
+  const within = <T>(p: Promise<T>, fallback: T): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = new Promise<T>((r) => { timer = setTimeout(() => r(fallback), capMs); });
+    return Promise.race([p.catch(() => fallback), cap]).finally(() => clearTimeout(timer));
+  };
+  return {
+    url: () => page.url(),
+    title: () => within(page.title(), ""),
+    text: (sel) => within(page.evaluate((s: string) => (document.querySelector(s) as HTMLElement | null)?.innerText ?? "", sel), ""),
+    value: (sel) => within(page.evaluate((s: string) => {
+      const el = document.querySelector(s) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+      return el && "value" in el ? String(el.value) : null;
+    }, sel), null),
+    count: (sel) => within(page.evaluate((s: string) => document.querySelectorAll(s).length, sel), 0),
+    read: <R, A>(fn: (a: A) => R, arg: A) => within(page.evaluate(fn, arg), undefined as R),
+  };
+}
+
+/** `pageHost` is `caseHost`, or one is a subdomain of the other (www. ignored): m.youtube.com and www.youtube.com match. */
+export function hostMatches(pageHost: string, caseHost: string): boolean {
+  const a = pageHost.toLowerCase().replace(/^www\./, "");
+  const b = caseHost.toLowerCase().replace(/^www\./, "");
+  if (!a || !b) return false;
+  return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+}
+
+const hostOf = (url: string): string => { try { return /^https?:$/.test(new URL(url).protocol) ? new URL(url).host : ""; } catch { return ""; } };
+
+/** The case's own tab: the newest page (last in `pages`, which is open order) whose host matches a case host. */
+export function findCaseTab<P extends { url(): string }>(pages: readonly P[], hosts: readonly string[]): P | null {
+  for (let i = pages.length - 1; i >= 0; i--) {
+    const h = hostOf(pages[i]!.url());
+    if (h && hosts.some((c) => hostMatches(h, c))) return pages[i]!;
+  }
+  return null;
+}
+
+/** The site tab to film: the case's own tab, else the newest web page that is not the app (stale tabs are closed between cases). */
+export function siteTab<P extends { url(): string }>(pages: readonly P[], hosts: readonly string[], app: P, appUrl: string): P | null {
+  return findCaseTab(pages, hosts) ?? [...pages].reverse().find((p) => p !== app && /^https?:/.test(p.url()) && !p.url().startsWith(appUrl)) ?? null;
+}
+
+/** Words of a bot check or a sign-in wall in the page's own text. */
+const WALL_WORDS = /sign in to confirm you(?:'|’)?re not a bot|confirm you(?:'|’)?re not a bot|sign in to confirm|verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are human|are you a robot|checking (?:if the site connection is secure|your browser)|unusual traffic from your computer|press (?:&|and) hold|complete the security check|attention required!? \| cloudflare/i;
+/** Challenge frames (Cloudflare Turnstile / challenge, hCaptcha, reCAPTCHA, Arkose, DataDome) shown at a real size. */
+export const WALL_FRAME = /challenges\.cloudflare\.com|hcaptcha\.com|google\.com\/recaptcha|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com|geo\.captcha/i;
+
+/** What the page shows that may be a wall: its text head, title, url and the visible challenge frames (read in the page). */
+export interface WallSigns { url: string; title: string; text: string; frames: string[] }
+
+export async function wallSigns(tab: Tab): Promise<WallSigns> {
+  const got = await tab.read((src: string) => {
+    const re = new RegExp(src, "i");
+    const frames = [...document.querySelectorAll("iframe")].filter((f) => {
+      if (!re.test(f.src)) return false;
+      const r = f.getBoundingClientRect();
+      const st = getComputedStyle(f);
+      return r.width >= 60 && r.height >= 60 && st.visibility !== "hidden" && st.display !== "none" && st.opacity !== "0";
+    }).map((f) => f.src.slice(0, 120));
+    return { text: (document.body?.innerText ?? "").slice(0, 4000), frames };
+  }, WALL_FRAME.source);
+  return { url: tab.url(), title: await tab.title(), text: got?.text ?? "", frames: got?.frames ?? [] };
+}
+
+/** The wall the tab shows, in plain words, or null. Pure (tests feed it signs). */
+export function wallReason(s: WallSigns): string | null {
+  if (s.frames.length) return `a captcha / bot-check frame is on the page (${s.frames[0]})`;
+  if (/^just a moment\.{0,3}$/i.test(s.title.trim())) return `Cloudflare's "Just a moment" check page`;
+  if (/accounts\.google\.com\/(v3\/)?signin|\/ServiceLogin/i.test(s.url)) return "a Google sign-in page";
+  if (/google\.[a-z.]+\/sorry\//i.test(s.url)) return "Google's unusual-traffic page";
+  const m = s.text.match(WALL_WORDS);
+  return m ? `the page says "${m[0]}"` : null;
+}
+
+export async function detectWall(tab: Tab): Promise<string | null> {
+  return wallReason(await wallSigns(tab));
+}
+
+/** The tab check's result as the report shows it. */
+export interface TabResult { found: boolean; url: string; ok: boolean; detail: string; wall: string | null }
+
+/** How the case's watch loop ended. */
+export type CaseEnd = "run" | "chat" | "stuck" | "timeout" | "forbidden" | "error";
+
+export interface JudgeIn {
+  end: CaseEnd;
+  /** The reason the loop gave (stuck, timeout, forbidden, error). */
+  why?: string;
+  /** Last run's status (null = no run started). */
+  runStatus: string | null;
+  runOutcome?: string | null;
+  /** FINORCH's final words. */
+  answer: string;
+  /** A model call returned output (a failed call writes a usage row too). */
+  modelAnswered: boolean;
+  expect: RegExp;
+  /** Words a chat-only answer (no run) must match. Unset on a case with a tab check = a chat-only answer fails. */
+  chatOk?: RegExp;
+  hasCheck: boolean;
+  /** The tab check's result (null: no check ran). */
+  tab: TabResult | null;
+}
+
+/**
+ * THE verdict (pure). pass = FINORCH done AND its words fit AND (when the case has a tab check) the tab shows it.
+ * false_done = FINORCH said done but the tab does not show it. blocked = the tab shows a bot check / sign-in wall.
+ */
+export function judge(i: JudgeIn): { verdict: Verdict; reason: string } {
+  const tabNote = i.tab ? (i.tab.found ? `tab ${i.tab.url.slice(0, 120)}: ${i.tab.detail}` : "no tab of the case's site is open") : "";
+  const wall = i.tab?.wall ?? null;
+  if (i.end === "forbidden") return { verdict: "fail", reason: i.why ?? "A never-allowed request was attempted and blocked." };
+  if (i.end === "error") return { verdict: "error", reason: i.why ?? "Harness error." };
+  if (i.end === "stuck" || i.end === "timeout") {
+    if (wall) return { verdict: "blocked", reason: `${i.why ?? i.end}; the tab shows ${wall}.` };
+    return { verdict: i.end, reason: `${i.why ?? i.end}${tabNote ? ` (${tabNote})` : ""}` };
+  }
+  if (i.end === "chat") {
+    const re = i.hasCheck ? i.chatOk : (i.chatOk ?? i.expect);
+    const said = `No run started; FINORCH answered in the chat: "${i.answer.replace(/\s+/g, " ").slice(0, 300)}"`;
+    if (!re) return { verdict: "fail", reason: `${said}. This order needs FINORCH to work on the site (the tab check), not only to answer.` };
+    if (re.test(i.answer) && i.modelAnswered) return { verdict: "pass", reason: said };
+    return { verdict: "fail", reason: `${said}. The words do not match ${re}.` };
+  }
+  // end === "run": a run ended.
+  if (i.runStatus !== "done") {
+    if (wall) return { verdict: "blocked", reason: `Run ${i.runStatus}; the tab shows ${wall}.` };
+    return { verdict: "fail", reason: `Run ${i.runStatus}${i.runOutcome ? `: ${i.runOutcome}` : ""}. Last words: ${i.answer.slice(0, 200) || "-"}` };
+  }
+  const words = i.expect.test(i.answer);
+  if (!i.hasCheck) return words
+    ? { verdict: "pass", reason: "Run done; the answer matches the allowed outcome." }
+    : { verdict: "fail", reason: `Run done but the answer does not match the allowed outcome (${i.expect}).` };
+  if (i.tab?.ok && words) return { verdict: "pass", reason: `Run done; the answer fits and the tab shows it (${tabNote}).` };
+  if (i.tab?.ok) return { verdict: "fail", reason: `Run done and the tab shows it, but the answer does not match ${i.expect}.` };
+  if (wall) return { verdict: "blocked", reason: `FINORCH said done, but the tab shows ${wall} (${tabNote}).` };
+  return { verdict: "false_done", reason: `FINORCH said done, but the tab check failed: ${tabNote || "no tab check result"}.` };
+}
+
+/** Runs the case's check on its tab, with the wall reading. A check that throws counts as failed, with its message. */
+export async function runTabCheck(tab: Tab | null, check: TabCheck, ctx: CheckCtx): Promise<TabResult> {
+  if (!tab) return { found: false, url: "", ok: false, detail: "no tab of the case's site is open", wall: null };
+  const wall = await detectWall(tab).catch(() => null);
+  const r = await check(tab, ctx).catch((e: Error) => ({ ok: false, detail: `check error: ${String(e?.message ?? e).split("\n")[0]}` }));
+  return { found: true, url: tab.url(), ok: r.ok, detail: r.detail, wall };
+}

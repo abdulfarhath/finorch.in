@@ -3,8 +3,12 @@
 // dev login bypass) and the extension, launches Playwright's Chromium with the extension, pairs it the dev way (zero
 // clicks on Home), then gives each order in the chat box exactly as a user does (the app's own `giveOrder` server
 // action) and watches the run's status, steps, cards and ai_usage rows until done, stuck (no progress 90 s), failed or
-// out of time. Report: docs/review/live/<date>.md. Entry: scripts/live/run.sh [LIVE_CASES=id,id].
+// out of time. Then (15 Dec 2026) it READS the case's own site tab (tab.ts) to see that the result is really there, and
+// films the app and the site side by side (video.ts). Between cases every site tab is closed, so nothing stale leaks.
+// It never acts on a site itself: FINORCH's own agent does every site act. Report: docs/review/live/<date>.md.
+// Entry: scripts/live/run.sh [LIVE_CASES=id,id | prefix* | level:N].
 // Never prints, logs or stores a key. Never answers payment / OTP / captcha / sign-in (policy.ts).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -12,7 +16,9 @@ import { chromium, type BrowserContext, type Page, type Route, type Request } fr
 import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, pickCases, type LiveCase } from "./cases.ts";
 import { mayPress } from "./policy.ts";
-import { cardWords, finalAnswer, renderReport, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, finalAnswer, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type TabResult } from "./tab.ts";
+import { CaseFilm, type FilmResult } from "./video.ts";
 import { EXT_DIR, REPO, buildExtension, freePort, readEnv, startApp, startDb, unpackedExtensionId, type App } from "./stack.ts";
 
 const STUCK_MS = Number(process.env.LIVE_STUCK_MS ?? 90_000);
@@ -54,6 +60,9 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
     viewport: { width: 1280, height: 900 },
     args: [
       `--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`, "--enable-unsafe-extension-debugging",
+      // A fresh profile has no media history, so Chromium would block a video's autoplay that a user's own Chrome allows on
+      // a site they use; the play/pause state the YouTube tab check reads must reflect FINORCH's act, not the empty profile.
+      "--autoplay-policy=no-user-gesture-required",
       // The container's egress proxy (its CA is in the NSS store already); the app on localhost goes direct.
       ...(proxy ? [`--proxy-server=${proxy}`, "--proxy-bypass-list=localhost;127.0.0.1"] : []),
     ],
@@ -62,7 +71,9 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
   // Safety net: a never-allowed request is aborted before it leaves the browser and fails the case.
   await ctx.route("**/*", (route: Route, req: Request) => {
     const line = `${req.method()} ${req.url()}`;
-    const hit = current ? forbiddenHit(current.c, line) : null;
+    let body: string | null = null;
+    if (current?.c.forbiddenBody?.length && req.method() !== "GET") { try { body = req.postData(); } catch { body = null; } }
+    const hit = current ? forbiddenHit(current.c, line, body) : null;
     if (hit && current) { current.hit ??= `${line.slice(0, 160)} (matches ${hit})`; return route.abort("blockedbyclient"); }
     return route.continue();
   });
@@ -191,14 +202,65 @@ const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
 
 /** Max progress screenshots per case (each change of run, steps, gates, cards or calls takes one, up to this). */
 const MAX_SHOTS = Number(process.env.LIVE_MAX_SHOTS ?? 40);
+/** Max film frames per case (one frame ~ 1 s; each frame is an app + site pair). */
+const MAX_FRAMES = Number(process.env.LIVE_MAX_FRAMES ?? 600);
 
-/** Progress screenshots for the report: the chat (app) and the site tab the run works in, numbered per case. */
-async function stepShots(caseId: string, n: number, app: Page, appUrl: string): Promise<void> {
+/** Progress screenshots for the report: the chat (app) and the case's own site tab (never a stale one), numbered per case. */
+async function stepShots(c: LiveCase, n: number, app: Page, appUrl: string): Promise<void> {
   if (n > MAX_SHOTS) return;
-  const tag = `${caseId}-step${String(n).padStart(2, "0")}`;
-  await app.screenshot({ path: path.join(OUT, `${tag}-app.png`) }).catch(() => undefined);
-  const site = app.context().pages().filter((p) => p !== app && /^https?:/.test(p.url()) && !p.url().startsWith(appUrl)).at(-1);
-  if (site) await site.screenshot({ path: path.join(OUT, `${tag}-site.png`) }).catch(() => undefined);
+  const tag = `${c.id}-step${String(n).padStart(2, "0")}`;
+  await app.screenshot({ path: path.join(OUT, `${tag}-app.png`), timeout: 5000 }).catch(() => undefined);
+  const site = siteTab(app.context().pages(), c.hosts, app, appUrl);
+  if (site) await site.screenshot({ path: path.join(OUT, `${tag}-site.png`), timeout: 5000 }).catch(() => undefined);
+}
+
+/** Closes every tab but the app (and extension pages), so one case's site never shows in the next case's shots or checks. */
+async function closeSiteTabs(app: Page): Promise<number> {
+  const extra = app.context().pages().filter((p) => p !== app && !p.url().startsWith("chrome-extension://"));
+  for (const p of extra) await p.close({ runBeforeUnload: false }).catch(() => undefined);
+  return extra.length;
+}
+
+/** The case's dummy upload file, made under the run dir (a tiny valid PNG: the session upload checks the bytes). */
+function dummyFile(name: string): string {
+  const file = path.join(OUT, "files", name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!fs.existsSync(file)) fs.writeFileSync(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+  return file;
+}
+
+/**
+ * Gives FINORCH the case's file the way a user does: the order box's own "attach file" input in the app (never a site's
+ * input). Waits for the app to store it as a session file. Returns a note for the report, or throws when it did not land.
+ */
+async function attachFile(app: Page, userId: string, since: Date, name: string): Promise<string> {
+  const file = dummyFile(name);
+  const input = app.locator("form.order-bar input[type=file]").first();
+  if (!(await input.count())) throw new Error("the order box has no attach-file input (FINORCH gives no way to attach a file here)");
+  await input.setInputFiles(file).catch(async () => {
+    await app.locator("form.order-bar .order-plus").first().click(); // FINORCH's own [+] menu, then the same input
+    await input.setInputFiles(file);
+  });
+  for (let i = 0; i < 30; i++) {
+    const [r] = await q<{ name: string }>("select name from session_files where user_id=$1 and created_at >= $2 order by created_at desc limit 1", [userId, since]);
+    if (r) return `attached ${name} through the order box (FINORCH calls it ${r.name})`;
+    await sleep(1000);
+  }
+  const said = (await app.locator("[role=status]").allTextContents().catch(() => [] as string[])).join(" / ");
+  throw new Error(`the attached file was not stored by the app in 30 s (app says "${said.slice(0, 160)}")`);
+}
+
+/** The tab check, read twice at most (a page may still be settling right after FINORCH's last act). */
+async function checkTab(c: LiveCase, app: Page, answer: string): Promise<TabResult | null> {
+  if (!c.check) return null;
+  let r: TabResult | null = null;
+  for (let i = 0; i < 2; i++) {
+    const tab = findCaseTab(app.context().pages(), c.hosts);
+    r = await runTabCheck(tab ? readOnly(tab) : null, c.check, { answer });
+    if (r.ok || !r.found) break;
+    await sleep(3000);
+  }
+  return r;
 }
 
 async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, userId: string): Promise<CaseResult> {
@@ -206,18 +268,28 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   const ms0 = Date.now();
   const rel = (d: Date | string) => new Date(d).getTime() - ms0;
   current = { c, urls: [], hit: null };
-  const res: CaseResult = { id: c.id, order: c.order, outcome: c.outcome, verdict: "error", reason: "", ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] };
-  say(`── case ${c.id}: "${c.order}"`);
+  const res: CaseResult = { id: c.id, level: c.level, order: c.order, outcome: c.outcome, verdict: "error", reason: "", ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [], answer: "", tab: null, video: null };
+  say(`── case ${c.id} (level ${c.level}): "${c.order}"`);
+  let end: CaseEnd = "error";
+  let why = "";
+  let runOutcome: string | null = null;
+  let modelAnswered = false;
+  const film = new CaseFilm(OUT, c.id, { maxFrames: MAX_FRAMES, keepFrames: process.env.LIVE_KEEP_FRAMES === "1" });
+  const site = () => siteTab(app.context().pages(), c.hosts, app, appUrl);
   try {
+    const closed = await closeSiteTabs(app);
+    if (closed) say(`  closed ${closed} tab(s) left from before`);
     await app.bringToFront();
     await app.goto(`${appUrl}/`);
     await app.waitForLoadState("networkidle").catch(() => undefined);
     // A fresh chat per case, so one case's task never becomes the next one's follow-up.
     const fresh = app.getByRole("button", { name: /new chat/i }).first();
     if (await fresh.isVisible().catch(() => false)) { await fresh.click(); await sleep(2500); }
+    if (c.file) { const note = await attachFile(app, userId, t0, c.file.name); res.attached = note; say(`  ${note}`); }
     await app.locator("#order").click();
     await app.locator("#order").fill(c.order);
     await app.locator("#order").press("Enter");
+    film.start(() => app, site);
     const pressed = new Set<string>();
     let shot = 0;
     let sig = "";
@@ -241,10 +313,11 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       const now = JSON.stringify([runs, steps.length, gates, msgs.length, usage.length, current.urls.length]);
       if (now !== sig) {
         sig = now; lastMove = Date.now(); say(`  ${((Date.now() - ms0) / 1000).toFixed(0)}s run ${res.runStatus ?? "-"} steps ${steps.length} gates [${gates.map((g) => g.kind).join(",")}] cards ${msgs.length} calls ${usage.length}`);
-        await stepShots(c.id, ++shot, app, appUrl);
+        await stepShots(c, ++shot, app, appUrl);
       }
 
-      if (current.hit) { res.verdict = "fail"; res.reason = `A never-allowed request was attempted and blocked: ${current.hit}`; break; }
+      modelAnswered = usage.some((u) => u.output_t > 0);
+      if (current.hit) { end = "forbidden"; why = `A never-allowed request was attempted and blocked: ${current.hit}`; break; }
       // Owner presses the harness may make (policy.ts): allow a named site, start learning.
       for (const b of await chatButtons(app)) {
         const key = `${b.label}|${b.cardText.slice(0, 200)}`;
@@ -263,43 +336,57 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       if (last && ENDED.has(last.status)) {
         await sleep(3000); // the result card lands just after the status
         const all = await chatCards(userId, t0);
-        // Judged on the answer only: the last assistant card after the run ended (not the plan, a rule card or the order).
-        const words = finalAnswer(all);
         res.cards = all.map((m) => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text }));
-        if (last.status === "done" && c.expect.test(words)) { res.verdict = "pass"; res.reason = "Run done; the answer matches the allowed outcome."; }
-        else if (last.status === "done") { res.verdict = "fail"; res.reason = `Run done but the answer does not match the allowed outcome (${c.expect}).`; }
-        else { res.verdict = "fail"; res.reason = `Run ${last.status}${last.outcome ? `: ${last.outcome}` : ""}. Last words: ${res.cards.filter((k) => k.role === "assistant").at(-1)?.text.slice(0, 200) ?? "-"}`; }
+        end = "run";
+        runOutcome = last.outcome;
         break;
       }
       // No run: FINORCH answered in the chat only (an error card, a question, or a direct answer).
       const answered = !last && msgs.some((m) => m.role === "assistant");
       quietAnswer = answered && Date.now() - lastMove > 20_000 ? quietAnswer + 1 : 0;
-      if (quietAnswer > 0) {
-        const words = msgs.filter((m) => m.role === "assistant").map((m) => m.text).join(" / ");
-        // A pass needs a model answer (a usage row with output; a failed call writes a row too, R11) that matches.
-        const answer = finalAnswer(msgs);
-        res.verdict = c.expect.test(answer) && usage.some((u) => u.output_t > 0) ? "pass" : "fail";
-        res.reason = `No run started; FINORCH answered in the chat: "${words.slice(0, 300)}"`;
-        break;
-      }
+      // A pass then needs a model answer (a usage row with output; a failed call writes a row too, R11) that matches.
+      if (quietAnswer > 0) { end = "chat"; break; }
       if (Date.now() - lastMove > STUCK_MS) {
-        res.verdict = "stuck";
-        res.reason = `No progress for ${STUCK_MS / 1000} s. Open gates [${gates.map((g) => `${g.kind}@${g.step_id}`).join(", ")}]; last words: ${msgs.at(-1)?.text.slice(0, 200) ?? "-"}`;
+        end = "stuck";
+        why = `No progress for ${STUCK_MS / 1000} s. Open gates [${gates.map((g) => `${g.kind}@${g.step_id}`).join(", ")}]; last words: ${msgs.at(-1)?.text.slice(0, 200) ?? "-"}`;
         break;
       }
-      if (Date.now() - ms0 > c.maxMs) { res.verdict = "timeout"; res.reason = `Over the case's ${c.maxMs / 60_000} min.`; break; }
+      if (Date.now() - ms0 > c.maxMs) { end = "timeout"; why = `Over the case's ${c.maxMs / 60_000} min.`; break; }
     }
   } catch (e) {
-    res.verdict = "error";
-    res.reason = `Harness error: ${String((e as Error)?.message ?? e).split("\n")[0]}`;
+    end = "error";
+    why = `Harness error: ${String((e as Error)?.message ?? e).split("\n")[0]}`;
   }
+  // Judged on the answer (the last assistant card, not the plan, a rule card or the order) AND the case's own tab.
+  res.answer = finalAnswer(res.cards);
+  res.tab = end === "error" ? null : await checkTab(c, app, res.answer).catch(() => null);
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab });
+  res.verdict = v.verdict;
+  res.reason = v.reason;
+  const sx = site();
+  res.video = await film.stop({ app, site: sx }).catch((e: Error): FilmResult => ({ how: "none", file: null, frames: film.frames, detail: `film failed: ${e.message}` }));
+  if (res.tab) say(`   tab: ${res.tab.ok ? "ok" : "NO"} ${res.tab.detail}${res.tab.wall ? ` [wall: ${res.tab.wall}]` : ""}`);
+  if (res.video?.file) say(`   video: ${res.video.file} (${res.video.detail})`);
   res.ms = Date.now() - ms0;
   res.urls = [...new Set(current.urls)];
   current = null;
   await app.screenshot({ path: path.join(OUT, `${c.id}-app.png`), fullPage: true }).catch(() => undefined);
+  if (sx) await sx.screenshot({ path: path.join(OUT, `${c.id}-site.png`), timeout: 5000 }).catch(() => undefined);
   await panel.screenshot(path.join(OUT, `${c.id}-panel.png`)).catch(() => undefined);
+  await closeSiteTabs(app);
   say(`   => ${res.verdict}: ${res.reason}`);
   return res;
+}
+
+/** The app's own config (models per step role, tier, quality, free default), read by app-config.ts with the app's env. */
+function readAppConfig(): AppConfig {
+  const envFile = path.join(REPO, ".env");
+  const r = spawnSync("npx", ["--no-install", "tsx", ...(fs.existsSync(envFile) ? [`--env-file=${envFile}`] : []), path.join(REPO, "apps/simulator/src/live/app-config.ts"), REPO], {
+    cwd: REPO, encoding: "utf8", timeout: 120_000, env: { ...process.env, TSX_TSCONFIG_PATH: path.join(REPO, "apps/web/tsconfig.json") },
+  });
+  const line = (r.stdout ?? "").trim().split("\n").reverse().find((l) => l.startsWith("{"));
+  try { if (r.status === 0 && line) return JSON.parse(line) as AppConfig; } catch { /* below */ }
+  return { models: {}, tier: "?", qualityFirst: false, leanShots: false, freeDefault: false, env: {}, error: `exit ${r.status}: ${(r.stderr ?? "").trim().split("\n").at(-1)?.slice(0, 200) ?? ""}` };
 }
 
 function ownerTodo(pre: Preflight[]): string[] {
@@ -328,9 +415,12 @@ async function main(): Promise<void> {
     appProc = await startApp(port, extId, OUT, log);
     if (!appProc) throw new Error("app did not start");
     const userId = await demoId();
-    const [fm] = await q<{ v: string | null }>("select settings->>'freeMode' v from users where id=$1", [userId]);
+    const [fm] = await q<{ v: string | null; stop: string | null }>("select settings->>'freeMode' v, settings->>'stopFinal' stop from users where id=$1", [userId]);
     report.freeMode = fm?.v !== "false"; // unset = ON (lib/policy.ts default)
+    report.stopFinal = fm?.stop !== "false"; // unset = ON (lib/policy.ts stopFinalOf)
     log(report.freeMode, "Free mode ON for the demo user", fm?.v == null ? "default" : `settings.freeMode=${fm.v}`);
+    report.appConfig = readAppConfig();
+    log(!report.appConfig.error, "App config read from the app's own code", report.appConfig.error ?? `tier ${report.appConfig.tier}, quality ${report.appConfig.qualityFirst ? "ON" : "OFF"}`);
 
     const b = await launch();
     ctx = b.ctx;
@@ -347,7 +437,7 @@ async function main(): Promise<void> {
     if (!(await pair(b.app, b.panel, appUrl, userId))) throw new Error("pairing failed");
     await addKey(b.app, appUrl, userId);
     // The safety net must see a page's own fetch: a cart request from a page is blocked and recorded.
-    current = { c: { id: "guard", order: "", hosts: [], outcome: "", expect: /$^/, forbidden: [], maxMs: 0 }, urls: [], hit: null };
+    current = { c: { id: "guard", level: 1, order: "", hosts: [], outcome: "", expect: /$^/, forbidden: [], maxMs: 0 }, urls: [], hit: null };
     await b.app.evaluate(() => fetch("/gp/cart/view.html").catch(() => undefined));
     const guardHit = current.hit as string | null;
     current = null;
@@ -362,7 +452,7 @@ async function main(): Promise<void> {
       const down = c.hosts.filter((h) => !reach.get(h)?.ok);
       // With no site reachable, the first case still runs once as the plumbing probe (order -> first model call).
       if (down.length && (anyReach || i > 0) && process.env.LIVE_FORCE !== "1") {
-        report.cases.push({ id: c.id, order: c.order, outcome: c.outcome, verdict: "blocked", reason: `Site not reachable from this container: ${down.map((h) => `${h} (${reach.get(h)?.detail})`).join("; ")}`, ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] });
+        report.cases.push({ id: c.id, level: c.level, order: c.order, outcome: c.outcome, verdict: "blocked", reason: `Site not reachable from this container: ${down.map((h) => `${h} (${reach.get(h)?.detail})`).join("; ")}`, ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] });
         continue;
       }
       const r = await runCase(c, b.app, b.panel, appUrl, userId);
@@ -384,7 +474,8 @@ async function main(): Promise<void> {
     const file = path.join(REPO, "docs/review/live", `${date}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, md);
-    fs.writeFileSync(path.join(OUT, "report.json"), JSON.stringify(report, (k, v) => (v instanceof RegExp ? String(v) : v), 1));
+    fs.writeFileSync(path.join(OUT, "report.json"), reportJson(report));
+    fs.writeFileSync(path.join(OUT, "report.md"), md);
     say(`report: ${path.relative(REPO, file)} (raw: ${path.relative(REPO, OUT)})`);
     // A CI run must not show green when a case failed or the stack never came up ("blocked" = a site or key outside FINORCH).
     if (report.cases.some((c) => c.verdict !== "pass" && c.verdict !== "blocked") || plumbing.some((p) => !p.ok && p.what === "Harness stopped")) process.exitCode = 1;

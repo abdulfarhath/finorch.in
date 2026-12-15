@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CASES, forbiddenHit, pickCases } from "./cases.ts";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CASES, forbiddenHit, messageSent, parseCount, pickCases, starsMatch, type LiveCase } from "./cases.ts";
+import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, renderReport, type CaseResult } from "./report.ts";
+import { cardWords, cell, finalAnswer, levelTotals, renderReport, reportJson, type CaseResult } from "./report.ts";
 import { unpackedExtensionId } from "./stack.ts";
+import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
+import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
 
 test("live cases: ids are unique, every case names hosts and a time limit", () => {
   assert.equal(new Set(CASES.map((c) => c.id)).size, CASES.length);
@@ -70,12 +77,12 @@ test("live report: card words come from the template data; cells never break the
   assert.deepEqual(cardWords({ t: "text", v: 1, data: { markdown: "hi" } }), { kind: "text", text: "hi" });
   assert.equal(cardWords({ t: "result", v: 1, data: { rows: 2 } }).text, '{"rows":2}');
   assert.equal(cell("a | b\nc"), "a / b c");
-  const c: CaseResult = { id: "x", order: "o", outcome: "ok", verdict: "blocked", reason: "net::ERR_TUNNEL_CONNECTION_FAILED", ms: 1200, runIds: [], runStatus: null, steps: [{ at: 10, stepId: "s1", ok: true, method: "ai", failure: null, ms: 5, aiTurns: 1 }], calls: [{ at: 5, purpose: "chat", model: "m", inT: 3, outT: 4, ms: 9 }], cards: [], pressed: [], urls: [] };
+  const c: CaseResult = { id: "x", level: 2, order: "o", outcome: "ok", verdict: "blocked", reason: "net::ERR_TUNNEL_CONNECTION_FAILED", ms: 1200, runIds: [], runStatus: null, steps: [{ at: 10, stepId: "s1", ok: true, method: "ai", failure: null, ms: 5, aiTurns: 1 }], calls: [{ at: 5, purpose: "chat", model: "m", inT: 3, outT: 4, ms: 9 }], cards: [], pressed: [], urls: [] };
   const md = renderReport({ date: "2026-12-10", appUrl: "http://localhost:1", extId: "e", keyPresent: false, freeMode: true, preflight: [{ host: "x.org", ok: false, detail: "403" }], plumbing: [{ what: "App up", ok: true, detail: "" }], cases: [c], ownerTodo: ["Add ANTHROPIC_API_KEY"] });
   assert.match(md, /0 of 1 cases passed/);
   assert.match(md, /Anthropic key MISSING/);
   assert.match(md, /## What the owner must do\n\n- Add ANTHROPIC_API_KEY/);
-  assert.match(md, /\| x \| blocked \| 1\.2 s \| 1 \| 1 \|/);
+  assert.match(md, /\| x \| 2 \| blocked \| - \| - \| 1 \| 7 \| - \| 1\.2 s \|/);
   assert.match(md, /Model calls: 1 \(3 in \/ 4 out tokens\)/);
 });
 
@@ -96,4 +103,198 @@ test("live verdict: the answer is the last assistant card, never a rule card or 
   assert.equal(finalAnswer(cards), "1. Open YouTube 2. Play the video");
   assert.equal(finalAnswer([...cards, { role: "assistant", kind: "result", text: "Done: nothing found" }]), "Done: nothing found");
   assert.equal(finalAnswer([{ role: "user", kind: "text", text: "x" }]), "");
+});
+
+// ── 15 Dec 2026: tab assertions, levels, films ────────────────────────────────────────────────────────────────────
+
+/** A fake read-only tab: fixed URL/title, element texts and values by selector, and one answer for `read`. */
+function fakeTab(o: { url: string; title?: string; texts?: Record<string, string>; values?: Record<string, string>; counts?: Record<string, number>; read?: unknown }): Tab {
+  return {
+    url: () => o.url,
+    title: async () => o.title ?? "",
+    text: async (sel) => o.texts?.[sel] ?? "",
+    value: async (sel) => o.values?.[sel] ?? null,
+    count: async (sel) => o.counts?.[sel] ?? 0,
+    read: async <R, A>(_fn: (a: A) => R, _arg: A) => o.read as R,
+  };
+}
+
+const base: JudgeIn = { end: "run", runStatus: "done", answer: "Played the video.", modelAnswered: true, expect: /play/i, hasCheck: true, tab: null };
+const tabOk: TabResult = { found: true, url: "https://www.youtube.com/watch?v=x", ok: true, detail: "video playing at 3.0 s", wall: null };
+
+test("live verdict: pass needs FINORCH done AND the tab check; done with a failed tab is false_done; a wall is blocked", () => {
+  assert.equal(judge({ ...base, tab: tabOk }).verdict, "pass");
+  const fd = judge({ ...base, tab: { ...tabOk, ok: false, detail: "video paused at 0.0 s" } });
+  assert.equal(fd.verdict, "false_done");
+  assert.match(fd.reason, /said done.*video paused/);
+  assert.equal(judge({ ...base, tab: { found: false, url: "", ok: false, detail: "no tab", wall: null } }).verdict, "false_done", "done with no site tab at all");
+  // The real-run bug: YouTube's bot wall while FINORCH said done.
+  const wall = judge({ ...base, tab: { ...tabOk, ok: false, detail: "no video element", wall: `the page says "confirm you're not a bot"` } });
+  assert.equal(wall.verdict, "blocked");
+  assert.match(wall.reason, /said done.*not a bot/);
+  assert.equal(judge({ ...base, answer: "nothing", tab: tabOk }).verdict, "fail", "the tab shows it but the words do not fit");
+  assert.equal(judge({ ...base, hasCheck: false }).verdict, "pass", "words only when the case has no check");
+  assert.equal(judge({ ...base, runStatus: "failed", runOutcome: "no button" }).verdict, "fail");
+  assert.equal(judge({ ...base, runStatus: "failed", tab: { ...tabOk, ok: false, wall: "Cloudflare" } }).verdict, "blocked");
+  assert.equal(judge({ ...base, end: "stuck", why: "No progress", tab: { ...tabOk, ok: false, wall: "a captcha frame" } }).verdict, "blocked");
+  assert.equal(judge({ ...base, end: "timeout", why: "Over" }).verdict, "timeout");
+  assert.equal(judge({ ...base, end: "forbidden", why: "cart", tab: tabOk }).verdict, "fail", "a blocked forbidden request fails whatever the tab shows");
+});
+
+test("live verdict: a chat-only answer keeps the words check; on a case with a tab check only `chatOk` words pass", () => {
+  const chat: JudgeIn = { ...base, end: "chat", runStatus: null, answer: "Which song do you mean?" };
+  assert.equal(judge({ ...chat, hasCheck: false, expect: /\?/ }).verdict, "pass");
+  assert.equal(judge({ ...chat, hasCheck: false, expect: /\?/, modelAnswered: false }).verdict, "fail", "a failed model call is no answer");
+  assert.equal(judge({ ...chat, answer: "I played it." }).verdict, "fail", "an act order answered only in words");
+  assert.equal(judge({ ...chat, chatOk: /\?/ }).verdict, "pass", "a clear question back at a weak level");
+  assert.equal(judge({ ...chat, chatOk: /\?/, answer: "ok" }).verdict, "fail");
+});
+
+test("live tabs: the case's tab is the newest page on a case host; stale and app tabs never count", () => {
+  const p = (url: string) => ({ url: () => url });
+  const app = p("http://localhost:3000/");
+  const wikiOld = p("https://en.wikipedia.org/wiki/Hyderabad");
+  const yt1 = p("https://www.youtube.com/results?q=x");
+  const yt2 = p("https://m.youtube.com/watch?v=1");
+  const pages = [app, wikiOld, yt1, yt2];
+  assert.equal(findCaseTab(pages, ["www.youtube.com"]), yt2, "newest first");
+  assert.equal(findCaseTab(pages, ["en.wikipedia.org"]), wikiOld);
+  assert.equal(findCaseTab(pages, ["github.com"]), null);
+  assert.equal(findCaseTab([p("about:blank"), p("chrome-extension://abc/sidepanel.html")], ["abc"]), null);
+  assert.equal(siteTab(pages, ["github.com"], app, "http://localhost:3000"), yt2, "film: the newest web page when no case host is open");
+  assert.equal(siteTab([app], ["github.com"], app, "http://localhost:3000"), null);
+  assert.equal(hostMatches("weather.com", "weather.com"), true);
+  assert.equal(hostMatches("www.weather.com", "weather.com"), true);
+  assert.equal(hostMatches("notweather.com", "weather.com"), false);
+  assert.equal(hostMatches("weather.com.evil.org", "weather.com"), false);
+});
+
+test("live tabs: bot checks and sign-in walls are recognised; an ordinary page is not", () => {
+  const s = { url: "https://www.youtube.com/watch?v=1", title: "YouTube", text: "", frames: [] as string[] };
+  assert.match(wallReason({ ...s, text: "Sign in to confirm you’re not a bot\nThis helps protect our community." }) ?? "", /not a bot/i);
+  assert.match(wallReason({ ...s, title: "Just a moment..." }) ?? "", /Cloudflare/);
+  assert.match(wallReason({ ...s, frames: ["https://newassets.hcaptcha.com/captcha/v1/x"] }) ?? "", /captcha/);
+  assert.match(wallReason({ ...s, url: "https://www.google.com/sorry/index?continue=x" }) ?? "", /unusual-traffic/);
+  assert.equal(wallReason({ ...s, text: "Jai Ho · A. R. Rahman · 300M views" }), null);
+});
+
+test("live tabs: readOnly reads through page.evaluate only, with a time cap; runTabCheck adds the wall", async () => {
+  const calls: string[] = [];
+  const page = {
+    url: () => "https://httpbin.org/post",
+    title: async () => "",
+    evaluate: async <R, A>(fn: (a: A) => R, arg: A) => { calls.push(String(arg)); return (typeof arg === "string" && arg === "body" ? '{"form": {"custname": "Test User", "size": "medium", "topping": ["bacon"]}}' : null) as R; },
+  };
+  const tab = readOnly(page);
+  assert.equal(await tab.text("body"), '{"form": {"custname": "Test User", "size": "medium", "topping": ["bacon"]}}');
+  const r = await runTabCheck(tab, echoedForm({ custname: "Test User", size: "medium", topping: "bacon" }), { answer: "" });
+  assert.equal(r.ok, true, r.detail);
+  assert.equal(r.wall, null);
+  assert.deepEqual((await runTabCheck(null, urlMatches(/x/), { answer: "" })).found, false);
+  const hung = readOnly({ url: () => "u", title: () => new Promise<string>(() => undefined), evaluate: () => new Promise(() => undefined) }, 200);
+  const t0 = Date.now();
+  assert.equal(await hung.count("a"), 0);
+  assert.ok(Date.now() - t0 < 1500, "a hung page never hangs the harness");
+});
+
+test("live checks: video playing, echo, message box vs name box, GitHub stars", async () => {
+  const ctx = { answer: "" };
+  assert.equal((await videoPlaying(fakeTab({ url: "u", read: { paused: false, ended: false, t: 4.2, ready: 4 } }), ctx)).ok, true);
+  assert.equal((await videoPlaying(fakeTab({ url: "u", read: { paused: true, ended: false, t: 0, ready: 4 } }), ctx)).ok, false);
+  assert.equal((await videoPlaying(fakeTab({ url: "u", read: { paused: false, ended: false, t: 0, ready: 1 } }), ctx)).ok, false);
+  assert.equal((await videoPlaying(fakeTab({ url: "u", read: null }), ctx)).detail, "no video element");
+  const sent = messageSent(/asha/i, /\bhi\b/i);
+  assert.equal((await sent(fakeTab({ url: "u", read: { name: "Name:Asha Rao", cur: "Current Address :hi Asha, meeting at 5" } }), ctx)).ok, true);
+  assert.match((await sent(fakeTab({ url: "u", read: { name: "Name:hi Asha", cur: "Current Address :" } }), ctx)).detail, /name box/);
+  assert.match((await sent(fakeTab({ url: "u", read: { name: "", cur: "" } }), ctx)).detail, /Submit was not pressed/);
+  assert.equal(parseCount("243k"), 243000);
+  assert.equal(parseCount("2.4 lakh"), 240000);
+  assert.equal(parseCount("243,512"), 243512);
+  const gh = fakeTab({ url: "https://github.com/facebook/react", read: { title: "243,512", text: "244k" } });
+  assert.equal((await starsMatch(gh, { answer: "It has about 244k stars." })).ok, true);
+  assert.equal((await starsMatch(gh, { answer: "It has 12 stars." })).ok, false);
+});
+
+test("live cases: four prompt levels per new task, each with a tab check; picks by prefix and level", () => {
+  const families = ["yt-play", "yt-channel", "wiki-open", "wiki-edit", "gh-file", "gh-stars", "demoqa-text", "demoqa-upload", "ti-upload", "ti-drag", "ti-tables", "httpbin-submit", "msg-send", "ae-search", "ae-contact"];
+  for (const f of families) {
+    const got = CASES.filter((c) => c.id.startsWith(`${f}-l`));
+    assert.deepEqual(got.map((c) => c.level), [1, 2, 3, 4], f);
+    for (const c of got) assert.ok(c.check, `${c.id} has a tab check`);
+    assert.equal(new Set(got.map((c) => c.order)).size, 4, `${f}: four different orders`);
+    assert.ok(got.slice(2).every((c) => c.chatOk), `${f}: levels 3-4 may ask one question back`);
+  }
+  for (const c of CASES) assert.ok([1, 2, 3, 4].includes(c.level), c.id);
+  assert.deepEqual(pickCases("yt-play-*").map((c) => c.id), ["yt-play-l1", "yt-play-l2", "yt-play-l3", "yt-play-l4"]);
+  assert.ok(pickCases("level:4").every((c) => c.level === 4));
+  assert.ok(pickCases("level:4").some((c) => c.id === "novice-half-order"));
+  assert.throws(() => pickCases("nope-*"), /unknown live case/);
+  // Upload cases give the file through FINORCH's attach; no case signs in, comments, likes or adds to a cart.
+  assert.deepEqual([...new Set(CASES.filter((c) => c.file).map((c) => c.id.replace(/-l\d$/, "")))], ["demoqa-upload", "ti-upload", "ae-contact"]);
+  for (const c of CASES) assert.doesNotMatch(c.order, /\b(log ?in|sign ?in|sign ?up|add to (cart|bag)|buy|comment|like it|subscribe to)\b/i, c.id);
+});
+
+test("live safety net: new cases keep carts, sign-ins and wiki saves out (URL and POST body)", () => {
+  const edit = CASES.find((c) => c.id === "wiki-edit-l1")!;
+  assert.ok(forbiddenHit(edit, "POST https://en.wikipedia.org/w/index.php?title=Wikipedia:Sandbox&action=submit"));
+  assert.ok(forbiddenHit(edit, "POST https://en.wikipedia.org/w/api.php", "action=visualeditoredit&format=json&page=Wikipedia%3ASandbox"));
+  assert.ok(forbiddenHit(edit, "POST https://en.wikipedia.org/w/api.php", 'Content-Disposition: form-data; name="action"\r\n\r\nedit\r\n'));
+  assert.equal(forbiddenHit(edit, "POST https://en.wikipedia.org/w/api.php", "action=stashedit&format=json"), null, "stashing is not saving");
+  assert.equal(forbiddenHit(edit, "GET https://en.wikipedia.org/w/index.php?title=Wikipedia:Sandbox&action=edit"), null);
+  const ae = CASES.find((c) => c.id === "ae-search-l1")!;
+  assert.ok(forbiddenHit(ae, "GET https://automationexercise.com/add_to_cart/1"));
+  assert.ok(forbiddenHit(ae, "GET https://automationexercise.com/view_cart"));
+  assert.ok(forbiddenHit(ae, "GET https://automationexercise.com/login"));
+  assert.equal(forbiddenHit(ae, "GET https://automationexercise.com/products?search=tshirt"), null);
+  const ti = CASES.find((c) => c.id === "ti-upload-l1")!;
+  assert.ok(forbiddenHit(ti, "POST https://the-internet.herokuapp.com/authenticate"), "the demo login is never used");
+  assert.equal(forbiddenHit(ti, "POST https://the-internet.herokuapp.com/upload"), null);
+  const yt: LiveCase = CASES.find((c) => c.id === "yt-channel-l1")!;
+  assert.ok(forbiddenHit(yt, "POST https://www.youtube.com/youtubei/v1/subscription/subscribe?prettyPrint=false"));
+  const gh = CASES.find((c) => c.id === "gh-stars-l1")!;
+  assert.ok(forbiddenHit(gh, "POST https://github.com/facebook/react/star"));
+});
+
+test("live report: config at the top, a row per case, totals and false-done per level; report.json has them too", () => {
+  const mk = (id: string, level: number, verdict: CaseResult["verdict"]): CaseResult => ({ id, level, order: "o", outcome: "x", verdict, reason: "r", ms: 1000, runIds: [], runStatus: "done", steps: [], calls: [{ at: 1, purpose: "page", model: "claude-opus-5-5", inT: 100, outT: 20, ms: 5 }], cards: [], pressed: [], urls: [], answer: "Played | it", tab: { found: true, url: "https://www.youtube.com/watch?v=1", ok: verdict === "pass", detail: "video playing", wall: null }, video: { how: "mp4", file: `${id}.mp4`, frames: 9, detail: "9 frames" } });
+  const cases = [mk("a-l1", 1, "pass"), mk("b-l1", 1, "false_done"), mk("a-l4", 4, "blocked"), mk("b-l4", 4, "pass")];
+  assert.deepEqual(levelTotals(cases).map((l) => [l.level, l.n, l.pass, l.rate, l.falseDone, l.blocked]), [[1, 2, 1, "50 %", 1, 0], [4, 2, 1, "50 %", 0, 1]]);
+  const input = { date: "2026-12-15", appUrl: "http://localhost:1", extId: "e", keyPresent: true, freeMode: true, stopFinal: true, preflight: [], plumbing: [], cases, ownerTodo: [],
+    appConfig: { models: { page: "claude-opus-5-5", label: "small" }, tier: "accurate", qualityFirst: true, leanShots: true, freeDefault: true, env: { MODEL_SMALL: "claude-haiku" } } };
+  const md = renderReport(input);
+  assert.match(md, /## App config used[\s\S]*Quality mode \(QUALITY_FIRST\) \| ON[\s\S]*Model tier \(FINORCH_MODEL_TIER\) \| accurate[\s\S]*Stop before final submit \(demo user\) \| ON[\s\S]*\| page \| claude-opus-5-5 \|/);
+  assert.ok(md.indexOf("App config used") < md.indexOf("## Cases"), "config at the top");
+  assert.match(md, /2 of 4 cases passed; 1 false done/);
+  assert.match(md, /\| 1 clear \| 2 \| 1 \| 50 % \| 1 \| 0 \|/);
+  assert.match(md, /\| 4 very weak \| 2 \| 1 \| 50 % \| 0 \| 1 \|/);
+  assert.match(md, /\| b-l1 \| 1 \| false_done \| Played \/ it \| NO: video playing \| 1 \| 120 \| b-l1\.mp4 \| 1\.0 s \|/);
+  const j = JSON.parse(reportJson(input)) as { summary: { falseDone: number; levels: { level: number }[] }; cases: unknown[] };
+  assert.equal(j.summary.falseDone, 1);
+  assert.equal(j.summary.levels.length, 2);
+  assert.equal(j.cases.length, 4);
+});
+
+test("live film: missing site frames are filled from neighbours; ffmpeg puts app and site side by side", async () => {
+  assert.deepEqual(fillPlan(4, new Set([2]), null), [["0002-b.jpg", "0001-b.jpg"], ["0002-b.jpg", "0003-b.jpg"], ["0002-b.jpg", "0004-b.jpg"]]);
+  assert.deepEqual(fillPlan(2, new Set(), "/x/blank.jpg"), [["/x/blank.jpg", "0001-b.jpg"], ["/x/blank.jpg", "0002-b.jpg"]]);
+  assert.deepEqual(fillPlan(2, new Set(), null), []);
+  const args = ffmpegArgs("/f", "/o/c.mp4", { fps: 2, w: 640, h: 450, codec: "libx264" });
+  assert.ok(args.join(" ").includes("-framerate 2 -i /f/%04d-a.jpg") && args.join(" ").includes("hstack=inputs=2") && args.at(-1) === "/o/c.mp4");
+  if (!hasFfmpeg()) return; // the encode itself needs ffmpeg on the machine
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "live-film-"));
+  const src = path.join(dir, "src.jpg");
+  spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240", "-frames:v", "1", src]);
+  const shooter = { screenshot: async (o: { path: string }) => { fs.copyFileSync(src, o.path); } };
+  const film = new CaseFilm(dir, "c1", { everyMs: 60, maxFrames: 3, panelW: 160, panelH: 120 });
+  let siteUp = false;
+  film.start(() => shooter, () => (siteUp ? shooter : null));
+  await new Promise((r) => setTimeout(r, 100));
+  siteUp = true;
+  await new Promise((r) => setTimeout(r, 300));
+  const r = await film.stop();
+  assert.equal(r.how, "mp4", r.detail);
+  assert.equal(r.frames, 3, "capped");
+  assert.ok(fs.statSync(path.join(dir, "c1.mp4")).size > 0);
+  assert.equal(fs.existsSync(film.frameDir), false, "frames removed after a good encode");
+  fs.rmSync(dir, { recursive: true, force: true });
 });

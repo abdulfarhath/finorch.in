@@ -1,7 +1,25 @@
 // The live report (docs/review/live/<date>.md): one section per case with per-step timings, model calls and the
 // failure reason. Plain words; never a key, a value typed into a site, or a page's personal data.
 
-export type Verdict = "pass" | "fail" | "stuck" | "blocked" | "timeout" | "error" | "not-run";
+// false_done (15 Dec 2026): FINORCH said done, but its own site tab does not show the result (tab.ts).
+export type Verdict = "pass" | "fail" | "false_done" | "stuck" | "blocked" | "timeout" | "error" | "not-run";
+
+/** The tab check's result, as tab.ts gives it. */
+export interface TabRow { found: boolean; url: string; ok: boolean; detail: string; wall: string | null }
+/** The case's side-by-side film (video.ts). */
+export interface FilmRow { how: "mp4" | "frames" | "none"; file: string | null; frames: number; detail: string }
+
+/** The app config the run used (read from the app's own code with the app's env; never a key). */
+export interface AppConfig {
+  models: Record<string, string>;
+  tier: string;
+  qualityFirst: boolean;
+  leanShots: boolean;
+  freeDefault: boolean;
+  /** MODEL_SMALL / MODEL_LARGE and the like, as set in the env (model names, not secrets). */
+  env: Record<string, string>;
+  error?: string;
+}
 
 export interface StepRow { at: number; stepId: string; ok: boolean; method: string; failure: string | null; ms: number | null; aiTurns: number | null }
 export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number }
@@ -9,6 +27,8 @@ export interface CardRow { at: number; role: string; kind: string; text: string 
 
 export interface CaseResult {
   id: string;
+  /** Prompt level 1 clear .. 4 very weak (cases.ts). */
+  level: number;
   order: string;
   outcome: string;
   verdict: Verdict;
@@ -21,6 +41,12 @@ export interface CaseResult {
   cards: CardRow[];
   pressed: string[];
   urls: string[];
+  /** FINORCH's final words. */
+  answer?: string;
+  tab?: TabRow | null;
+  video?: FilmRow | null;
+  /** The file the harness gave FINORCH through the app's own "attach file" (not through the site). */
+  attached?: string;
 }
 
 export interface Preflight { host: string; ok: boolean; detail: string }
@@ -31,6 +57,9 @@ export interface ReportInput {
   extId: string;
   keyPresent: boolean;
   freeMode: boolean | null;
+  /** The demo user's "Stop before final submit" (users.settings.stopFinal; unset = ON). */
+  stopFinal?: boolean | null;
+  appConfig?: AppConfig | null;
   preflight: Preflight[];
   plumbing: { what: string; ok: boolean; detail: string }[];
   cases: CaseResult[];
@@ -41,27 +70,65 @@ const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /** One table cell: no pipes or new lines. */
 export const cell = (t: string, max = 160) => t.replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
 
+const tokens = (c: CaseResult) => c.calls.reduce((a, x) => a + x.inT + x.outT, 0);
+const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)} %` : "-");
+const tabCell = (t: TabRow | null | undefined) => (!t ? "-" : !t.found ? "no tab" : `${t.ok ? "ok" : "NO"}: ${t.detail}${t.wall ? ` [wall: ${t.wall}]` : ""}`);
+const videoCell = (v: FilmRow | null | undefined) => (!v?.file ? "-" : v.how === "mp4" ? v.file : `${v.file} (frames)`);
+
+/** Totals per prompt level: cases, passes, pass rate, false-done and blocked counts. Pure. */
+export function levelTotals(cases: CaseResult[]): { level: number; n: number; pass: number; falseDone: number; blocked: number; rate: string }[] {
+  const lv = [...new Set(cases.map((c) => c.level))].sort((a, b) => a - b);
+  return lv.map((level) => {
+    const at = cases.filter((c) => c.level === level);
+    const pass = at.filter((c) => c.verdict === "pass").length;
+    return { level, n: at.length, pass, falseDone: at.filter((c) => c.verdict === "false_done").length, blocked: at.filter((c) => c.verdict === "blocked").length, rate: pct(pass, at.length) };
+  });
+}
+
+export const LEVEL_NAME: Record<number, string> = { 1: "clear", 2: "average", 3: "weak", 4: "very weak" };
+
 export function renderReport(r: ReportInput): string {
   const out: string[] = [];
   const passed = r.cases.filter((c) => c.verdict === "pass").length;
+  const falseDone = r.cases.filter((c) => c.verdict === "false_done").length;
   out.push(`# Live real-site test, ${r.date}`, "");
   out.push(`Harness: \`scripts/live/run.sh\` (code in \`apps/simulator/src/live/\`). App ${r.appUrl}, extension id \`${r.extId}\`, free mode ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"}, Anthropic key ${r.keyPresent ? "present" : "MISSING"}.`, "");
-  out.push(`**Result: ${passed} of ${r.cases.length} cases passed.**`, "");
+  out.push("## App config used", "");
+  const cfg = r.appConfig;
+  if (!cfg) out.push("Not read.", "");
+  else {
+    if (cfg.error) out.push(`Could not read the app's config: ${cell(cfg.error, 300)}`, "");
+    out.push("| Setting | Value |", "|---|---|");
+    out.push(`| Quality mode (QUALITY_FIRST) | ${cfg.qualityFirst ? "ON" : "OFF"} |`, `| Model tier (FINORCH_MODEL_TIER) | ${cfg.tier} |`, `| Lean screenshots (QUALITY_SHOTS) | ${cfg.leanShots ? "yes" : "every step"} |`);
+    out.push(`| Free mode (demo user) | ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"} (default for a new user: ${cfg.freeDefault ? "ON" : "OFF"}) |`);
+    out.push(`| Stop before final submit (demo user) | ${r.stopFinal == null ? "unknown" : r.stopFinal ? "ON" : "OFF"} |`);
+    for (const [k, v] of Object.entries(cfg.env)) out.push(`| ${cell(k, 60)} | ${cell(v, 80)} |`);
+    out.push("", "| Step role | Model |", "|---|---|");
+    for (const [role, m] of Object.entries(cfg.models)) out.push(`| ${role} | ${m === "small" ? "small (the app's default pick: ai_models row / MODEL_SMALL)" : m} |`);
+    out.push("");
+  }
+  out.push(`**Result: ${passed} of ${r.cases.length} cases passed; ${falseDone} false done (FINORCH said done, the tab did not show it).**`, "");
   if (r.ownerTodo.length) {
     out.push("## What the owner must do", "");
     for (const t of r.ownerTodo) out.push(`- ${t}`);
     out.push("");
   }
-  out.push("## Plumbing", "", "| Check | OK | Detail |", "|---|---|---|");
+  out.push("## Totals per prompt level", "", "| Level | Cases | Passed | Pass rate | False done | Blocked |", "|---|---|---|---|---|---|");
+  for (const l of levelTotals(r.cases)) out.push(`| ${l.level} ${LEVEL_NAME[l.level] ?? ""} | ${l.n} | ${l.pass} | ${l.rate} | ${l.falseDone} | ${l.blocked} |`);
+  out.push("", "## Plumbing", "", "| Check | OK | Detail |", "|---|---|---|");
   for (const p of r.plumbing) out.push(`| ${cell(p.what)} | ${p.ok ? "yes" : "NO"} | ${cell(p.detail, 300)} |`);
   out.push("", "## Site reach (from the test browser, through the container's proxy)", "", "| Host | Reached | Detail |", "|---|---|---|");
   for (const p of r.preflight) out.push(`| ${p.host} | ${p.ok ? "yes" : "NO"} | ${cell(p.detail, 200)} |`);
-  out.push("", "## Cases", "", "| Case | Verdict | Time | Model calls | Steps | Reason |", "|---|---|---|---|---|---|");
-  for (const c of r.cases) out.push(`| ${c.id} | ${c.verdict} | ${s(c.ms)} | ${c.calls.length} | ${c.steps.length} | ${cell(c.reason)} |`);
+  out.push("", "## Cases", "", "| Case | Level | Verdict | FINORCH words | Tab check | Model calls | Tokens | Video | Time |", "|---|---|---|---|---|---|---|---|---|");
+  for (const c of r.cases)
+    out.push(`| ${c.id} | ${c.level} | ${c.verdict} | ${cell(c.answer ?? "", 120) || "-"} | ${cell(tabCell(c.tab), 140)} | ${c.calls.length} | ${tokens(c)} | ${cell(videoCell(c.video), 60)} | ${s(c.ms)} |`);
   for (const c of r.cases) {
-    out.push("", `### ${c.id}: ${c.verdict}`, "", `Order: "${cell(c.order, 300)}"`, "", `Allowed outcome: ${c.outcome}`, "");
+    out.push("", `### ${c.id}: ${c.verdict}`, "", `Level ${c.level} (${LEVEL_NAME[c.level] ?? "?"}). Order: "${cell(c.order, 300)}"`, "", `Allowed outcome: ${c.outcome}`, "");
     out.push(`Reason: ${c.reason}`, "");
     out.push(`Runs: ${c.runIds.join(", ") || "none"}; last status ${c.runStatus ?? "-"}; time ${s(c.ms)}.`);
+    if (c.tab) out.push("", `Tab check: ${tabCell(c.tab)}${c.tab.url ? ` (\`${cell(c.tab.url, 120)}\`)` : ""}`);
+    if (c.video) out.push("", `Video: ${c.video.file ?? "none"} (${c.video.detail})`);
+    if (c.attached) out.push("", `File: ${c.attached}.`);
     if (c.pressed.length) out.push(`Harness pressed for the owner: ${c.pressed.map((p) => `"${cell(p, 60)}"`).join(", ")}.`);
     if (c.steps.length) {
       out.push("", "| t | Step | OK | How | Failure | Step ms | AI turns |", "|---|---|---|---|---|---|---|");
@@ -81,6 +148,18 @@ export function renderReport(r: ReportInput): string {
   }
   out.push("");
   return out.join("\n");
+}
+
+/** report.json: the report input plus the per-level totals and the false-done count (RegExps as strings). */
+export function reportJson(r: ReportInput): string {
+  const summary = {
+    cases: r.cases.length,
+    passed: r.cases.filter((c) => c.verdict === "pass").length,
+    falseDone: r.cases.filter((c) => c.verdict === "false_done").length,
+    blocked: r.cases.filter((c) => c.verdict === "blocked").length,
+    levels: levelTotals(r.cases),
+  };
+  return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);
 }
 
 /** A stored chat card (`messages.card`, template `{t, v, data}`) as its kind and plain words. */
