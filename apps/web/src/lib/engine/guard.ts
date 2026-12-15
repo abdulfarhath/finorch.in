@@ -27,6 +27,23 @@ export function loadDecision(x: { waits: number | undefined; controls: number; l
 }
 
 /**
+ * Live runs 5 and 6 (myntra-shoes, L1): the site answered the browser with an error document ("Oops! Something went wrong",
+ * no control at all) and the run waited ~40 s, then said "I can't read this page yet. Open or reload it", as if the page
+ * were still loading. A main document with an HTTP error status (4xx / 5xx, from the extension's navigation entry: a code
+ * fact, no page text) and no control has loaded: it is the site's refusal or failure. After a short wait (the first few
+ * looks, so a page that draws itself after an error status still gets its chance), the run says so plainly and stops.
+ */
+export const SITE_ERROR_WAITS = 4;
+export function siteErrorStop(x: { status: number | undefined; controls: number; waits: number | undefined }): boolean {
+  return x.status !== undefined && x.status >= 400 && x.controls === 0 && (x.waits ?? 0) >= SITE_ERROR_WAITS;
+}
+/** Plain words for the user (`site` is a host name): what the site answered, that FINORCH does not get round it. */
+export function siteErrorMessage(site: string, status: number): string {
+  const said = status === 403 || status === 401 ? "it refused this browser" : status === 429 ? "it says there are too many requests" : status >= 500 ? "the site reports a fault on its side" : "the page is not there";
+  return `${site} answered with an error page (HTTP ${status}): ${said}. The page shows nothing to work on, so this run stopped here. Try again later, or open the site yourself.`;
+}
+
+/**
  * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
  * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
  * D-fixg: replay and the self-heal use the same numbers as training (they used to act on the empty page).

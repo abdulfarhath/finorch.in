@@ -70,7 +70,7 @@ import {
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
-import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
 import { openQuestion } from "../open-question";
@@ -442,6 +442,11 @@ async function advance(l: Live): Promise<void> {
       const controls = actionableCount(snap);
       const n = tr.loadWaits ?? 0;
       const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, doc: l.rawDoc });
+      // Live run 6 (myntra): an error document (HTTP 4xx / 5xx, no control) is the site's answer, not a page still loading.
+      if ((d === "wait" || d === "cant_read") && l.status !== undefined && siteErrorStop({ status: l.status, controls, waits: n })) {
+        console.log(`training: run ${l.runId} site error page (HTTP ${l.status}, 0 controls) on ${l.host ?? "the site"}: stopped`);
+        return pauseWith(l, siteErrorMessage(pageHost(l.host) ?? l.host ?? "This site", l.status), "UNKNOWN");
+      }
       if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));
       if (d === "wait") {
         await db(l, async (t) => {

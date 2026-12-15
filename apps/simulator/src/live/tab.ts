@@ -102,8 +102,14 @@ export function wallReason(s: WallSigns): string | null {
   if (/accounts\.google\.com\/(v3\/)?signin|\/ServiceLogin/i.test(s.url)) return "a Google sign-in page";
   if (/google\.[a-z.]+\/sorry\//i.test(s.url)) return "Google's unusual-traffic page";
   const m = s.text.match(WALL_WORDS);
-  return m ? `the page says "${m[0]}"` : null;
+  if (m) return `the page says "${m[0]}"`;
+  // Live runs 5 and 6 (myntra): the site's own short error page in place of the site ("Oops! Something went wrong / Please
+  // contact your administrator", "Access Denied"): the site refused or failed, not FINORCH. Only a near-empty page counts.
+  const e = s.text.trim().length <= ERROR_PAGE_MAX ? s.text.match(ERROR_PAGE_WORDS) : null;
+  return e ? `the site's own error page ("${e[0]}")` : null;
 }
+const ERROR_PAGE_MAX = 300;
+const ERROR_PAGE_WORDS = /oops!? something went wrong|access denied|403 forbidden|^forbidden$|service unavailable|502 bad gateway|you don'?t have permission to access/im;
 
 export async function detectWall(tab: Tab): Promise<string | null> {
   return wallReason(await wallSigns(tab));

@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
-import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, siteErrorMessage, siteErrorStop, SITE_ERROR_WAITS, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 
 const RUN = "0190a000-0000-7000-8000-000000000031";
 
@@ -85,4 +85,19 @@ test("live run 5: the final check is told, as a code fact, that the tab is a raw
   const raw = finalIntent("httpbin form submit", true);
   assert.match(raw, /^The whole task is finished: httpbin form submit \(Code fact: the tab now shows a plain JSON \/ text document/);
   assert.ok(raw.length < 400);
+});
+
+// Live runs 5 and 6 (myntra-shoes, L1): the site sent an error document (no control); the run waited ~40 s and then said
+// "I can't read this page yet. Open or reload it", as if it were loading. An HTTP error status with no control stops plainly.
+test("run 6: an error document (HTTP 4xx/5xx, no control) stops with the site's answer after a short wait, never 'can't read yet'", () => {
+  assert.equal(siteErrorStop({ status: 403, controls: 0, waits: 0 }), false, "the first looks still wait (a page may draw itself)");
+  assert.equal(siteErrorStop({ status: 403, controls: 0, waits: SITE_ERROR_WAITS }), true);
+  assert.equal(siteErrorStop({ status: 503, controls: 0, waits: 9 }), true);
+  assert.equal(siteErrorStop({ status: 200, controls: 0, waits: 9 }), false, "a 200 page with no control is the loading wait's");
+  assert.equal(siteErrorStop({ status: undefined, controls: 0, waits: 9 }), false, "no status: no claim");
+  assert.equal(siteErrorStop({ status: 404, controls: 3, waits: 9 }), false, "a 404 page with controls is acted on");
+  const m = siteErrorMessage("www.myntra.com", 403);
+  assert.match(m, /^www\.myntra\.com answered with an error page \(HTTP 403\): it refused this browser\./);
+  assert.ok(!m.includes(CANT_READ));
+  assert.match(siteErrorMessage("x.test", 502), /fault on its side/);
 });

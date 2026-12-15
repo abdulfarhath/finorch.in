@@ -176,6 +176,9 @@ test("live tabs: bot checks and sign-in walls are recognised; an ordinary page i
   assert.match(wallReason({ ...s, frames: ["https://newassets.hcaptcha.com/captcha/v1/x"] }) ?? "", /captcha/);
   assert.match(wallReason({ ...s, url: "https://www.google.com/sorry/index?continue=x" }) ?? "", /unusual-traffic/);
   assert.equal(wallReason({ ...s, text: "Jai Ho · A. R. Rahman · 300M views" }), null);
+  // Live runs 5 and 6 (myntra-shoes): the site's own near-empty error page is the site's refusal, labelled blocked.
+  assert.match(wallReason({ ...s, url: "https://www.myntra.com/", text: "Oops! Something went wrong\nPlease contact your administrator" }) ?? "", /error page/);
+  assert.equal(wallReason({ ...s, text: `Oops! Something went wrong ${"a long article about errors ".repeat(20)}` }), null, "a page with content is no error page");
 });
 
 test("live tabs: readOnly reads through page.evaluate only, with a time cap; runTabCheck adds the wall", async () => {
