@@ -16,7 +16,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, runValueRows, sql, type Tx,
+  putRunValue, saveRunFeedback, openFeedbackAsk, saveFeedbackNote, setFeedbackAsk, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, runValueRows, sql, type Tx,
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
@@ -81,6 +81,7 @@ import { freeMode } from "@/lib/policy";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { saveCardResult, saveDraft, SaveRefused, updateFromDraft, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
+import { takeFeedbackNote } from "@/lib/message-feedback";
 import { chatContext, siteKey } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
 import { SessionActionError, addAskedValue, filledValueNames } from "@/lib/sessions";
@@ -156,7 +157,35 @@ async function orderWords(input: unknown, chip: boolean): Promise<ChatResult> {
   const { text, agentId, sessionId, chatId } = p.data;
   // D-rev22 (5): the event id is the user message's id (the order box sends one per submit; a resubmit is one event).
   const msgId = p.data.messageId ?? randomUUID();
+  // Panel feature 2: typed words right after a 👎 question are its note (kept, answered, never passed on as an order).
+  const noted = chip ? null : await feedbackNote({ sessionId, chatId }, text, msgId);
+  if (noted) return paths({ chatId: noted });
   return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${msgId}`, text, ...(chip ? { chip: true as const } : {}) }), { agentId, msgId });
+}
+
+/**
+ * Panel feature 2: when the chat's newest message is a 👎 question, these words are the note (lib/message-feedback.ts).
+ * The words event is claimed, so a resubmit of the same message is not taken as an order. The chat id, or null.
+ */
+async function feedbackNote(where: Where, text: string, msgId: string): Promise<string | null> {
+  try {
+    return await withRequestUser(async (tx, user) => {
+      const c = await chatFor(tx, user, where);
+      const said = await takeFeedbackNote(text, {
+        open: () => openFeedbackAsk(tx, c),
+        save: (id, note) => saveFeedbackNote(tx, id, note),
+        appendUser: (t) => appendCard(tx, user.id, "user", textCard(t), { chatId: c, id: msgId }),
+        reply: (t, id) => appendCard(tx, user.id, "assistant", textCard(t), { chatId: c, by: "code", id }),
+        setAsk: (id, askId) => setFeedbackAsk(tx, id, askId),
+      });
+      if (!said) return null;
+      await claimEvent(tx, c, `w:${msgId}`);
+      return c;
+    });
+  } catch (e) {
+    if (e instanceof ChatNotFound) return null; // controlChat says so in the usual way
+    throw e;
+  }
 }
 
 /** loop 7.2: the dispatch event of the router's pick (agents, the picked agent's subagents; ids and names only). */
