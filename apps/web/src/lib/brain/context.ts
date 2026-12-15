@@ -44,6 +44,8 @@ export type BrainRun = {
   secretField?: boolean;
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
   refused?: "bot_wall" | "edit_blocked";
+  /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
+  endPage?: { host: string; heading?: string };
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -424,12 +426,36 @@ function pageData(f: BrainFacts, isValue?: IsValue): string {
   const r = f.run;
   if (!r) return "(none)";
   const lines: string[] = [];
+  // Live run 7: the page a done run ended on, first (the cap never cuts it): the done sentence names it.
+  if (r.status === "done" && r.endPage) lines.push(`page open at the end: ${r.endPage.heading ? `${pageItem(r.endPage.heading, isValue, 100)} on ` : ""}${pageItem(r.endPage.host, isValue, 80)}`);
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
   if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (action and value label by code; element name from the page): ${pageItem(r.lastStep, isValue, 120)}`);
   if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(stepWords(r.waitingFor.intent), isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;
+}
+
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Live run 7 (wiki-open-l2: "The task ended. Check your Wikipedia tab for the article."): the line code adds to a done
+ * sentence that does not name the page the run ended on: "The page open now is “Charminar” (en.wikipedia.org)." The
+ * heading and host pass `blind` (a value-like or secret-like heading gives no line). null: nothing to add.
+ */
+export function endPageLine(r: BrainRun | null | undefined, reply: string, valueCheck?: IsValue, goal?: string | null): string | null {
+  const isValue = exceptOrder(valueCheck, goal); // the order's own words ("charminar") are the task, as in brainVars
+  const p = r?.status === "done" ? r.endPage : undefined;
+  const heading = p?.heading?.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!p || !heading) return null;
+  // Any change `blind` makes (a PII shape, a digit run, a secret word, a stored value) means: no line at all.
+  if (blind(heading, isValue, 200) !== heading || blind(p.host, isValue, 200) !== p.host) return null;
+  const h = heading.replace(/[<>{}`"“”[\]]/g, " ").replace(/\s+/g, " ").trim();
+  if (!h || words(reply).includes(words(h))) return null; // nothing left, or the sentence names it already
+  // Page text that asks for or names a secret ("Enter your OTP") is never repeated to the user by code.
+  if (asksForSecret(h) || hintHasSecret(h) || /\b(?:otp|password|passcode|pin|cvv|captcha|card number)\b/i.test(h)) return null;
+  const line = `The page open now is “${h}” (${p.host}).`;
+  return asksForSecret(line) ? null : line;
 }
 
 /** User lines that were never kept or were masked: never sent again (their place in the chat is dropped). */

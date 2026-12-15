@@ -4,6 +4,8 @@
  *   stopped on "Give your email on the card": the chat masked the email (D-rev10: not claimed as the user's own) and the run
  *   had no value for it. A field word right before the value now claims it for THIS order's run only: typed into that
  *   field, never saved to the profile, never shown to the model, "••••" in the thread as before.
+ * - wiki-open-l2: the right article was open but the done line was "The task ended. Check your Wikipedia tab for the article.".
+ *   The done sentence now names the page the run ended on (end-page.ts, brain.md 2.8.3, code's line in brainSentence).
  */
 import "../harness/env";
 import assert from "node:assert/strict";
@@ -106,4 +108,49 @@ scenario("order7:bare-email-with-no-field-word-is-still-asked", ROW, async (w) =
   assert.ok(asks.some((a) => a.includes("session.email")), `the run asks for the email: ${asks.join(" | ")}`);
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "nothing submitted without it");
   assert.equal(run.status, "waiting_human");
+});
+
+// Live run 7 (wiki-open-l2): the right article was open but the done line was "The task ended. Check your Wikipedia tab for
+// the article.". The run notes the page it ended on (end-page.ts); the brain's done sentence names it (a vague one gets code's line).
+const WIKI = "wiki.test";
+const ARTICLE = `<!doctype html><html><head><title>Charminar - Wikipedia</title></head><body><nav><h2>Main menu</h2><a href="/wiki/Main_Page">Main page</a>
+<a href="/wiki/Help">Help</a><form action="/w/index.php"><input type="search" name="search" aria-label="Search Wikipedia"><button>Search</button></form><h2>Contents</h2></nav>
+<main><h1>Charminar</h1><p>The Charminar is a monument and mosque in Hyderabad, built in 1591.</p><a href="/wiki/Hyderabad">Hyderabad</a>
+<a href="/wiki/Qutb_Shahi_dynasty">Qutb Shahi dynasty</a><h2>History</h2><p>It was built by Muhammad Quli Qutb Shah.</p></main></body></html>`;
+/** The search result page the run starts on: a link to the article. */
+const RESULTS = `<!doctype html><html><head><title>Search results - Wikipedia</title></head><body><main><h1>Search results</h1>
+<form action="/w/index.php"><input type="search" name="search" aria-label="Search Wikipedia" value="charminar"><button>Search</button></form>
+<ul><li><a href="/wiki/Charminar">Charminar</a> monument in Hyderabad</li><li><a href="/wiki/Hyderabad">Hyderabad</a> city in India</li></ul></main></body></html>`;
+
+scenario("order7:done-line-names-the-opened-page", {
+  invariants: { skip: ["I6"] },
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: WIKI, url: `https://${WIKI}/w/index.php?search=charminar`, sure: true }] }),
+      explore_act: (req: ModelRequest) => {
+        const v = viewOf(req);
+        if (v.noPage) return { op: "OPEN", url: `https://${WIKI}/w/index.php?search=charminar`, reason: "search charminar" };
+        if (v.url.startsWith("/wiki/")) return { op: "DONE", reason: "the article is open" };
+        // A result link's words are page text seen once (a shape only in the value-blind table): the first result.
+        const link = v.rows.find((r) => r.role === "link");
+        return link ? { op: "CLICK", target_id: link.id, reason: "open the article" } : { op: "STUCK", reason: "no result" };
+      },
+    },
+    // The live model's own vague words, for the done event; the order starts a learning run.
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith("search charminar") ? intentReply(req, { intent: "new_order", order: msg }, { steps: ["Open Wikipedia", "Open the article"] }) : null),
+  },
+}, async (w) => {
+  w.browser.serve(WIKI, ({ url }) => ({ html: url.pathname.startsWith("/wiki/") ? ARTICLE : RESULTS }));
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: WIKI, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() }).onConflictDoNothing();
+  const base = w.model.policy("brain_reply")!;
+  w.model.use({ brain_reply: (req) => (tagOf(req.text, "event") === "done" ? { reply: "The task ended. Check your Wikipedia tab for the article.", intent: { intent: "question" }, tools: [] } : base(req)) });
+  await w.human.say("search charminar on wiki.test and open the article");
+  await w.idle();
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done", `the run ended done (${run.status}): ${JSON.stringify((await w.human.cards()).map((c) => [c.t, c.data]))}`);
+  const done = w.model.log.filter((r) => r.tool === "brain_reply" && tagOf(r.text, "event") === "done");
+  assert.equal(done.length, 1, "one done sentence");
+  assert.match(tagOf(done[0]!.text, "page_data"), /page open at the end: "Charminar" on "wiki\.test"/, "the model is told the page");
+  const texts = (await w.human.cards()).filter((c) => c.t === "text").map((c) => String(c.data.markdown ?? ""));
+  assert.ok(texts.some((t) => t === "The task ended. Check your Wikipedia tab for the article. The page open now is “Charminar” (wiki.test)."), `the done line names the page: ${JSON.stringify(texts)}`);
 });

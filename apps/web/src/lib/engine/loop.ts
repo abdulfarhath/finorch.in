@@ -97,6 +97,7 @@ import { draftNames, isDraftGate, isUserStepKind, userStepFacts } from "./gate-c
 import { gateCardOpen, settleGateCards } from "../cards/gate-card-state";
 import { actionableCount, CANT_READ, failedOnLoadingPage, loadDecision, markRepair, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, showsGate } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
+import { endPageOf, noteEndPage } from "../brain/end-page";
 import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
@@ -946,6 +947,7 @@ async function steps(st: RunState): Promise<void> {
         await ownerSubmitCardIfOwed(t, st); // D-integ-review2: the owner's way out of an owed Submit
         return r;
       });
+      noteEndPage(st.runId, endPageOf(snap, st.host)); // live run 7: the done sentence names the page the tab shows
       brainEventLater(st.userId, st.runId, "done"); // M10 I8
       return notify(st.runId, run.status);
     }

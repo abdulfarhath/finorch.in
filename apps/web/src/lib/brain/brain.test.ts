@@ -362,6 +362,44 @@ test("I8 event: one sentence from the brain, value-blind; an AI error gives null
   assert.equal(await brainSentence(facts(review, { event: "done" }), isValue, fakeThink(log, new AiError("api", "x"))), null);
 });
 
+// Live run 7 (wiki-open-l2): "The task ended. Check your Wikipedia tab for the article." named no page. A done run's last page
+// (host + main heading, end-page.ts) is in <page_data>, brain.md 2.8.3 says to name it, and code adds one line when the
+// sentence does not.
+const wikiDone: BrainRun = { status: "done", mode: "training", done: ["search charminar", "open the article"], endPage: { host: "en.wikipedia.org", heading: "Charminar" } };
+
+test("live run 7: a done sentence names the page the run ended on (prompt fact, and code's line when the model leaves it out)", async () => {
+  const goal = { goal: "search charminar on wikipedia and open the article", site: "www.wikipedia.org" };
+  let log = newLog();
+  let s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "The task ended. Check your Wikipedia tab for the article.", tools: [] }));
+  assert.equal(s!.text, "The task ended. Check your Wikipedia tab for the article. The page open now is “Charminar” (en.wikipedia.org).");
+  assert.match(log.prompts[0]!.page!, /page open at the end: "Charminar" on "en\.wikipedia\.org"/);
+  assert.match(promptText(log.prompts[0]!), /When the event is done, say what I did and name the page or item/);
+  assertBlind(log.prompts[0]!);
+  // The heading is a stored value that the order itself names ("charminar" as the search term): the order's words pass.
+  const charminar = (w: string) => w.trim().toLowerCase() === "charminar" || isValue(w);
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), charminar, fakeThink(newLog(), { reply: "The task ended.", tools: [] }));
+  assert.equal(s!.text, "The task ended. The page open now is “Charminar” (en.wikipedia.org).");
+  // The model named it: nothing added.
+  log = newLog();
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "I opened the Charminar article on Wikipedia.", tools: [] }));
+  assert.equal(s!.text, "I opened the Charminar article on Wikipedia.");
+  // Not done, no heading, or a heading that holds a value / PII / a digit run / a secret word: no line, no page fact.
+  const cases: BrainRun[] = [
+    { ...wikiDone, status: "failed" }, { ...wikiDone, endPage: { host: "en.wikipedia.org" } }, { ...wikiDone, endPage: undefined },
+    { ...wikiDone, endPage: { host: "crm.test", heading: `Hello ${STORED}` } }, { ...wikiDone, endPage: { host: "crm.test", heading: `PAN ${PAN}` } },
+    { ...wikiDone, endPage: { host: "bank.test", heading: "Order 123456789 placed" } }, { ...wikiDone, endPage: { host: "x.test", heading: "Enter your OTP" } },
+  ];
+  for (const run of cases) {
+    log = newLog();
+    s = await brainSentence(facts(run, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "The task ended.", tools: [] }));
+    assert.equal(s!.text, "The task ended.", JSON.stringify(run.endPage ?? run.status));
+    assertBlind(log.prompts[0]!);
+  }
+  // Another event never gets the line.
+  s = await brainSentence(facts(wikiDone, { ...goal, event: "stuck" }), isValue, fakeThink(newLog(), { reply: "I am stuck.", tools: [] }));
+  assert.equal(s!.text, "I am stuck.");
+});
+
 test("text card `buttons`: code may store up to 4 template actions (M12 J8); an AI card with buttons fails its check", async () => {
   const { parseTemplate } = await import("../../components/templates/parse");
   const run = "0190a000-0000-7000-8000-000000000001";
