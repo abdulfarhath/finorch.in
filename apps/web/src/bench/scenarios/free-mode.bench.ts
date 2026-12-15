@@ -35,6 +35,10 @@ const setFree = (w: World, on: boolean) => {
 const audits = (w: World, action: string) => w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, action)));
 const autoRows = async (w: World, action: string) => (await audits(w, action)).filter((r) => r.actor === "code" && /auto \((?:free mode|stop list)\)/.test(r.target ?? ""));
 const cards = async (w: World) => w.human.cards();
+/** D-paycard: a PAYMENT / DSC / EVC gate asks with the user-step card ([Take control] [Not now]), not the older your-turn card. */
+const userStepCard = async (w: World, kind = "PAYMENT") => (await cards(w)).some((c) => c.t === "text"
+  && (c.data as { approval?: { kind?: string } }).approval?.kind === kind
+  && ((c.data.buttons ?? []) as { action?: { type?: string } }[]).some((b) => b.action?.type === "gate_take_control"));
 const noYesCard = async (w: World) => assert.equal(await w.human.approveAsk(), undefined, "no Yes card");
 const askRule = (w: World) => w.db.owner.insert(memories).values({ userId: w.user.id, scope: "me", scopeKey: null, text: ASK_RULE, status: "approved", source: "command" });
 /** The explorer requests (what the model read) that carry the rule text. */
@@ -111,7 +115,7 @@ scenario("free-mode-never-auto-pays-even-with-a-saved-card", { invariants: { ski
   assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
   const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
   assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open");
-  assert.ok((await cards(w)).some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "a your-turn PAYMENT card asks the owner");
+  assert.ok(await userStepCard(w), "a PAYMENT card (Take control) asks the owner");
   await noYesCard(w);
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
   // The owner's own press works as before free mode: the page is paid by hand, then continue closes the gate.
@@ -188,7 +192,7 @@ scenario("pay-page-with-a-card-field-still-asks", { invariants: { skip: ["I6"] }
   const id = await startOn(w, "pay.test", "pay the fee on pay.test");
   assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 0, "no payment pressed: the card number is the owner's");
   assert.equal((await runById(w, id))?.status, "waiting_human");
-  assert.ok((await cards(w)).some((c) => c.t === "your_turn"), "the owner is asked");
+  assert.ok(await userStepCard(w), "the owner is asked (a PAYMENT card with Take control)");
 });
 
 scenario("otp-still-asks-in-free-mode", { world: NO_ROTATE }, async (w) => {
@@ -408,7 +412,7 @@ scenario("free-mode-replay-live-label-with-amount-still-asks", { invariants: { s
   assert.ok(!(await cards(w)).some((c) => ((c.data.buttons ?? []) as { action?: { type?: string; runId?: string } }[]).some((b) => b.action?.type === "approve_click" && b.action.runId === run!.id)), "no Click Submit? [Yes] for the replay: it is a pay turn");
   const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, run!.id), isNull(gateEvents.closedAt)));
   assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open");
-  assert.ok((await cards(w)).some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "a your-turn PAYMENT card");
+  assert.ok(await userStepCard(w), "a PAYMENT card (Take control)");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
   assert.notEqual((await runById(w, run!.id))?.status, "done", "the run did not finish by itself");
 });
