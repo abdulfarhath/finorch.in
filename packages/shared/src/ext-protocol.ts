@@ -91,6 +91,12 @@ export const zDoExtra = z.object({
    */
   shot_ids: z.array(z.int().min(0)).max(20000).optional(),
   shot_sig: zHash.optional(),
+  /**
+   * Run 4: with an OPEN: the server takes the run's own tab back from an outside page that the run's own act led it to (a
+   * link to another site). The worker navigates the run tab it remembers even though that tab is away (a pinned run too),
+   * to the allowed URL of this OPEN only; never another tab, never a host off the allow-list.
+   */
+  back: z.literal(true).optional(),
 });
 export type DoExtra = z.infer<typeof zDoExtra>;
 

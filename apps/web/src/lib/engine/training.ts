@@ -28,11 +28,11 @@ import {
   runValueHashes, runFileSlots, detachStepFiles, dbNowMs,
 } from "@orchesh/db";
 import {
-  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, usernameNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, sameRegistrableSite, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, usernameNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -191,6 +191,10 @@ interface Live {
   orderTried?: Set<string>;
   /** 9 Dec: the op of the last act sent since the last snapshot (a page that left the site after a CLICK / TYPE is no site redirect). */
   lastActOp?: string;
+  /** Run 4: times this run took its tab back after its own act led it off the site (bounded by OFFSITE_BACK_MAX). */
+  offsiteBacks?: number;
+  /** Run 4: why the run took its tab back, for the next explorer turn (the back OPEN's own settle clears tr.lastError). */
+  backNote?: string;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
   /** CORE2-4: looks taken for the in-flight act's (or the closed gate's) postcondition (POST_POLL_MS, ~5 s). */
@@ -372,6 +376,14 @@ async function advance(l: Live): Promise<void> {
     if (status === S.paused || status === S.ready_to_submit) return;
     const snap = l.snap;
     if (!snap && !l.noPage) return askSnapshot(l);
+    // Run 4 (live YouTube: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
+    // explorer call (it would press "Sign in" or hand the user "the next step"); never a try at the check. A page whose own gate
+    // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
+    const wall = snap ? botWallOf(snap) : undefined;
+    if (snap && wall && scanGates(snap).gates.length === 0) {
+      console.log(`training: run ${l.runId} bot wall (${wall}) on ${l.host ?? "the site"}: stopped`);
+      return pauseWith(l, botWallMessage(pageHost(l.host) ?? l.host ?? "This site", wall), "UNKNOWN");
+    }
 
     // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
@@ -465,6 +477,7 @@ async function advance(l: Live): Promise<void> {
     // CORE3-A2 (plan row 3): a failed click goes down the retry ladder in code before the model is asked again.
     let full = tr.ladder?.kind === "stuck"; // the re-ask after a STUCK also gets the full table
     let lastError = tr.lastError;
+    if (snap && l.backNote) { lastError = [lastError, l.backNote].filter(Boolean).join(" ").slice(0, 400); l.backNote = undefined; } // run 4
     if (snap && tr.ladder?.go) {
       const r = await ladderStep(l, snap, tr);
       if (r === "sent" || r === "human") return;
@@ -1251,7 +1264,7 @@ async function noSite(l: Live, intent: string) {
  * Sends one act. The act is written as in flight (durable) in the same tx that checks the run is running with no gate
  * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
  */
-async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean } = {}): Promise<"again" | "done"> {
+async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean; back?: boolean } = {}): Promise<"again" | "done"> {
   if (await holdForCheck(l)) return "again"; // lean tab: the check of the last step said no: this act is not sent
   if (l.rung) { o = { ...o, ladder: true }; l.rung = undefined; }
   // CORE3-A2 (plan row 2): a TYPE into a search box (by the page's markup) is followed by Enter, owned by code. Not a
@@ -1355,6 +1368,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const locIntent = planItem ?? (a.op === "CLICK" && isSearchSubmit(tgt) ? SEARCH_INTENT : undefined);
   l.loc = locIntent && snap && !o.heal && !o.ladder ? { sig: snap.page_sig, intent: locIntent, ...(l.fromCache ? { cached: true } : {}) } : undefined;
   if (a.op === "WAIT") extra.wait_ms = 1000;
+  if (a.op === "OPEN" && o.back) extra.back = true; // run 4: the run's own away tab goes back to its site
   l.before = snap;
   l.result = undefined;
   l.relooks = 0;
@@ -1510,8 +1524,10 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
         ls.site ??= host ?? undefined;
       }));
     }
+    // Run 4: the run's own CLICK / TYPE / SELECT led the tab off the site (a link to another site), not the owner and not a redirect.
+    const ownLeave = OWN_LEAVE_OPS.has(inf?.op ?? l.lastActOp ?? "");
     if (inf) await clearInFlight(l, undefined, false);
-    return enterAway(l, msg.host, siteMade);
+    return enterAway(l, msg.host, siteMade, ownLeave);
   }
   if (l.sent.shift() === "wait") {
     const was = await current(l);
@@ -3081,7 +3097,7 @@ async function staleExtension(l: Live, host: string) {
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
 }
 
-async function enterAway(l: Live, rawHost: string | undefined, siteMade = false) {
+async function enterAway(l: Live, rawHost: string | undefined, siteMade = false, ownLeave = false) {
   const host = (rawHost ?? "").toLowerCase().slice(0, 253);
   let cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
@@ -3115,6 +3131,14 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false)
   // 9 Dec: the site itself sent the tab to another host (teams.microsoft.com -> teams.cloud.microsoft) and it is no sign-in
   // or payment page: that host is the same task's site. Code adds it, the rule follows (free mode: by code; else one card).
   if (siteMade && !kind && !cur.tr.gate && host && (await adoptRedirectHost(l, host))) return;
+  // Run 4 (live: www.wikipedia.org -> en.wikipedia.org after the search, github.com -> docs.github.com after a link): a host of the
+  // run's own site (a subdomain or a sibling under its registrable domain, never through a shared suffix such as github.io or
+  // co.in) is no outside page. It is adopted like the site's own redirect (free mode: the rule by code; else one confirm card).
+  const runHosts = [cur.ls.site, ...cur.tr.domains, cur.tr.startUrl ? openHost(cur.tr.startUrl) : undefined, l.host].filter((h): h is string => !!h);
+  if (!kind && !cur.tr.gate && host && runHosts.some((h) => sameRegistrableSite(h, host)) && (await adoptRedirectHost(l, host))) return;
+  // Run 4: the run's OWN act (a click on a link to another site) took the tab off: the run takes its tab back itself and goes on.
+  // Never from a sign-in or payment host, never off a page that shows a gate (the human's), never for a tab the owner moved.
+  if (ownLeave && !kind && !cur.tr.gate && host && !(l.snap && scanGates(l.snap).gates.length > 0) && (await takeTabBack(l, host))) return;
   const where = host || "another site";
   await db(l, async (t) => {
     let stepNo = 1;
@@ -3137,6 +3161,41 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false)
   if (now) sendProgress(l, now.tr);
   l.snap = undefined;
   pollAway(l);
+}
+
+/** Run 4: the acts whose page change is the run's own doing (a link it clicked, a search it typed, an option it chose). */
+const OWN_LEAVE_OPS = new Set(["CLICK", "TYPE", "SELECT"]);
+/** Run 4: trips back per run after its own act left the site; then the away wait as before (the owner decides). */
+const OFFSITE_BACK_MAX = 2;
+
+/**
+ * Run 4 (live gh-file: a link to GitHub Docs; the run then waited for the user with "Go back to github.com"): the run's own act
+ * led the tab to an outside page that is no sign-in or payment page. The run opens its start page again (`back`: the extension
+ * navigates the run's own away tab, never another one) and the explorer is told not to follow that link again. True = handled.
+ */
+async function takeTabBack(l: Live, host: string): Promise<boolean> {
+  const cur = await current(l);
+  if (!cur || (l.offsiteBacks ?? 0) >= OFFSITE_BACK_MAX) return false;
+  const site = cur.ls.site ?? cur.tr.domains[0];
+  const url = cur.tr.startUrl ?? (site ? `https://${site}/` : undefined);
+  const to = url ? openHost(url) : null;
+  if (!url || !to || to === host || !trainingMay(to) || !(await db(l, (t) => allowedHosts(t))).includes(to)) return false;
+  l.offsiteBacks = (l.offsiteBacks ?? 0) + 1;
+  console.log(`training: run ${l.runId} own act left the site for ${host}; back to ${to} (${l.offsiteBacks}/${OFFSITE_BACK_MAX})`);
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => {
+      tr.phase = "explore";
+      tr.away = undefined;
+      tr.lastError = `The last act led the tab off the site to ${host}. I opened ${to} again: go on from there and do not follow that link again (OPEN ${host} only if the task needs that site).`.slice(0, 300);
+    });
+    await moveTo(l, t, S.running);
+  });
+  l.snap = undefined;
+  l.backNote = `The last act led the tab off the site to ${host}; I opened ${to} again. Do not follow that link again (OPEN ${host} only if the task needs that site).`;
+  const intent = `back to ${to}`;
+  const r = await send(l, undefined, { op: "OPEN", url, reason: intent }, intent, { back: true });
+  if (!wakeIfHeld(l, r, () => askSnapshot(l)) && r === "again") askSnapshot(l); // not sent: a fresh look decides (bounded above)
+  return true;
 }
 
 /**

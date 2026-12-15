@@ -33,7 +33,7 @@ const PAY_SHORT = "buy(?: now)?|check ?out|book now|donate|transfer|purchase|sub
 // Hard phrases: the control opens a page-wide PAYMENT gate. Money shape (a currency sign beside a digit, or Rs / INR + digit) is
 // structural: ANY control label that holds an amount is a payment ("Send ₹500", "Subscribe for ₹199", "Buy now (₹499)").
 const MONEY = "\\p{Sc}\\s?\\d|\\d\\s?\\p{Sc}|\\b(?:rs\\.?|inr)\\s?\\d|\\d\\s?(?:rs\\.?|inr)\\b";
-const PAY_HARD = `pay|proceed to (?:pay(?:ment)?|buy)|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|making|confirm|confirming|complete|completing|submit|submitting|approve|approving|authori[sz]e|authori[sz]ing|initiate|initiating|continue to|proceed to|send|sending) (?:the |your |a )?payments?|(?:confirm|confirming|submit|submitting|authori[sz]e|authori[sz]ing|initiate|initiating) (?:the |your |a )?(?:transfers?|transactions?|subscription)|(?:place|placing|confirm|confirming|complete|completing)(?: the| your| an| a)? (?:order|purchase|booking)|(?:submit|submitting) (?:the )?order|(?:make|making|send|sending|transfer|transferring) (?:money|funds)|(?:proceed to|secure|express|go to) check ?out|buy(?: now)? with (?:1|one)[- ]?click`;
+const PAY_HARD = `pay|proceed to (?:pay(?:ment)?|buy)|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|making|confirm|confirming|complete|completing|submit|submitting|approve|approving|authori[sz]e|authori[sz]ing|initiate|initiating|continue to|proceed to|send|sending) (?:the |your |a )?payments?|(?:confirm|confirming|submit|submitting|authori[sz]e|authori[sz]ing|initiate|initiating) (?:the |your |a )?(?:transfers?|transactions?|subscription)|(?:place|placing|confirm|confirming|complete|completing)(?: the| your| an| a)? (?:order|purchase|booking)|(?:make|making|send|sending|transfer|transferring) (?:money|funds)|(?:proceed to|secure|express|go to) check ?out|buy(?: now)? with (?:1|one)[- ]?click`;
 // Soft phrases ("Subscribe to newsletter", "Upgrade to Pro") guard only the control that holds them: no page-wide gate (M2).
 const PAY_SOFT = "subscribe to|upgrade to|book now and";
 // A leading run of non-letters (an emoji, a lock, a bullet) and any trailing non-letters (arrow, price tail, mark) are allowed.
@@ -56,7 +56,32 @@ const NOT_PAY_CARD = /\b(?:pan|aadhaa?r|ration|voter|identity|id|membership|loya
 /** True when a text box's label asks for a payment detail (card number, CVV, expiry, UPI ID): the page is a payment form. */
 export const isPayField = (label: string): boolean => { const n = normLabel(label); return PAY_FIELD.test(n) && !NOT_PAY_CARD.test(n); };
 /** A PAYMENT control label that makes its page a payment page (see PAY_ACT_RE): the pay act itself, or a send of an amount. */
-const opensPayment = (role: Role, label: string) => PAY_ACT_RE.test(label) || (role === "button" && /^[^\p{L}]*(?:send|transfer)\b/iu.test(label) && MONEY_RE.test(label));
+const opensPayment = (role: Role, label: string) => PAY_ACT_RE.test(label)
+  || (role === "button" && (/^[^\p{L}]*(?:send|transfer)\b/iu.test(label) || ORDER_SUBMIT.test(label)) && MONEY_RE.test(label)); // run 4: "Submit order ₹499" names its price
+// Run 4 (15 Dec, live httpbin.org/forms/post, a pizza "order" form: name, phone, size, toppings, delivery time, "Submit order"):
+// "Submit order" is a form's plain submit (SUBMIT), not a pay act: no amount, no card / UPI field, no pay word. It is a payment
+// only on a page that shows what it costs (pageShowsAmount): then scanGates and livePaymentOnPage make it PAYMENT as before.
+const ORDER_SUBMIT = /\b(?:submit|submitting|send|sending)(?: the| your| my| an?)? orders?\b/i;
+// Words of a page that asks for money (a checkout's summary): kept labels only (headings, field labels, controls). Free page
+// text is value-blind (an amount in a text node is not kept), so these words and a kept amount are what the snapshot shows.
+const AMOUNT_WORDS = /\b(?:(?:grand|order|cart|net|basket) total|total (?:amount|payable|price|due|to pay)|amount (?:payable|due|to (?:be )?paid|to pay)|you pay|to pay|order summary|price details|payment (?:method|options?|mode|details)|cash on delivery|sub ?-?total|delivery (?:fee|charges?))\b/i;
+/**
+ * True when the page shows an amount to pay: a kept label with money in it ("₹499", "Total $12.50"), a checkout word
+ * ("Order total", "Amount payable", "Payment method", "Cash on delivery"), or a card / UPI field. Disabled controls count too
+ * (a disabled "Pay ₹499" still names the price).
+ */
+export function pageShowsAmount(snap: Pick<Snapshot, "els">): boolean {
+  return snap.els.some((e) => {
+    const label = normLabel(e.label ?? "");
+    if (!label) return false;
+    if (e.role === "textbox" && isPayField(label)) return true;
+    return MONEY_RE.test(label) || AMOUNT_WORDS.test(label);
+  });
+}
+/** "Submit order" and the like: SUBMIT by its words, PAYMENT on a page that shows an amount (see pageShowsAmount). */
+const isOrderSubmit = (label: string) => ORDER_SUBMIT.test(normLabel(label));
+/** Run 4: the text names submitting / sending an order ("ask before submitting the order"): a taught rule about it stays kept. */
+export const isOrderSubmitText = (text: string): boolean => isOrderSubmit(text);
 const PAYMENT_RE = new RegExp(`${PAYMENT_HARD_RE.source}|\\b(?:${PAY_SOFT})\\b`, "iu");
 /** One normal form of a label: NFKC, format characters (zero-width, bidi marks, soft hyphen) removed (U+200B is a word break), all whitespace one space. */
 export const normLabel = (label: string): string => label.normalize("NFKC").replace(/\u200b/g, " ").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
@@ -150,7 +175,7 @@ export function gateOfControl(role: Role, label: string, secret = false, derived
   if (!own && !kind && role === "button" && MONEY_RE.test(label)) return { kind: K.PAYMENT, opens: false };
   // A long link with an amount that starts like a send or names a pay act ("Send ₹500 to Chinnu"): old portals use <a> as the
   // submit button. A product link ("iPhone 15 – ₹79,900") names no act and stays ordinary.
-  if (!own && !kind && role === "link" && MONEY_RE.test(label) && (SEND.test(label) || PAYMENT_PHRASE_RE.test(label))) return { kind: K.PAYMENT, opens: false };
+  if (!own && !kind && role === "link" && MONEY_RE.test(label) && (SEND.test(label) || PAYMENT_PHRASE_RE.test(label) || ORDER_SUBMIT.test(label))) return { kind: K.PAYMENT, opens: false };
   // A checkbox / radio with a long label is a row of content (Gmail names each inbox row's checkbox with the mail's
   // sender and subject: "… Submit your talk …"). A gate word in such a label is content, not a gate.
   if ((role === "checkbox" || role === "radio") && label.length > CHOICE_LABEL_MAX && !DECLARATION.test(label)) return undefined;
@@ -317,9 +342,12 @@ export function scanGates(snapshot: Snapshot): GateScan {
   const live = snapshot.els.filter((e) => e.state !== "disabled");
   let declaration = false;
 
+  const amount = pageShowsAmount(snapshot);
   for (const el of live) {
-    const g = gateOfControl(el.role, el.label ?? "", el.secret, !!(el.icon || el.row));
+    let g = gateOfControl(el.role, el.label ?? "", el.secret, !!(el.icon || el.row));
     if (g?.kind === K.SUBMIT && isSearchControl(els, el)) continue; // D-stop5: a search / filter form's button is no Submit
+    // Run 4: "Submit order" is a payment only where the page shows what it costs (else the form's plain submit).
+    if (g?.kind === K.SUBMIT && g.opens && amount && (el.role === "button" || el.role === "link") && isOrderSubmit(el.label ?? "")) g = { kind: K.PAYMENT, opens: true };
     // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
     // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages. A list row
     // (a WhatsApp chat "Amazon Pay") is named by user content: it guards only too.
@@ -454,8 +482,10 @@ export function gateOfFacts(f: ControlFacts): { kind: GateKind; opens: boolean }
 export function livePaymentOnPage(snap: Snapshot | undefined, approveLabel: string | undefined): boolean {
   if (!snap) return false;
   const want = (approveLabel ?? "").trim().toLowerCase();
+  const amount = pageShowsAmount(snap);
   return snap.els.some((e) => {
     if (e.state === "disabled" || (e.role !== "button" && e.role !== "checkbox" && e.role !== "radio" && e.role !== "textbox")) return false;
+    if (amount && e.role === "button" && !e.icon && !e.row && isOwnLabel(e.label ?? "", "button") && isOrderSubmit(e.label ?? "")) return true; // run 4: "Submit order" beside a price
     const g = gateOfControl(e.role, e.label ?? "", e.secret, !!(e.icon || e.row));
     return g?.kind === "PAYMENT" && (g.opens || (!!want && (e.label ?? "").toLowerCase().includes(want)));
   });

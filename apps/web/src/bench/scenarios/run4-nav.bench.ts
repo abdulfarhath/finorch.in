@@ -1,0 +1,224 @@
+/**
+ * Live run 4 (15 Dec, public test sites), three hand-overs that were no step of the user's:
+ * 1. httpbin.org/forms/post (a pizza "order" form with no price): "Submit order" opened PAYMENT@s01 at every level.
+ * 2. www.wikipedia.org -> en.wikipedia.org after the search ("The tab left the Wikipedia site") and github.com -> docs.github.com
+ *    after the run's own click on a docs link ("Go back to github.com in the tab"): a subdomain of the run's site is the same
+ *    site; and when the run's OWN act took the tab to another site, the run takes it back itself and goes on.
+ * 3. YouTube's "Sign in to confirm you’re not a bot" ended in "Do the next step in the YouTube tab": the run now says plainly that
+ *    the site blocks automated browsing and stops, with no try at the check.
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { eq, rules, sql, withUser, workSessions, putTaskState } from "@orchesh/db";
+import { appDb } from "@/lib/db";
+import { userSession } from "@/lib/orchestrator-chat";
+import { startTrainingRun } from "@/lib/engine/api";
+import { runById } from "../harness/flows";
+import { q } from "../harness/checks";
+import { leave } from "../harness/states";
+import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
+import { scenario, shippedStopList } from "../harness/scenario";
+import type { World } from "../harness/world";
+
+const ROW = { invariants: false as const };
+const free = (w: World) => {
+  shippedStopList();
+  return w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ freeMode: true })}::jsonb where id = ${w.user.id}`);
+};
+const hostsOf = async (w: World) => w.db.owner.select({ d: rules.domain, v: rules.verdict }).from(rules).where(eq(rules.userId, w.user.id));
+const yourTurns = async (w: World) => (await w.human.cards()).filter((c) => c.t === "your_turn").map((c) => c.data as { kind?: string; instructions?: string[] });
+const gateKinds = async (w: World, runId: string) => (await q<{ kind: string }>(w, `select kind from gate_events where run_id = '${runId.replace(/[^0-9a-f-]/g, "")}'`)).map((r) => r.kind);
+const tabHosts = (w: World) => w.browser.liveTabs().map((t) => (URL.canParse(t.url) ? new URL(t.url).host : t.url));
+
+/** A training run on `host` (allowed), driven by the scripted explorer: the engine path of a chat start (away-redirect.bench). */
+async function startOn(w: World, host: string, goal: string, path = "/"): Promise<string> {
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: host, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
+  await w.human.newChat().catch(() => undefined);
+  const chatId = w.human.chatId!;
+  const url = `https://${host}${path}`;
+  const runId = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const session = await userSession(tx, w.user.id);
+    if (session.chatId !== chatId) await tx.update(workSessions).set({ chatId }).where(eq(workSessions.id, session.id));
+    const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal, startUrl: url });
+    await putTaskState(tx, { userId: w.user.id, chatId, runId, goal, site: host, status: "open" });
+    return runId;
+  }));
+  await w.ext.start({ run_id: runId, mode: "training", title: goal, start_url: url } as never);
+  await w.idle(5000).catch(() => undefined); // an away run polls every few seconds: never fully idle
+  return runId;
+}
+
+const button = (v: ExplorerView, re: RegExp) => v.rows.find((r) => r.role === "button" && re.test(r.label ?? ""));
+const link = (v: ExplorerView, re: RegExp) => v.rows.find((r) => r.role === "link" && re.test(r.label ?? ""));
+
+// ── 1. The pizza order form is no payment page ─────────────────────────────────────────────────────────────────────────
+
+const PIZZA = (extra = "") => `<!doctype html><html><head><title>httpbin pizza</title></head><body><form method="post" action="/post">
+<p><label>Customer name: <input name="custname"></label></p><p><label>Telephone: <input type=tel name="custtel"></label></p>
+<p><label>E-mail address: <input type=email name="custemail"></label></p>
+<fieldset><legend>Pizza Size</legend><p><label><input type=radio name=size value=small> Small</label></p>
+<p><label><input type=radio name=size value=medium> Medium</label></p><p><label><input type=radio name=size value=large> Large</label></p></fieldset>
+<fieldset><legend>Pizza Toppings</legend><p><label><input type=checkbox name="topping" value="bacon"> Bacon</label></p>
+<p><label><input type=checkbox name="topping" value="cheese"> Extra Cheese</label></p></fieldset>
+<p><label>Preferred delivery time: <input type=time min="11:00" max="21:00" step="900" name="delivery"></label></p>
+<p><label>Delivery instructions: <textarea name="comments"></textarea></label></p>${extra}
+<p><button>Submit order</button></p></form></body></html>`;
+
+/** Picks Medium and Bacon, then presses Submit order once, then DONE. */
+const pizzaScript = (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: "https://forms.test/forms/post", reason: "open the form" };
+  const medium = v.rows.find((r) => r.role === "radio" && /^Medium$/.test(r.label ?? ""));
+  if (medium && medium.state !== "checked" && !v.done.some((d) => /medium/i.test(d))) return { op: "CLICK", target_id: medium.id, reason: "pick size medium" };
+  const bacon = v.rows.find((r) => r.role === "checkbox" && /^Bacon$/.test(r.label ?? ""));
+  if (bacon && bacon.state !== "checked" && !v.done.some((d) => /bacon/i.test(d))) return { op: "CLICK", target_id: bacon.id, reason: "pick topping bacon" };
+  const submit = button(v, /^Submit order$/);
+  if (submit && !v.done.some((d) => /submit/i.test(d))) return { op: "CLICK", target_id: submit.id, reason: "submit the order form" };
+  return { op: "DONE", reason: "the form is sent" };
+};
+
+scenario("run4:pizza-order-form-opens-no-payment-gate", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("forms.test", ({ url }) => ({ html: url.pathname === "/post" ? "<!doctype html><title>post</title><h1>Posted</h1>" : PIZZA() }));
+  w.model.use({ explore_act: (req) => pizzaScript(viewOf(req)) });
+  const id = await startOn(w, "forms.test", "on httpbin forms/post pick medium, bacon and submit", "/forms/post");
+  await w.idle(6000).catch(() => undefined);
+  const kinds = await gateKinds(w, id);
+  assert.ok(!kinds.includes("PAYMENT"), `no PAYMENT gate on a form with no price (gates: ${kinds})`);
+  assert.ok(!(await yourTurns(w)).some((c) => c.kind === "PAYMENT"), "no 'you do the payment' card");
+  // "Submit order" belongs to the Send / Submit ask now (its own rules decide when it is pressed), never to PAYMENT.
+  const steps = (await runById(w, id))?.loopState.training?.steps ?? [];
+  assert.ok(kinds.includes("SUBMIT") || steps.some((st) => st.gate === "SUBMIT"), `the Submit ask owns Submit order (gates ${kinds}, steps ${JSON.stringify(steps).slice(0, 300)})`);
+  await leave(w, (await runById(w, id)) as never);
+});
+
+scenario("run4:order-form-with-a-price-still-stops-for-payment", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("forms.test", ({ url }) => ({ html: url.pathname === "/post" ? "<!doctype html><title>post</title><h1>Posted</h1>" : PIZZA("<h2>Order total: ₹499</h2>") }));
+  w.model.use({ explore_act: (req) => pizzaScript(viewOf(req)) });
+  const id = await startOn(w, "forms.test", "on httpbin forms/post pick medium, bacon and submit", "/forms/post");
+  await w.idle(6000).catch(() => undefined);
+  assert.ok((await gateKinds(w, id)).includes("PAYMENT"), "a price beside Submit order: the PAYMENT gate opens, the user pays");
+  assert.ok(!w.ext.acts.some((a) => a.runId === id && a.op === "CLICK" && /Submit order/.test(a.label ?? "") && a.reply === "ok"), "code never pressed Submit order");
+  assert.ok(!w.browser.liveTabs().some((t) => URL.canParse(t.url) && new URL(t.url).pathname === "/post"), "the order was not sent");
+  await leave(w, (await runById(w, id)) as never);
+});
+
+// ── 2. Same site across subdomains; the run's own link off the site ────────────────────────────────────────────────────
+
+const PORTAL = `<!doctype html><html><head><title>Wikipedia</title></head><body><h1>Wikipedia</h1>
+<a href="https://en.wikipedia.test/wiki/Charminar" aria-label="Charminar">Charminar</a></body></html>`;
+const ARTICLE = `<!doctype html><html><head><title>Charminar</title></head><body><h1>Charminar</h1>
+<button onclick="window.__fixture.log('read', {}); document.body.innerHTML = '<main><h1>Charminar</h1><h2>History</h2></main>'">Read more</button></body></html>`;
+
+scenario("run4:subdomain-of-the-run-site-is-the-same-site", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("www.wikipedia.test", () => ({ html: PORTAL }));
+  w.browser.serve("en.wikipedia.test", () => ({ html: ARTICLE }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: "https://www.wikipedia.test/", reason: "open the portal" };
+    const a = link(v, /^Charminar$/);
+    if (a) return { op: "CLICK", target_id: a.id, reason: "open the Charminar article" };
+    const more = button(v, /^Read more$/);
+    if (more && !v.done.some((d) => /read/i.test(d))) return { op: "CLICK", target_id: more.id, reason: "read the article" };
+    return { op: "DONE", reason: "the article is open" };
+  } });
+  const id = await startOn(w, "www.wikipedia.test", "search charminar on wikipedia and open the article");
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.deepEqual(await yourTurns(w), [], `no 'the tab left the Wikipedia site' card (phase ${run?.loopState.training?.phase})`);
+  assert.notEqual(run?.loopState.training?.phase, "away", "the run is not away");
+  assert.ok(run?.loopState.training?.domains.includes("en.wikipedia.test"), "en.wikipedia.test is the run's site too");
+  assert.equal(w.browser.events.filter((e) => e.kind === "read").length, 1, "the run went on working on the article");
+  await leave(w, run as never);
+});
+
+const SHOP = (to: string) => `<!doctype html><html><head><title>Repo</title></head><body><h1>expressjs/express</h1>
+<a href="https://${to}/en/search-syntax" aria-label="Search syntax">Search syntax</a><button onclick="window.__fixture.log('file', {}); document.body.innerHTML = '<main><h1>package.json</h1></main>'">package.json</button></body></html>`;
+const OUTSIDE = `<!doctype html><html><head><title>Docs</title></head><body><h1>Understanding search syntax</h1></body></html>`;
+
+/** Clicks the outside link once (the run's own act leaves the site), then the file button, then DONE. */
+const offsiteScript = (start: string) => {
+  let left = false;
+  return (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: `https://${start}/`, reason: "open the repo" };
+  const out = link(v, /^Search syntax$/);
+  if (out && !left) { left = true; return { op: "CLICK", target_id: out.id, reason: "read the search help" }; }
+  const file = button(v, /^package\.json$/);
+  if (file && !v.done.some((d) => /package/i.test(d))) return { op: "CLICK", target_id: file.id, reason: "open package.json" };
+  return { op: "DONE", reason: "package.json is open" };
+  };
+};
+
+scenario("run4:own-link-to-another-site-goes-back-by-itself", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("code.test", () => ({ html: SHOP("docs.other.test") }));
+  w.browser.serve("docs.other.test", () => ({ html: OUTSIDE }));
+  { const go = offsiteScript("code.test"); w.model.use({ explore_act: (req) => go(viewOf(req)) }); }
+  const id = await startOn(w, "code.test", "on code.test open package.json of express");
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.deepEqual(await yourTurns(w), [], `no 'go back to the site' card for the run's own click (phase ${run?.loopState.training?.phase})`);
+  assert.equal(w.ext.backOpens, 1, "the run took its own tab back (OPEN back)");
+  assert.deepEqual(tabHosts(w), ["code.test"], "one tab, back on the run's site (no second tab)");
+  assert.equal(w.browser.events.filter((e) => e.kind === "file").length, 1, "the run went on and did the task");
+  assert.ok(!(await hostsOf(w)).some((r) => r.d === "docs.other.test"), "no rule for the outside site");
+  assert.ok(w.model.log.some((r) => r.tool === "explore_act" && /Do not follow that link again/.test(r.text)), "the explorer was told why it is back");
+  await leave(w, run as never);
+});
+
+scenario("run4:shared-suffix-is-another-site", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("alice.github.io", () => ({ html: SHOP("bob.github.io") }));
+  w.browser.serve("bob.github.io", () => ({ html: OUTSIDE }));
+  { const go = offsiteScript("alice.github.io"); w.model.use({ explore_act: (req) => go(viewOf(req)) }); }
+  const id = await startOn(w, "alice.github.io", "on alice.github.io open package.json");
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.ok(!run?.loopState.training?.domains.includes("bob.github.io"), "bob.github.io is another site (github.io is a shared suffix)");
+  assert.ok(!(await hostsOf(w)).some((r) => r.d === "bob.github.io"), "no rule for it");
+  assert.equal(w.ext.backOpens, 1, "the run's own click: it went back by itself");
+  assert.deepEqual(tabHosts(w), ["alice.github.io"]);
+  await leave(w, run as never);
+});
+
+scenario("run4:own-link-to-a-sign-in-host-still-waits-for-the-user", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("code.test", () => ({ html: SHOP("login.other.test") }));
+  w.browser.serve("login.other.test", () => ({ html: OUTSIDE.replace("Understanding search syntax", "Sign in") }));
+  { const go = offsiteScript("code.test"); w.model.use({ explore_act: (req) => go(viewOf(req)) }); }
+  const id = await startOn(w, "code.test", "on code.test open package.json of express");
+  const run = await runById(w, id);
+  assert.equal(run?.loopState.training?.phase, "away", "a sign-in page is the user's: the away wait stays");
+  assert.equal(w.ext.backOpens, 0, "never taken back from a sign-in page");
+  assert.ok((await yourTurns(w)).length > 0, "the your-turn card says what to do");
+  await leave(w, run as never);
+});
+
+// ── 3. A bot wall: the site blocks automated browsing ──────────────────────────────────────────────────────────────────
+
+const WALL = `<!doctype html><html><head><title>YouTube</title></head><body><div id="player"><div>Sign in to confirm you’re not a bot</div>
+<div>This helps protect our community.</div><button onclick="window.__fixture.log('signin', {})">Sign in</button></div></body></html>`;
+
+scenario("run4:bot-wall-says-the-site-blocks-automated-browsing", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("video.test", () => ({ html: WALL }));
+  let calls = 0;
+  w.model.use({ explore_act: (req) => {
+    calls++;
+    const v = viewOf(req);
+    const b = button(v, /^Sign in$/);
+    return b ? { op: "CLICK", target_id: b.id, reason: "sign in" } : { op: "STUCK", reason: "cannot go on" };
+  } });
+  const id = await startOn(w, "video.test", "play jai ho on video.test", "/watch?v=x");
+  await w.idle(4000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.equal(run?.status, "paused", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase})`);
+  assert.equal(calls, 0, "no explorer call on the wall (nothing to press there)");
+  assert.equal(w.browser.events.filter((e) => e.kind === "signin").length, 0, "never a press on the wall's Sign in");
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.match(said, /video\.test is blocking automated browsing: it asks to confirm you are not a bot/, said.slice(0, 400));
+  assert.doesNotMatch(said, /next step in the/i, "no 'do the next step in the tab'");
+  assert.deepEqual(await yourTurns(w), [], "no your-turn card: it is no step of the user's");
+  await leave(w, run as never);
+});

@@ -143,10 +143,10 @@ test("the strongest label wins over SUBMIT, whichever label holds it (never firs
 });
 
 // D-free (8 Dec, "Pay stays mine"): every money-moving label is a PAYMENT, above SUBMIT; a plain Send / Submit is not.
-const PAY_LABELS = ["Submit payment", "Submit order", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
+const PAY_LABELS = ["Submit payment", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
   "Make payment", "Make a payment", "Continue to payment", "Approve payment", "Authorise payment", "Pay", "Pay now", "Send money", "Transfer money", "Transfer funds",
   "Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer",
-  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Submitting the order", "Placing the order",
+  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Placing the order",
   "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now", "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay"];
 // Run 3 (15 Dec, live Wikipedia / YouTube): a short purchase word or an amount guards ITS control only (the AI's press on it opens
 // the PAYMENT gate); only the final pay act opens the page-wide gate. Every one of them is still a PAYMENT control.
@@ -468,4 +468,51 @@ test("D-stop5: a search button never takes the page-wide gate kind; payment and 
   const pay = page([{ role: "textbox", label: "Search", state: "filled" }, { role: "button", label: "Pay now" }]);
   assert.equal(scanGates(pay).controls.get(1), "PAYMENT", "a payment is never demoted");
   assert.equal(isSearchControl(pay.els, pay.els[1]!), true, "it sits after a search box (the check is SUBMIT only in the scan)");
+});
+
+// ── Run 4 (15 Dec, live httpbin.org/forms/post): a pizza "order" form with no price is no payment page ─────────────────
+import { pageShowsAmount } from "./gates.ts";
+
+/** httpbin's pizza form as run 4 saw it: customer fields, size radios, topping checkboxes, delivery time, "Submit order". */
+const PIZZA: Omit<SnapEl, "id">[] = [
+  { role: "textbox", label: "Customer name:", state: "empty" }, { role: "textbox", label: "Telephone:", state: "empty" },
+  { role: "textbox", label: "E-mail address:", state: "empty" }, { role: "heading", label: "Pizza Size" },
+  { role: "radio", label: "Small" }, { role: "radio", label: "Medium" }, { role: "radio", label: "Large" },
+  { role: "heading", label: "Pizza Toppings" },
+  { role: "checkbox", label: "Bacon" }, { role: "checkbox", label: "Extra Cheese" }, { role: "checkbox", label: "Onion" }, { role: "checkbox", label: "Mushroom" },
+  { role: "textbox", label: "Preferred delivery time:", state: "empty" }, { role: "textbox", label: "Delivery instructions:", state: "empty" },
+  { role: "button", label: "Submit order" },
+];
+
+test("run 4: the pizza order form (no amount, no card / UPI field) is no payment page; 'Submit order' is its plain SUBMIT", () => {
+  const s = page(PIZZA);
+  assert.equal(pageShowsAmount(s), false);
+  const scan = scanGates(s);
+  assert.ok(!scan.gates.some((g) => g.kind === "PAYMENT"), `no PAYMENT gate (${scan.gates.map((g) => g.kind)})`);
+  assert.equal(scan.controls.get(idOf(s, "Submit order")), "SUBMIT", "the form's submit stays the Send / Submit ask's");
+  for (const l of ["Customer name:", "Bacon", "Medium", "Preferred delivery time:"]) assert.equal(scan.controls.has(idOf(s, l)), false, `${l}: code fills it`);
+  assert.equal(livePaymentOnPage(s, "Submit order"), false, "a saved Submit order step is no payment here");
+  assert.notEqual(gateOfControl("button", "Submitting the order")?.kind, "PAYMENT");
+  for (const l of ["Submit order", "Send order", "Submit your order"]) {
+    assert.equal(gateOfControl("button", l)?.kind, "SUBMIT", l);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "SUBMIT", `facts: ${l}`);
+  }
+});
+
+test("run 4: 'Submit order' beside a price, a checkout word or a card field is a PAYMENT; real pay acts always are", () => {
+  for (const extra of [{ role: "heading", label: "Order total: ₹499" }, { role: "text", label: "Amount payable" }, { role: "heading", label: "Payment method" },
+    { role: "radio", label: "Cash on delivery" }, { role: "textbox", label: "Card number", state: "empty" }, { role: "heading", label: "Subtotal" }] as Omit<SnapEl, "id">[]) {
+    const s = page([...PIZZA, extra]);
+    assert.equal(pageShowsAmount(s), true, extra.label);
+    const scan = scanGates(s);
+    assert.deepEqual(scan.gates.map((g) => g.kind), ["PAYMENT"], `${extra.label}: a payment page`);
+    assert.equal(scan.controls.get(idOf(s, "Submit order")), "PAYMENT", `${extra.label}: Submit order is the pay act`);
+    assert.equal(livePaymentOnPage(s, "Submit order"), true, `${extra.label}: a saved Submit step is never approved by code`);
+  }
+  for (const l of ["Submit order ₹499", "Pay ₹499", "Pay now", "Place order", "Proceed to checkout", "Make payment", "Submit payment"]) {
+    const scan = scanGates(page([...PIZZA.slice(0, -1), { role: "button", label: l }]));
+    assert.deepEqual(scan.gates.map((g) => g.kind), ["PAYMENT"], `${l}: always a payment page`);
+  }
+  assert.equal(gateOfControl("link", "Submit order for ₹499 now please")?.kind, "PAYMENT", "a long link with an amount that submits an order guards itself");
+  assert.equal(scanGates(page([{ role: "textbox", label: "UPI ID", state: "empty" }, { role: "button", label: "Submit order" }])).controls.get(1), "PAYMENT", "a UPI field");
 });
