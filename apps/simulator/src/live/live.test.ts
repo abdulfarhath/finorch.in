@@ -9,7 +9,7 @@ import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
 import { cardWords, cell, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
-import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
+import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
 
 test("live cases: ids are unique, every case names hosts and a time limit", () => {
@@ -410,4 +410,32 @@ test("live run 4: between cases the harness accepts only the app's own run-page 
   assert.equal(acceptsStopConfirm("Submit the order?", `${app}/runs/01a2`, app), false);
   // The stop is never a site press: mayPress still refuses stop / submit on any card.
   assert.equal(mayPress({ label: "stop", cardText: "Stop this run?" }, ["demoqa.com"]), false);
+});
+
+// ── Live run 5 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────
+
+/** A jsdom page as Playwright's evaluate sees it: a string runs as page source, a function is serialised the same way. */
+async function jsdomPage(url: string, html: string, title = "") {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
+  const w = dom.window as unknown as { eval: (s: string) => unknown };
+  return {
+    url: () => url,
+    title: async () => title,
+    evaluate: async <R, A>(fn: ((a: A) => R) | string, arg: A): Promise<R> => w.eval(typeof fn === "string" ? fn : `(${fn.toString()})(${JSON.stringify(arg ?? null)})`) as R,
+  };
+}
+
+test("live run 5: a page function with a named helper runs in the page (tsx's __name shim)", async () => {
+  const withHelper = () => { const twice = (n: number) => n * 2; return twice(21); };
+  assert.match(withHelper.toString(), /__name/, "tsx names the helper (the run-5 cause)");
+  const page = await jsdomPage("https://example.test/", "<p>x</p>");
+  await assert.rejects(page.evaluate(withHelper, null), /__name/, "unshimmed it throws in the page");
+  assert.equal(await page.evaluate(pageCall(withHelper, null), null), 42);
+  assert.equal(await readOnly(page).read(withHelper, null), 42);
+  // messageSent's page function has a named helper too: before the shim it always read "no output box".
+  const out = await jsdomPage("https://demoqa.com/text-box", `<div id="output"><p id="name">Name:Asha Rao</p><p id="currentAddress">Current Address :hi</p></div>`);
+  // jsdom has no layout, so innerText is undefined: give the two lines one.
+  const tab = readOnly({ ...out, evaluate: async <R, A>(fn: ((a: A) => R) | string, arg: A) => out.evaluate(typeof fn === "string" ? fn.replace(/\.innerText/g, ".textContent") : fn, arg) as Promise<R> });
+  assert.equal((await messageSent(/asha/i, /\bhi\b/i)(tab, { answer: "" })).ok, true);
 });

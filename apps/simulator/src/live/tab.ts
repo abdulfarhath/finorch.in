@@ -26,7 +26,7 @@ export type TabCheck = (tab: Tab, ctx: CheckCtx) => Promise<CheckResult>;
 interface PageLike {
   url(): string;
   title(): Promise<string>;
-  evaluate<R, A>(fn: (a: A) => R, arg: A): Promise<R>;
+  evaluate<R, A>(fn: ((a: A) => R) | string, arg: A): Promise<R>;
 }
 
 /** A read-only view of a page: only the reads above, each with a time cap (a hung page never hangs the harness). */
@@ -45,8 +45,18 @@ export function readOnly(page: PageLike, capMs = 5000): Tab {
       return el && "value" in el ? String(el.value) : null;
     }, sel), null),
     count: (sel) => within(page.evaluate((s: string) => document.querySelectorAll(s).length, sel), 0),
-    read: <R, A>(fn: (a: A) => R, arg: A) => within(page.evaluate(fn, arg), undefined as R),
+    read: <R, A>(fn: (a: A) => R, arg: A) => within(page.evaluate(pageCall(fn, arg), undefined) as Promise<R>, undefined as R),
   };
+}
+
+/**
+ * The source the page runs for `read`: the function called with its argument (JSON). Live run 5: tsx (esbuild keepNames)
+ * compiles a named inner function as `__name(fn, "fn")`, and `__name` does not exist in the page, so every check whose page
+ * function had a named helper threw there and read as "nothing on the page". The page gets a `__name` that returns the
+ * function unchanged. Still read only: the source is the check's own function, nothing else.
+ */
+export function pageCall<R, A>(fn: (a: A) => R, arg: A): string {
+  return `(() => { const __name = (f) => f; return (${fn.toString()})(${JSON.stringify(arg ?? null)}); })()`;
 }
 
 /** `pageHost` is `caseHost`, or one is a subdomain of the other (www. ignored): m.youtube.com and www.youtube.com match. */
