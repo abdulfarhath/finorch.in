@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
+import type { AiProvider, ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -381,6 +381,8 @@ export interface UserSettings {
   trailRetentionDays?: number;
   /** Feature #12: which login source wins at a site login: the FINORCH vault (default) or a password manager. */
   loginSource?: "vault" | "password_manager";
+  /** D-provider1 (0042): the provider whose key every AI call uses. Absent = "anthropic" (the default, recommended). */
+  aiProvider?: AiProvider;
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */
@@ -402,15 +404,30 @@ export const users = pgTable("users", {
     .default({ monthlyTokenLimit: 2_000_000, alertPct: 80, sessionRetentionDays: SESSION_RETENTION_DAYS }),
 });
 
+/**
+ * BYOK keys. D-provider1 (0042): one main key per provider (`status` active / invalid); Anthropic may also keep one
+ * `spare` (F-14). `base_url` only for provider openai_compat; `model_small` / `model_large` for every provider but
+ * Anthropic (whose model is FINORCH's own per-step choice). The key is a vault envelope (aad = row id); never returned.
+ */
 export const apiKeys = pgTable("api_keys", {
   ...owned(),
-  provider: text("provider").notNull().default("anthropic"),
+  provider: text("provider").$type<AiProvider>().notNull().default("anthropic"),
   label: text("label").notNull(),
   keyCiphertext: text("key_ciphertext").notNull(),
   keyLast4: text("key_last4").notNull(),
   status: text("status").notNull().default("active"),
   lastTestedAt: ts("last_tested_at"),
-});
+  baseUrl: text("base_url"),
+  modelSmall: text("model_small"),
+  modelLarge: text("model_large"),
+}, (t) => [
+  check("api_keys_provider_known", sql`${t.provider} in ('anthropic', 'openai', 'gemini', 'openrouter', 'openai_compat')`),
+  check("api_keys_spare_anthropic", sql`${t.status} <> 'spare' or ${t.provider} = 'anthropic'`),
+  check("api_keys_base_url", sql`(${t.provider} = 'openai_compat') = (${t.baseUrl} is not null) and (${t.baseUrl} is null or ${t.baseUrl} ~ '^https://')`),
+  check("api_keys_models", sql`${t.provider} = 'anthropic' or (${t.modelSmall} is not null and ${t.modelLarge} is not null)`),
+  uniqueIndex("api_keys_user_provider_main").on(t.userId, t.provider).where(sql`${t.status} <> 'spare'`),
+  uniqueIndex("api_keys_user_provider_spare").on(t.userId, t.provider).where(sql`${t.status} = 'spare'`),
+]);
 
 export const extensionSessions = pgTable("extension_sessions", {
   ...owned(),
@@ -818,6 +835,8 @@ export const aiUsage = pgTable("ai_usage", {
   sessionId: uuid("session_id").references(() => workSessions.id),
   purpose: aiPurposeEnum("purpose").notNull(),
   model: text("model").notNull(),
+  /** D-provider1 (0042): whose API answered (R11 row per call). */
+  provider: text("provider").$type<AiProvider>().notNull().default("anthropic"),
   inputT: integer("input_t").notNull().default(0),
   outputT: integer("output_t").notNull().default(0),
   cacheReadT: integer("cache_read_t").notNull().default(0),

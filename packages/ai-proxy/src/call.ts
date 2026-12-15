@@ -5,9 +5,10 @@
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import type { ContentBlockParam, Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
 import { aiUsage, sql, type Tx } from "@orchesh/db";
-import type { AiPurpose } from "@orchesh/shared";
+import { AI_PROVIDER_LABEL, zAiProvider, type AiProvider, type AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { openApiKey } from "./keys.ts";
+import { ProviderError, sendToProvider, type OtherProvider, type ProviderTarget } from "./providers.ts";
 import { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";
 import { maskRequest, scanPii, strings } from "./scan.ts";
 
@@ -240,6 +241,32 @@ const keyClient = async (ctx: CallCtx, status: "active" | "spare") => {
   return row ? new Anthropic({ apiKey: await openApiKey(row), maxRetries: 0, timeout: 120_000 }) : undefined;
 };
 
+/**
+ * D-provider1: the provider every call of this user goes to (users.settings.aiProvider). Absent or unknown = Anthropic,
+ * the default and recommended provider.
+ */
+const activeProvider = async (ctx: CallCtx): Promise<AiProvider> => {
+  const user = await ctx.tx.query.users.findFirst({ columns: { settings: true }, where: (t, { eq }) => eq(t.id, ctx.userId) });
+  const p = zAiProvider.safeParse(user?.settings.aiProvider);
+  return p.success ? p.data : "anthropic";
+};
+
+/** D-provider1: the user's main key for another provider, opened in memory, with its base URL and model ids. */
+const providerTarget = async (ctx: CallCtx, provider: OtherProvider): Promise<ProviderTarget> => {
+  const row = await ctx.tx.query.apiKeys.findFirst({
+    columns: { id: true, keyCiphertext: true, baseUrl: true, modelSmall: true, modelLarge: true },
+    where: (t, { and, eq }) => and(eq(t.userId, ctx.userId), eq(t.provider, provider), eq(t.status, "active")),
+    orderBy: (t, { desc }) => [desc(t.createdAt)],
+  });
+  if (!row) throw new AiError("no_key", `no active ${AI_PROVIDER_LABEL[provider]} API key in Settings`);
+  if (!row.modelSmall || !row.modelLarge) throw new AiError("no_key", `no model ids for ${AI_PROVIDER_LABEL[provider]} in Settings`);
+  return { provider, apiKey: await openApiKey(row), baseUrl: row.baseUrl, models: { small: row.modelSmall, large: row.modelLarge } };
+};
+
+/** D-provider1: an adapter in the place of the Anthropic client (send() calls only messages.create). */
+const providerClient = (t: ProviderTarget): Anthropic =>
+  ({ messages: { create: (params: MessageCreateParamsNonStreaming) => sendToProvider(t, params) } }) as unknown as Anthropic;
+
 /** The main key (status active); when it is not usable (rejected on a test), the spare key (status spare). */
 const userClient = async (ctx: CallCtx) => {
   const client = (await keyClient(ctx, "active")) ?? (await keyClient(ctx, "spare"));
@@ -263,6 +290,10 @@ const transport = () => tg.orcheshModelTransport ?? null;
 /** Stands in for the client while a transport is set (send() never calls it). */
 const TRANSPORT_CLIENT = {} as Anthropic;
 
+/** The HTTP status of a failed request (Anthropic SDK or another provider's adapter); undefined = no answer. */
+const statusOf = (e: unknown): number | undefined =>
+  e instanceof APIError || e instanceof ProviderError ? e.status ?? undefined : undefined;
+
 /** HTTP 400 that names the effort option (a model without it). */
 const rejectsEffort = (e: unknown) => {
   const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
@@ -272,13 +303,13 @@ const rejectsEffort = (e: unknown) => {
 /** The main key failed for a key reason: bad key, no permission, or no credit (spare key fallback, F-14). */
 const isKeyFailure = (e: unknown) => {
   const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
-  if (!(c instanceof APIError)) return false;
+  if (!(c instanceof APIError || c instanceof ProviderError)) return false;
   return c.status === 401 || c.status === 402 || c.status === 403 || (c.status === 400 && /credit balance|billing/i.test(c.message));
 };
 
 /** R14: one row per API request, failed ones too (0 tokens when the API returned no usage). */
 // shortcut: ai_usage rows are written in the caller's tx, so a caller that rolls back on AiError loses them — upgrade: write usage on its own connection (jobs role or a separate withUser tx)
-const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null) => {
+const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null, provider: AiProvider = "anthropic") => {
   const n = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
   // runs.tokens_total feeds the run card, run page, on-mission list and soldier averages; nothing else writes it.
   if (ctx.runId && n > 0) await ctx.tx.execute(sql`update runs set tokens_total = tokens_total + ${n} where id = ${ctx.runId}`);
@@ -288,6 +319,7 @@ const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: num
     sessionId: ctx.sessionId ?? (ctx.runId ? sql`(select session_id from runs where id = ${ctx.runId})` : null),
     purpose,
     model,
+    provider,
     inputT: u?.input_tokens ?? 0,
     outputT: u?.output_tokens ?? 0,
     cacheReadT: u?.cache_read_input_tokens ?? 0,
@@ -299,18 +331,19 @@ const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: num
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** One server log line per failed request: structure only, never the key, headers or request body (R2/R3). */
-const logFailure = (purpose: AiPurpose, model: string, e: unknown) => {
+const logFailure = (purpose: AiPurpose, model: string, e: unknown, provider: AiProvider = "anthropic") => {
   const api = e instanceof APIError ? e : undefined;
   const body = api?.error as { error?: { type?: string; message?: string } } | undefined;
   console.error(`ai-proxy: ${purpose} failed`, JSON.stringify({
-    model, status: api?.status ?? null, name: e instanceof Error ? e.name : typeof e,
+    ...(provider !== "anthropic" ? { provider } : {}),
+    model, status: statusOf(e) ?? null, name: e instanceof Error ? e.name : typeof e,
     type: body?.error?.type ?? null, message: (body?.error?.message ?? (e instanceof Error ? e.message : "")).slice(0, 300),
     requestId: api?.requestID ?? null,
   }));
 };
 
 /** One model request with a small bounded retry on 429 / 5xx (L10). */
-const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose): Promise<Message> => {
+const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose, provider: AiProvider = "anthropic"): Promise<Message> => {
   for (let i = 0; ; i++) {
     const t0 = Date.now();
     let res: Message;
@@ -318,18 +351,19 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
       const t = transport();
       res = t ? await t({ purpose, params }) : await client.messages.create(params);
     } catch (e) {
-      await logUsage(ctx, purpose, params.model, Date.now() - t0, null);
-      const retry = e instanceof APIError && (e.status === 429 || (e.status ?? 0) >= 500);
+      await logUsage(ctx, purpose, params.model, Date.now() - t0, null, provider);
+      const status = statusOf(e);
+      const retry = status === 429 || (status ?? 0) >= 500;
       if (!retry || i >= HTTP_RETRIES) {
-        logFailure(purpose, params.model, e);
-        const rejected = e instanceof APIError && e.status !== undefined && e.status < 500 && e.status !== 429;
+        logFailure(purpose, params.model, e, provider);
+        const rejected = status !== undefined && status < 500 && status !== 429;
         throw new AiError(rejected ? "api_rejected" : "api", e instanceof Error ? e.message : "AI request failed", { cause: e });
       }
-      const after = Number(e.headers?.get("retry-after")) * 1000;
+      const after = Number((e as { headers?: Headers }).headers?.get("retry-after")) * 1000;
       await sleep(Math.min(after > 0 ? after : 1000 * 2 ** i, 10_000));
       continue;
     }
-    await logUsage(ctx, purpose, params.model, Date.now() - t0, res.usage);
+    await logUsage(ctx, purpose, params.model, Date.now() - t0, res.usage, provider);
     return res;
   }
 };
@@ -373,7 +407,12 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
-  let model = req.model ?? await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  // shortcut: other providers get two model ids (small / large) and no per-role choice; effort and cache breakpoints are not sent to them — upgrade: a per-role model map and each provider's own reasoning / caching options in Settings
+  // D-provider1: another provider takes the user's own model id for the tier. Code's exact pick (quality mode, an
+  // Anthropic id) means the large tier there. Anthropic: today's pick exactly. A bench transport is always Anthropic.
+  const provider: AiProvider = transport() ? "anthropic" : await activeProvider(ctx);
+  const target = provider === "anthropic" ? undefined : await providerTarget(ctx, provider);
+  let model = target ? target.models[req.model ? "large" : tierNow] : req.model ?? await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
   const imageBlocks: ContentBlockParam[] = (req.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
   const messages: MessageParam[] = req.conv?.history.length && req.conv.follow
     ? [...req.conv.history, { role: "user", content: req.conv.follow }]
@@ -382,7 +421,8 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
   // the large models (Sonnet 5.5+) reject a forced tool (HTTP 400), and thinking needs auto. The switch is the
   // model class, not only `extended_thinking`, because explorer.md is large without thinking. An answer without
   // the tool call is retried once below (A-87). Small-model prompts keep the forced tool.
-  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large" || req.model !== undefined
+  // Other providers: the tool is always forced (function calling "required" / ANY works with their reasoning models).
+  const choiceFor = (cls: "small" | "large") => !target && (p.thinking || cls === "large" || req.model !== undefined)
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let tool_choice = choiceFor(tierNow);
@@ -398,7 +438,7 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
     if (turn > 1 && req.escalateOnInvalid && tierNow === "small" && !req.model) {
       // B2: the small model's answer failed its schema: the fix retry goes to the large model (code decides).
       tierNow = "large";
-      model = await pickModel(ctx.tx, req.purpose, tierNow, true);
+      model = target ? target.models.large : await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
     const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model), ...(req.effort ? { effort: req.effort } : {}) });
@@ -412,22 +452,22 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
     const hits = scanPii(strings(params));
     if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
 
-    client ??= transport() ? TRANSPORT_CLIENT : await userClient(ctx);
+    client ??= transport() ? TRANSPORT_CLIENT : target ? providerClient(target) : await userClient(ctx);
     let res: Message;
     try {
-      res = await send(client, params, ctx, req.purpose);
+      res = await send(client, params, ctx, req.purpose, provider);
     } catch (e) {
       if (effort && rejectsEffort(e)) {
         effortRejected.add(model); // this model / API does not take the option: send the same request without it
         delete params.output_config;
-        res = await send(client, params, ctx, req.purpose);
+        res = await send(client, params, ctx, req.purpose, provider);
       } else {
-        // Spare key: once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
-        const spare = !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
+        // Spare key (Anthropic only): once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
+        const spare = !target && !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
         if (!spare) throw e;
         spareTried = true;
         client = spare;
-        res = await send(client, params, ctx, req.purpose);
+        res = await send(client, params, ctx, req.purpose, provider);
       }
     }
     usage.input += res.usage.input_tokens ?? 0;
