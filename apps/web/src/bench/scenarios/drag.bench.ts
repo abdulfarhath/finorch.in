@@ -12,12 +12,17 @@
  * Live run 6 (ti-drag-l1/l2/l3): the swap worked live again, then the plan's "check that the boxes swapped" item became "read
  * first box label" 3 times and the user was asked. The script reads once; the run ends done only because the drop fact stays
  * until a new step is saved (fails without it: waiting_human).
+ * Live run 7 (ti-drag-l2, main 9ba4593): the swap worked live once more (tab: column A "B") and the explorer answered DONE, but
+ * the FINAL check refused it 3 times ("the box labels are hidden, so the page can't show whether they swapped").
+ *   drag:final-check-told-the-drop   quality on, one call per step: the scripted final check answers like the live one
+ *                           (unsure, labels hidden) unless code tells it the drop fact; the run ends done (fails without it).
  */
 import "../harness/env";
 import assert from "node:assert/strict";
 import { skillVersions } from "../harness/extract-helpers";
 import { lastRun, runSkill, savedSubagent } from "../harness/flows";
 import { tagOf } from "../harness/model";
+import { setQualityFirst, setStepCalls } from "@/lib/policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -67,4 +72,17 @@ scenario("drag:replay-no-ai", {}, async (w) => {
   assert.equal(replay.status, "done", `the replay ends done (status ${replay.status})`);
   assert.deepEqual(runCalls(w, before).map((r) => r.tool), [], "the replay made no explorer or resolver request");
   assert.deepEqual(columns(w), ["B", "A"], "the replay dropped A onto B again");
+});
+
+scenario("drag:final-check-told-the-drop", { before: () => { setQualityFirst(true); setStepCalls("one"); } }, async (w) => {
+  // The live check's own answer when it only sees the value-blind items (run 7's server log), unless the code fact is in its question.
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) && !/Code fact: the last step was a DRAG/.test(req.text)
+    ? { happened: "unsure", reason: "Both box labels are hidden, so the page can't show whether the boxes swapped places." }
+    : { happened: "yes", reason: "the drop changed the items" }) });
+  await learn(w);
+  assert.deepEqual(columns(w), ["B", "A"], "A was dropped onto B");
+  const finals = w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text));
+  assert.equal(finals.length, 1, "one final check, passed at once");
+  assert.match(finals[0]!.text, /Code fact: the last step was a DRAG/);
+  assert.doesNotMatch(finals[0]!.text, /column-a|column-b/, "the items' ids stay with code");
 });

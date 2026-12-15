@@ -78,10 +78,22 @@ export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
  * Submit) the table has no row and the screenshot hides every word, so the check had nothing to judge by. A code fact (no
  * page text, no value) says what the tab is.
  */
-export function finalIntent(goal: string, rawDoc?: boolean): string {
+export function finalIntent(goal: string, rawDoc?: boolean, dropped?: boolean): string {
   const base = `The whole task is finished: ${goal.slice(0, 300)}`;
-  return rawDoc ? `${base} (Code fact: the tab now shows a plain JSON / text document the site sent back, so its words are hidden from you; a page the site returns after a Submit is how such a site answers.)` : base;
+  const facts = [
+    rawDoc ? "Code fact: the tab now shows a plain JSON / text document the site sent back, so its words are hidden from you; a page the site returns after a Submit is how such a site answers." : "",
+    dropped ? DROP_FACT : "",
+  ].filter(Boolean);
+  return facts.length ? `${base} (${facts.join(" ")})` : base;
 }
+
+/**
+ * Live run 7 (ti-drag-l2, main 9ba4593): the drop worked (the tab showed column A "B"), the explorer answered DONE as told, and
+ * the final check refused it 3 times: "the box labels are hidden, so the page can't show whether they swapped" (the items'
+ * one-letter text is value-blind page text). The extension answers a DRAG ok only when the drop changed the items or the page
+ * (execute.ts drag: dropMark / pageReacted), so code states that fact to the check, as it does for a raw document.
+ */
+export const DROP_FACT = "Code fact: the last step was a DRAG, and the browser saw the dragged items change at the drop (the extension checks this itself). The items' own text is hidden from you on purpose, so the table cannot show what moved: hidden item labels are no reason for unsure; judge the drag by this fact.";
 
 export const CANT_READ = "I can't read this page yet.";
 

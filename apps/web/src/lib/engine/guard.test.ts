@@ -87,6 +87,14 @@ test("live run 5: the final check is told, as a code fact, that the tab is a raw
   assert.ok(raw.length < 400);
 });
 
+test("live run 7 (ti-drag): the final check is told, as a code fact, that the DRAG changed the items", () => {
+  const drop = finalIntent("drag A onto B", false, true);
+  assert.match(drop, /^The whole task is finished: drag A onto B \(Code fact: the last step was a DRAG/);
+  assert.match(drop, /hidden item labels are no reason for unsure/);
+  assert.doesNotMatch(finalIntent("drag A onto B"), /Code fact/, "no fact without a standing drop");
+  assert.ok(finalIntent("x", true, true).includes("plain JSON") && finalIntent("x", true, true).includes("DRAG"), "both facts");
+});
+
 // Live runs 5 and 6 (myntra-shoes, L1): the site sent an error document (no control); the run waited ~40 s and then said
 // "I can't read this page yet. Open or reload it", as if it were loading. An HTTP error status with no control stops plainly.
 test("run 6: an error document (HTTP 4xx/5xx, no control) stops with the site's answer after a short wait, never 'can't read yet'", () => {

@@ -904,6 +904,9 @@ async function ladderStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promi
   return out === "again" ? "again" : "sent";
 }
 
+/** Live run 7 (ti-drag): the drop fact still stands: the last checked act was a DRAG and no step was saved after it. */
+const dropStands = (l: Live, tr: TrainingLoopState) => !!l.dropped || (l.dropSteps !== undefined && l.dropSteps === tr.steps.length);
+
 const lastIntent = (tr: TrainingLoopState) => (tr.lastError?.match(/^"([^"]+)"/)?.[1] ?? "the next step");
 
 async function failTry(l: Live, why: string) {
@@ -989,7 +992,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
           if (await wantShot(l, snap)) return "done";
           l.doneAct = undefined;
         }
-        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc, dropStands(l, cur.tr)), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
           // Live runs 5 and 6 (gh-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
           // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
