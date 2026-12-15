@@ -250,7 +250,11 @@ scenario("api-pay-gate-needs-owner", { invariants: { skip: ["I6"] }, timeout: 12
   assert.equal(run.needs_owner?.kind, "PAYMENT");
   const [r] = await w.db.owner.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, runId));
   const cards = await w.human.cards(r!.chatId!);
-  assert.ok(cards.some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "the app shows the owner a your-turn PAYMENT card in the run's chat");
+  // D-paycard: a PAYMENT gate shows the user-step card (Take control / Not now), not the older your-turn card.
+  const payCard = cards.find((c) => c.t === "text" && (c.data as { approval?: { kind?: string } }).approval?.kind === "PAYMENT");
+  assert.ok(payCard, "the app shows the owner a PAYMENT card in the run's chat");
+  const acts = ((payCard!.data as { buttons?: { action: { type: string } }[] }).buttons ?? []).map((b) => b.action.type);
+  assert.deepEqual(acts, ["gate_take_control", "reject_click"], "the card hands control; it has no approve-to-pay button");
   const events = await w.db.owner.select({ type: webhookEvents.type }).from(webhookEvents).where(eq(webhookEvents.endpointId, hook.id));
   assert.ok(events.some((e) => e.type === "run.needs_owner"), `a run.needs_owner webhook event is queued: ${events.map((e) => e.type).join(" ")}`);
 });

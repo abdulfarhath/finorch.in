@@ -634,7 +634,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
       const own = scanGates(snap).gates.find((x) => x.kind === kind)?.elementIds ?? [];
       await writeUserStepCard(t, {
         runId: st.runId, gateId: gate.id, pageSig: snap.page_sig, kind, site: st.host ?? st.recipe.domains[0], facts: userStepFacts(snap, kind, own),
-        write: (card) => writeReplayCard(t, st.userId, st.sessionId, card),
+        write: (card) => writeReplayCard(t, st.userId, st.sessionId, card, st.runId), // the run's own chat (an API run's too)
       });
     }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
