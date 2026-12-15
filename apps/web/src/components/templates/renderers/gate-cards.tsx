@@ -26,6 +26,7 @@ function ApprovalCard({ data, approval: a, onAction }: RendererProps<TextData> &
   const open = a.state === "open";
   const yes = data.buttons?.find((b) => b.action.type === "approve_click");
   const no = data.buttons?.find((b) => b.action.type === "reject_click");
+  if (a.kind !== "SUBMIT") return <UserStepCard data={data} approval={a} onAction={onAction} />;
   return (
     <article className="well card tpl-gate" aria-labelledby={id} data-state={a.state}>
       <h3 id={id} className="tpl-title">{a.head}</h3>
@@ -41,6 +42,41 @@ function ApprovalCard({ data, approval: a, onAction }: RendererProps<TextData> &
         </div>
       ) : (
         <p className="note" role="status">{stateLine({ approval: a }, a.state)}</p>
+      )}
+    </article>
+  );
+}
+
+/**
+ * Owner 15 Dec 2026 ("Switch it on"): a PAYMENT / DSC / EVC card. The step is the user's: open = [Take control] [Not now]; once the
+ * user has the tab = the line and [Hand back]; any other state = its line only. No button here ever pays, signs or verifies.
+ */
+function UserStepCard({ data, approval: a, onAction }: RendererProps<TextData> & { approval: ApprovalPart }) {
+  const id = useId();
+  const [sent, setSent] = useState<string | null>(null);
+  const take = data.buttons?.find((b) => b.action.type === "gate_take_control");
+  const back = data.buttons?.find((b) => b.action.type === "gate_hand_back");
+  const no = data.buttons?.find((b) => b.action.type === "reject_click");
+  const press = (key: string, action: NonNullable<typeof take>["action"]) => { setSent(`${a.state}:${key}`); onAction(action); };
+  const busy = sent === `${a.state}:take` || sent === `${a.state}:no` || sent === `${a.state}:back`;
+  const line = a.state === "open" ? "" : stateLine({ approval: a }, a.state);
+  return (
+    <article className="well card tpl-gate" aria-labelledby={id} data-state={a.state} data-kind={a.kind}>
+      <h3 id={id} className="tpl-title">{a.head}</h3>
+      <ul className="tpl-list tpl-gate__facts">
+        {a.facts.map((f, i) => <li key={i}>{f}</li>)}
+      </ul>
+      {line && <p className="note" role="status">{line}</p>}
+      {a.state === "open" && (take || no) && (
+        <div className="btns tpl-acts">
+          {take && <Btn primary disabled={busy} onClick={() => press("take", take.action)}>{GATE_CARD_TERMS.takeControl}</Btn>}
+          {no && <Btn disabled={busy} onClick={() => press("no", no.action)}>{GATE_CARD_TERMS.notNow}</Btn>}
+        </div>
+      )}
+      {a.state === "pressed" && back && (
+        <div className="btns tpl-acts">
+          <Btn primary disabled={busy} onClick={() => press("back", back.action)}>{GATE_CARD_TERMS.handBack}</Btn>
+        </div>
       )}
     </article>
   );

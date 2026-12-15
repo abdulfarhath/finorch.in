@@ -108,8 +108,8 @@ import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
-import { writeGateCard } from "./gate-card-write";
-import { draftNames, isDraftGate } from "./gate-cards";
+import { writeGateCard, writeUserStepCard } from "./gate-card-write";
+import { draftNames, isDraftGate, isUserStepKind, userStepFacts } from "./gate-cards";
 import { settleGateCards } from "../cards/gate-card-state";
 import { pickSendControl } from "./send-pick";
 import { approveTargetOf, isChoiceControl } from "./step-saver";
@@ -2221,6 +2221,16 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         });
       }
     }
+    // Owner 15 Dec 2026 ("Switch it on"): PAYMENT / DSC / EVC get the user-step card ([Take control] [Not now]; the facts the page
+    // shows) bound to this gate and page, in place of the older your-turn card. FINORCH never pays or signs: no approve button.
+    if (isUserStepKind(kind) && g?.sig && /^[0-9a-f]{16}$/.test(g.sig)) {
+      const own = scan?.gates.find((x) => x.kind === kind)?.elementIds ?? [];
+      await writeUserStepCard(t, {
+        runId: l.runId, gateId: gate.id, pageSig: g.sig, kind, site, facts: userStepFacts(snap, kind, own),
+        write: (card) => appendRunCard(t, l.userId, l.sessionId, card, l.runId),
+      });
+      return;
+    }
     await appendRunCard(t, l.userId, l.sessionId, gateTurnCard(l.runId, stepNo, kind, site, kind === "SUBMIT" && !g?.target));
   });
   await notify(l);
@@ -2657,8 +2667,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
       tr.tries = 0;
       tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
     });
-    // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed).
-    const carded = g0.kind === "SUBMIT" ? await settleGateCards(t, l.runId, "done") : 0;
+    // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed). Owner 15 Dec:
+    // a PAYMENT / DSC / EVC card reads "Done. I checked it on the page." only here, after the fresh look showed the step gone.
+    const carded = g0.kind === "SUBMIT" || isUserStepKind(g0.kind) ? await settleGateCards(t, l.runId, "done") : 0;
     // D-stop5: the act is said once it happened and the page was looked at: the extension pressed it (`clicked`) and the step is saved.
     if (g0.kind === "SUBMIT" && g0.clicked && g0.target && !carded) await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(g0.target)), l.runId);
     await moveTo(l, t, S.running);

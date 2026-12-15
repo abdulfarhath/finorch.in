@@ -11,8 +11,8 @@
 import type { Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import type { DraftPart } from "../../components/templates/gate-card-schemas";
-import { settleGateCards } from "../cards/gate-card-state";
-import { approvalCard, draftCard, isDraftGate } from "./gate-cards";
+import { gateCardOf, settleGateCards } from "../cards/gate-card-state";
+import { approvalCard, draftCard, isDraftGate, type UserStepFacts, type UserStepKind } from "./gate-cards";
 import { takeDraftPress } from "./draft-press";
 import { isSecretName, isSessionValueName } from "@orchesh/shared";
 import { valueToType, type ValueScope } from "./swapin";
@@ -58,4 +58,28 @@ async function draftOf(t: Tx, a: GateCardArgs, n: DraftPart["names"]): Promise<{
 async function cardValue(t: Tx, scope: ValueScope, name: string): Promise<string | null> {
   if (!isSessionValueName(name) || isSecretName(name)) return null;
   return valueToType(t, scope, name);
+}
+
+export type UserStepCardArgs = {
+  runId: string; gateId: string; pageSig: string;
+  kind: UserStepKind;
+  site: string | null | undefined;
+  facts?: UserStepFacts;
+  write: (card: TemplateCardValue) => Promise<void>;
+};
+
+/**
+ * Owner 15 Dec 2026 ("Switch it on"): the card of a PAYMENT / DSC / EVC gate in place of the older your-turn card: "Your step: …", the
+ * facts the page shows, [Take control] [Not now] (gate-cards.ts approvalCard). Bound to this gate AND this page: an older card of the run
+ * is cancelled first ("A new card is below"; one that was handed back reads "Not done yet": the page check did not pass). The same gate on the same page that already has its card (open, the user has the tab, or
+ * handed back) gets no second one. Runs inside the caller's tx (RLS).
+ */
+export async function writeUserStepCard(t: Tx, a: UserStepCardArgs): Promise<boolean> {
+  const have = (await gateCardOf(t, a.runId, a.gateId))?.approval;
+  if (have && have.kind === a.kind && have.pageSig === a.pageSig && (have.state === "open" || have.state === "pressed" || have.state === "handed")) return false;
+  // A card that was handed back and whose step the page still asks for: "Not done yet" (the check failed); any other: cancelled.
+  await settleGateCards(t, a.runId, "failed", { from: ["handed"] });
+  await settleGateCards(t, a.runId, "cancelled");
+  await a.write(approvalCard({ runId: a.runId, gateId: a.gateId, pageSig: a.pageSig, kind: a.kind, site: a.site, ...(a.facts ? { facts: a.facts } : {}) }));
+  return true;
 }

@@ -15,6 +15,7 @@ import { handleUserEvent, type Effects, type HandleDeps, type UserEvent } from "
 import type { Intent, IntentName } from "./intent";
 import { deriveState, type ControllerFacts } from "./state";
 import { allowedIntents } from "./table";
+import { GATE_CARD_TERMS } from "../engine/gate-cards";
 
 type Call = [string, ...unknown[]];
 
@@ -131,4 +132,20 @@ test("reply chips: the brain's, checked, with its own words only; none at a stop
   assert.deepEqual(replyChips(["Yes"], { ok: true, state: { gateKind: null, wait: null }, buttons: [{}] }), [], "a reply with buttons");
   assert.deepEqual(replyChips(["Yes"], { ok: false, state: { gateKind: null, wait: null } }), [], "an act that failed");
   assert.deepEqual(replyChips(["Yes", "No"], { ok: true, state: { gateKind: null, wait: "answer" } }), ["Yes", "No"]);
+});
+
+test("owner 15 Dec: a typed yes at a PAYMENT / DSC / EVC card acts on nothing; an approve that gets through says to press the card", async () => {
+  for (const [name, f] of STOP_WAITS) {
+    for (const obey of [true, false]) {
+      for (const text of ["yes", "/yes", "pay it", "go ahead", "take control"]) {
+        const w = world(f, yesBrain, { obey });
+        await handleUserEvent("chat-1", typed(text), w.deps);
+        assert.deepEqual(w.calls, [], `${name} ${text}: no effect runs (no take over, no approve, no close)`);
+        if ((!obey && (text === "yes" || text === "go ahead")) || text === "/yes") assert.equal(w.replies.at(-1)?.text, GATE_CARD_TERMS.pressUserStep, `${name} ${text}: the reply points to the card`);
+      }
+    }
+    const c = world(f, yesBrain, { obey: false });
+    await handleUserEvent("chat-1", chip("Yes"), c.deps);
+    assert.deepEqual(c.calls, [], `${name}: a chip acts on nothing`);
+  }
 });

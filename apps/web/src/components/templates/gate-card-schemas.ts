@@ -12,8 +12,12 @@ const Id = z.string().min(1).max(128);
 const zValueName = z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/);
 export const zPageSig = z.string().regex(/^[0-9a-f]{16}$/);
 
-/** open: waits for a press. pressed: the press is taken, the act runs. done: the page shows it done. declined: "Not now". cancelled: the page changed (a new card follows). failed: not done (the draft is kept). */
-export const GATE_CARD_STATES = ["open", "pressed", "done", "declined", "cancelled", "failed"] as const;
+/**
+ * open: waits for a press. pressed: the press is taken, the act runs (a PAYMENT / DSC / EVC card: the user has the tab). handed: a
+ * user-step card's [Hand back] was pressed; the agent reads the tab and checks the step on the page. done: the page shows it done.
+ * declined: "Not now". cancelled: the page changed (a new card follows). failed: not done (the draft is kept).
+ */
+export const GATE_CARD_STATES = ["open", "pressed", "handed", "done", "declined", "cancelled", "failed"] as const;
 export const zGateCardState = z.enum(GATE_CARD_STATES);
 export type GateCardState = z.infer<typeof zGateCardState>;
 

@@ -531,6 +531,12 @@ export const text = {
     feedbackAsk: z.strictObject({ messageId: Id }).optional(),
     approval: zApprovalPart.optional(),
     draft: zDraftPart.optional(),
+  }).superRefine((d, ctx) => {
+    // Owner 15 Dec 2026: a PAYMENT / DSC / EVC card is the user's own step. No button on it ever approves, presses or sends
+    // (no approve_click, no draft_send, no act word): its buttons are Take control, Not now and Hand back only.
+    if (!d.approval || d.approval.kind === "SUBMIT") return;
+    const bad = (d.buttons ?? []).some((b) => b.action.type === "approve_click" || b.action.type === "draft_send" || b.action.type === "approve_tool");
+    if (bad || d.approval.act !== undefined) ctx.addIssue({ code: "custom", message: "a payment, DSC or EVC card has no approve button", path: ["buttons"] });
   }),
 };
 

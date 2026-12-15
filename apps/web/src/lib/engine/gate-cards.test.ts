@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseTemplate } from "../../components/templates/parse";
-import { approvalCard, actWords, draftCard, draftNames, GATE_CARD_TERMS, isDraftGate, stateLine } from "./gate-cards";
+import { approvalCard, actWords, draftCard, draftNames, GATE_CARD_TERMS, isDraftGate, stateLine, userStepButtons, userStepFacts } from "./gate-cards";
+import { userStepVerdict, type UserStepPress } from "../cards/user-step-press";
+import type { ApprovalPart } from "../../components/templates/gate-card-schemas";
 import { dropDraftPress, holdDraftPress, takeDraftPress } from "./draft-press";
 import { bindPage, type ApproveCheck } from "./approve";
 
@@ -36,7 +38,8 @@ test("payment, DSC and EVC cards say it is the user's step and have NO approve b
   for (const kind of ["PAYMENT", "DSC", "EVC"] as const) {
     const c = approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind, site: "pay.example.com" });
     assert.ok(parseTemplate(c).ok, kind);
-    assert.deepEqual(buttonsOf(c), [], `${kind}: no button at all`);
+    // Owner 15 Dec 2026 ("Switch it on"): [Take control] (bound to this gate and page) and [Not now]; never a press of Pay / Sign.
+    assert.deepEqual(buttonsOf(c).map((b) => b.action.type), ["gate_take_control", "reject_click"], `${kind}: Take control and Not now only`);
     const a = (c.data as { approval: { head: string; facts: string[]; act?: string } }).approval;
     assert.equal(a.act, undefined);
     assert.match(a.head, /^Your step: /);
@@ -119,4 +122,104 @@ test("the brain's line of a draft card names neither the recipient nor any word 
   const c = draftCard({ runId: "r1", gateId: "g1", pageSig: SIG, site: "web.whatsapp.com", to: "Chinnu Rao", body: "my salary slip is attached", names: { body: "session.message", to: "session.contact" } });
   const line = cardLine(c);
   for (const v of ["Chinnu", "salary", "slip"]) assert.ok(!line.includes(v), `${v} not in: ${line}`);
+});
+
+// ── Owner 15 Dec 2026 ("Switch it on"): the user-step card for PAYMENT / DSC / EVC ────────────────────────────────────────────────
+
+type El = { id: number; role: string; label?: string; secret?: true };
+const snapOf = (els: El[]) => ({ els });
+const PAY_PAGE = snapOf([
+  { id: 1, role: "heading", label: "Pay challan" },
+  { id: 2, role: "text", label: "Pay to: Acme Traders Pvt Ltd" },
+  { id: 3, role: "text", label: "Total amount payable" },
+  { id: 4, role: "textbox", label: "Card number" },
+  { id: 5, role: "textbox", label: "OTP", secret: true },
+  { id: 6, role: "button", label: "Pay ₹1,500.00" },
+]);
+
+test("user-step card: shown for each of PAYMENT, DSC and EVC with the act, the target and 2-4 facts", () => {
+  const pay = approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind: "PAYMENT", site: "pay.example.com", facts: userStepFacts(PAY_PAGE, "PAYMENT", [6]) });
+  const a = (pay.data as { approval: ApprovalPart }).approval;
+  assert.equal(a.head, "Your step: pay on pay.example.com");
+  assert.deepEqual(a.facts, ["Site: pay.example.com", "Amount: ₹1,500.00", "To: Acme Traders Pvt Ltd", GATE_CARD_TERMS.userStep]);
+  for (const kind of ["DSC", "EVC"] as const) {
+    const page = snapOf([{ id: 1, role: "heading", label: "Form GSTR-3B for March 2026" }, { id: 2, role: "button", label: kind === "DSC" ? "Submit with DSC" : "File with EVC" }]);
+    const c = approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind, site: "services.gst.gov.in", facts: userStepFacts(page, kind, [2]) });
+    assert.ok(parseTemplate(c).ok, kind);
+    const p = (c.data as { approval: ApprovalPart }).approval;
+    assert.match(p.head, kind === "DSC" ? /^Your step: sign with your DSC on / : /^Your step: verify with EVC on /);
+    assert.ok(p.facts.includes("Document: Form GSTR-3B for March 2026"), `${kind}: the document is named`);
+    assert.ok(p.facts.length >= 2 && p.facts.length <= 4);
+  }
+  // A page that shows nothing more: the card still has its 2 facts (site, whose step).
+  const bare = (approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind: "EVC", site: "x.example" }).data as { approval: ApprovalPart }).approval;
+  assert.deepEqual(bare.facts, ["Site: x.example", GATE_CARD_TERMS.userStep]);
+});
+
+test("user-step facts: kept page text only, never a field box or a secret box", () => {
+  const f = userStepFacts(snapOf([
+    { id: 1, role: "textbox", label: "Amount ₹99" },
+    { id: 2, role: "textbox", label: "Payee name", secret: true },
+    { id: 3, role: "button", label: "Pay now" },
+  ]), "PAYMENT", [3]);
+  assert.deepEqual(f, {}, "nothing the page does not show as text");
+  assert.deepEqual(userStepFacts(PAY_PAGE, "SUBMIT"), {}, "only for the user's own steps");
+  assert.deepEqual(userStepFacts(snapOf([{ id: 1, role: "button", label: "Pay ₹250 to Ravi Kumar" }]), "PAYMENT", [1]), { amount: "₹250", payee: "Ravi Kumar" });
+});
+
+test("user-step card: no approve-to-pay button exists in any state, and the schema refuses one", () => {
+  for (const kind of ["PAYMENT", "DSC", "EVC"] as const) {
+    const part = { runId: "r1", gateId: "g1", pageSig: SIG, kind };
+    for (const state of ["open", "pressed", "handed", "done", "declined", "cancelled", "failed"] as const) {
+      const types = (userStepButtons(part, state) ?? []).map((b) => b.action.type);
+      assert.ok(!types.some((t) => t === "approve_click" || t === "draft_send"), `${kind} ${state}`);
+    }
+    assert.deepEqual((userStepButtons(part, "pressed") ?? []).map((b) => [b.label, b.action.type]), [["Hand back", "gate_hand_back"]]);
+    const c = approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind, site: "pay.example.com" });
+    const forged = { ...c, data: { ...(c.data as object), buttons: [{ label: "Pay", action: { type: "approve_click", runId: "r1", gateId: "g1", pageSig: SIG } }] } };
+    assert.equal(parseTemplate(forged).ok, false, `${kind}: a card with an approve button is refused`);
+    const withAct = { ...c, data: { ...(c.data as { approval: ApprovalPart }), approval: { ...(c.data as { approval: ApprovalPart }).approval, act: "Pay" } } };
+    assert.equal(parseTemplate(withAct).ok, false, `${kind}: no act word either`);
+  }
+  // A SUBMIT card keeps its approve button.
+  assert.ok(parseTemplate(approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind: "SUBMIT", target: { label: "Submit" }, site: "x.example" })).ok);
+});
+
+test("user-step card: the words per state (the card updates in place)", () => {
+  const a = (approvalCard({ runId: "r1", gateId: "g1", pageSig: SIG, kind: "PAYMENT", site: "pay.example.com" }).data as { approval: ApprovalPart }).approval;
+  assert.match(stateLine({ approval: a }, "pressed"), /^The tab is yours\. Pay there, then press Hand back\./);
+  assert.match(stateLine({ approval: a }, "handed"), /reading the page/);
+  assert.equal(stateLine({ approval: a }, "done"), "Done. I checked it on the page.");
+  assert.match(stateLine({ approval: a }, "declined"), /Nothing was paid/);
+  assert.match(stateLine({ approval: a }, "cancelled"), /new card is below/);
+});
+
+const card = (state: ApprovalPart["state"], o: Partial<ApprovalPart> = {}): ApprovalPart =>
+  ({ runId: "r1", gateId: "g1", pageSig: SIG, kind: "PAYMENT", head: "Your step: pay on x", facts: ["Site: x", GATE_CARD_TERMS.userStep], state, ...o });
+const take: UserStepPress = { type: "gate_take_control", gateId: "g1", pageSig: SIG };
+const back: UserStepPress = { type: "gate_hand_back", gateId: "g1", pageSig: SIG };
+const gate = { id: "g1", kind: "PAYMENT" };
+
+test("press rules: only the card's own button, for its ONE gate on its ONE page", () => {
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate, pageSig: SIG }), { ok: true }, "Take control on the card's page");
+  assert.deepEqual(userStepVerdict(card("open"), { ...take, gateId: "g2" }, { gate, pageSig: SIG }), { ok: false, why: "old" }, "another gate's press");
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate: { id: "g2", kind: "PAYMENT" }, pageSig: SIG }), { ok: false, why: "old" }, "the gate closed and another opened");
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate: null, pageSig: SIG }), { ok: false, why: "old" }, "no open gate");
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate: { id: "g1", kind: "SUBMIT" }, pageSig: SIG }), { ok: false, why: "old" }, "the gate is of another kind");
+  assert.deepEqual(userStepVerdict(card("pressed"), take, { gate, pageSig: SIG }), { ok: false, why: "old" }, "a second press runs nothing");
+  assert.deepEqual(userStepVerdict(card("open", { kind: "SUBMIT" }), take, { gate, pageSig: SIG }), { ok: false, why: "old" }, "not a user-step card");
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate, pageSig: undefined }), { ok: false, why: "away" }, "no page read: nothing taken");
+});
+
+test("press rules: a changed page cancels the card (a new card follows), whether the press or the page moved", () => {
+  assert.deepEqual(userStepVerdict(card("open"), take, { gate, pageSig: OTHER }), { ok: false, why: "changed" }, "the page the server read is another");
+  assert.deepEqual(userStepVerdict(card("open"), { ...take, pageSig: OTHER }, { gate, pageSig: SIG }), { ok: false, why: "changed" }, "a press for another page");
+});
+
+test("press rules: Hand back only after Take control on this card; Not now only while open", () => {
+  assert.deepEqual(userStepVerdict(card("pressed"), back, { gate, pageSig: undefined }), { ok: true }, "the user had the tab: hand back (the agent reads the page after)");
+  assert.deepEqual(userStepVerdict(card("open"), back, { gate, pageSig: SIG }), { ok: false, why: "old" }, "no hand back before a take");
+  assert.deepEqual(userStepVerdict(card("handed"), back, { gate, pageSig: SIG }), { ok: false, why: "old" }, "handed back once");
+  assert.deepEqual(userStepVerdict(card("open"), { type: "reject_click", gateId: "g1" }, { gate, pageSig: SIG }), { ok: true });
+  assert.deepEqual(userStepVerdict(card("declined"), { type: "reject_click", gateId: "g1" }, { gate, pageSig: SIG }), { ok: false, why: "old" });
 });
