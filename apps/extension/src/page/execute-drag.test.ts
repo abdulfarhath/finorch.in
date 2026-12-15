@@ -29,14 +29,14 @@ function internetPage(): { a: HTMLElement; b: HTMLElement; log: string[] } {
   const log: string[] = [];
   let src: HTMLElement | null = null;
   for (const col of Array.from(document.querySelectorAll<HTMLElement>(".column"))) {
-    col.addEventListener("dragstart", (e) => { log.push("dragstart"); src = col; (e as DragLike).dataTransfer.effectAllowed = "move"; (e as DragLike).dataTransfer.setData("text/html", col.innerHTML); });
+    col.addEventListener("dragstart", (e) => { log.push("dragstart"); src = col; (e as unknown as DragLike).dataTransfer.effectAllowed = "move"; (e as unknown as DragLike).dataTransfer.setData("text/html", col.innerHTML); });
     col.addEventListener("dragenter", () => { log.push("dragenter"); col.classList.add("over"); });
-    col.addEventListener("dragover", (e) => { log.push("dragover"); e.preventDefault(); (e as DragLike).dataTransfer.dropEffect = "move"; });
+    col.addEventListener("dragover", (e) => { log.push("dragover"); e.preventDefault(); (e as unknown as DragLike).dataTransfer.dropEffect = "move"; });
     col.addEventListener("dragleave", () => col.classList.remove("over"));
     col.addEventListener("drop", (e) => {
       log.push("drop");
       e.stopPropagation();
-      if (src && src !== col) { src.innerHTML = col.innerHTML; col.innerHTML = (e as DragLike).dataTransfer.getData("text/html"); }
+      if (src && src !== col) { src.innerHTML = col.innerHTML; col.innerHTML = (e as unknown as DragLike).dataTransfer.getData("text/html"); }
     });
     col.addEventListener("dragend", () => { log.push("dragend"); for (const c of Array.from(document.querySelectorAll(".column"))) c.classList.remove("over"); });
   }

@@ -415,7 +415,7 @@ async function advance(l: Live): Promise<void> {
     // a Send / Submit (an ordinary site, or the order names the act), a Submit button on the page is no gate of its own. The
     // explorer fills the form and CLICKs it when the form is ready; that click is pressed by code (no card). Only a control code can
     // find on the page is held (the explorer can click it); one code cannot find (an unnamed arrow) opens as before (pick_control).
-    const holdSubmit = shownGate?.kind === "SUBMIT" && !!snap && (tr.declinedSig === snap.page_sig || (!!submitControl(snap, scan) && (await submitAuto(l))));
+    const holdSubmit = shownGate?.kind === "SUBMIT" && !!snap && (tr.declinedSig === snap.page_sig || (!!scan && !!submitControl(snap, scan) && (await submitAuto(l))));
     if (snap && shownGate && !scan.fillFirst && !holdSubmit) {
       logGate(l.runId, snap, shownGate);
       return void await openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
@@ -2538,7 +2538,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     if (!v.pass && !auto) return notSent(l, post.kind, g0, snap);
     unseen = !v.pass;
   }
-  const still = after.next;
+  const still = after.t === "done" ? after.next : undefined;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       if (isStepGate(g0.kind)) {

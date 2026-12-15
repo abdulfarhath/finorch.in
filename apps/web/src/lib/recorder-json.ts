@@ -68,6 +68,8 @@ function toStep(s: RecipeStep): RecorderStep | null {
       return { type: "scroll", target: "main", selectors, ...metaOf(s) };
     case "WAIT":
       return { type: "waitForElement", target: "main", selectors, ...metaOf(s) };
+    default:
+      return null; // OPEN / DRAG have no Recorder row here
   }
 }
 

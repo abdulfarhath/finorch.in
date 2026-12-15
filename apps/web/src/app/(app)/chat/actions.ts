@@ -481,7 +481,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     merge(o);
     const runId = ("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id;
     await planOn(runId);
-    return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || !!o.resumed };
+    return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || ("resumed" in o && !!o.resumed) };
   };
   const statusOf = async (runId: string) => (await tx.select({ status: runs.status, mode: runs.mode, goal: runs.goal, ls: runs.loopState, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1))[0];
   const openGateOf = async (runId: string) => (await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
