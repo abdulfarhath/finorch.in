@@ -103,3 +103,30 @@ let leanShotsOverride: boolean | null = null;
 export const leanShots = (): boolean => leanShotsOverride ?? (process.env.QUALITY_SHOTS ?? "").trim().toLowerCase() !== "every";
 /** Tests: force the switch (null = follow the env again). */
 export const setLeanShots = (v: boolean | null): void => { leanShotsOverride = v; };
+
+/**
+ * D-fastA ("option A", the owner's fast and cost-effective choice): a learning step is ONE page-reading call that returns the
+ * op and the element index together (the explorer's `act` list). With it ON (quality mode only; off quality nothing changes):
+ *  - no per-step Opus effect check after a step that changed the page (the next explorer call reads the page and the
+ *    "what the last act changed" line); the FINAL check before Done stays exactly as it is (false Done must not rise);
+ *  - code checks the chosen index is a real, usable node of the table before it acts; a bad index is asked again ONCE
+ *    (full table + a masked screenshot), a second bad index in a row goes to the owner;
+ *  - the text to type that the order gives (order-values, looked up when a TYPE needs it) comes from the small model;
+ *  - a screenshot goes with a page read only when the table is not enough (an icon-only / image-only page) or after a
+ *    failure or a doubt (lean shots, unchanged).
+ * Gates, value-blind tables, masks, the stop list and every other safety rule are untouched.
+ * Env `FINORCH_STEP_CALLS=one` turns it on, `checked` keeps the per-step check; unset = STEP_CALLS_DEFAULT.
+ */
+export type StepCalls = "one" | "checked";
+/** The shipped default when FINORCH_STEP_CALLS is unset (D-fastA: decided by the fast-a bench). */
+export const STEP_CALLS_DEFAULT: StepCalls = "checked";
+let stepCallsOverride: StepCalls | null = null;
+export const stepCalls = (): StepCalls => {
+  if (stepCallsOverride) return stepCallsOverride;
+  const e = (process.env.FINORCH_STEP_CALLS ?? "").trim().toLowerCase();
+  return e === "one" || e === "checked" ? e : STEP_CALLS_DEFAULT;
+};
+/** Option A is on: quality mode and one call per step. */
+export const oneCallSteps = (): boolean => qualityFirst() && stepCalls() === "one";
+/** Tests: force the switch (null = follow the env again). */
+export const setStepCalls = (v: StepCalls | null): void => { stepCallsOverride = v; };
