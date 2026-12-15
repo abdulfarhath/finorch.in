@@ -120,34 +120,55 @@ export const alwaysStops = (kind: string | null | undefined, hosts: StopHosts): 
 // ── The order's own verb ───────────────────────────────────────────────────────
 
 /** Words that start the BODY of a message inside an order: nothing after them is the order's own verb. */
-const BODY_START = /\b(?:saying|says|say|said|telling|tell(?:s)? (?:him|her|them)|that says|which says|with (?:the )?(?:text|message|words?|note|body|subject|caption)|message(?: is)?:|text:|reading|asking (?:him|her|them)?)\b|[:"“”'‘’`«»]/i;
+// D-stop5: Hindi / Hinglish "tell / say" words start a body too ("ravi ko bolo ki submit kar de" = tell ravi to submit it).
+const BODY_START = /\b(?:saying|says|say|said|telling|tell(?:s)? (?:him|her|them)|that says|which says|with (?:the )?(?:text|message|words?|note|body|subject|caption)|message(?: is)?:|text:|reading|asking (?:him|her|them)?|bolo|bol do|bolna|bol de|kaho|keh do|kehna|keh de|likh ke bhejo)\b|[:"“”'‘’`«»]/i;
 /** Where an order's own clause may start: the start, a sentence end, or a joining "and" / "then" / "&". */
-const CLAUSE_SPLIT = /(?:[.;!?\n]+|\band then\b|\bthen\b|\band\b|&|\bplus\b|\balso\b)/i;
+// D-stop5: Hinglish joiners too: "aur" (and), "phir" / "fir" (then), "uske baad" (after that), and a verb + "ke" / "kar" / "karke"
+// ("form bhar ke submit karo" = fill the form and submit).
+const CLAUSE_SPLIT = /(?:[.;!?\n]+|\band then\b|\bthen\b|\band\b|&|\bplus\b|\balso\b|\baur\b|\bphir\b|\bfir\b|\b(?:uske|iske) baad\b|\b(?:bhar|bhr|daal|dal|likh|type|fill|kar)(?: ?ke| kar)\b|\b(?:bharke|karke|bharkar)\b)/i;
 /**
  * A clause that IS the submit / send act, and nothing more ("submit it", "file it", "click send", "press the submit button", "send it",
  * "final submit"), with an optional "please" / "now" / "go ahead and" before it and an optional site after it ("on the GST portal").
  * A task described by its verb ("file GSTR-3B for March", "submit the return", "send hi to chinnu") is NOT the act: on a government
  * portal the owner wants the stop at the filing button for exactly those orders (owner, 15 Dec: "there I want it to stop").
  */
-const LEAD = "(?:(?:please|pls|plz|kindly|now|just|ok(?:ay)?|yes|go ahead(?: and)?|finally|also|you can|you may|can you|could you)[,\\s]+)*";
+const LEAD = "(?:(?:please|pls|plz|kindly|now|just|ok(?:ay)?|yes|go ahead(?: and)?|finally|also|you can|you may|can you|could you" +
+  // D-stop5: Hinglish leads ("haan", "ji", "theek hai", "abhi", "bas", "chalo").
+  "|haan?(?: ji)?|ha+|ji|theek hai|thik hai|th?ik h(?:ai)?|acc?ha|abhi|ab|bas|zara|jaldi|chalo)[,\\s]+)*";
+/** D-stop5: a Hindi / Hinglish "do it" ending: karo, kar do, kardo, kar de, kar dena, karna, kijiye, karein, kar. */
+const KARO = "(?:karo|kar do|kardo|kar de|karde|kar dena|kar dijiye|karna|kijiye|kijie|karein|karen|kar)";
+/** D-stop5: "it / this / the form" in Hinglish before the verb ("ise submit karo", "form submit kar do"). */
+const HI_OBJ = "(?:(?:ise|isse|isko|ye|yeh|ya|use|usko|wo|woh|form|form ko|sab|sab kuch|sabkuch) )?";
 const ACT = "(?:(?:click|press|hit|tap|push)(?: on)?(?: the)? (?:final )?(?:submit|send|file|filing)(?: button)?" +
   "|(?:final )?submit(?: (?:it|this|that|now|the form|everything|all))?" +
   "|(?:e-?)?file (?:it|this|that)" +
-  "|send(?: (?:it|this|that|now))?)";
-const TAIL = "(?: (?:now|right away|please|too|as well|for me))*(?: (?:on|in|at) [\\w.\\- ]{1,40})?";
+  "|send(?: (?:it|this|that|now))?" +
+  // D-stop5: Hinglish. "submit karo", "form submit kar do", "send karo", "file kar do", "bhej do", "bhejo", "ise bhej do",
+  // "submit button dabao", "submit pe click karo", "send press karo".
+  `|${HI_OBJ}(?:final )?(?:submit|send|file|e-?file) ${KARO}` +
+  `|${HI_OBJ}(?:bhejo|bhej do|bhejdo|bhej de|bhejde|bhej dena|bhejna|bhejiye|bhej dijiye|bhej)` +
+  `|(?:final )?(?:submit|send)(?: button)?(?: (?:ko|pe|par))? (?:dabao|daba do|dabado|daba de|dabana|click ${KARO}|press ${KARO}))`;
+const TAIL = "(?: (?:now|right away|please|too|as well|for me|abhi|na|please|jaldi))*(?: (?:on|in|at) [\\w.\\- ]{1,40}| [\\w.\\- ]{1,40} (?:pe|par|mein|me|main))?";
 const FINAL_CLAUSE = new RegExp(`^\\s*${LEAD}${ACT}${TAIL}\\s*$`, "i");
 /** A negation of the act anywhere in the order: then it never counts. */
 const NEGATED = /\b(?:don'?t|do not|dont|never|not|without|no|stop before|wait before|before you|ask (?:me )?before|hold (?:off|before))\b[^.;!?\n]{0,30}\b(?:submit|submitting|send|sending|file|filing|press|click)/i;
+/**
+ * D-stop5: a Hindi / Hinglish negation of the act: "submit mat karo", "mat bhejo", "abhi submit nahi karna", "bina submit kiye",
+ * "pehle mujhse pucho" (ask me first).
+ */
+const NEGATED_HI = /\b(?:submit|send|file|bhej\w*|daba\w*)\b[^.;!?\n]{0,20}\b(?:mat|nahi|nahin|nhi|na karo|mt)\b|\b(?:mat|nahi|nahin|nhi|mt|bina)\b[^.;!?\n]{0,20}\b(?:submit|send|file|bhej\w*|daba\w*)\b|\b(?:pehle|pahle|phle)\b[^.;!?\n]{0,30}\b(?:pucho|puchho|poochho|puchna|puchiye|poochna|bata\w*|dikha\w*)\b/i;
 
 /**
  * Does the order ITSELF name the submit / send act ("submit it", "file the return", "click send", "fill the form and submit")?
  * Only the order's own verb counts: a clause that starts with the act. Words inside a message body ("tell ravi to submit it",
- * "message chinnu saying file it"), quoted text and a negated act ("do not submit") never count. Pure.
+ * "message chinnu saying file it"), quoted text and a negated act ("do not submit") never count. D-stop5: the same in Hindi /
+ * Hinglish ("form bhar ke submit karo", "bhej do", "submit button dabao" count; "submit mat karo", "ravi ko bolo submit kar de",
+ * "asha ko hi bhejo" do not). Pure.
  */
 export function orderNamesFinal(order: string | null | undefined): boolean {
   if (!order) return false;
   const text = order.normalize("NFKC").replace(/\s+/g, " ").trim();
-  if (!text || NEGATED.test(text)) return false;
+  if (!text || NEGATED.test(text) || NEGATED_HI.test(text)) return false;
   const body = BODY_START.exec(text);
   const own = body ? text.slice(0, body.index) : text;
   return own.split(CLAUSE_SPLIT).some((c) => FINAL_CLAUSE.test(c));

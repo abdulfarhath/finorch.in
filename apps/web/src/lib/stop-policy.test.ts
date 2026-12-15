@@ -106,3 +106,20 @@ test("orderNamesFinal: words inside a message body, quotes and negations never c
     assert.equal(orderNamesFinal(o), false, String(o));
   }
 });
+
+test("orderNamesFinal (D-stop5): Hindi / Hinglish words for the act count too", () => {
+  for (const o of ["submit karo", "submit kar do", "form bhar ke submit karo", "form bharo aur submit karo", "sab bhar ke submit kar do",
+    "bhej do", "haan bhej do", "ise bhej do", "send karo", "haan submit karo", "submit button dabao", "submit pe click karo",
+    "file kar do", "reg.gov.in pe form bhar ke submit karo", "details daal ke submit karna", "return bharo phir submit kar do",
+    "abhi submit karo", "theek hai, submit kar do", "submit karo gst portal pe", "ji bhejo"]) {
+    assert.equal(orderNamesFinal(o), true, o);
+  }
+});
+
+test("orderNamesFinal (D-stop5): a Hinglish negation, a message body or a task named by its verb never counts", () => {
+  for (const o of ["submit mat karo", "form bharo, submit mat karo", "abhi mat bhejo", "submit nahi karna", "bina submit kiye form bharo",
+    "pehle mujhse pucho phir submit karo", "ravi ko bolo ki submit kar de", "ravi ko bolo submit kar de", "asha ko hi bhejo demoqa pe",
+    "chinnu ko hi bhejo", "return file karo", "gstr-3b file karo", "form bhar do"]) {
+    assert.equal(orderNamesFinal(o), false, o);
+  }
+});
