@@ -161,3 +161,34 @@
 .tpl-working__word { animation: msg-show 300ms ease-out; background: linear-gradient(90deg, var(--color-ink-2) 40%, var(--color-ink) 50%, var(--color-ink-2) 60%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tpl-shine 2.2s linear infinite; }
 @keyframes tpl-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .tpl-plan__item.is-now .tpl-plan__box, .tpl-working__spin, .tpl-working__word { animation: none; } }
+/* Calm chat (owner, 15 Dec 2026): a problem as a small structured card: a title line with a soft dot, one hint line,
+ * "What I tried" (small muted label, short bullets), one row of buttons, "details". No border box of its own. */
+.tpl-problem { display: flex; flex-direction: column; gap: var(--space-2xs); }
+.tpl-problem__title { display: flex; align-items: center; gap: var(--space-xs); margin: 0; font-weight: 600; color: var(--color-ink); line-height: 22px; }
+.tpl-problem__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-accent) 18%, transparent); }
+.tpl-problem.is-err .tpl-problem__dot { background: var(--color-error); box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-error) 18%, transparent); }
+.tpl-problem > .tpl-fine { padding-left: calc(8px + var(--space-xs)); }
+.tpl-problem__tried { margin: var(--space-2xs) 0 0; padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-input); background: color-mix(in oklab, var(--color-ink) 4%, transparent); }
+.tpl-problem__label { margin: 0; font-size: var(--text-xs); color: var(--color-muted); letter-spacing: 0.02em; }
+.tpl-problem__list { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.tpl-problem__list > li { display: flex; gap: var(--space-xs); }
+.tpl-problem__list > li::before { content: "·"; color: var(--color-muted); }
+.tpl-problem__ask { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+.tpl-problem .tpl-more { margin-top: var(--space-2xs); }
+/* Answer chips: the options of a question, small round pills; typing an answer still works. */
+.tpl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); margin-top: var(--space-xs); }
+.tpl-chip {
+  display: inline-flex; align-items: center; min-height: 28px; padding: 0 var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-pill); background: transparent; color: var(--color-ink); font: inherit; font-size: var(--text-sm); cursor: pointer;
+  transition: background var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+}
+.tpl-chip:hover { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 10%, transparent); }
+.tpl-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.tpl-chip:disabled { opacity: 0.5; cursor: default; }
+.tpl-chips__or { font-size: var(--text-xs); color: var(--color-muted); padding-left: var(--space-2xs); }
+.hm .tpl-chip { text-transform: none; }
+/* A long answer: its first line, the rest under "details". */
+.tpl-calm-more > summary { font-size: var(--text-sm); }
+/* The compact step list's count line: "2 of 4 done". */
+.tpl-count { margin: 0; padding-left: var(--space-sm); font-size: var(--text-xs); color: var(--color-muted); }
+@media (prefers-reduced-motion: reduce) { .tpl-chip { transition: none; } }

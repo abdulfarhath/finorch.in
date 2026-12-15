@@ -1831,6 +1831,7 @@ export const CALM_TERMS = {
     details: "details",
     hideDetails: "hide details",
     fixKey: "fix key",
+    settings: "open settings",
     rules: "site rules",
     resume: "resume",
     editSteps: "edit steps",
