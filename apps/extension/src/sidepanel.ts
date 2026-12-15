@@ -10,6 +10,7 @@ import { type FieldState, boxKey, slashFocuses, zFieldState } from "@orchesh/sha
 import { type Session, getSession } from "./device.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import { approveWords, handoffWords, workingLine } from "./handoff-words.ts";
+import { draftGateWords } from "./draft-card.ts";
 import {
   PREPARE_CHECK,
   type PanelMessage,
@@ -149,6 +150,7 @@ function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView
   if (screen === "none") return { line: s.device ? "No run. Give an order in the FINORCH app." : "Open the FINORCH app in this browser to connect." };
   if (screen === "turn" && g) {
     // D-core2-2d (D-cc2): an approve gate: the same question and [Yes] as the chat card; FINORCH clicks on Yes.
+    if (g.draft && !g.guard) return draftGateWords(host); // panel spec 4: no button; the chat's draft card sends
     if (g.approveId && !g.guard) return approveWords(host);
     const w = handoffWords(g.kind, host);
     return { line: g.guard ? GUARD_LINE[g.guard] : w.line, button: g.guard ? "done" : w.button };
@@ -260,6 +262,7 @@ function control(msg: PanelMessage, pending: string, done: string): void {
 primary.addEventListener("click", () => {
   void Promise.all([getSession(), getGate(), getRunView()]).then(([s, g, v]) => {
     const screen = screenOf(s, g, v);
+    if (screen === "turn" && g?.draft && !g.guard) return; // panel spec 4: never sends a draft (no button is shown)
     if (screen === "turn" && g?.approveId && !g.guard) control({ t: "approve" }, "Clicking…", "FINORCH clicks it now.");
     else if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
