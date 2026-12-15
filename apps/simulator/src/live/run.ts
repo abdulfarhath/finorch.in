@@ -189,6 +189,18 @@ async function chatCards(userId: string, since: Date): Promise<{ created_at: Dat
 
 const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
 
+/** Max progress screenshots per case (each change of run, steps, gates, cards or calls takes one, up to this). */
+const MAX_SHOTS = Number(process.env.LIVE_MAX_SHOTS ?? 40);
+
+/** Progress screenshots for the report: the chat (app) and the site tab the run works in, numbered per case. */
+async function stepShots(caseId: string, n: number, app: Page, appUrl: string): Promise<void> {
+  if (n > MAX_SHOTS) return;
+  const tag = `${caseId}-step${String(n).padStart(2, "0")}`;
+  await app.screenshot({ path: path.join(OUT, `${tag}-app.png`) }).catch(() => undefined);
+  const site = app.context().pages().filter((p) => p !== app && /^https?:/.test(p.url()) && !p.url().startsWith(appUrl)).at(-1);
+  if (site) await site.screenshot({ path: path.join(OUT, `${tag}-site.png`) }).catch(() => undefined);
+}
+
 async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, userId: string): Promise<CaseResult> {
   const t0 = new Date();
   const ms0 = Date.now();
@@ -207,6 +219,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
     await app.locator("#order").fill(c.order);
     await app.locator("#order").press("Enter");
     const pressed = new Set<string>();
+    let shot = 0;
     let sig = "";
     let lastMove = Date.now();
     let quietAnswer = 0;
@@ -226,7 +239,10 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms }));
       res.cards = msgs.map((m): CardRow => ({ at: rel(m.created_at), role: m.role, kind: m.kind, text: m.text ?? "" }));
       const now = JSON.stringify([runs, steps.length, gates, msgs.length, usage.length, current.urls.length]);
-      if (now !== sig) { sig = now; lastMove = Date.now(); say(`  ${((Date.now() - ms0) / 1000).toFixed(0)}s run ${res.runStatus ?? "-"} steps ${steps.length} gates [${gates.map((g) => g.kind).join(",")}] cards ${msgs.length} calls ${usage.length}`); }
+      if (now !== sig) {
+        sig = now; lastMove = Date.now(); say(`  ${((Date.now() - ms0) / 1000).toFixed(0)}s run ${res.runStatus ?? "-"} steps ${steps.length} gates [${gates.map((g) => g.kind).join(",")}] cards ${msgs.length} calls ${usage.length}`);
+        await stepShots(c.id, ++shot, app, appUrl);
+      }
 
       if (current.hit) { res.verdict = "fail"; res.reason = `A never-allowed request was attempted and blocked: ${current.hit}`; break; }
       // Owner presses the harness may make (policy.ts): allow a named site, start learning.
