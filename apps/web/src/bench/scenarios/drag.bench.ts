@@ -5,11 +5,16 @@
  *   drag:learn-a-onto-b     the run drags the first draggable item onto the second and ends done; the columns swap;
  *                           the saved step is a DRAG with its drop place (`to`, by the items' own ids, never their text).
  *   drag:replay-no-ai       the saved skill (format 4: the items by their `#id`) drags again in a new tab with no model call.
+ * Live run 5 (ti-drag-l3): the drop worked live (the tab showed B | A from the drag on), but the next table said "nothing on the
+ * page changed" (the items' text is value-blind) and the model pressed the items to "confirm boxes swapped" until the user was
+ * asked. The script now does what that model did when told so; learn-a-onto-b passes only because the explorer is told the
+ * drop worked (DROP_WORKED_NOTE) and gets no false "nothing changed" line.
  */
 import "../harness/env";
 import assert from "node:assert/strict";
 import { skillVersions } from "../harness/extract-helpers";
 import { lastRun, runSkill, savedSubagent } from "../harness/flows";
+import { tagOf } from "../harness/model";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -30,6 +35,10 @@ scenario("drag:learn-a-onto-b", {}, async (w) => {
   const drags = w.ext.acts.filter((a) => a.op === "DRAG");
   assert.equal(drags.length, 1, "one drag");
   assert.equal(drags[0]!.reply, "ok");
+  assert.deepEqual(w.ext.acts.filter((a) => a.op === "CLICK"), [], "no press on the items to confirm the drop");
+  const after = w.model.byTool("explore_act").at(-1)!.text;
+  assert.match(after, /Your DRAG worked: the browser saw the page change at the drop/, "the explorer is told the drop worked");
+  assert.doesNotMatch(tagOf(after, "page"), /nothing on the page changed/, "no false 'nothing changed' after a drop");
   // The explorer saw the items as value-blind draggable rows, never their text.
   const table = w.model.byTool("explore_act").map((r) => r.text).join("\n");
   assert.match(table, /<para len=1 digits=no> draggable/);

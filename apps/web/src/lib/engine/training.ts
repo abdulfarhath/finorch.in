@@ -173,6 +173,12 @@ interface Live {
   before?: Snapshot;
   /** The page before the last act that ran, while `snap` is the page right after it (what that act changed). */
   changedFrom?: Snapshot;
+  /**
+   * Live run 5 (ti-drag): the last act was a DRAG the browser saw change the page. The items' own text is value-blind (two
+   * `<para len=1> draggable` rows before and after a swap), so the table said "nothing on the page changed" and the explorer
+   * kept trying to "confirm boxes swapped" until the user was asked. The next explorer call gets the code fact instead.
+   */
+  dropped?: boolean;
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
   /** Extra looks taken for the in-flight click (the page was not settled). */
@@ -587,6 +593,8 @@ async function advance(l: Live): Promise<void> {
     if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
 
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
+    const dropped = l.dropped;
+    l.dropped = undefined;
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
@@ -594,9 +602,10 @@ async function advance(l: Live): Promise<void> {
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
           ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
-          done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
+          done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: dropped ? undefined : l.changedFrom, // live run 5: no false "nothing changed" after a drop
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
+          dropped ? DROP_WORKED_NOTE : undefined,
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
@@ -1784,6 +1793,7 @@ async function settleAct(l: Live, after: Snapshot) {
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(grew ? { grew: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
+      if (inf.op === "DRAG") l.dropped = true; // the extension answers ok only when the drop changed the page (execute.ts drag)
       // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
       // the item the model claimed (`plan_step` only marks what is worked on).
       if (ls.plan) ls.planDone = planDoneAfterAct(ls.plan, ls.planDone ?? 0, { op: inf.op, intent: inf.reason, ...(post ? { kind: post.kind } : {}) });
@@ -3342,6 +3352,9 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   }
   return "go";
 }
+
+/** Live run 5 (ti-drag): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
+export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click or drag the items again to check it. If the goal asked for this drag, answer DONE (code checks the page).";
 
 /** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
 type SiteRefusal = { kind: "bot_wall" | "edit_blocked"; why: string; message: string };
