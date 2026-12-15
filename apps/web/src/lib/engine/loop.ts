@@ -34,6 +34,7 @@ import { gateStepPost, paramHashes, v4Deps, v4Of, v4Pages, healNote, type V4 } f
 import { v4HumanDone } from "./prepare-v4";
 import { newSeen, noteSeen, upgradeSkill, type Seen } from "./upgrade-v4";
 import { planDoneAfter } from "../brain/plan";
+import { planOf } from "./progress-frame";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
@@ -1233,6 +1234,9 @@ function look(st: RunState, waitMs: number, shot?: { ids: number[]; sig: string 
 function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
   if (!st.plan?.length) return;
   st.planDone = planDoneAfter(st.plan, st.planDone ?? 0, step.intent, { aiStep: by === "code" });
+  // Panel feature 5: the side panel's checklist moves with the check that just passed (never with the model's words).
+  const plan = planOf(st, { kind: "working" });
+  if (plan) sendToRun(st.runId, { t: "progress", saved: plan.done, steps: [], plan });
 }
 
 /**

@@ -118,10 +118,10 @@ const runOf = async (tx: Tx, runId: string) => {
 };
 
 /**
- * `take_over`: the user finishes the run by hand; the engine stops acting. The server has no take-over frame
- * (CONTRACT §8: take over is a side panel control), so the run is paused and, for training, held as taken over.
+ * `take_over`: the user takes control of the run's tab; the engine stops acting. The run is paused and, for training,
+ * held as taken over. Panel feature 6: the extension is told (`user_control` on), so its executor refuses every act
+ * in that tab even if one is already on the wire; a resume (hand back) reaches it as `state_changed` running.
  */
-// shortcut: take over from the app = pause + held (the side panel keeps its own take-over state) — upgrade: a server -> extension `control` frame
 export async function takeOverRun(tx: Tx, user: EngineUser, runId: string): Promise<void> {
   const r = await runOf(tx, runId);
   if (isTerminal(r.status)) return;
@@ -129,7 +129,10 @@ export async function takeOverRun(tx: Tx, user: EngineUser, runId: string): Prom
   await endCover(tx, runId); // EXT / D-cc2: the user took over: no one-Yes cover goes on
   const run = await transition(tx, runId, "paused");
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.take_over", runId);
-  setTimeout(() => runStatusChanged(runId, run.status), 300);
+  setTimeout(() => {
+    sendToRun(runId, { t: "user_control", on: true });
+    runStatusChanged(runId, run.status);
+  }, 300);
 }
 
 /**
