@@ -16,7 +16,7 @@ import { runTokenCap } from "../engine/explorer";
 import { runExtract, type ExtractOutcome } from "./driver";
 import { extractFileStore } from "./file-store";
 import { fitMap, mapFromStructure, realMapAsk, repairMap, type MapAsk } from "./map-ai";
-import { problemLines, validateRows } from "./validate";
+import { parseDate, parseNumber, parsePercent, problemLines, validateRows } from "./validate";
 import { EXTRACT_MIME, fileName, toCsv, toXlsx } from "./write";
 
 export { extractFileStore, setExtractFileStore } from "./file-store";
@@ -133,13 +133,50 @@ export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.hea
 export const ANSWER_MAX = 8;
 /**
  * Run 3 ("githb react repo how many stars"): ONE row read (a fact, a field set) is shown on the card for the owner, each value
+ * (run 4: or the one row `pickedRow` chose for "who owes the most" out of many)
  * beside its page label, so "tell me the number" gets the number. The values sit in `extract.answer`, which only the owner's
  * card renders: the card's one line for the brain (`cardLine`) reads `markdown` only, so no value reaches a model (R2).
  */
 export function answerOf(map: ExtractionMap, rows: readonly (readonly string[])[]): { label: string; value: string }[] | undefined {
-  if (rows.length !== 1 || map.columns.length > ANSWER_MAX) return undefined;
-  const got = map.columns.map((c, i) => ({ label: c.header.slice(0, 120), value: (rows[0]![i] ?? "").trim().slice(0, 200) })).filter((a) => a.value !== "");
+  if (map.columns.length > ANSWER_MAX) return undefined;
+  const row = map.pick ? pickedRow(map, rows) : rows.length === 1 ? rows[0] : undefined;
+  if (!row) return undefined;
+  const got = map.columns.map((c, i) => ({ label: c.header.slice(0, 120), value: (row[i] ?? "").trim().slice(0, 200) })).filter((a) => a.value !== "");
   return got.length ? got : undefined;
+}
+
+/** A cell as a comparable key by its column's type (number, money, percent, ISO date), or undefined when it is not one. */
+function sortKey(type: ExtractionMap["columns"][number]["type"], raw: string): number | undefined {
+  const s = raw.trim();
+  if (s === "") return undefined;
+  if (type === "percent") return parsePercent(s);
+  if (type === "date") {
+    const iso = parseDate(s);
+    return iso ? Date.parse(`${iso}T00:00:00Z`) : undefined;
+  }
+  // number, money, and a text / id column the model typed loosely: a cell that reads as a number compares as one.
+  return parseNumber(s);
+}
+
+/**
+ * Live run 4 ("who owes the most", "sabse zyada due kiska"): CODE picks the row with the highest (`max`) or lowest (`min`)
+ * value of `map.pick.header` from every row read. The model named only the column (a page label, R3); no value ever
+ * reaches a prompt (R2). Undefined when no cell of that column reads as a number or a date. A tie keeps the first row in
+ * page order (the card says which row it is, the file holds them all).
+ */
+export function pickedRow(map: ExtractionMap, rows: readonly (readonly string[])[]): readonly string[] | undefined {
+  const pick = map.pick;
+  if (!pick) return undefined;
+  const at = map.columns.findIndex((c) => c.header === pick.header);
+  if (at < 0) return undefined;
+  const type = map.columns[at]!.type;
+  let best: { row: readonly string[]; key: number } | undefined;
+  for (const row of rows) {
+    const key = sortKey(type, row[at] ?? "");
+    if (key === undefined) continue;
+    if (!best || (pick.want === "max" ? key > best.key : key < best.key)) best = { row, key };
+  }
+  return best?.row;
 }
 
 export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
@@ -213,7 +250,7 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
   const notes = [got.repaired ? EXTRACT_TERMS.repaired : undefined, renamed, STOP_NOTE[out.stop]].filter((x): x is string => !!x);
   const answer = answerOf(map, out.rows);
   const markdown = [
-    ...(answer ? [EXTRACT_TERMS.answer] : []),
+    ...(answer ? [map.pick ? EXTRACT_TERMS.answerPick(scrubPageText(map.pick.header).text.slice(0, 60), map.pick.want) : EXTRACT_TERMS.answer] : []),
     EXTRACT_TERMS.done(v.summary.rows, out.pages, name),
     ...notes,
     lines.length ? [EXTRACT_TERMS.problems, ...lines.map((l) => `- ${l}`)].join("\n") : EXTRACT_TERMS.checked,

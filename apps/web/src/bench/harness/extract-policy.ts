@@ -110,11 +110,18 @@ export const extractMapPolicy: Policy = (req) => {
     const src = named ?? sorted[0]!;
     // The pager belongs to the biggest table; a small table beside it does not page.
     const next = src === sorted[0] ? nextControl(p.controls) : undefined;
+    // Run 4 (prompt rule 6a): "who owes the most" asks for the row with the highest value: the number-like column whose
+    // header the goal names ("due"), else the only number-like one. "owes" reads as "due" to a careful model.
+    const most = /\b(most|highest|largest|biggest|max)\b/.test(`${p.goal} ${ask}`.toLowerCase()) ? "max" : /\b(least|lowest|smallest|cheapest|min)\b/.test(`${p.goal} ${ask}`.toLowerCase()) ? "min" : undefined;
+    const nums = src.headers.filter((h) => h.n && h.num >= h.n / 2);
+    const asked = new Set([...want, ...(want.has("owes") ? ["due", "dues"] : [])]);
+    const col = most ? nums.find((h) => [...tokens(h.h)].some((t) => asked.has(t))) ?? (nums.length === 1 ? nums[0] : undefined) : undefined;
     return {
       v: 1,
       source: { kind: src.kind, headers: src.headers.map((h) => h.h), ...(src.caption ? { caption: src.caption } : {}), index: src.index },
-      columns: src.headers.map((h) => ({ header: h.h, field: snake(h.h), type: typeOf(h) })),
+      columns: src.headers.map((h) => ({ header: h.h, field: snake(h.h), type: typeOf(h) === "number" && h === col ? "money" : typeOf(h) })),
       ...(next ? { pagination: { next: { role: next.role, label: next.label }, max_pages: 50 } } : {}),
+      ...(col && most ? { pick: { header: col.h, want: most } } : {}),
       format: p.format,
     };
   }

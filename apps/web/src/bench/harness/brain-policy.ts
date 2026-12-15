@@ -58,6 +58,12 @@ export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string
     plan: ["Open the repo page", "Read the star count", "Tell you the number"],
   },
   {
+    // Run 4: "who owes the most in the first table": the row with the highest Due, picked by code, told to the owner.
+    re: /^.*\b(?:owes the most|highest due|sabse zyada due)\b.*$/i,
+    values: () => ({}),
+    plan: ["Open the tables page", "Read who owes the most", "Tell you the name"],
+  },
+  {
     re: /^(register|apply|file)\b.*\b(portal|lite)\b.*$/i,
     values: () => ({}),
     plan: ["Open the portal", "Sign in", "Fill the steps", "Submit"],
@@ -121,6 +127,7 @@ export function readOrderText(text: string): { site: string; action: string } {
     : /^(pull|copy|export)\b/.test(head) ? "extract"
     : /^download\b/.test(head) ? "download"
     : /\bhow (?:many|much)\b/.test(head) ? "extract" // a fact the page shows, told to the owner (route-skill 1.8.0)
+    : /\b(?:owes the most|highest due|sabse zyada due)\b/.test(head) ? "extract" // run 4: the row with the highest value, told to the owner
     : /\bsms\b/.test(head) ? "other"
     : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
   return { site, action };
@@ -226,7 +233,7 @@ export const summaryPolicy: Policy = () => ({ summary: "The user gave orders in 
 
 export const orderSitePolicy: Policy = (req) => {
   const order = tagOf(req.text, "order").toLowerCase();
-  const url = /\b(?:pull|copy|export|download)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /\brepo\b/.test(order) && /\bstars\b/.test(order) ? "https://books.test/facebook/react" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
+  const url = /\b(?:pull|copy|export|download)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /\brepo\b/.test(order) && /\bstars\b/.test(order) ? "https://books.test/facebook/react" : /\btables page\b/.test(order) ? "https://books.test/tables" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
   return url ? { sites: [{ name: new URL(url).hostname, url, sure: true }] } : { sites: [] };
 };
 

@@ -146,6 +146,12 @@ export const zExtractionMap = z
       })
       .optional(),
     format: zExtractFormat,
+    /**
+     * Live run 4 ("who owes the most"): the goal asks for the ONE row with the highest (`max`) or lowest (`min`) value of a
+     * column. `header` is one of `columns[].header`. Code compares the cells (the model never sees one, R2) and shows that
+     * row to the owner on the card (`answerOf`). Absent = no such question.
+     */
+    pick: z.strictObject({ header: zLabel.min(1), want: z.enum(["max", "min"]) }).optional(),
   })
   .superRefine((m, ctx) => {
     const fields = new Set<string>();
@@ -153,6 +159,7 @@ export const zExtractionMap = z
       if (fields.has(c.field)) ctx.addIssue({ code: "custom", path: ["columns", i, "field"], message: "field names must differ" });
       fields.add(c.field);
     }
+    if (m.pick && !m.columns.some((c) => c.header === m.pick!.header)) ctx.addIssue({ code: "custom", path: ["pick", "header"], message: "pick.header must be one of the columns' headers" });
   });
 export type ExtractionMap = z.infer<typeof zExtractionMap>;
 

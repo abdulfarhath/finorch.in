@@ -201,3 +201,38 @@ test("mapPrompt with no format named lets the model read it from the goal (xlsx 
   assert.match(p.user, /^Format: xlsx, or csv if the goal asks for CSV$/m);
   assert.match(mapPrompt("g", { url_path: "/x", sources: [], controls: [] }, "csv").user, /^Format: csv$/m);
 });
+
+// ── Live run 4: `pick` (the row with the highest / lowest value of one column) ──────────────────────────────────────
+const picked = (): ExtractionMap => ({ ...good(), pick: { header: "Amount", want: "max" } });
+
+test("run 4: checkMap keeps a pick on a mapped column and refuses one on a header the map does not read", () => {
+  const ok = checkMap(picked(), page());
+  assert.ok(ok.ok && ok.map.pick?.header === "Amount");
+  const bad = checkMap({ ...good(), pick: { header: "Party", want: "max" } }, page());
+  assert.equal(bad.ok, false, "Party is a page header but not a mapped column");
+  const ghost = checkMap({ ...good(), pick: { header: "Total", want: "min" } }, page());
+  assert.equal(ghost.ok, false);
+});
+
+test("run 4: fitMap re-points the pick with its column; repairMap keeps the saved pick even if the AI drops it", async () => {
+  const s = page();
+  s.sources[1]!.headers = ["date", "AMOUNT", "Party", "Invoice No"];
+  const f = fitMap(picked(), s);
+  assert.ok(f.ok);
+  if (f.ok) assert.deepEqual(f.map.pick, { header: "AMOUNT", want: "max" });
+  const s2 = page();
+  s2.sources[1]!.headers = ["Invoice No", "Party", "Total", "Date"];
+  const fixed = structuredClone(good());
+  fixed.source.headers = ["Invoice No", "Party", "Total", "Date"];
+  fixed.columns[1]!.header = "Total";
+  const r = await repairMap(fake([fixed]).ask, "g", picked(), s2);
+  assert.deepEqual(r.map?.pick, { header: "Total", want: "max" }, "the question stays, on the renamed header");
+  const noPick = await repairMap(fake([{ ...fixed, pick: { header: "Total", want: "min" } }]).ask, "g", good(), s2);
+  assert.equal(noPick.map?.pick, undefined, "a repair never adds a question the saved map did not ask");
+});
+
+test("run 4: the map prompt and tool schema ask for pick on a highest / lowest question", () => {
+  const r = mapPrompt("who owes the most", page(), "xlsx");
+  assert.match(r.system, /`pick`/);
+  assert.ok(JSON.stringify(r.tool.input_schema).includes('"pick"'));
+});

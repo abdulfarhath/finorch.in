@@ -6,6 +6,7 @@
  * - checkMap    code checks the answer against the page (every header and the next control must exist).
  * - fitMap      code only, no AI: the saved map against a changed page (same headers, any order).
  * - repairMap   fitMap first; one AI call (labels only) when the page changed in a way code cannot fit.
+ * A map may carry `pick` (the row with the highest / lowest value of one column): code compares, the model never does.
  * No word lists: headers match by equality (case and spaces squashed), never by synonym.
  */
 import { AiError, call, loadPrompt, maskPii, scrubPageText, HIDDEN_TEXT, type CallCtx, type CodeTool } from "@orchesh/ai-proxy";
@@ -161,7 +162,9 @@ export function fitMap(map: ExtractionMap, s: PageStructure): { ok: true; map: E
   }
   if (missing.length) return { ok: false, missing, source: pick.src.index };
   const cap = pick.src.caption ?? map.source.caption;
-  return { ok: true, map: { ...map, columns, ...(pagination ? { pagination } : {}), source: { kind: map.source.kind, headers: [...pick.src.headers], index: pick.src.index, ...(cap ? { caption: cap } : {}) } } };
+  // Run 4: the compared column follows its header to the page's spelling, like the column it names.
+  const chosen = map.pick ? { ...map.pick, header: real.get(norm(map.pick.header)) ?? map.pick.header } : undefined;
+  return { ok: true, map: { ...map, columns, ...(chosen ? { pick: chosen } : {}), ...(pagination ? { pagination } : {}), source: { kind: map.source.kind, headers: [...pick.src.headers], index: pick.src.index, ...(cap ? { caption: cap } : {}) } } };
 }
 
 export async function repairMap(ask: MapAsk, goal: string, old: ExtractionMap, s: PageStructure): Promise<{ map?: ExtractionMap; why?: string; turns: number }> {
@@ -177,6 +180,13 @@ export async function repairMap(ask: MapAsk, goal: string, old: ExtractionMap, s
   // Pagination is kept or dropped by what the page shows; a repair never adds one the saved map did not have.
   const map: ExtractionMap = { ...a.map, format: old.format };
   if (!old.pagination) delete map.pagination;
+  // Run 4: the saved question (which row has the highest / lowest value) stays; only its header follows the page.
+  delete map.pick;
+  if (old.pick) {
+    const at = old.columns.findIndex((c) => c.header === old.pick!.header);
+    const header = at >= 0 ? map.columns[at]?.header : undefined;
+    if (header) map.pick = { header, want: old.pick.want };
+  }
   return { map, turns: r.turns };
 }
 

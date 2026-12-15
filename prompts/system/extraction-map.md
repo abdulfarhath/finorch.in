@@ -1,6 +1,6 @@
 ---
 id: extraction-map
-version: 1.2.0
+version: 1.3.0
 model_class: large
 schema: prompts/schemas/extraction-map.schema.json
 used_by: data extraction (lib/extract/map-ai.ts): a new map, and a repair of a saved map
@@ -32,6 +32,10 @@ Code reads the values with your map. You never read them.
    role and its label exactly as shown. Set `max_pages` to 50 unless the goal names another limit.
    Without such a control, leave `pagination` out.
 6. `format` is the format asked for.
+6a. When the goal asks which row has the highest or lowest value of a column (who owes the most, the largest
+   amount, the cheapest item, the oldest date), set `pick`: `header` = that column's header, `want` = `max` or
+   `min`. Map that column and the columns that name the row (a name, an id, a title). Code compares the values
+   and shows the one row to the user. Without such a question, leave `pick` out.
 7. When no source fits the goal, return `none_reason` (one short sentence) and nothing else. Never guess.
 8. When you repair a saved map: keep the same fields, the same types and the same order. Only point each column
    at the header that now shows on the page, and the next-page control at its label now. Do not add or drop a field.

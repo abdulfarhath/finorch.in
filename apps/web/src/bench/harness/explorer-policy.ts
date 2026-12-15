@@ -265,12 +265,24 @@ export function repoScript(): ExplorerScript {
   };
 }
 
+// ── books.test/tables: "who owes the most in the first table" (run 4, the-internet /tables) ──────────────────────────
+
+/** Opens the tables page, reads who owes the most with EXTRACT (code picks the row; the AI never sees a cell), then DONE. */
+export function tablesScript(): ExplorerScript {
+  return (v) => {
+    if (v.noPage || !v.url.startsWith("/tables")) return { op: "OPEN", url: "https://books.test/tables", reason: "open the tables page" };
+    if (did(v, /owes the most/i)) return { op: "DONE", reason: "the row is told" };
+    return { op: "EXTRACT", reason: "read who owes the most" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
 export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript; repo?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
     const v = viewOf(req);
     const goal = v.goal.toLowerCase();
     if (v.url.startsWith("/facebook") || (/\brepo\b/.test(goal) && /\bstars\b/.test(goal))) return (scripts.repo ?? repoScript())(v);
+    if (v.url.startsWith("/tables") || /\btables page\b/.test(goal)) return tablesScript()(v);
     const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
       : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt

@@ -17,6 +17,7 @@ import { setQualityFirst } from "@/lib/policy";
 import assert from "node:assert/strict";
 import { invoices, type InvoiceOptions } from "../../../../simulator/src/invoices";
 import { REPO_STARS } from "../../../../simulator/src/repo";
+import { DUES } from "../../../../simulator/src/practice";
 import { assertNoValues } from "@/lib/extract/leak";
 import { q } from "../harness/checks";
 import { csvRecords, filesOf, skillVersions, unzip, aiRows } from "../harness/extract-helpers";
@@ -447,4 +448,27 @@ scenario("extract:told-count-ends-done-in-quality-mode", { invariants: { secrets
   const run = (await lastRun(w))!;
   assert.equal(run.status, "done", `the run ends done (status ${run.status})`);
   assert.equal(w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text)).length, 0, "no final check after the told answer");
+});
+
+// ── Run 4 (15 Dec, live): "on the-internet herokuapp tables page who owes the most in the first table" ──────────────────
+// Trace: EXTRACT saved the 4 rows to a file, but only a one-row read was told on the card, the masked page could not show
+// the final check who owes the most, and the run ended "I could not read who owes the most". Now the map names the column
+// to compare (`pick`: Due, max; a label), code compares the cells, the card shows that one row, no model reads a cell.
+const DUE_CELLS = DUES.flatMap((d) => [d.last, d.first, d.email, d.due, d.web]);
+
+scenario("extract:who-owes-the-most-on-a-tables-page", { invariants: { secrets: DUE_CELLS }, before: () => setQualityFirst(true) }, async (w) => {
+  w.model.use({ effect_check: (req) => (/whole task/.test(req.text) ? { happened: "no", reason: "the dues are masked" } : { happened: "yes", reason: "ok" }) });
+  await w.human.say("on the books tables page who owes the most in the first table");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done", `the run ends done (status ${run.status})`);
+  const told = (await w.human.cards()).filter((c) => c.t === "text").map((c) => c.data as { markdown?: string; extract?: { answer?: { label: string; value: string }[] } }).find((d) => d.extract?.answer);
+  const got = Object.fromEntries((told?.extract?.answer ?? []).map((a) => [a.label, a.value]));
+  assert.equal(got["Last Name"], "Doe", "the card names who owes the most");
+  assert.equal(got["First Name"], "Jason");
+  assert.equal(got["Due"], "$100.00");
+  assert.match(told!.markdown!, /The row with the highest Due:/);
+  const req = w.model.byTool("extraction_map")[0]!;
+  assert.ok(req.user.includes(`header "Due"`), "the map model sees the column by its label");
+  assert.equal(w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text)).length, 0, "the told row is the result: no final page check");
+  assert.deepEqual(assertNoValues(requestTexts(w), DUE_CELLS), [], "no cell of either table reaches any model request");
 });
