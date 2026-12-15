@@ -23,6 +23,7 @@ import { checkWait, waitFacts, type CheckWait } from "./check-wait";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
 import { orderNamesFinal } from "../stop-policy";
+import { GATE_CARD_TERMS } from "../engine/gate-cards";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
 export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction } | { t: "approve"; gateId: string };
@@ -56,6 +57,8 @@ export type ButtonExtra = {
   rule?: RuleAnswer;
   /** D-core2-2d (A1): "take over" = `pause` with the reason take_over (the AI is off, the user works by hand). */
   takeOver?: true;
+  /** Panel spec 4: the press is the draft card's own Send (the only press that sends a message to another person). */
+  draft?: true;
   /** D-rev24 (3, A10): [run it] on "I know this one" = `new_order` for that saved skill (its id; the order's words). */
   skill?: { subagentId: string; order?: string; orderAction?: string; /** D-fixg: the known card's count (read from the stored card): the effect writes it for THIS press's run only. */ repeatCount?: number };
 };
@@ -106,7 +109,8 @@ export interface Effects {
   abortCurrentStep(runId: string): Promise<boolean>;
   /** D-cc2: engine/approve.ts approveCheck:19 (this open SUBMIT gate) + the approve_click frame (chat/actions.ts:1338). */
   /** `cover` (EXT, D-cc2): the card's [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own). */
-  approveClick(runId: string, gateId: string, cover?: boolean): Promise<EffectOut>;
+  /** Panel spec 3 + 4: `pageSig` = the approval card's page; `draft` = the press is the draft card's own Send (only that sends a draft gate). */
+  approveClick(runId: string, gateId: string, cover?: boolean, o?: { pageSig?: string; draft?: true }): Promise<EffectOut>;
   /** wait:review "yes": the values are right: chat/actions.ts confirmFieldReview (the approve card comes next; no click). */
   confirmReview(runId: string): Promise<EffectOut>;
   /** engine/training.ts declineSubmit:1122. */
@@ -450,7 +454,12 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!back.ok || kind === "resume") return back;
       return kind === "resume_check" ? fx.checkPost(id, "step") : fx.redoStep(id);
     }
-    case "approve_click": return id && s.gateId ? (intent.intent === "approve" && intent.cover === true ? fx.approveClick(id, s.gateId, true) : fx.approveClick(id, s.gateId)) : no;
+    case "approve_click": {
+      if (!id || !s.gateId) return no;
+      const card = { ...(intent.intent === "approve" && intent.pageSig ? { pageSig: intent.pageSig } : {}), ...(extra.draft ? { draft: true as const } : {}) };
+      const cover = intent.intent === "approve" && intent.cover === true;
+      return Object.keys(card).length ? fx.approveClick(id, s.gateId, cover || undefined, card) : cover ? fx.approveClick(id, s.gateId, true) : fx.approveClick(id, s.gateId);
+    }
     case "confirm_review": return id ? fx.confirmReview(id) : no;
     case "decline": return id ? fx.declineSubmit(id, intent.intent === "decline" ? intent.instead : undefined) : no;
     case "answer": {
@@ -561,6 +570,8 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   }
   if (view.runId && view.wait === "approve" && decide(view, intent).kind === "check_wait" && deps.engineLive && !deps.engineLive(view.runId)) waitFailed = "away";
 
+  // Part A (send-word): the owner's words may NAME the control (attached to the gate); since panel spec 3 + 4 they never press it:
+  // the card's own button does (refused below, in the lock).
   if (event.via === "words" && view.runId && view.wait === "approve" && deps.sendWord && decide(view, intent).kind === "approve_click") {
     try { await deps.sendWord(view.runId, event.text); } catch { /* the Yes check says "unknown": the owner presses it in the tab */ }
   }
@@ -575,12 +586,15 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (oldCard(event, intent, state)) return { state, action: null, ok: false, reply: CONTROL_TERMS.oldQuestion };
       const action = decide(state, intent);
       if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
+      // Panel spec 3 + 4 (owner, 15 Dec): ONLY a press of the card's own button approves a stop-list step or sends a message.
+      // Typed words ("yes", "send it"), a chip (it sends its words as the user's message) or a reaction never do: nothing runs.
+      if (words && action.kind === "approve_click") return { state, action: null, ok: false, reply: GATE_CARD_TERMS.pressCard };
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
       const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
       const extra = event.via === "button"
         ? {
           ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), ...(event.takeOver ? { takeOver: true as const } : {}),
-          ...(event.skill ? { skill: event.skill } : {}), pressed: true,
+          ...(event.skill ? { skill: event.skill } : {}), ...(event.draft ? { draft: true as const } : {}), pressed: true,
         }
         : {};
       const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, sameView(view, state) ? waitFailed : false);

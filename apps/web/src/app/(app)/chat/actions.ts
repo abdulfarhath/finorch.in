@@ -22,7 +22,10 @@ import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CHOICE_TERMS
 } from "@orchesh/shared";
-import { zTemplateAction } from "@/components/templates/actions";
+import { zTemplateAction, type TemplateAction } from "@/components/templates/actions";
+import { gateCardOf, setGateCard, settleGateCards } from "@/lib/cards/gate-card-state";
+import { GATE_CARD_TERMS } from "@/lib/engine/gate-cards";
+import { holdDraftPress } from "@/lib/engine/draft-press";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
@@ -598,11 +601,16 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok(changedSay ? `${preSp}${steerWords("running")}` : refused);
     },
     abortCurrentStep: (runId) => abortCurrentStep(tx, runId),
-    approveClick: async (runId, gateId, cover) => {
+    approveClick: async (runId, gateId, cover, card) => {
       // D-cc2: only the open SUBMIT gate this card names; the extension clicks the saved control only if it still matches.
       // EXT: `cover` = [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own, never the click's).
-      const c = await approveCheck(tx, runId, gateId, { cover: cover === true });
-      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : SEND_TERMS.noButton);
+      // Panel spec 4: a gate with a draft card is sent ONLY by that card's own Send (its words as shown), never by the panel's [Yes].
+      const shown = await gateCardOf(tx, runId, gateId);
+      if (shown?.draft && !card?.draft) return fail(GATE_CARD_TERMS.draftOnly);
+      // Panel spec 3: the approval card's press is bound to its gate and its page.
+      const c = await approveCheck(tx, runId, gateId, { cover: cover === true, ...(card?.pageSig ? { pageSig: card.pageSig } : {}) });
+      if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : c.why === "changed" ? GATE_CARD_TERMS.pageChanged : SEND_TERMS.noButton);
+      await setGateCard(tx, runId, gateId, "pressed", { from: ["open"] }); // the card updates in place: "Pressing it now…" / "Sending to X…"
       await auditAs(tx, who(user), "run.approve_click", runId, gateId);
       if (!hasSocket(runId)) return fail("The FINORCH extension is not connected. Open the run's tab, or press the button yourself.");
       out.after.push(() => sendToRun(runId, c.frame));
@@ -619,6 +627,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok();
     },
     declineSubmit: async (runId, instead) => {
+      await settleGateCards(tx, runId, "declined", { from: ["open"] }); // panel spec 3 + 4: "Not now", in place; nothing is pressed
       const pii = !!instead && (scanPii([instead]).length > 0 || hintHasSecret(instead));
       const d = await declineSubmit(tx, runId, pii ? undefined : instead);
       if (!d) return ok("OK, I will not click it. Press it yourself in the tab when you want, or stop the run.");
@@ -1786,7 +1795,7 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
  * CORE2-2 (A10): a card button of `runId` through the controller, in the run's own chat. The button names its run;
  * when that is not the chat's run now (`other`, else an old card) the controller does not act on another run.
  */
-async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true; text?: string } = {}): Promise<ChatResult> {
+async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true; text?: string; draft?: true } = {}): Promise<ChatResult> {
   const at = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
     const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
@@ -1797,7 +1806,45 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
   // D-rev24 (4): take over on a run paused already: no new pause, only its reason (held = take_over), as before.
   if (o.takeOver && at.status === zRunStatus.enum.paused && o.other) return o.other();
-  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}), ...(o.text ? { text: o.text } : {}) }));
+  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}), ...(o.text ? { text: o.text } : {}), ...(o.draft ? { draft: true as const } : {}) }));
+}
+
+/**
+ * Panel spec 4: the draft card's Send. Only the OPEN draft of this gate, for the page it was made for; once (one dedupe id per gate:
+ * a second press, the same or another press id, runs nothing). The words AS SHOWN are sent: unchanged words go straight to the
+ * approve path (the extension clicks Send; the card says "Sent to X" only once the send check passes). Edited words are saved as
+ * the message value and typed again first; the press is held (draft-press.ts) and sends once the run asks again with exactly them.
+ */
+async function draftSend(a: Extract<TemplateAction, { type: "draft_send" }>, where: Where): Promise<ChatResult> {
+  const pre = await withRequestUser(async (tx) => {
+    const card = (await gateCardOf(tx, a.runId, a.gateId))?.draft;
+    if (!card || card.state !== "open") return { error: CONTROL_TERMS.oldQuestion };
+    if (card.pageSig !== a.pageSig) return { error: GATE_CARD_TERMS.pageChanged };
+    const body = a.body ?? card.body;
+    if (!body.trim()) return { error: GATE_CARD_TERMS.draftEmpty };
+    const subject = card.subject !== undefined ? a.subject ?? card.subject : undefined;
+    const same = body.trim() === card.body.trim() && (subject ?? "").trim() === (card.subject ?? "").trim();
+    return { card, body, subject, same };
+  });
+  if ("error" in pre) return { error: pre.error };
+  const id = `draft:${a.gateId}`;
+  if (pre.same) return runButton(a.runId, where, { intent: "approve", gateId: a.gateId, pageSig: a.pageSig }, { id, draft: true });
+  // Edited: save the words the user wrote (their own value, source "you"), then the run types them again (retry_step = redo).
+  const saved = await withRequestUser(async (tx, user) => {
+    const [r] = await tx.select({ userId: runs.userId }).from(runs).where(eq(runs.id, a.runId)).limit(1);
+    if (!r || r.userId !== user.id) return false;
+    await putRunValue(tx, { userId: user.id, runId: a.runId, name: pre.card.names.body, value: pre.body, source: "you" });
+    if (pre.subject !== undefined && pre.card.names.subject && pre.subject.trim()) {
+      await putRunValue(tx, { userId: user.id, runId: a.runId, name: pre.card.names.subject, value: pre.subject, source: "you" });
+    }
+    return true;
+  }).catch(() => false);
+  if (!saved) return { error: CONTROL_TERMS.failed };
+  const r = await runButton(a.runId, where, { intent: "retry_step" }, { id });
+  if (r.error) return r;
+  holdDraftPress(a.runId, pre.card.names.body, pre.body, a.pressId ?? id);
+  await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "pressed", { from: ["open"], words: { body: pre.body, ...(pre.subject !== undefined ? { subject: pre.subject } : {}) } }));
+  return r;
 }
 
 /**
@@ -2161,7 +2208,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "approve_click":
         // D-cc2: [Yes] = approve with its gate id, through the controller (an old card's gate is refused there).
         // EXT: `cover` (a boolean) = [Yes, N]. One dedupe id per gate: the first press of [Yes] or [Yes, N] wins.
-        return runButton(a.runId, where, { intent: "approve", gateId: a.gateId, ...(a.cover === true ? { cover: true as const } : {}) }, { id: `approve:${a.gateId}` });
+        // Panel spec 3: the approval card's button names its page too (a press on another page is refused).
+        return runButton(a.runId, where, { intent: "approve", gateId: a.gateId, ...(a.cover === true ? { cover: true as const } : {}), ...(a.pageSig ? { pageSig: a.pageSig } : {}) }, { id: `approve:${a.gateId}` });
+      case "draft_send":
+        return draftSend(a, where);
       case "reject_click":
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
         return runButton(a.runId, where, { intent: "decline", gateId: a.gateId, ...(a.words?.trim() ? { instead: a.words.trim().slice(0, 200) } : {}) }, { id: `decline:${a.gateId}` });

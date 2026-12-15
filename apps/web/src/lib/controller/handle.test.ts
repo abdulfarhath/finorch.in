@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTROL_TERMS } from "@orchesh/shared";
 import { SECRET_NOT_KEPT } from "../brain/context";
+import { GATE_CARD_TERMS } from "../engine/gate-cards";
 import { claimVia, handleUserEvent, panelIntent, secretGuard, slashIntent, type ClaimEvent, type Effects, type HandleDeps, type ReplyButton, type UserEvent } from "./handle";
 import { INTENT_NAMES, type Intent, type IntentName } from "./intent";
 import { deriveState, STATE_KEYS, stateKey, type ControllerFacts, type StateKey } from "./state";
@@ -126,7 +127,8 @@ const RUNS: Record<StateKey, string> = {
   "wait:code": "x steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:manual": "x steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:stuck": "x steerRun humanDone abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
-  "wait:approve": "x steerRun checkPost abortCurrentStep+redoStep approveClick declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
+  // Panel spec 3 + 4 (owner, 15 Dec): typed words never approve (only the card's own button does): approve x words = x.
+  "wait:approve": "x steerRun checkPost abortCurrentStep+redoStep x declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:review": "x steerRun checkPost abortCurrentStep+redoStep confirmReview declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
   needs_repair: "x heal repairNote heal x x newChat parkRun+start controlRun controlRun x keepRule x .",
   parked: "x steerRun controlRun+checkPost controlRun+redoStep x x parkRun+start parkRun+start controlRun x controlRun keepRule x .",
@@ -169,7 +171,7 @@ const OWNER: Record<string, Intent> = {
 };
 const ownerBrain = (t: string) => OWNER[t] ?? { intent: "question" };
 
-const CASES: { phrase: string; at: StateKey; calls: Call[]; over?: Over }[] = [
+const CASES: { phrase: string; at: StateKey; calls: Call[]; over?: Over; reply?: string }[] = [
   { phrase: "its done now", at: "wait:stuck", calls: [["humanDone", "run-1"]] },
   { phrase: "its done now", at: "running", calls: [["checkPost", "run-1", "step"]] },
   { phrase: "ok sorted it", at: "wait:stuck", calls: [["humanDone", "run-1"], ["checkPost", "run-1", "wait"]], over: { humanDone: null } },
@@ -183,7 +185,8 @@ const CASES: { phrase: string; at: StateKey; calls: Call[]; over?: Over }[] = [
   { phrase: "first check my email", at: "running", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "check my email"]] },
   { phrase: "play husn song on youtube", at: "running", calls: [["newChat", "play husn song on youtube"]] },
   { phrase: "play husn song on youtube", at: "parked", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "play husn song on youtube"]] },
-  { phrase: "yes", at: "wait:approve", calls: [["approveClick", "run-1", "g-submit"]] },
+  // Panel spec 3 + 4 (owner, 15 Dec): a typed "yes" never approves; the card's own button does. Nothing runs, one reply.
+  { phrase: "yes", at: "wait:approve", calls: [], reply: GATE_CARD_TERMS.pressCard },
   { phrase: "no, change the message to hello", at: "wait:approve", calls: [["declineSubmit", "run-1", "change the message to hello"]] },
 ];
 
@@ -193,7 +196,7 @@ for (const c of CASES) {
     const h = await handleUserEvent("chat-1", say(c.phrase), w.deps);
     assert.deepEqual(w.calls, c.calls);
     assert.equal(h.intent?.intent, OWNER[c.phrase]!.intent);
-    assert.deepEqual(w.replies, c.at === "wait:approve" && OWNER[c.phrase]!.intent === "confirm_done" ? [] : [`brain: ${OWNER[c.phrase]!.intent}`], "one reply: the brain's words, after the action worked (D-rev29: at an approve wait the engine answers a done)");
+    assert.deepEqual(w.replies, c.reply ? [c.reply] : c.at === "wait:approve" && OWNER[c.phrase]!.intent === "confirm_done" ? [] : [`brain: ${OWNER[c.phrase]!.intent}`], "one reply: the brain's words, after the action worked (D-rev29: at an approve wait the engine answers a done)");
   });
 }
 
@@ -324,12 +327,15 @@ test("[Yes] / [No] with an old gate id (an old card, another tab) are refused: n
   assert.deepEqual(twoTabs.calls, [["approveClick", "run-1", "g-b"]]);
 });
 
-test("[Yes] button and the word yes give the same click; panel continue = \"I pressed Send\"", async () => {
+test("panel spec 3: only the card's button clicks (the word yes runs nothing); panel continue = \"I pressed Send\"", async () => {
   const words = world(ROWS["wait:approve"], ownerBrain);
-  await handleUserEvent("chat-1", say("yes"), words.deps);
+  const said = await handleUserEvent("chat-1", say("yes"), words.deps);
+  assert.deepEqual(words.calls, [], "a typed yes never approves");
+  assert.deepEqual(words.replies, [GATE_CARD_TERMS.pressCard]);
+  assert.equal(said.ok, false);
   const button = world(ROWS["wait:approve"], ownerBrain);
   const h = await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), button.deps);
-  assert.deepEqual(button.calls, words.calls);
+  assert.deepEqual(button.calls, [["approveClick", "run-1", "g-submit"]]);
   assert.deepEqual(button.replies, [], "a button gets its status line back, no chat card");
   assert.equal(h.reply, CONTROL_TERMS.done.approve_click);
   const panel = world(ROWS["wait:approve"], ownerBrain);
@@ -811,11 +817,13 @@ test("EXT: the brain's steer repeat_count (1..20) goes to the run; another numbe
 
 // ── D-stop (15 Dec, owner): words that name the act at an open approve card ARE the Yes (code reads the verb, no model) ──
 
-test("D-stop: \"click send\" / \"submit it\" at an open approve card approve it directly, with no model call", async () => {
+// Panel spec 3 + 4 (owner, 15 Dec) replaces it: the words are read as the act (no model call) but never press: the card's button does.
+test("panel spec 3: \"click send\" / \"submit it\" at an open approve card press nothing (the card's button does), with no model call", async () => {
   for (const text of ["click send", "submit it", "file it now", "please press the submit button"]) {
     const w = world(ROWS["wait:approve"], () => ({ intent: "question" }));
     await handleUserEvent("chat-1", say(text), w.deps);
-    assert.deepEqual(w.calls, [["approveClick", "run-1", "g-submit"]], text);
+    assert.deepEqual(w.calls, [], text);
+    assert.deepEqual(w.replies, [GATE_CARD_TERMS.pressCard], text);
     assert.deepEqual(w.offered, [], `${text}: the model was not asked`);
     assert.deepEqual(w.users, [text], "the owner's words are kept in the chat");
   }
@@ -833,5 +841,35 @@ test("D-stop: words inside a message body or a negation are not the Yes (the mod
     const w = world(ROWS[key], () => ({ intent: "question" }));
     await handleUserEvent("chat-1", say("submit it"), w.deps);
     assert.ok(!w.calls.some((c) => c[0] === "approveClick"), key);
+  }
+});
+
+// ── Panel spec 3 + 4 (owner, 15 Dec): approval and draft cards ──
+
+test("panel spec 3: the approval card's press carries its gate and page signature to the click", async () => {
+  const w = world(ROWS["wait:approve"], () => null);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit", pageSig: "0123456789abcdef" }), w.deps);
+  assert.deepEqual(w.calls, [["approveClick", "run-1", "g-submit", undefined, { pageSig: "0123456789abcdef" }]]);
+  // Another gate's card (an old one): refused, nothing clicked.
+  const old = world(ROWS["wait:approve"], () => null);
+  const h = await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-old", pageSig: "0123456789abcdef" }), old.deps);
+  assert.deepEqual(old.calls, []);
+  assert.equal(h.ok, false);
+});
+
+test("panel spec 4: the draft card's Send is marked as the draft's press; a second press of the same card sends nothing", async () => {
+  const w = world(ROWS["wait:approve"], () => null);
+  const send: UserEvent = { via: "button", id: "draft:g-submit", intent: { intent: "approve", gateId: "g-submit", pageSig: "0123456789abcdef" }, draft: true };
+  await handleUserEvent("chat-1", send, w.deps);
+  const again = await handleUserEvent("chat-1", send, w.deps);
+  assert.deepEqual(w.calls, [["approveClick", "run-1", "g-submit", undefined, { pageSig: "0123456789abcdef", draft: true }]], "sent once");
+  assert.equal(again.ok, false);
+});
+
+test("panel spec 3 + 4: a chip or reaction (they arrive as the user's words) never approves or sends", async () => {
+  for (const text of ["yes", "send it", "👍", "go ahead"]) {
+    const w = world(ROWS["wait:approve"], () => ({ intent: "approve" }));
+    await handleUserEvent("chat-1", say(text), w.deps);
+    assert.ok(!w.calls.some((c) => c[0] === "approveClick"), text);
   }
 });
