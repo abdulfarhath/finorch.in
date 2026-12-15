@@ -405,6 +405,7 @@ async function main(): Promise<void> {
   let appProc: App | null = null;
   let ctx: BrowserContext | null = null;
   const report: ReportInput = { date, appUrl: "-", extId: "-", keyPresent, freeMode: null, preflight: [], plumbing, cases: [], ownerTodo: [] };
+  report.commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8" }).stdout?.trim() || null;
   try {
     if (!startDb(log)) throw new Error("database not ready");
     const port = Number(process.env.LIVE_PORT ?? (await freePort()));

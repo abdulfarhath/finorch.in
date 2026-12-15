@@ -60,6 +60,8 @@ export interface ReportInput {
   /** The demo user's "Stop before final submit" (users.settings.stopFinal; unset = ON). */
   stopFinal?: boolean | null;
   appConfig?: AppConfig | null;
+  /** The git commit the run tested (release gate: must be the commit being released). */
+  commit?: string | null;
   preflight: Preflight[];
   plumbing: { what: string; ok: boolean; detail: string }[];
   cases: CaseResult[];

@@ -1,0 +1,63 @@
+# Release gate (owner, 15 Dec 2026): users must get the same quality as the tests. A release (a v* tag) counts only when
+# this workflow is green on its commit:
+#   checks: typecheck, lint, every unit test and bench row, the evals (no key needed);
+#   live:   the full live suite (all four prompt levels) on public sites with the shipped default config, then gate.ts:
+#           same config as .env.example + code defaults, same commit, and no level's pass rate below the baseline
+#           (docs/review/live/baseline.json) and no more false done. A drop blocks the release.
+# The baseline moves only by hand (gate.ts --set-baseline) after a run the owner accepts.
+name: release-gate
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: orchesh
+          POSTGRES_PASSWORD: orchesh_dev
+          POSTGRES_DB: orchesh
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U orchesh" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Local .env with fresh dev secrets (never the API key)
+        run: |
+          cp .env.example .env
+          sed -i "s|^LOCAL_MASTER_KEY=.*|LOCAL_MASTER_KEY=$(openssl rand -base64 32)|" .env
+          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
+          sed -i "s|^RUN_JWT_SECRET=.*|RUN_JWT_SECRET=$(openssl rand -base64 48)|" .env
+      - run: pnpm db:migrate && pnpm db:seed
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm evals
+
+  live:
+    needs: checks
+    uses: ./.github/workflows/live-test.yml
+    with:
+      cases: "level:1,level:2,level:3,level:4"
+      gate: true
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
