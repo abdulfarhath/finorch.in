@@ -43,6 +43,17 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LIVE_CASES: ${{ inputs.cases || 'youtube-play,wikipedia-fact,mdn-fact,wiktionary-meaning,docs-three-pages,news-headlines,weather-hyderabad' }}
         run: scripts/live/run.sh
+      - name: Report in the log (for readers who cannot download artifacts)
+        if: always()
+        run: |
+          cat docs/review/live/*.md 2>/dev/null || true
+          d=$(ls -d .data/live/*/ 2>/dev/null | tail -1)
+          if [ -n "$d" ]; then
+            tar -czf /tmp/live-report.tgz -C "$d" .
+            echo "LIVE_REPORT_TGZ_BEGIN"
+            base64 -w 4000 /tmp/live-report.tgz
+            echo "LIVE_REPORT_TGZ_END"
+          fi
       - name: Report
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +62,7 @@ jobs:
           path: |
             docs/review/live/
             .data/live/**/*.md
+            .data/live/**/*.json
             .data/live/**/*.png
           if-no-files-found: warn
           retention-days: 14
