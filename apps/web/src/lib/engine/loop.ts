@@ -143,6 +143,8 @@ interface RunState {
   freeTried?: Set<string>;
   /** Q6: the newest snapshot's screenshot frame, UNCHECKED, in memory only (explore() / quality.ts verify it before a model sees it). */
   shot?: unknown;
+  /** Live run 5: the newest snapshot is of a raw JSON / text document (loaded, no controls). */
+  rawDoc?: boolean;
   runId: string;
   userId: string;
   /** The run's work session (files, cards). CORE2-1: values are the RUN's (run_values -> recipe default -> profile). */
@@ -1075,7 +1077,7 @@ async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise
   const controls = actionableCount(snap);
   const n = st.loadWaits ?? 0;
   // A page that shows a gate has loaded (training opens the gate before its wait): the step meets the gate at once.
-  const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, gate: showsGate(snap) });
+  const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, gate: showsGate(snap), doc: st.rawDoc });
   // ONE owner of the wait: this back-off (learnPre only prefers an element and never waits, L2). D-integ-learn: it is also where
   // the L2 wait is learned and used: what it paid before the page was ready goes to learnPost (runStep), and its first look on a
   // still-loading page is the step's learned wait when that is longer, so a known slow page costs one look, not the ladder.
@@ -2034,6 +2036,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   const { snapshot, epoch, host } = parsed.data;
   st.snap = snapshot;
   st.shot = parsed.data.shot;
+  st.rawDoc = parsed.data.raw_doc === true;
   st.epoch = epoch;
   st.stale = false;
   st.host = host; // round 4: a snapshot without a host leaves the host unknown (free mode then asks), never an older one

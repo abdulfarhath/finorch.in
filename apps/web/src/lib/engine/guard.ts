@@ -14,11 +14,14 @@ import type { TemplateCardValue } from "@/components/templates/parse";
  * wait already ran on. "go": act on it; "wait": look again after the next back-off; "cant_read": the wait is over and
  * the page shows no control (C3 card); "few_ok": the wait is over and the page has a control or so (the AI may act).
  * `gate`: the page shows a gate (a Submit page with one button): it has loaded. Training opens such a gate before its
- * wait; replay and the self-heal must not take it for a loading page (D-integ-free-nohost).
+ * wait; replay and the self-heal must not take it for a loading page (D-integ-free-nohost). `doc`: the extension says the
+ * tab shows a raw document (JSON, plain text): it has loaded too.
  */
-export function loadDecision(x: { waits: number | undefined; controls: number; loadedSig?: string; sig: string; max: number; min?: number; gate?: boolean }):
+export function loadDecision(x: { waits: number | undefined; controls: number; loadedSig?: string; sig: string; max: number; min?: number; gate?: boolean; doc?: boolean }):
   "go" | "wait" | "cant_read" | "few_ok" {
-  if (x.gate || x.controls >= (x.min ?? 2) || x.loadedSig === x.sig) return "go";
+  // `doc` (live run 5, httpbin /post): the tab shows a JSON / text document the browser draws itself. It has no controls and
+  // never loads further: waiting ~40 s and then "I can't read this page yet" stalled a finished submit.
+  if (x.gate || x.doc || x.controls >= (x.min ?? 2) || x.loadedSig === x.sig) return "go";
   if ((x.waits ?? 0) < x.max) return "wait";
   return x.controls ? "few_ok" : "cant_read";
 }
@@ -42,6 +45,16 @@ const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", 
 export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) || e.drag ? 1 : 0), 0);
 /** The page shows a gate (captcha, OTP, Submit, payment ...): it has loaded, whatever its control count (loadDecision). */
 export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
+
+/**
+ * The final check's question (training DONE). Live run 5: on a raw JSON / text document (httpbin's /post echo after a
+ * Submit) the table has no row and the screenshot hides every word, so the check had nothing to judge by. A code fact (no
+ * page text, no value) says what the tab is.
+ */
+export function finalIntent(goal: string, rawDoc?: boolean): string {
+  const base = `The whole task is finished: ${goal.slice(0, 300)}`;
+  return rawDoc ? `${base} (Code fact: the tab now shows a plain JSON / text document the site sent back, so its words are hidden from you; a page the site returns after a Submit is how such a site answers.)` : base;
+}
 
 export const CANT_READ = "I can't read this page yet.";
 

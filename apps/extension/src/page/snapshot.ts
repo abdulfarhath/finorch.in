@@ -19,7 +19,7 @@ const zSnapshotRequest = z.object({
 export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
 
 type SnapshotReply =
-  | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number; status?: number }
+  | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number; status?: number; raw_doc?: true }
   | { ok: false; error: "bad_request" | "snapshot_failed" };
 
 /**
@@ -31,6 +31,16 @@ export function navStatus(perf: Pick<Performance, "getEntriesByType"> = performa
     const s = (perf.getEntriesByType("navigation")[0] as { responseStatus?: number } | undefined)?.responseStatus;
     return Number.isInteger(s) && s! >= 100 && s! <= 599 ? s : undefined;
   } catch { return undefined; }
+}
+
+/**
+ * Live run 5 (httpbin /post): true when the tab shows a document the browser draws itself (JSON, plain text, XML, an image),
+ * not an HTML page. Such a page has no page script and no controls, and it never "loads" any further: the server must not
+ * take its empty control list for a page that is still loading. The content type only, never content.
+ */
+export function rawDocument(doc: Pick<Document, "contentType"> = document): boolean {
+  const t = (doc.contentType ?? "").toLowerCase();
+  return !!t && t !== "text/html" && t !== "application/xhtml+xml";
 }
 
 /** Freshness token: bumped on every snapshot. B5.4 acts only on refs from the epoch the server acted on. */
@@ -197,7 +207,8 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     const id = acted ? refs.indexOf(acted) : -1;
     acted = undefined;
     const status = navStatus();
-    return { ok: true, snapshot: res.snapshot, epoch, ...(id >= 0 ? { acted_id: id } : {}), ...(status !== undefined ? { status } : {}) };
+    const raw = rawDocument();
+    return { ok: true, snapshot: res.snapshot, epoch, ...(id >= 0 ? { acted_id: id } : {}), ...(status !== undefined ? { status } : {}), ...(raw ? { raw_doc: true as const } : {}) };
   } catch {
     acted = undefined;
     refs = [];

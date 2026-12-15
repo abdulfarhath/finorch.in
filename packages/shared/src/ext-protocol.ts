@@ -361,6 +361,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     tab_id: z.int().min(0).optional(),
     /** CORE3-B5: HTTP status of the tab's main document (`responseStatus`), when the browser gives one. Additive: absent = unknown. */
     status: z.int().min(100).max(599).optional(),
+    /** Live run 5: the tab shows a JSON / text document the browser draws itself (no page script; nothing more loads). Additive. */
+    raw_doc: z.literal(true).optional(),
     /** Q6: a masked, verified screenshot of this page (quality mode). Additive; a bad value parses to absent. */
     shot: zShot.optional().catch(undefined),
   }),

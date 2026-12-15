@@ -888,6 +888,7 @@ const zSnapshotReply = z.object({
   epoch: z.int().min(0),
   acted_id: z.int().min(0).optional(),
   status: z.int().min(100).max(599).optional(),
+  raw_doc: z.literal(true).optional().catch(undefined),
 });
 
 /** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
@@ -1038,14 +1039,14 @@ async function performOpen(runId: string, act: RunAct, tabId: number | undefined
 
 /** One frame's part of a merged snapshot: its ids are `start .. start + count - 1`, valid for its own `epoch`. */
 interface Part { frameId: number; epoch: number; start: number; count: number }
-interface Taken { snapshot: Snapshot; epoch: number; parts: Part[]; acted: number | undefined; status?: number }
-type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number; acted?: number; status?: number };
+interface Taken { snapshot: Snapshot; epoch: number; parts: Part[]; acted: number | undefined; status?: number; rawDoc?: true }
+type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number; acted?: number; status?: number; rawDoc?: true };
 
 async function frameShot(tabId: number, frameId: number, staticSet: string[], pageSig: string | undefined): Promise<FrameShot | null> {
   try {
     const msg = { type: "snapshot", staticSet, page_sig: pageSig, settle: true };
     const r = zSnapshotReply.safeParse(await chrome.tabs.sendMessage(tabId, msg, { frameId }));
-    return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch, acted: r.data.acted_id, ...(r.data.status !== undefined ? { status: r.data.status } : {}) } : null;
+    return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch, acted: r.data.acted_id, ...(r.data.status !== undefined ? { status: r.data.status } : {}), ...(r.data.raw_doc ? { rawDoc: true as const } : {}) } : null;
   } catch {
     return null; // a child frame that navigated away or never answered is left out
   }
@@ -1108,7 +1109,8 @@ async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | nu
     return start === undefined ? [] : [{ frameId: g.frameId, epoch: g.epoch, start, count: g.snapshot.els.length }];
   });
   const status = shots[0]!.status; // the top frame (frames[0] is 0): the main document
-return { snapshot: merged.snapshot, epoch: shots[0]!.epoch, parts, acted, ...(status !== undefined ? { status } : {}) };
+  const rawDoc = shots[0]!.rawDoc; // live run 5: the top frame is a JSON / text document (nothing more will load)
+return { snapshot: merged.snapshot, epoch: shots[0]!.epoch, parts, acted, ...(status !== undefined ? { status } : {}), ...(rawDoc ? { rawDoc } : {}) };
 }
 
 /** FX5.3 expect-check data from the before snapshot (the one the act ran on) and the after snapshot. Value-free. */
@@ -1235,7 +1237,7 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   const scan = scanGates(snap.snapshot);
   const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig && shotAllowed(scan) ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
   // M5: a frame over the server's WebSocket limit would close the socket (1009); the shot is dropped, the snapshot goes alone.
-  send(withinFrameLimit({ t: "snapshot" as const, snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) }));
+  send(withinFrameLimit({ t: "snapshot" as const, snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(snap.rawDoc ? { raw_doc: true as const } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) }));
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   page = { tabId, snapshot: shown, epoch: snap.epoch, parts: snap.parts, scan };

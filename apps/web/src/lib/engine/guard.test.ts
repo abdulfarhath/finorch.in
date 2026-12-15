@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
-import { CANT_READ, cantReadCard, loadDecision, repeatNote, showsGate, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 
 const RUN = "0190a000-0000-7000-8000-000000000031";
 
@@ -23,6 +23,16 @@ test("C3: the loading wait counts in durable state, so a reconnect does not rest
   assert.equal(loadDecision({ waits: 6, controls: 1, sig: "p1", max }), "few_ok"); // a one-button page goes to the AI
   assert.equal(loadDecision({ waits: 3, controls: 2, sig: "p1", max }), "go");
   assert.equal(loadDecision({ waits: undefined, controls: 0, sig: "p1", loadedSig: "p1", max }), "go");
+});
+
+// Live run 5 (httpbin-submit-l3/l4): after "Submit order" the tab showed httpbin's JSON echo (/post). Chrome draws it itself:
+// 0 controls, and it never loads further. The ~40 s wait ended in "I can't read this page yet" on a finished task.
+test("a raw JSON / text document has loaded with 0 controls: no loading wait, no can't-read card", () => {
+  const max = 9;
+  assert.equal(loadDecision({ waits: 0, controls: 0, sig: "json", max, doc: true }), "go");
+  assert.equal(loadDecision({ waits: 9, controls: 0, sig: "json", max, doc: true }), "go", "never the can't-read card");
+  assert.equal(loadDecision({ waits: 0, controls: 0, sig: "json", max, doc: false }), "wait", "an HTML page with 0 controls still waits (WhatsApp's splash)");
+  assert.equal(loadDecision({ waits: 9, controls: 0, sig: "json", max }), "cant_read");
 });
 
 // D-integ-free-nohost: a Submit page with one button was taken for a loading page by the replay self-heal; its look was
@@ -68,4 +78,11 @@ test("C5: one STUCK right after a 'worked' note gets one more step; a later STUC
   assert.equal(stuckGrace({ repeatWorkedAt: 7, acts: 8 }), false, "an act ran since the note");
   assert.equal(stuckGrace({ repeatWorkedAt: undefined, acts: 7 }), false);
   assert.match(STUCK_GRACE_NOTE, /worked/i);
+});
+
+test("live run 5: the final check is told, as a code fact, that the tab is a raw JSON / text document", () => {
+  assert.equal(finalIntent("httpbin form submit"), "The whole task is finished: httpbin form submit");
+  const raw = finalIntent("httpbin form submit", true);
+  assert.match(raw, /^The whole task is finished: httpbin form submit \(Code fact: the tab now shows a plain JSON \/ text document/);
+  assert.ok(raw.length < 400);
 });

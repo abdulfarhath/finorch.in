@@ -70,7 +70,7 @@ import {
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
-import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
 import { openQuestion } from "../open-question";
@@ -219,6 +219,8 @@ interface Live {
   ownAct?: boolean;
   /** CORE3-B5 (8): HTTP status of the tab's main document in the newest snapshot (absent: the extension did not send one). */
   status?: number;
+  /** Live run 5: the newest snapshot is of a raw JSON / text document (httpbin's /post): loaded, with no controls. */
+  rawDoc?: boolean;
   /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
   directSent?: { id: string; host: string; path: string; sig: string };
   /** The tag of a direct search that did not land on the site's own results address: code types it itself (see advance). */
@@ -439,7 +441,7 @@ async function advance(l: Live): Promise<void> {
     if (snap) {
       const controls = actionableCount(snap);
       const n = tr.loadWaits ?? 0;
-      const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+      const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, doc: l.rawDoc });
       if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));
       if (d === "wait") {
         await db(l, async (t) => {
@@ -915,7 +917,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
           if (await wantShot(l, snap)) return "done";
           l.doneAct = undefined;
         }
-        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
           await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
           return "again";
@@ -3653,6 +3655,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   l.noPage = false;
   l.host = p.data.host;
   l.status = p.data.status;
+  l.rawDoc = p.data.raw_doc === true;
   l.shot = p.data.shot; // Q6: only what the frame carried for THIS snapshot
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;

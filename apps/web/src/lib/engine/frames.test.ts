@@ -27,3 +27,14 @@ test("C3: a snapshot with a WhatsApp chat row (row: true) is accepted, and row s
   assert.equal(p.data.snapshot.els[1]!.row, true);
   assert.ok(!zSnapshotFrame.safeParse({ ...frame, snapshot: { ...frame.snapshot, els: [{ id: 1, role: "button", row: "yes" }] } }).success);
 });
+
+test("live run 5: a frame's raw_doc flag (a JSON / text tab) is read; a bad value parses to absent, never a dropped frame", () => {
+  const frame = { epoch: 2, host: "httpbin.org", snapshot: { page_sig: sig, url_path: "/post", text_hashes: [], els: [{ id: 0, role: "text", shape: { len: 600, digits: true } }] } };
+  const on = zSnapshotFrame.safeParse({ ...frame, raw_doc: true });
+  assert.ok(on.success);
+  assert.equal(on.data.raw_doc, true);
+  const odd = zSnapshotFrame.safeParse({ ...frame, raw_doc: "yes" });
+  assert.ok(odd.success, "an odd value never drops the snapshot");
+  assert.equal(odd.data.raw_doc, undefined);
+  assert.equal(zSnapshotFrame.safeParse(frame).data?.raw_doc, undefined);
+});

@@ -13,3 +13,12 @@ test("the status is the navigation entry's responseStatus; a missing, zero or od
   assert.equal(navStatus(perf(undefined)), undefined);
   assert.equal(navStatus({ getEntriesByType: () => { throw new Error("x"); } }), undefined);
 });
+
+test("live run 5: a JSON or text document the browser draws itself is a raw document; an HTML page is not", async () => {
+  const { rawDocument } = await import("./snapshot.ts");
+  assert.equal(rawDocument({ contentType: "application/json" }), true, "httpbin's /post echo");
+  assert.equal(rawDocument({ contentType: "text/plain" }), true);
+  assert.equal(rawDocument({ contentType: "text/html" }), false);
+  assert.equal(rawDocument({ contentType: "application/xhtml+xml" }), false);
+  assert.equal(rawDocument({ contentType: "" }), false, "unknown: treated as a normal page (the wait stays)");
+});
