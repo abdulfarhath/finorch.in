@@ -83,7 +83,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
   // Calm chat (owner, 15 Dec 2026): a plain answer (no buttons or other parts) shows one short lead line and the rest
   // under "details"; the newest one that asks a question with known answers gets them as chips (typing still works).
   const plainCard = !data.buttons && !other && !data.extract && !data.pageLoad && !data.doneAsk && !data.known && !data.pick
-    && !data.extend && !data.list && !data.extendResult && !data.memory;
+    && !data.extend && !data.list && !data.extendResult && !data.memory && !data.feedbackAsk;
   const calm = plainCard ? calmText(data.markdown) : { lead: data.markdown, rest: null };
   const latest = useContext(LatestOk);
   const [chipSent, setChipSent] = useState(false);

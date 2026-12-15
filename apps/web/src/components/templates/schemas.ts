@@ -519,7 +519,15 @@ export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max
  * Panel feature 1: the agent's reply chips (1-3, <= 24 chars, none naming a stop-list act; @orchesh/shared reply-chips).
  * Code only (the brain's reply, checked by the controller): never on an AI-sent card (`ai` has no such field).
  */
-export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional(), chips: zReplyChips.optional() }) };
+export const text = {
+  ...textBase,
+  data: textBase.data.extend({
+    buttons: textButtons.optional(),
+    chips: zReplyChips.optional(),
+    /** Panel feature 2: this card is the one question after a 👎 on message `messageId` (code only; no chips, no details). */
+    feedbackAsk: z.strictObject({ messageId: Id }).optional(),
+  }),
+};
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;

@@ -1885,6 +1885,8 @@ export const REACTION_TERMS = {
   down: "Not good",
   /** The one question after a 👎 (the quote is the message's own first words, cut short by code). */
   ask: (quote: string) => `What should I change about "${quote}"?`,
+  /** The same question for a message with no words of its own (a card with buttons only). */
+  askThis: "What should I change about this answer?",
   saved: "Thanks. I saved your note for the team.",
   notKept: "I did not keep that note: it looked like personal data. Write it again without it.",
   failed: "That did not save. Try again.",
