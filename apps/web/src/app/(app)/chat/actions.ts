@@ -1895,10 +1895,13 @@ const livePage = (runId: string) => (trainingHeld(runId) ?? replayHeld(runId))?.
  * for another page cancels the card and shows a new one for the page as it is now. Undefined: the gate has no such card (the press
  * is another card's: the caller keeps its own path).
  */
-async function userStepPress(runId: string, press: UserStepPress): Promise<{ error?: string; card?: true } | undefined> {
+async function userStepPress(runId: string, press: UserStepPress, messageId?: string): Promise<{ error?: string; card?: true } | undefined> {
   return withRequestUser(async (tx, user) => {
-    const card = (await gateCardOf(tx, runId, press.gateId))?.approval;
+    const newest = await gateCardOf(tx, runId, press.gateId);
+    const card = newest?.approval;
     if (!isUserStepCard(card)) return undefined;
+    // Only the card the press came from acts, and only while it is its gate's newest card (an older card of the gate is cancelled).
+    if (messageId && newest!.messageId !== messageId) return { error: CONTROL_TERMS.oldQuestion };
     const [gate] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
     const page = livePage(runId);
     const v = userStepVerdict(card, press, { gate: gate ?? null, pageSig: page?.snap?.page_sig });
@@ -1925,7 +1928,7 @@ async function userStepPress(runId: string, press: UserStepPress): Promise<{ err
  * the page: paying, signing and verifying stay the user's own acts.
  */
 async function userStepTakeControl(a: Extract<TemplateAction, { type: "gate_take_control" }>, where: Where): Promise<ChatResult> {
-  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig });
+  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig }, where.messageId);
   if (!pre) return { error: CONTROL_TERMS.oldQuestion };
   if (pre.error) return { error: pre.error };
   const r = await runButton(a.runId, where, { intent: "pause" }, {
@@ -1948,7 +1951,7 @@ async function userStepTakeControl(a: Extract<TemplateAction, { type: "gate_take
  * extension's look guard, the engine's fresh look) and ticks the step only when the page shows it done; else a new card asks again.
  */
 async function userStepHandBack(a: Extract<TemplateAction, { type: "gate_hand_back" }>, where: Where): Promise<ChatResult> {
-  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig });
+  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId, pageSig: a.pageSig }, where.messageId);
   if (!pre) return { error: CONTROL_TERMS.oldQuestion };
   if (pre.error) return { error: pre.error };
   // In place first ("Handed back. I am reading the page …"): the page check that follows the close writes "Done" or a new card.
@@ -1959,8 +1962,8 @@ async function userStepHandBack(a: Extract<TemplateAction, { type: "gate_hand_ba
 }
 
 /** [Not now] on a PAYMENT / DSC / EVC card: the card says so in place; the gate stays open (the step is still the user's). Nothing is pressed. */
-async function userStepNotNow(a: Extract<TemplateAction, { type: "reject_click" }>): Promise<ChatResult | undefined> {
-  const pre = await userStepPress(a.runId, { type: "reject_click", gateId: a.gateId });
+async function userStepNotNow(a: Extract<TemplateAction, { type: "reject_click" }>, where: Where): Promise<ChatResult | undefined> {
+  const pre = await userStepPress(a.runId, { type: "reject_click", gateId: a.gateId }, where.messageId);
   if (!pre) return undefined; // not a user-step card: the approval / draft card's own "Not now"
   if (pre.error) return { error: pre.error };
   return withRequestUser(async (tx, user) => {
@@ -2343,7 +2346,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         return userStepHandBack(a, where);
       case "reject_click": {
         // Owner 15 Dec: "Not now" on a PAYMENT / DSC / EVC card (the step stays the user's; nothing closes, nothing is pressed).
-        const own = await userStepNotNow(a);
+        const own = await userStepNotNow(a, where);
         if (own) return own;
       }
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
