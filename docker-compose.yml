@@ -68,11 +68,11 @@ services:
       HOST_UID: "1000" # the host becomes this user after start-up (the image's `node`)
       HOST_GID: "1000"
       # A deployment mounts it as a file instead (BROWSER_HOST_SECRET_FILE, mode 0400): see infra/src/browser-host-stack.ts.
-      BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:?set BROWSER_HOST_SECRET (16+ characters) in .env}"
+      BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:-}" # required (16+ characters): the host refuses to start without it (takeSecret)
       BROWSER_HOST_SECRET_FILE: "" # the image sets a path for deployments; empty here so the env var above is used
       APP_URL: "http://localhost:${APP_PORT:-3100}"
       ENGINE_URL: "http://host.docker.internal:${APP_PORT:-3100}"
-      EXTENSION_ORIGIN: "${EXTENSION_ORIGIN:?set EXTENSION_ORIGIN in .env}"
+      EXTENSION_ORIGIN: "${EXTENSION_ORIGIN:-}" # required: the host refuses to start without it (main.ts need())
       HOST_BIND: "0.0.0.0" # inside the container only; the published port above is 127.0.0.1 on this machine
     volumes:
       - browser_profiles:/data/profiles
