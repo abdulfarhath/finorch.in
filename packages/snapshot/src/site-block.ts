@@ -51,3 +51,56 @@ export function botWallMessage(site: string, wall: BotWall): string {
     : "it denies access to this browser";
   return `${site} is blocking automated browsing: ${said}. FINORCH never tries to get past a bot check, so this run stopped here.`;
 }
+
+// Live run 5 (wiki-edit, CI machine): Wikipedia showed "View source" with a locked box and "This IP address range has been
+// globally blocked"; FINORCH said only "the edit box is locked" and handed the user a step the site would refuse them too.
+// The site refusing to let this browser edit is said in plain words. Value-blind like botWallOf: free text by hash only, kept
+// labels by words; a block named only in content (an article about blocks) counts only beside a locked edit box.
+
+/** Why the site does not let this browser edit: its network address is blocked, or the page says there is no permission. */
+export type EditBlock = "blocked" | "no_permission";
+
+const EDIT_SENTENCES: readonly [string, EditBlock][] = [
+  ...["You do not have permission to edit this page, for the following reason:", "You do not have permission to edit this page, for the following reasons:",
+    "You do not have permission to edit this page."].map((s): [string, EditBlock] => [s, "no_permission"]),
+  ...["This IP address range has been globally blocked.", "This IP address has been globally blocked.", "This IP address range has been blocked.",
+    "This IP address has been blocked.", "This block affects editing on all Wikimedia wikis.", "Your IP address has been blocked from editing.",
+    "Your IP address is in a range that has been blocked on all Wikimedia Foundation wikis."].map((s): [string, EditBlock] => [s, "blocked"]),
+];
+const EDIT_HASHES = new Map(EDIT_SENTENCES.map(([s, k]) => [textHash(s), k]));
+const EDIT_WORDS: readonly [RegExp, EditBlock][] = [
+  [/\b(?:ip address|ip range|address range|this address|your address)\b[^.]{0,40}\b(?:has been|is|was) (?:globally |temporarily |indefinitely |partially )?blocked\b|\bblocked from editing\b|\bblock affects editing\b/i, "blocked"],
+  [/\byou do not have permission to edit\b|\byou don['’]t have permission to edit\b/i, "no_permission"],
+];
+/** A link that names the block ("globally blocked": Wikipedia's link to its block policy). Short: never an article's link. */
+const BLOCK_LINK = /^(?:globally |temporarily )?blocked$/i;
+
+/**
+ * The edit block this page shows, or undefined. It needs the page's own refusal sentence ("You do not have permission to
+ * edit this page"), or a locked edit box (state disabled) on a "View source" page or beside a block sentence.
+ */
+export function editBlockOf(snap: Pick<Snapshot, "els" | "text_hashes">): EditBlock | undefined {
+  const said = new Set<EditBlock>();
+  for (const h of snap.text_hashes ?? []) {
+    const k = EDIT_HASHES.get(h);
+    if (k) said.add(k);
+  }
+  for (const e of snap.els) {
+    if (!e.label) continue;
+    if (e.role === "link" && BLOCK_LINK.test(e.label.trim())) said.add("blocked");
+    if ((e.role !== "heading" && e.role !== "text" && e.role !== "error") || e.label.length > WALL_LABEL_MAX) continue;
+    for (const [re, k] of EDIT_WORDS) if (re.test(e.label)) said.add(k);
+  }
+  const locked = snap.els.some((e) => e.role === "textbox" && e.state === "disabled");
+  const viewSource = snap.els.some((e) => e.role === "heading" && !!e.label && /^view source\b/i.test(e.label.trim()));
+  const refused = said.has("no_permission") || (locked && (viewSource || said.has("blocked")));
+  if (!refused) return undefined;
+  return said.has("blocked") ? "blocked" : "no_permission";
+}
+
+/** Plain words for the user: the site does not let this browser edit, and why the page says so. `site` is a host name. */
+export function editBlockMessage(site: string, block: EditBlock): string {
+  const said = block === "blocked" ? "the page says this network address is blocked from editing"
+    : "the page says this browser has no permission to edit it";
+  return `${site} does not let this browser edit here: ${said}. FINORCH cannot type in a locked edit box, so this run stopped here.`;
+}
