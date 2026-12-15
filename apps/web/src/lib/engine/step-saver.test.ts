@@ -5,7 +5,7 @@ import type { Check } from "@orchesh/shared";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
 import { textHash } from "@orchesh/snapshot";
 import type { RecipeStep } from "@orchesh/shared";
-import { collapseRepeats, checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels, isSearchSubmit } from "./step-saver";
+import { collapseRepeats, checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels, isSearchSubmit, isChoiceControl } from "./step-saver";
 
 const snap = (page_sig: string, url_path: string, els: Omit<SnapEl, "id">[], text_hashes: string[] = []): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes });
@@ -177,4 +177,18 @@ test("live run 4 (wiki-edit): a TYPE the page refused (read-only box) tells the 
   const { expectPasses: ep } = await import("./step-saver");
   assert.deepEqual(ep("TYPE", false, undefined, "no_match"), { pass: false, why: "the box takes no typing (it is read-only or disabled on this page)" });
   assert.deepEqual(ep("CLICK", false, undefined, "no_match"), { pass: false, why: "no match" }, "other ops keep the plain failure");
+});
+
+test("live run 6: a radio or checkbox click passes on its own state change (no open_item check for a choice)", () => {
+  assert.equal(isChoiceControl("radio"), true);
+  assert.equal(isChoiceControl("checkbox"), true);
+  for (const r of ["link", "button", "text", undefined]) assert.equal(isChoiceControl(r), false, String(r));
+  // httpbin's "Medium" radio: the extension's check reads the box's state before and after the click.
+  const el = { id: 7, role: "radio", label: "Medium", value: "empty" } as unknown as SnapEl;
+  const before = { url_path: "/forms/post", page_sig: "p", els: [el], text_hashes: [] } as unknown as Snapshot;
+  const after = { ...before, els: [{ ...el, value: "filled" }] } as unknown as Snapshot;
+  const check = { state_before: "empty", state_after: "filled" } as unknown as Check;
+  const effect = clickEffect(before, after, check);
+  assert.equal(effect, "changed");
+  assert.equal(expectPasses("CLICK", true, check, undefined, effect).pass, true);
 });

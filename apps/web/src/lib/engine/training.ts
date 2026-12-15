@@ -112,7 +112,7 @@ import { writeGateCard } from "./gate-card-write";
 import { draftNames, isDraftGate } from "./gate-cards";
 import { settleGateCards } from "../cards/gate-card-state";
 import { pickSendControl } from "./send-pick";
-import { approveTargetOf } from "./step-saver";
+import { approveTargetOf, isChoiceControl } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe, type ExtractionMap } from "@orchesh/shared";
@@ -1448,8 +1448,8 @@ async function learnPost(l: Live, snap: Snapshot | undefined, a: { op: string; u
   // box that a self-heal finds must still pass).
   if (a.op === "TYPE") return { kind: isSearchBox(el.role, el.label) ? "search" : "type" };
   if (a.op === "SELECT") return { kind: "select" };
+  if (a.op !== "CLICK" || isChoiceControl(el.role)) return undefined; // live run 6: a radio / checkbox opens no item
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
-  if (a.op !== "CLICK") return undefined;
   let param = el.label ? templateOf(el.label, tagOf).params[0] : undefined;
   if (!param && el.row) {
     const want = searchItemName((await current(l))?.ls.plan);
