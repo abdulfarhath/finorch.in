@@ -277,3 +277,33 @@ test("round-6 MED-B: the same table with its caption dropped or reworded on a re
   assert.ok(r.ok);
   assert.ok(r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
 });
+
+// ── Run 3: "githb react repo how many stars": a one-row read is told on the card, never to a model ────────────────────
+import { cardLine } from "../brain/context";
+import { answerOf } from "./step";
+
+test("run 3: a fact read (one row) is shown on the card beside its label; the brain's line of the card holds no value", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const facts: PageStructure = { url_path: "/facebook/react", sources: [{ index: 0, kind: "fields", headers: ["stars", "watching", "forks"], rows: 1, shapes: [shape({ id: 1 }), shape({ id: 1 }), shape({ id: 1 })] }], controls: [] };
+  const p: ExtractPort = {
+    scan: async () => facts,
+    read: async () => ({ ok: true, missing: [], rows: [["251k"]], next: "absent", page_key: KEY(1) }),
+    next: async () => false,
+  };
+  const map = { v: 1, source: { kind: "fields", headers: ["stars", "watching", "forks"], index: 0 }, columns: [{ header: "stars", field: "stars", type: "text" }], format: "xlsx" };
+  const r = await extractOnce({ ...base, goal: "githb react repo how many stars", port: p, ask: { reason: "read the star count" }, mapAsk: mapAsk(map) });
+  assert.ok(r.ok);
+  assert.equal(r.answered, true);
+  const card = r.card.data as { markdown: string; extract: { fileId: string; answer?: { label: string; value: string }[] } };
+  assert.deepEqual(card.extract.answer, [{ label: "stars", value: "251k" }], "the owner sees the star count");
+  assert.deepEqual(assertNoValues([card.markdown, cardLine(r.card), asks[0]!.user, asks[0]!.system], ["251k"]), [], "no model ever reads it");
+});
+
+test("run 3: answerOf only for one row of at most 8 columns, empty cells left out", () => {
+  const m = (n: number) => ({ columns: Array.from({ length: n }, (_, i) => ({ header: `h${i}`, field: `f${i}`, type: "text" as const })) }) as unknown as ExtractionMap;
+  assert.deepEqual(answerOf(m(2), [["1", ""]]), [{ label: "h0", value: "1" }]);
+  assert.equal(answerOf(m(2), [["1", "2"], ["3", "4"]]), undefined, "a table is the file");
+  assert.equal(answerOf(m(9), [Array(9).fill("1")]), undefined, "too many values for a card");
+  assert.equal(answerOf(m(1), [[""]]), undefined, "nothing read");
+});
