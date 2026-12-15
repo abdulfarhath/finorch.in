@@ -20,7 +20,7 @@
  * frame's `value` extra once, and dropped; it is never logged, stored in a step or sent to the AI. Gates are never
  * automated (R4): a gate control or a gate page always goes to the user.
  */
-import { AiError, scanPii } from "@orchesh/ai-proxy";
+import { AiError, scanPii, scrubPageText } from "@orchesh/ai-proxy";
 import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
@@ -924,6 +924,10 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
         }
         const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
+          // Live runs 5 and 6 (gh-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
+          // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
+          // server log, so the next live report shows why a DONE was refused.
+          console.log(`training: run ${l.runId} DONE refused by the final check (${fin.happened}, shot ${l.shot ? "yes" : "no"}, ${snap.els.length} els): ${scrubPageText(fin.reason.replace(/\s+/g, " ").slice(0, 120)).text}`);
           await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
           return "again";
         }
