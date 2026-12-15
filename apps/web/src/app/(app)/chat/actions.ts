@@ -20,7 +20,7 @@ import {
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CHOICE_TERMS
+  SKILL_MSG_TERMS, CHOICE_TERMS, cleanChips,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
@@ -146,12 +146,17 @@ async function chatFor(tx: Tx, user: { id: string }, w: Where): Promise<string> 
  * with no rule yet are returned in `checking`.
  */
 export async function giveOrder(input: unknown): Promise<ChatResult> {
+  return orderWords(input, false);
+}
+
+/** Typed words, or a reply chip's words (`chip`: panel feature 1, never an approval: controller/chip-words.ts). */
+async function orderWords(input: unknown, chip: boolean): Promise<ChatResult> {
   const p = zOrder.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
   const { text, agentId, sessionId, chatId } = p.data;
   // D-rev22 (5): the event id is the user message's id (the order box sends one per submit; a resubmit is one event).
   const msgId = p.data.messageId ?? randomUUID();
-  return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${msgId}`, text }), { agentId, msgId });
+  return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${msgId}`, text, ...(chip ? { chip: true as const } : {}) }), { agentId, msgId });
 }
 
 /** loop 7.2: the dispatch event of the router's pick (agents, the picked agent's subagents; ids and names only). */
@@ -341,7 +346,7 @@ function liveDeps(out: ControlOut): HandleDeps {
       if (!pick) return failCode ? { failed: failCode } : null;
       out.plan = pick.steps;
       out.tok = pick.tok;
-      return { intent: pick.intent, reply: pick.reply, tools: pick.tools, ...(pick.action ? { action: pick.action } : {}), ...(pick.site ? { site: pick.site } : {}) };
+      return { intent: pick.intent, reply: pick.reply, tools: pick.tools, ...(pick.action ? { action: pick.action } : {}), ...(pick.site ? { site: pick.site } : {}), ...(pick.chips.length ? { chips: pick.chips } : {}) };
     }),
     appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(out.msgId ? { id: out.msgId } : {}) })),
     // D-rev28: the brain's task_action / site of words for the live run vs the run's stored order action and site.
@@ -363,11 +368,13 @@ function liveDeps(out: ControlOut): HandleDeps {
       const [r] = await tx.select({ goal: runs.goal }).from(runs).where(eq(runs.id, runId)).limit(1);
       return r ? runName({ goal: r.goal }) : null;
     }),
-    reply: (chatId, text, buttons) => withRequestUser(async (tx, user) => {
+    reply: (chatId, text, buttons, chips) => withRequestUser(async (tx, user) => {
       const bs = (buttons ?? []).map((b) => replyAction(b, out.runId)).filter((b): b is BrainButton => !!b);
       const tok = out.tok;
       out.tok = 0;
-      await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: text.slice(0, 1200), ...(bs.length ? { buttons: bs } : {}) } }, { chatId, by: tok ? "ai" : "code", tok });
+      // Panel feature 1: the brain's chips (checked by the controller) go on its text card; a card with buttons has none.
+      const cs = bs.length ? [] : cleanChips(chips);
+      await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: text.slice(0, 1200), ...(bs.length ? { buttons: bs } : {}), ...(cs.length ? { chips: cs } : {}) } }, { chatId, by: tok ? "ai" : "code", tok });
     }),
   };
 }
@@ -2070,9 +2077,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       case "say": {
         // M12 J8 (D-cc5): an ask_choice option = the user's own message, through the controller (same checks).
+        // Panel feature 1: a reply chip or an option is chip words: never an approval (the server decides, not the page).
         const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });
         if (!d.success) return { error: "Invalid action." };
-        return giveOrder(d.data);
+        return orderWords(d.data, true);
       }
 
       case "run_retry": {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENUMS } from "./shared-shim";
+import { zReplyChips } from "@orchesh/shared";
 import { zTemplateAction } from "./actions";
 import { ROUTE_ACTIONS, ROUTE_EXTRAS } from "../../lib/route-skill-check";
 
@@ -514,7 +515,11 @@ const textBase = withFacts(
  */
 // M12 J8: max 4 (ask_choice gives 2-4 options, each a `say` button).
 export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(4);
-export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
+/**
+ * Panel feature 1: the agent's reply chips (1-3, <= 24 chars, none naming a stop-list act; @orchesh/shared reply-chips).
+ * Code only (the brain's reply, checked by the controller): never on an AI-sent card (`ai` has no such field).
+ */
+export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional(), chips: zReplyChips.optional() }) };
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;

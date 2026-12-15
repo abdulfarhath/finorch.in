@@ -8,8 +8,8 @@
  * `brainTurn` takes every DB action as `TurnDeps` (app/(app)/chat/actions.ts gives the real ones), so tests run it
  * with a fake model. On an AI error the controller writes one honest line, never a canned refusal.
  */
-import { AiError, call, type CallCtx } from "@orchesh/ai-proxy";
-import { zAiPurpose } from "@orchesh/shared";
+import { AiError, call, scanPii, type CallCtx } from "@orchesh/ai-proxy";
+import { cleanChips, zAiPurpose } from "@orchesh/shared";
 import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
@@ -68,7 +68,12 @@ export type BrainPick = {
   intent: unknown; reply: string; steps: string[]; tok: number; gave: string[]; vars: Record<string, string>; tools: BrainCall[];
   /** D-rev28: the task the message is about (ROUTE_ACTIONS) and the site it names. */
   action?: string; site?: string;
+  /** Panel feature 1: the reply's chips, checked (none that asks for a secret or holds personal data). */
+  chips: string[];
 };
+
+/** The model's chips, checked by code: limits and the stop list (cleanChips), no secret ask, no personal data. */
+const safeChips = (raw: readonly string[] | undefined) => cleanChips((raw ?? []).filter((c) => !asksForSecret(c) && !hintHasSecret(c) && scanPii([c]).length === 0));
 
 /** D-rev22 (6): run the brain's card tools (checked as before) and add the notes of refused ones to the reply. */
 export async function replyWithTools(reply: string, calls: readonly BrainCall[], hands: BrainHands): Promise<string> {
@@ -119,7 +124,7 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   if (thought && outAsksForSecret(thought.out)) thought = null;
   if (!thought) {
     // No answer from the model: a first order still starts with the user's own words (today's path), so the user is not stuck.
-    if (first && !secret && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars, tools: [] };
+    if (first && !secret && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars, tools: [], chips: [] };
     return null;
   }
   const { out, tok } = thought;
@@ -131,7 +136,7 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   const steps = starts ? safeSteps(out.steps, asksForSecret) : [];
   const reply = steps.length ? out.reply : out.reply + planOf(out);
   return {
-    intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none"),
+    intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none"), chips: safeChips(out.chips),
     ...(out.task_action ? { action: out.task_action } : {}), ...(out.site?.trim() ? { site: out.site.trim() } : {}),
   };
 }

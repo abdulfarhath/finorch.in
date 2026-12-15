@@ -6,7 +6,7 @@
  */
 import type { CodeTool } from "@orchesh/ai-proxy";
 import { scanPii } from "@orchesh/ai-proxy";
-import { isSessionValueName } from "@orchesh/shared";
+import { isSessionValueName, REPLY_CHIP_LEN, REPLY_CHIP_MAX } from "@orchesh/shared";
 import { z } from "zod";
 import type { TemplateAction } from "../../components/templates/actions";
 import type { TemplateCardValue } from "../../components/templates/parse";
@@ -45,6 +45,12 @@ export const brainToolFor = (allowed: readonly IntentName[]): CodeTool => ({
       task_action: { type: "string", enum: [...ROUTE_ACTIONS], description: "The action of the task this message is about (D-rev28)." },
       site: { type: "string", maxLength: 253, description: "The site the message names as where it is done, as a host; none: leave out." },
       reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100); a small markdown table only to compare 2+ things." },
+      chips: {
+        type: "array",
+        maxItems: REPLY_CHIP_MAX,
+        items: { type: "string", maxLength: REPLY_CHIP_LEN },
+        description: "Only when your reply ends with a question or an offer: 1-3 short answers the user can tap (each 24 chars or less, no values). Never for a final submit, a payment or a DSC / EVC sign, and never a Yes to an approve card.",
+      },
       steps: {
         type: "array",
         maxItems: STEPS_MAX,
@@ -110,6 +116,8 @@ export const zBrainOut = z.object({
   /** Checked by the controller (zIntent + the allowed list); a missing one is `question` (words only). A bare word is `{ intent }`. */
   intent: z.preprocess((v) => (typeof v === "string" ? { intent: v } : nn(v)), z.record(z.string(), z.unknown()).optional()),
   tools: z.preprocess(nn, z.array(zCall).max(TOOLS_MAX).default([])),
+  /** Panel feature 1: reply chips. Bounded here; each is checked by code (reply-chips.ts cleanChips, chip-words.ts). */
+  chips: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, 8).map((x) => (typeof x === "string" ? x.slice(0, 80) : "")) : undefined), z.array(z.string()).max(8).optional()),
   steps: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, STEPS_MAX).map((x) => (typeof x === "string" ? x.slice(0, STEP_MAX * 2) : x)) : nn(v)), z.array(z.string()).max(STEPS_MAX).optional()),
   /** D-rev28: the brain's reading of the message as a task (compared by code with the open run's stored action). A word of its own is `other`. */
   task_action: z.preprocess((v) => (v === null || v === undefined ? undefined : (ROUTE_ACTIONS as readonly unknown[]).includes(v) ? v : "other"), z.enum(ROUTE_ACTIONS).optional()),

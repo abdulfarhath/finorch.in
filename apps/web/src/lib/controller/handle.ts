@@ -23,6 +23,7 @@ import { checkWait, waitFacts, type CheckWait } from "./check-wait";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
 import { orderNamesFinal } from "../stop-policy";
+import { chipIntents, replyChips } from "./chip-words";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
 export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction } | { t: "approve"; gateId: string };
@@ -32,7 +33,8 @@ export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action
  * the frame's run id + seq for the panel): the same id runs once.
  */
 export type UserEvent =
-  | { via: "words"; id: string; text: string }
+  /** `chip`: a reply chip's tap (panel feature 1): the words are the user's, but never an approval (chip-words.ts). */
+  | { via: "words"; id: string; text: string; chip?: true }
   /** A card button: the card names the intent (zod-checked here; a bad one runs nothing). [Yes] / [No] carry their gate id. */
   | {
     via: "button"; id: string; intent: unknown;
@@ -208,11 +210,11 @@ export interface HandleDeps {
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
    */
   /** D-rev28: + the brain's reading of the message as a task: `action` (ROUTE_ACTIONS) and the `site` it names. */
-  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[]; action?: string; site?: string } | { failed: string } | null>;
+  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[]; action?: string; site?: string; /** Panel feature 1: the brain's reply chips (unchecked here: replyChips checks them). */ chips?: readonly unknown[] } | { failed: string } | null>;
   /** Stores the user's words when no model call does it ("/" command, brain off, a secret not kept). */
   appendUser(chatId: string, text: string): Promise<void>;
   /** The one reply to a chat message (with the controller's own buttons, when it gives some). */
-  reply(chatId: string, text: string, buttons?: ReplyButton[]): Promise<void>;
+  reply(chatId: string, text: string, buttons?: ReplyButton[], chips?: string[]): Promise<void>;
 }
 
 export type Handled = {
@@ -223,6 +225,8 @@ export type Handled = {
   /** The reply (chat words), or the status line for a button / panel act ("" = nothing to show). */
   reply: string;
   buttons?: ReplyButton[];
+  /** Panel feature 1: the reply's chips (checked: chip-words.ts replyChips). */
+  chips?: string[];
 };
 
 /** Gates whose answer is a password, a code or a PIN (D-rev10, R2; as lib/brain/context.ts secretWaitOpen). */
@@ -336,7 +340,7 @@ const NO_ACTIVE_RUN: ReadonlySet<string> = new Set(["idle", "done", "failed", "p
 
 const notNow = (allowed: readonly IntentName[]) => CONTROL_TERMS.notNow(allowed.map((i) => CONTROL_TERMS.intent[i]).join(", "));
 
-type Picked = { intent: Intent; words?: string; tools?: readonly unknown[]; action?: string; site?: string } | { reply: string; buttons?: ReplyButton[]; thinkFailed?: true };
+type Picked = { intent: Intent; words?: string; tools?: readonly unknown[]; action?: string; site?: string; chips?: readonly unknown[] } | { reply: string; buttons?: ReplyButton[]; thinkFailed?: true };
 
 /** The one intent of this event, or the one reply when there is none. Words: guard, "/" command, then the brain. */
 async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: IntentName[], deps: HandleDeps): Promise<Picked> {
@@ -349,13 +353,15 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     return intent ? { intent } : { reply: "" };
   }
   const text = ev.text;
+  // Panel feature 1: chip words are never an approval: no "/" command, no D-stop verb rule, no approve for the brain.
+  const chip = ev.chip === true;
   // D-rev19b (R2): maybe the secret itself. Not stored, not sent to the model, and nothing closes: the user types it
   // on the page, then says done or presses [done] (both are confirm_done: the same check, see runAction check_wait).
   if (secretGuard(s, text)) {
     await deps.appendUser(chatId, SECRET_NOT_KEPT);
     return { reply: CONTROL_TERMS.typeOnPage, buttons: [DONE_BUTTON()] };
   }
-  if (/^\s*\//.test(text)) {
+  if (!chip && /^\s*\//.test(text)) {
     await deps.appendUser(chatId, text);
     const intent = slashIntent(text);
     return intent ? { intent } : { reply: CONTROL_TERMS.useButtons };
@@ -363,7 +369,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
   // D-stop (15 Dec, owner: "when I ask it to click on send it should do it"): at an open approve card (a Send / Submit wait), words
   // whose own verb names the act ("click send", "submit it", "file it") ARE the Yes for that gate. Code reads the verb (stop-policy
   // orderNamesFinal: never words inside a message body, never a negation); no model call decides it. A Pay is never an approve wait.
-  if (stateKey(s) === "wait:approve" && allowed.includes("approve") && orderNamesFinal(text)) {
+  if (!chip && stateKey(s) === "wait:approve" && allowed.includes("approve") && orderNamesFinal(text)) {
     await deps.appendUser(chatId, text);
     return { intent: { intent: "approve", ...(s.gateId ? { gateId: s.gateId } : {}) } };
   }
@@ -372,15 +378,16 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     const order = zIntent.safeParse({ intent: "new_order", order: text });
     return NO_ACTIVE_RUN.has(s.name) && order.success ? { intent: order.data } : { reply: CONTROL_TERMS.useButtons };
   }
-  const out = await deps.classify(chatId, text, { state: s, allowed });
+  const offer = chip ? chipIntents(s, allowed) : allowed;
+  const out = await deps.classify(chatId, text, { state: s, allowed: offer });
   if (!out) return { reply: CONTROL_TERMS.noThink, thinkFailed: true };
   // CORE3 A3: a failed call (cap, AiError) says why in one fixed line; it is never the which-task question.
   if ("failed" in out) return { reply: CONTROL_TERMS.thinkFailed[out.failed] ?? CONTROL_TERMS.thinkFailed.other!, thinkFailed: true };
   const p = zIntent.safeParse(dropBadCount(out.intent));
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
-  if (!p.success || !allowed.includes(p.data.intent)) return { reply: notNow(allowed) };
+  if (!p.success || !offer.includes(p.data.intent)) return { reply: notNow(offer) };
   return {
-    intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}),
+    intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}), ...(out.chips?.length ? { chips: out.chips } : {}),
     ...(out.action ? { action: out.action } : {}), ...(out.site ? { site: out.site } : {}),
   };
 }
@@ -519,7 +526,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   // the chat too (a button's status line alone was easy to miss: the incident's steer failed with nothing in the chat).
   const pressedWords = event.via === "button" && typeof event.text === "string" && event.text.trim().length > 0;
   const done = async (state: ControllerState, h: Omit<Handled, "state">): Promise<Handled> => {
-    if ((words || (pressedWords && !h.ok)) && h.reply) await deps.reply(chatId, h.reply, h.buttons);
+    if ((words || (pressedWords && !h.ok)) && h.reply) await deps.reply(chatId, h.reply, h.buttons, ...(h.chips?.length ? [h.chips] : []));
     return { state, ...h };
   };
 
@@ -565,7 +572,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
     try { await deps.sendWord(view.runId, event.text); } catch { /* the Yes check says "unknown": the owner presses it in the tab */ }
   }
 
-  type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string };
+  type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string; /** The reply is the brain's own words (its chips may go with them). */ brain?: true };
   let locked: Locked;
   try {
     locked = await deps.transaction(chatId, async (t): Promise<Locked> => {
@@ -594,7 +601,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       // [Yes] again with "I do not see it sent yet"): one reply to one message, so none from here.
       const engineAnswers = action.kind === "check_wait" && state.wait === "approve" && !out.say && !!state.runId && !!deps.engineLive?.(state.runId);
       const reply = engineAnswers ? "" : out.say ?? brainSaid ?? CONTROL_TERMS.done[action.kind];
-      return { state, action, ok: out.ok, reply };
+      return { state, action, ok: out.ok, reply, ...(reply && !out.say && reply === brainSaid ? { brain: true as const } : {}) };
     });
   } catch (e) {
     if (!(e instanceof Rollback)) throw e;
@@ -603,5 +610,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   }
   // M10: a paused run keeps a [stop] under the reply (the one button the user may want next).
   const buttons = locked.ok && locked.action?.kind === "pause" ? [STOP_BUTTON()] : undefined;
-  return done(locked.state, { intent, action: locked.action, ok: locked.ok, reply: locked.reply, ...(buttons ? { buttons } : {}) });
+  // Panel feature 1: the brain's chips go with its own words only, checked by code (none at a stop-list or secret wait).
+  const chips = locked.brain ? replyChips(picked.chips, { ok: locked.ok, state: locked.state, ...(buttons ? { buttons } : {}) }) : [];
+  return done(locked.state, { intent, action: locked.action, ok: locked.ok, reply: locked.reply, ...(buttons ? { buttons } : {}), ...(chips.length ? { chips } : {}) });
 }
