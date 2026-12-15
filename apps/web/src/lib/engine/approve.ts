@@ -16,12 +16,25 @@ import { loopSendOk } from "./extend";
 import { recipeDefaults, runRepeatCount } from "./swapin";
 import { govOrUnknownHosts } from "../gov";
 
-type ApproveCheck =
+export type ApproveCheck =
   | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget; login?: true } }
-  | { ok: false; why: "closed" | "unknown" };
+  | { ok: false; why: "closed" | "unknown" | "changed" };
 
 /** The open SUBMIT gate `gateId` of `runId` and the control it asks about; `closed` when the question is over. */
-export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean; login?: boolean } = {}): Promise<ApproveCheck> {
+export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean; login?: boolean; pageSig?: string } = {}): Promise<ApproveCheck> {
+  return bindPage(await approveCheckOf(tx, runId, gateId, o), o.pageSig);
+}
+
+/**
+ * Panel spec 3: the approval card's press is bound to its gate AND the page it was made for. Another page (the gate moved on):
+ * nothing is clicked; the run shows a new card for the page as it is now. Without a card's page (the panel's [Yes]): as before.
+ */
+export function bindPage(c: ApproveCheck, pageSig: string | undefined): ApproveCheck {
+  if (c.ok && pageSig !== undefined && !c.frame.login && c.frame.page_sig !== pageSig) return { ok: false, why: "changed" };
+  return c;
+}
+
+async function approveCheckOf(tx: Tx, runId: string, gateId: string, o: { cover?: boolean; login?: boolean }): Promise<ApproveCheck> {
   // EXT / D-cc2 (7 Dec): `cover` = the loop card's [Yes, N]: one Yes for the N sends. Granted only at the loop's own first Send
   // (a forged cover on any other gate is ignored: this is then the plain Yes for that gate).
   const all = o.cover === true;
