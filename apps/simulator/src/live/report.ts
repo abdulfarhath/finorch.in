@@ -23,7 +23,7 @@ export interface AppConfig {
 
 export interface StepRow { at: number; stepId: string; ok: boolean; method: string; failure: string | null; ms: number | null; aiTurns: number | null }
 export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number }
-export interface CardRow { at: number; role: string; kind: string; text: string }
+export interface CardRow { at: number; role: string; kind: string; text: string; shows?: string }
 
 export interface CaseResult {
   id: string;
@@ -188,20 +188,65 @@ export function reportJson(r: ReportInput): string {
   return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);
 }
 
-/** A stored chat card (`messages.card`, template `{t, v, data}`) as its kind and plain words. */
-export function cardWords(card: unknown): { kind: string; text: string } {
+/** Plain words of a value (string, number) or "" (never JSON). */
+const plainOf = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
+
+/**
+ * A stored chat card (`messages.card`, template `{t, v, data}`) as its kind and plain words. Never the card's raw JSON:
+ * a card with no words of its own reads as "(<kind> card)". `shows`: the values a read put on the card for the owner
+ * (`data.extract.answer`, "label: value"), so "tell me the number" can be judged on the number the card shows.
+ * `runId`: the run the card is about (`data.runId`), so a case reads only its own runs' cards.
+ */
+export function cardWords(card: unknown): { kind: string; text: string; shows?: string; runId?: string } {
   const c = (card ?? {}) as { t?: unknown; card?: unknown; text?: unknown; data?: Record<string, unknown> };
   const kind = String(c.t ?? c.card ?? "?");
-  const d = c.data ?? {};
+  const d = (c.data && typeof c.data === "object" ? c.data : {}) as Record<string, unknown>;
+  const facts = (d.facts && typeof d.facts === "object" ? d.facts : {}) as Record<string, unknown>;
   const parts: string[] = [];
-  for (const k of ["markdown", "message", "title", "summary", "answer", "text", "question", "domain", "reason"]) if (typeof d[k] === "string") parts.push(d[k] as string);
-  if (typeof d.code === "string") parts.unshift(`[${d.code}]`);
-  if (!parts.length && typeof c.text === "string") parts.push(c.text);
-  if (!parts.length) parts.push(JSON.stringify(d).slice(0, 300));
-  return { kind, text: parts.join(" ") };
+  if (typeof d.code === "string") parts.push(`[${d.code}]`);
+  // your_turn: the gate's kind first ("[PAYMENT] ..."), then what the owner is asked to do.
+  if (kind === "your_turn" && typeof d.kind === "string") parts.push(`[${d.kind}]`);
+  for (const k of ["markdown", "message", "title", "summary", "answer", "text", "question", "domain", "reason"]) { const w = plainOf(d[k]); if (w) parts.push(w); }
+  if (Array.isArray(d.instructions)) parts.push(...d.instructions.map(plainOf).filter(Boolean));
+  const needs = d.needsInput as { label?: unknown } | undefined;
+  if (plainOf(needs?.label)) parts.push(plainOf(needs?.label));
+  // missing_data: each question with its choices ("Where should I do this? (Google — www.google.com / Wikipedia — ...)").
+  if (Array.isArray(d.items)) for (const it of d.items as { label?: unknown; choices?: unknown }[]) {
+    const label = plainOf(it?.label);
+    const choices = Array.isArray(it?.choices) ? it.choices.map(plainOf).filter(Boolean) : [];
+    if (label) parts.push(choices.length ? `${label} (${choices.join(" / ")})` : label);
+  }
+  // run_progress / result: the run's own title and status words from the server facts.
+  if (!parts.length) for (const k of ["title", "status"]) { const w = plainOf(facts[k]); if (w) parts.push(w); }
+  const ex = d.extract as { answer?: unknown } | undefined;
+  const values = Array.isArray(ex?.answer)
+    ? (ex.answer as { label?: unknown; value?: unknown }[]).map((a) => [plainOf(a?.label), plainOf(a?.value)]).filter(([, v]) => v).map(([l, v]) => (l ? `${l}: ${v}` : v)).join("; ")
+    : "";
+  if (values) parts.push(values);
+  if (!parts.length && typeof c.text === "string" && c.text.trim()) parts.push(c.text.trim());
+  if (!parts.length) parts.push(`(${kind} card)`);
+  const runId = typeof d.runId === "string" ? d.runId : undefined;
+  return { kind, text: parts.join(" "), ...(values ? { shows: values } : {}), ...(runId ? { runId } : {}) };
 }
 
-/** The run's answer: the words of the last assistant card that is not a site rule question or a wait card. */
-export function finalAnswer(cards: { role: string; kind: string; text: string }[]): string {
-  return cards.filter((k) => k.role === "assistant" && k.kind !== "rule_confirm" && k.kind !== "your_turn").at(-1)?.text ?? "";
+/** Cards that are no answer: a site rule question, a wait card, the run's live progress. */
+const NOT_ANSWER = new Set(["rule_confirm", "your_turn", "run_progress"]);
+
+/**
+ * The run's answer: the words of the last assistant card that is not a site rule question, a wait card or the progress
+ * card. When FINORCH's last words point at a card above ("the card below shows the star count"), the values that card
+ * shows are added, so the answer is what the owner sees.
+ */
+export function finalAnswer(cards: { role: string; kind: string; text: string; shows?: string }[]): string {
+  const said = cards.filter((k) => k.role === "assistant" && !NOT_ANSWER.has(k.kind));
+  const last = said.at(-1);
+  if (!last) return "";
+  const shown = said.filter((k) => k.shows).at(-1)?.shows;
+  return shown && !last.text.includes(shown) ? `${last.text} ${shown}` : last.text;
+}
+
+/** "Last words" for a stuck or timed-out case: FINORCH's answer, else its last card's words (never raw JSON), else "-". */
+export function lastWords(cards: { role: string; kind: string; text: string; shows?: string }[], max = 200): string {
+  const w = finalAnswer(cards) || cards.filter((k) => k.role === "assistant").at(-1)?.text || "";
+  return w.replace(/\s+/g, " ").trim().slice(0, max) || "-";
 }

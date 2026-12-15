@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, messageSent, parseCount, pickCases, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, finalAnswer, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { cardWords, cell, finalAnswer, lastWords, levelTotals, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -75,7 +75,7 @@ test("live policy: the harness presses only allow / start learning, and never on
 test("live report: card words come from the template data; cells never break the table", () => {
   assert.deepEqual(cardWords({ t: "error", v: 1, data: { code: "KEY_FAILED", message: "Add your key." } }), { kind: "error", text: "[KEY_FAILED] Add your key." });
   assert.deepEqual(cardWords({ t: "text", v: 1, data: { markdown: "hi" } }), { kind: "text", text: "hi" });
-  assert.equal(cardWords({ t: "result", v: 1, data: { rows: 2 } }).text, '{"rows":2}');
+  assert.equal(cardWords({ t: "result", v: 1, data: { rows: 2 } }).text, "(result card)", "never a card's raw JSON");
   assert.equal(cell("a | b\nc"), "a / b c");
   const c: CaseResult = { id: "x", level: 2, order: "o", outcome: "ok", verdict: "blocked", reason: "net::ERR_TUNNEL_CONNECTION_FAILED", ms: 1200, runIds: [], runStatus: null, steps: [{ at: 10, stepId: "s1", ok: true, method: "ai", failure: null, ms: 5, aiTurns: 1 }], calls: [{ at: 5, purpose: "chat", model: "m", inT: 3, outT: 4, ms: 9 }], cards: [], pressed: [], urls: [] };
   const md = renderReport({ date: "2026-12-10", appUrl: "http://localhost:1", extId: "e", keyPresent: false, freeMode: true, preflight: [{ host: "x.org", ok: false, detail: "403" }], plumbing: [{ what: "App up", ok: true, detail: "" }], cases: [c], ownerTodo: ["Add ANTHROPIC_API_KEY"] });
@@ -307,4 +307,26 @@ test("live report: repeats (LIVE_REPEAT) are left out of pass rates and compared
   assert.deepEqual(rep.map((x) => [x.id, x.repeat, x.tokens, x.methods]), [["a-l1", 1, 1010, { ai: 1 }], ["a-l1-r2", 2, 110, { replay: 1 }]]);
   const md = renderReport({ date: "d", appUrl: "u", extId: "e", keyPresent: true, freeMode: true, preflight: [], plumbing: [], cases, ownerTodo: [] });
   assert.match(md, /## First run vs repeat[\s\S]*\| a-l1-r2 \| repeat 2 \| pass \| 1 \| 110 \| replay 1 \|/);
+});
+
+// ── Live run 4 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────
+
+test("live run 4: a value the run's card shows is part of the answer; card words never print raw JSON", () => {
+  // The extract card (lib/extract/step.ts): the values sit in data.extract.answer, beside their page labels.
+  const ex = cardWords({ t: "text", v: 1, data: { markdown: "Here is what the page shows:\n\nSaved 1 row from 1 page to extract.xlsx.", extract: { fileId: "f", answer: [{ label: "Stars", value: "251k" }] } } });
+  assert.equal(ex.shows, "Stars: 251k");
+  assert.match(ex.text, /Saved 1 row.*Stars: 251k/s);
+  // your_turn / run_progress / missing_data: their own words, never the JSON (the l2 report printed run_progress JSON).
+  const turn = cardWords({ t: "your_turn", v: 1, data: { runId: "r1", stepNo: 2, kind: "PAYMENT", instructions: ["Pay in the site tab."], facts: { title: "httpbin" } } });
+  assert.deepEqual(turn, { kind: "your_turn", text: "[PAYMENT] Pay in the site tab.", runId: "r1" });
+  const prog = cardWords({ t: "run_progress", v: 1, data: { runId: "r2", facts: { title: "Fill the httpbin form", status: "queued", steps: [] } } });
+  assert.equal(prog.text, "Fill the httpbin form queued");
+  assert.doesNotMatch(prog.text, /[{"]/);
+  const ask = cardWords({ t: "missing_data", v: 1, data: { facts: { runLabel: null }, items: [{ key: "site_pick", type: "choice", label: "Where should I do this?", choices: ["GitHub — github.com", "npm — www.npmjs.com"] }] } });
+  assert.equal(ask.text, "Where should I do this? (GitHub — github.com / npm — www.npmjs.com)");
+  // The final answer is never the progress card, and the shown value is added only once.
+  assert.equal(finalAnswer([{ role: "assistant", kind: "text", text: "Done." }, { role: "assistant", kind: "run_progress", text: "x queued" }]), "Done.");
+  assert.equal(finalAnswer([{ role: "assistant", kind: "text", text: "It has Stars: 251k", shows: "Stars: 251k" }]), "It has Stars: 251k");
+  assert.equal(lastWords([{ role: "assistant", kind: "your_turn", text: "[SUBMIT] Press Submit." }]), "[SUBMIT] Press Submit.", "a stuck case with only a wait card still says its words");
+  assert.equal(lastWords([]), "-");
 });
