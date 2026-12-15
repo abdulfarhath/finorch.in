@@ -196,6 +196,55 @@ scenario("run4:own-link-to-a-sign-in-host-still-waits-for-the-user", ROW, async 
   await leave(w, run as never);
 });
 
+// Live runs 5 and 6 (gh-file, every level): the blob page was open, yet every DONE was refused ("the page shows 1 error")
+// and the run handed the user "package file is open" after 3 tries. GitHub's React pages keep an EMPTY role="alert"
+// announcer (&nbsp;), which the page reader took for an error. Here the same announcer sits on both pages.
+const ANNOUNCER = `<div class="sr-only" id="screenReaderAnnouncementDiv" role="alert" aria-live="assertive">&nbsp;</div>`;
+const BLOB = `${ANNOUNCER}<h1>package.json</h1><button>Raw</button><textarea aria-label="file content" readonly></textarea>`;
+const REPO = `<!doctype html><html><head><title>expressjs/express</title></head><body>${ANNOUNCER}<h1>expressjs/express</h1>
+<button onclick="window.__fixture.log('file', {}); document.body.innerHTML = '${BLOB.replace(/"/g, "&quot;")}'">package.json</button></body></html>`;
+
+scenario("live:r6-empty-alert-is-no-error-done-on-the-blob-page", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("code.test", () => ({ html: REPO }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: "https://code.test/", reason: "open the repo" };
+    const file = button(v, /^package\.json$/);
+    if (file && !v.done.some((d) => /package/i.test(d))) return { op: "CLICK", target_id: file.id, reason: "open package.json" };
+    return { op: "DONE", reason: "package file is open" };
+  } });
+  const id = await startOn(w, "code.test", "on code.test open package.json of express");
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.equal(w.browser.events.filter((e) => e.kind === "file").length, 1, "package.json was opened once");
+  assert.deepEqual(await yourTurns(w), [], `no "do it yourself" card (phase ${run?.loopState.training?.phase}, last error ${run?.loopState.training?.lastError})`);
+  assert.doesNotMatch(run?.loopState.training?.lastError ?? "", /error\(s\)/, "no DONE refused for an error the page does not show");
+  assert.equal(run?.status, "done", `the run ended done (status ${run?.status})`);
+  await leave(w, run as never);
+});
+
+// Live runs 5 and 6 (myntra-shoes): the site's own bare error page, served with a 200 here (the live status is not known).
+// It is the site's answer, said plainly: never "I can't read this page yet. Open or reload it" after a ~40 s wait.
+const OOPS = `<!doctype html><html><head><title>Myntra</title></head><body><div class="container"><h1>Oops! Something went wrong</h1><hr>
+<p>Please contact your administrator</p></div></body></html>`;
+
+scenario("live:r6-site-error-page-stops-plainly-whatever-its-status", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("shop.test", () => ({ html: OOPS }));
+  let calls = 0;
+  w.model.use({ explore_act: () => { calls++; return { op: "STUCK", reason: "nothing here" }; } });
+  const id = await startOn(w, "shop.test", "on shop.test search running shoes under 3000");
+  await w.idle(8000).catch(() => undefined);
+  const run = await runById(w, id);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.equal(run?.status, "paused", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase})`);
+  assert.match(said, /shop\.test answered with its own error page/, said.slice(0, 400));
+  assert.doesNotMatch(said, /can't read this page yet/, "never the loading card");
+  assert.equal(calls, 0, "no explorer call on a page with nothing to work on");
+  await leave(w, run as never);
+});
+
 // ── 3. A bot wall: the site blocks automated browsing ──────────────────────────────────────────────────────────────────
 
 const WALL = `<!doctype html><html><head><title>YouTube</title></head><body><div id="player"><div>Sign in to confirm you’re not a bot</div>

@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallMessage, botWallOf, diffSnapshots, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -463,8 +463,8 @@ async function advance(l: Live): Promise<void> {
       const n = tr.loadWaits ?? 0;
       const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, doc: l.rawDoc });
       // Live run 6 (myntra): an error document (HTTP 4xx / 5xx, no control) is the site's answer, not a page still loading.
-      if ((d === "wait" || d === "cant_read") && l.status !== undefined && siteErrorStop({ status: l.status, controls, waits: n })) {
-        console.log(`training: run ${l.runId} site error page (HTTP ${l.status}, 0 controls) on ${l.host ?? "the site"}: stopped`);
+      if ((d === "wait" || d === "cant_read") && siteErrorStop({ status: l.status, controls, waits: n, errorPage: siteErrorPageOf(snap) })) {
+        console.log(`training: run ${l.runId} site error page (HTTP ${l.status ?? "?"}, 0 controls) on ${l.host ?? "the site"}: stopped`);
         return pauseWith(l, siteErrorMessage(pageHost(l.host) ?? l.host ?? "This site", l.status), "UNKNOWN");
       }
       if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));

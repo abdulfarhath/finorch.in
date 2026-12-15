@@ -100,6 +100,14 @@ test("run 6: an error document (HTTP 4xx/5xx, no control) stops with the site's 
   assert.match(m, /^www\.myntra\.com answered with an error page \(HTTP 403\): it refused this browser\./);
   assert.ok(!m.includes(CANT_READ));
   assert.match(siteErrorMessage("x.test", 502), /fault on its side/);
+  // Live run 6: myntra's bare error page whatever its status (siteErrorPageOf: its error sentence, no control at all).
+  assert.equal(siteErrorStop({ status: 200, controls: 0, waits: SITE_ERROR_WAITS, errorPage: true }), true, "a 200 error page is the site's answer too");
+  assert.equal(siteErrorStop({ status: undefined, controls: 0, waits: SITE_ERROR_WAITS, errorPage: true }), true);
+  assert.equal(siteErrorStop({ status: 200, controls: 0, waits: 1, errorPage: true }), false, "the first looks still wait");
+  assert.equal(siteErrorStop({ status: 200, controls: 2, waits: 9, errorPage: true }), false, "never on a page with controls");
+  const own = siteErrorMessage("www.myntra.com", 200);
+  assert.match(own, /^www\.myntra\.com answered with its own error page/);
+  assert.ok(!own.includes("HTTP") && !own.includes(CANT_READ));
 });
 
 // Live run 6 (docs-three-pages): refused snapshot frames left the run silent. One more look, then plain words.

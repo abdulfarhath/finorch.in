@@ -104,3 +104,23 @@ export function editBlockMessage(site: string, block: EditBlock): string {
     : "the page says this browser has no permission to edit it";
   return `${site} does not let this browser edit here: ${said}. FINORCH cannot type in a locked edit box, so this run stopped here.`;
 }
+
+// Live runs 5 and 6 (myntra-shoes): the site answered this browser with its own bare error page ("Oops! Something went
+// wrong" / "Please contact your administrator", no control at all). Whatever HTTP status it came with, that page is the
+// site's answer, not a page still loading. Value-blind like botWallOf: free text by hash, kept labels (a heading) by words.
+const ERROR_PAGE_SENTENCES = [
+  "Oops! Something went wrong", "Oops! Something went wrong.", "Oops, something went wrong", "Oops, something went wrong.",
+  "Something went wrong", "Something went wrong.", "Please contact your administrator", "Please contact your administrator.",
+];
+const ERROR_PAGE_HASHES = new Set(ERROR_PAGE_SENTENCES.map(textHash));
+const ERROR_PAGE_WORDS = /^(?:oops[!,.]?\s+)?something went wrong[.!]?$|^please contact your (?:site )?administrator\.?$/i;
+
+/**
+ * The page is a site's bare error page: one of its known error sentences and NO control at all (a page with a field, a
+ * button or a link is acted on as usual: a site's "something went wrong" banner above its content is no error page).
+ */
+export function siteErrorPageOf(snap: Pick<Snapshot, "els" | "text_hashes">): boolean {
+  if (snap.els.some((e) => e.role !== "heading" && e.role !== "text" && e.role !== "error")) return false;
+  if ((snap.text_hashes ?? []).some((h) => ERROR_PAGE_HASHES.has(h))) return true;
+  return snap.els.some((e) => !!e.label && e.label.length <= WALL_LABEL_MAX && ERROR_PAGE_WORDS.test(e.label.trim()));
+}

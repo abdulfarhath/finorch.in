@@ -236,7 +236,9 @@ const ARIA_ROLES: Record<string, Role> = {
  * its own; a labelled listbox is an ordinary field of the form).
  */
 const popupLayer = (n: SnapNode<unknown>, role: string | undefined) => role === "menu" || (role === "listbox" && !n.label);
-const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|is-invalid|has-error)(\s|$)/i;
+// Live runs 5 and 6 (demoqa-text): demoqa marks a refused field with "field-error" (red box, no output after Submit); read
+// as a field in error, the explorer sees why Submit did nothing instead of idling on an unchanged page.
+const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|field-error|is-invalid|has-error)(\s|$)/i;
 const SECRET = /password|passcode|otp|one-time|captcha/i;
 
 function roleOf(n: SnapNode<unknown>): Role | undefined {
@@ -393,7 +395,11 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false,
     n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
     return;
   }
-  const role = roleOf(n);
+  const own = roleOf(n);
+  // Live runs 5 and 6 (gh-file, every level): GitHub's code view keeps an EMPTY `role="alert"` live region on the page (a
+  // screen-reader announcer, `&nbsp;` only). Read as an error, it made the run refuse every DONE ("the page shows 1 error")
+  // with package.json open. An alert with no text says nothing: it is no error, and what it holds is read as usual.
+  const role = own === "error" && !norm(n.label || deepText(n)) ? undefined : own;
   if (role) {
     const field = FIELD_ROLES.has(role);
     const name = field ? (ariaItem(n) ? n.label || deepText(n) : n.label ?? "")
