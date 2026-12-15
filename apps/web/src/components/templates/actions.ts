@@ -138,7 +138,14 @@ const zTemplateOwnAction = [
   // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──
   // Yes: the server checks the gate is still open and SUBMIT, then the extension clicks the recorded element.
   // EXT (D-cc2, 7 Dec): `cover` = [Yes, N]: one Yes for the N sends of the run's loop. A flag only: the count is the run's own, never the click's.
-  z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id, cover: z.boolean().optional() }),
+  // Panel spec 3: `pageSig` = the page the approval card was made for; a press on another page is refused (a new card is shown).
+  z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id, cover: z.boolean().optional(), pageSig: z.string().regex(/^[0-9a-f]{16}$/).optional() }),
+  // Panel spec 4: the draft card's Send: the words AS SHOWN (the user's edits) and the press id (the card's one press). The server
+  // sends only the open draft of this gate, once; a changed body is saved and typed again before the send.
+  z.strictObject({
+    type: z.literal("draft_send"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/),
+    pressId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(), body: z.string().max(4096).optional(), subject: z.string().max(300).optional(),
+  }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
   // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" for a connector "send" tool (code-built buttons) ──

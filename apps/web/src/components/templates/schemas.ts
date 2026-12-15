@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ENUMS } from "./shared-shim";
 import { zTemplateAction } from "./actions";
 import { ROUTE_ACTIONS, ROUTE_EXTRAS } from "../../lib/route-skill-check";
+import { zApprovalPart, zDraftPart } from "./gate-card-schemas";
 
 /**
  * The 17 answer templates (docs/product/TEMPLATES.md §3), v1.
@@ -514,7 +515,11 @@ const textBase = withFacts(
  */
 // M12 J8: max 4 (ask_choice gives 2-4 options, each a `say` button).
 export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(4);
-export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
+/**
+ * Panel spec 3 + 4: the approval card and the draft card (gate-card-schemas.ts). Code only (in `data`, never in the `ai` schema);
+ * their state changes in place (lib/cards/gate-card-state.ts).
+ */
+export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional(), approval: zApprovalPart.optional(), draft: zDraftPart.optional() }) };
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;
