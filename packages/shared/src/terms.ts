@@ -1838,5 +1838,4 @@ export const CALM_TERMS = {
   },
   /** Compact step list: "+3 done" for the done steps above the last few. */
   moreDone: (n: number) => `+${n} done`,
-  stepCount: (done: number, total: number) => `${done} of ${total} done`,
 } as const;

@@ -189,6 +189,4 @@
 .hm .tpl-chip { text-transform: none; }
 /* A long answer: its first line, the rest under "details". */
 .tpl-calm-more > summary { font-size: var(--text-sm); }
-/* The compact step list's count line: "2 of 4 done". */
-.tpl-count { margin: 0; padding-left: var(--space-sm); font-size: var(--text-xs); color: var(--color-muted); }
 @media (prefers-reduced-motion: reduce) { .tpl-chip { transition: none; } }

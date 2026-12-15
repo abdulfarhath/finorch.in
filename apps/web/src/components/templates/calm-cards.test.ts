@@ -104,3 +104,22 @@ test("ask_choice options (say buttons) are drawn as chips, none of them the main
   ] });
   assert.deepEqual(buttons(h).map((x) => [x.cls, x.text]), [["tpl-chip", "Chinnu"], ["tpl-chip", "Chinnu Work"]]);
 });
+
+test("a long plan is compact: +N done, the last 2 done, the step now, the next 2, +N more", () => {
+  const plan = [
+    ...["Open YouTube", "Accept cookies", "Click search", "Type the song"].map((text) => ({ text, state: "done" })),
+    { text: "Search YouTube", state: "now" },
+    ...["Open the first video", "Play the video", "Check it plays"].map((text) => ({ text, state: "todo" })),
+  ];
+  const h = html("run_progress", { runId: ID, facts: {
+    runLabel: "run 1", title: "t", who: "cyan", mode: "training", status: "running", steps: [], totalSteps: 8, tokens: 0, elapsedSec: 1, plan,
+  } });
+  assert.match(h, /aria-expanded="false"[^>]*>\+2 done<\/button><ul class="tpl-plan"/);
+  const items = [...h.matchAll(/<span class="tpl-plan__text">([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(items, ["Click search", "Type the song", "Search YouTube", "Open the first video", "Play the video"]);
+  assert.match(h, />\+1 more<\/button>/);
+  const short = html("run_progress", { runId: ID, facts: {
+    runLabel: "run 1", title: "t", who: "cyan", mode: "training", status: "running", steps: [], totalSteps: 3, tokens: 0, elapsedSec: 1, plan: plan.slice(3, 6),
+  } });
+  assert.doesNotMatch(short, /\+\d+ (done|more)/, "a short plan shows whole");
+});

@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
-import { CALM_TERMS, DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, STORED_FILES_TERMS, classifyProblem, problemOf, type ProblemNext, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { CALM_TERMS, DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, STORED_FILES_TERMS, classifyProblem, problemOf, stepView, type ProblemNext, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import type { TemplateAction } from "../actions";
 import type {
@@ -45,19 +45,36 @@ function Working({ now }: { now: string | null | undefined }) {
 
 const PLAN_SR: Record<string, string> = { done: "done", now: "working on it", you: "your turn", todo: "to do" };
 
-/** Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn). */
+/**
+ * Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn).
+ * Calm chat (15 Dec 2026): a long plan is compact (stepView): the last 2 done steps, the step now, the next one, and
+ * "+N done" / "+N more" that open the rest.
+ */
 function PlanList({ plan }: { plan: NonNullable<NonNullable<RunProgressData["facts"]>["plan"]> }) {
+  const [all, setAll] = useState(false);
+  const view = stepView(plan.map((it) => ({ text: it.text, state: it.state })), { keepDone: 2, keepTodo: 2 });
+  const compact = !all && plan.length > 5;
+  const shown = compact ? view.items : plan;
+  const hiddenTodo = compact ? plan.length - view.items.length - view.hiddenDone : 0;
   return (
-    <ul className="tpl-plan" aria-label="plan">
-      {plan.map((it, i) => (
-        <li key={i} className={`tpl-plan__item is-${it.state}`}>
-          <span className="tpl-plan__box" aria-hidden="true" />
-          <span className="tpl-plan__text">{it.text}</span>
-          {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
-          <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {compact && view.hiddenDone > 0 && (
+        <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setAll(true)}>{CALM_TERMS.moreDone(view.hiddenDone)}</button>
+      )}
+      <ul className="tpl-plan" aria-label="plan">
+        {shown.map((it, i) => (
+          <li key={i} className={`tpl-plan__item is-${it.state}`}>
+            <span className="tpl-plan__box" aria-hidden="true" />
+            <span className="tpl-plan__text">{it.text}</span>
+            {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
+            <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
+          </li>
+        ))}
+      </ul>
+      {compact && hiddenTodo > 0 && (
+        <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setAll(true)}>+{hiddenTodo} more</button>
+      )}
+    </>
   );
 }
 
