@@ -60,6 +60,15 @@ export async function stopFinalOf(tx: Tx, userId: string): Promise<boolean> {
   return typeof v === "boolean" ? v : true;
 }
 
+/** D-stop: saves "Stop before final submit": ONE atomic jsonb merge (the other settings kept) and one audit row. False = no such user. */
+export async function setStopFinal(tx: Tx, userId: string, on: boolean): Promise<boolean> {
+  const done = await tx.update(users).set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ stopFinal: on })}::jsonb` })
+    .where(eq(users.id, userId)).returning({ id: users.id });
+  if (done.length === 0) return false;
+  await auditAs(tx, { userId, actor: "user" }, "settings.stop_final", userId, on ? "on" : "off");
+  return true;
+}
+
 /** Saves the switch: ONE atomic jsonb merge (the other settings are kept; no read-modify-write) and one audit row. False = no such user. */
 export async function setFreeMode(tx: Tx, userId: string, on: boolean): Promise<boolean> {
   const done = await tx.update(users).set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ freeMode: on })}::jsonb` })
