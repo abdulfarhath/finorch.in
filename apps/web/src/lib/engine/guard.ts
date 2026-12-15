@@ -34,11 +34,14 @@ export function loadDecision(x: { waits: number | undefined; controls: number; l
  * looks, so a page that draws itself after an error status still gets its chance), the run says so plainly and stops.
  */
 export const SITE_ERROR_WAITS = 4;
-export function siteErrorStop(x: { status: number | undefined; controls: number; waits: number | undefined }): boolean {
-  return x.status !== undefined && x.status >= 400 && x.controls === 0 && (x.waits ?? 0) >= SITE_ERROR_WAITS;
+export function siteErrorStop(x: { status: number | undefined; controls: number; waits: number | undefined; errorPage?: boolean }): boolean {
+  // `errorPage` (siteErrorPageOf): the page holds only a site's own error sentence ("Oops! Something went wrong"), whatever
+  // its status: a 200 answer with that page is the same refusal, and it never loads further either.
+  return ((x.status !== undefined && x.status >= 400) || x.errorPage === true) && x.controls === 0 && (x.waits ?? 0) >= SITE_ERROR_WAITS;
 }
 /** Plain words for the user (`site` is a host name): what the site answered, that FINORCH does not get round it. */
-export function siteErrorMessage(site: string, status: number): string {
+export function siteErrorMessage(site: string, status: number | undefined): string {
+  if (status === undefined || status < 400) return `${site} answered with its own error page: it shows only an error message and nothing to work on, so this run stopped here. Try again later, or open the site yourself.`;
   const said = status === 403 || status === 401 ? "it refused this browser" : status === 429 ? "it says there are too many requests" : status >= 500 ? "the site reports a fault on its side" : "the page is not there";
   return `${site} answered with an error page (HTTP ${status}): ${said}. The page shows nothing to work on, so this run stopped here. Try again later, or open the site yourself.`;
 }

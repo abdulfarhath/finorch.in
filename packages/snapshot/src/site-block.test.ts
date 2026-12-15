@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { snapshot, textHash, type SnapEl, type Snapshot } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
-import { botWallMessage, botWallOf, editBlockMessage, editBlockOf } from "./site-block.ts";
+import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, siteErrorPageOf } from "./site-block.ts";
 
 const page = (els: Omit<SnapEl, "id">[], texts: string[] = []): Snapshot =>
   ({ page_sig: "p", url_path: "/watch", text_hashes: texts.map(textHash), els: els.map((e, id) => ({ ...e, id })) });
@@ -106,4 +106,15 @@ test("live run 6: YouTube's real bot wall, through the page reader, is a not_a_b
   assert.match(m, /blocking automated browsing/);
   assert.match(m, /never tries to get past a bot check/);
   assert.doesNotMatch(m, /sign in|do it in the tab|next step/i);
+});
+
+// Live runs 5 and 6 (myntra-shoes): myntra's bare error page, through the page reader, as the tab showed it.
+test("live run 6: myntra's bare error page is a site error page; the same words beside controls are not", () => {
+  const s = live(`<div class="container"><h1>Oops! Something went wrong</h1><hr><p>Please contact your administrator</p></div>`, "https://www.myntra.com/");
+  assert.equal(s.els.length > 0, true);
+  assert.equal(siteErrorPageOf(s), true);
+  assert.equal(botWallOf(s), undefined, "an error page is no bot wall");
+  const banner = live(`<h2>Something went wrong</h2><input aria-label="Search for products"><button>Search</button>`, "https://www.myntra.com/");
+  assert.equal(siteErrorPageOf(banner), false, "a page with controls is acted on");
+  assert.equal(siteErrorPageOf(live(`<h1>Running shoes</h1><p>Light and fast.</p>`, "https://x.test/")), false, "an ordinary page with no control");
 });
