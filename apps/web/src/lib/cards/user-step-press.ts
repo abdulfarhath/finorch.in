@@ -12,7 +12,7 @@
  * - Nothing here ever makes FINORCH press Pay, sign with a DSC or verify with EVC: there is no such verdict.
  */
 import type { ApprovalPart } from "../../components/templates/gate-card-schemas";
-import { isUserStepKind } from "../engine/gate-cards";
+import { isUserStepKind, type UserStepKind } from "../engine/gate-cards";
 
 export type UserStepPress =
   | { type: "gate_take_control"; gateId: string; pageSig: string }
@@ -30,7 +30,7 @@ export type UserStepFactsNow = {
 export type UserStepVerdict = { ok: true } | { ok: false; why: "old" | "changed" | "away" };
 
 /** Is `card` a PAYMENT / DSC / EVC card (the only cards these rules are for)? */
-export const isUserStepCard = (card: Pick<ApprovalPart, "kind"> | undefined): card is ApprovalPart => !!card && isUserStepKind(card.kind);
+export const isUserStepCard = (card: Pick<ApprovalPart, "kind"> | undefined): card is ApprovalPart & { kind: UserStepKind } => !!card && isUserStepKind(card.kind);
 
 export function userStepVerdict(card: ApprovalPart | undefined, press: UserStepPress, now: UserStepFactsNow): UserStepVerdict {
   if (!isUserStepCard(card) || card.gateId !== press.gateId) return { ok: false, why: "old" };
