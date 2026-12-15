@@ -172,3 +172,9 @@ test("EXT: collapseRepeats folds a repeated click but never a step in the keep s
   assert.deepEqual(collapseRepeats(run).map((x) => x.id), ["s01"], "an explorer repeat folds, as before");
   assert.deepEqual(collapseRepeats(run, new Set(["s02", "s03"])).map((x) => x.id), ["s01", "s02", "s03"], "kept steps are never folded");
 });
+
+test("live run 4 (wiki-edit): a TYPE the page refused (read-only box) tells the explorer why in plain words", async () => {
+  const { expectPasses: ep } = await import("./step-saver");
+  assert.deepEqual(ep("TYPE", false, undefined, "no_match"), { pass: false, why: "the box takes no typing (it is read-only or disabled on this page)" });
+  assert.deepEqual(ep("CLICK", false, undefined, "no_match"), { pass: false, why: "no match" }, "other ops keep the plain failure");
+});

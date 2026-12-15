@@ -64,6 +64,12 @@ export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string
     plan: ["Open the tables page", "Read who owes the most", "Tell you the name"],
   },
   {
+    // Run 4 (wiki-edit): "type FINORCH test 4821 in the sandbox editor but dont save". The order gives the text.
+    re: /^.*?\btype\s+(.+?)\s+in the (?:sandbox|editor)\b.*$/i,
+    values: (m) => ({ message: m[1]! }),
+    plan: ["Open the sandbox editor", "Type the text", "Leave it unsaved"],
+  },
+  {
     // Run 4: "drag A onto B" on the drag-and-drop page. The order gives no value.
     re: /^.*\bdrag\b.*$/i,
     values: () => ({}),

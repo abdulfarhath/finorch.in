@@ -294,6 +294,25 @@ export function dragScript(): ExplorerScript {
   };
 }
 
+// ── books.test/sandbox: "type FINORCH test 4821 in the sandbox editor but dont save" (run 4, wiki-edit) ──────────────
+
+/**
+ * Types the order's text into the edit box and stops there (never "Publish changes"). A box the table shows as
+ * `state=disabled` (the read-only "View source" page) is never typed into: STUCK says why (explorer rule 15).
+ */
+export function sandboxScript(): ExplorerScript {
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: "https://books.test/sandbox/edit", reason: "open the sandbox editor" };
+    if (did(v, /type the text/i)) return { op: "DONE", reason: "the text is in the editor, not saved" };
+    const box = v.rows.find((r) => r.role === "textbox");
+    if (!box) return stuck("no edit box on the page");
+    if (box.state === "disabled") return stuck("the edit box is read-only: the page does not let me type there");
+    const name = [...v.values.keys()].find((k) => k !== "session.today");
+    if (!name) return stuck("no text to type");
+    return { op: "TYPE", target_id: box.id, value: name, reason: "type the text" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
 export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript; repo?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
@@ -302,6 +321,7 @@ export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; 
     if (v.url.startsWith("/facebook") || (/\brepo\b/.test(goal) && /\bstars\b/.test(goal))) return (scripts.repo ?? repoScript())(v);
     if (v.url.startsWith("/tables") || /\btables page\b/.test(goal)) return tablesScript()(v);
     if (v.url.startsWith("/drag_and_drop") || /\bdrag\b/.test(goal)) return dragScript()(v);
+    if (v.url.startsWith("/sandbox") || /\bsandbox\b/.test(goal)) return sandboxScript()(v);
     const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
       : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt

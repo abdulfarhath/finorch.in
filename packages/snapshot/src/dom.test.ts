@@ -379,3 +379,17 @@ test("FAST-LEARN C6: fromDom marks an element the caller's isOff says is outside
   assert.deepEqual(tree.children.map((c) => c.off === true), [false, true]);
   assert.equal(fromDom(root).children.some((c) => c.off), false, "no isOff: no mark");
 });
+
+test("live run 4 (wiki-edit): a read-only textarea and an aria-readonly rich box show as disabled; a read-only input (a date picker) does not", () => {
+  const ta = { ...el("textarea", { name: "wpTextbox1", "aria-label": "Edit box" }), readOnly: true, value: "{{sandbox}}" };
+  const rich = { ...el("div", { contenteditable: "true", "aria-readonly": "true", "aria-label": "Message" }), isContentEditable: true };
+  const date = { ...el("input", { type: "text", "aria-label": "Date" }), readOnly: true, value: "" };
+  const open = { ...el("textarea", { "aria-label": "Notes" }), value: "" };
+  const s = snapshot(fromDom(el("form", {}, [ta, rich, date, open])), { url: "https://x.test/w/index.php" }).snapshot;
+  const state = (label: string) => s.els.find((e) => e.label === label)?.state;
+  assert.equal(state("Edit box"), "disabled");
+  assert.equal(state("Message"), "disabled");
+  assert.equal(state("Date"), "empty");
+  assert.equal(state("Notes"), "empty");
+  assert.ok(!JSON.stringify(s).includes("sandbox"), "the box's text is never in the snapshot");
+});

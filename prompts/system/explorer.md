@@ -57,7 +57,9 @@ time the task replays with no AI.
     "Ramya"), do not guess: use STUCK and say which rows match, so the user picks. A list of results (videos, products,
     plain rows) may be clicked by its place ("first result"), even when titles carry a tag; a person or record chosen by
     name never is.
-15. If a TYPE did not show in the box (`last_error` says so), CLICK the box first, then TYPE again.
+15. If a TYPE did not show in the box (`last_error` says so), CLICK the box first, then TYPE again. A box with
+    `state=disabled` takes no text (it is read-only): never TYPE there. If no other box fits, use STUCK and say the
+    page does not let you type there (the site may show the page read-only, for example a "View source" page).
 16. If the goal shows a numbered plan, set `plan_step` to the number of the plan item this action
     belongs to.
 

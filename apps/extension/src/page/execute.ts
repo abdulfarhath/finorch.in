@@ -428,7 +428,8 @@ async function clickWays_(el: Element): Promise<ExecReply> {
 }
 
 /** A rich-text editor framework owns this box: never put a raw text node into it (insert_node). */
-const EDITOR = "[data-lexical-editor],[data-slate-editor],.ProseMirror,.DraftEditor-root,.ql-editor,.ck-editor__editable";
+// Live run 4: CodeMirror 6 (`.cm-content`, Wikipedia's syntax-highlighting editor and many code boxes) keeps its own document.
+const EDITOR = "[data-lexical-editor],[data-slate-editor],.ProseMirror,.DraftEditor-root,.ql-editor,.ck-editor__editable,.cm-content";
 /** Wait for the editor's own update (Lexical renders a microtask / frame later). */
 const SETTLE_TEXT_MAX_MS = 120;
 /** C3: the editor's own update (a microtask / frame later): ends when the DOM was quiet for 40 ms, at most SETTLE_TEXT_MAX_MS (was a fixed 120). */
@@ -542,6 +543,8 @@ async function pressEnter(el: HTMLInputElement): Promise<"done" | "gate"> {
 /** Exported for the unit test of the Enter path (execute-enter.test.ts). */
 export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
+  // Live run 4: a box the page marks read-only takes no text (the snapshot shows it as disabled): nothing is typed.
+  if (el.getAttribute("aria-readonly") === "true" && !(el instanceof HTMLInputElement)) return fail("no_match");
   if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
   if (el.disabled || el.readOnly) return fail("no_match");

@@ -108,3 +108,35 @@ test("review 6: an emoji drawn as <img alt> in a rich box counts as its text", a
   });
   assert.deepEqual(await type(el, req("hi \u{1F600}")), { ok: true });
 });
+
+test("live run 4: a read-only textarea and a rich box marked aria-readonly take no text (no_match), and nothing changes", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<textarea id="t" readonly>{{sandbox}}</textarea><div id="m" contenteditable="true" aria-readonly="true">old</div>';
+  const t = document.getElementById("t") as HTMLTextAreaElement;
+  assert.deepEqual(await type(t, req("FINORCH test")), { ok: false, failure: "no_match" });
+  assert.equal(t.value, "{{sandbox}}");
+  const m = document.getElementById("m") as HTMLElement;
+  Object.defineProperty(m, "isContentEditable", { value: true });
+  assert.deepEqual(await type(m, req("FINORCH test")), { ok: false, failure: "no_match" });
+  assert.equal(m.textContent, "old");
+});
+
+test("live run 4: a CodeMirror 6 box (.cm-content) is a rich editor: its own input draws the text, and a raw text node is never put in", async () => {
+  setCdpSender(undefined);
+  document.body.innerHTML = '<div class="cm-editor"><div id="c" class="cm-content" contenteditable="true"></div></div>';
+  const el = document.getElementById("c") as HTMLElement;
+  Object.defineProperty(el, "isContentEditable", { value: true });
+  // The editor draws the text from its own document on beforeinput (as CodeMirror 6 does).
+  el.addEventListener("beforeinput", (e) => {
+    const ie = e as InputEvent;
+    if (ie.inputType === "insertText" && ie.data) { e.preventDefault(); el.innerHTML = `<div class="cm-line">${ie.data}</div>`; }
+  });
+  assert.deepEqual(await type(el, req("FINORCH test 4821")), { ok: true });
+  assert.equal(el.textContent, "FINORCH test 4821");
+  // A frozen view (no handler took the text): not_typed, and no stray text node the editor's document does not hold.
+  document.body.innerHTML = '<div class="cm-editor"><div id="f" class="cm-content" contenteditable="true"></div></div>';
+  const frozen = document.getElementById("f") as HTMLElement;
+  Object.defineProperty(frozen, "isContentEditable", { value: true });
+  assert.deepEqual(await type(frozen, req("FINORCH test 4821")), { ok: false, failure: "not_typed" });
+  assert.equal(frozen.textContent, "");
+});
