@@ -22,7 +22,9 @@ import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare
 import { type RunView, getRunView } from "./run-ui.ts";
 import { buildLine, parseBuild } from "./build-line.ts";
 import { STEP_MARK, panelProblem, panelSteps } from "./panel-view.ts";
-import { CALM_TERMS } from "@orchesh/shared";
+import { CALM_TERMS, TAKE_CONTROL_TERMS } from "@orchesh/shared";
+import { barView, getBar } from "./progress.ts";
+import { renderBar, turnView } from "./bar-ui.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -50,6 +52,16 @@ const problemTried = byId<HTMLDivElement>("problem-tried");
 const problemTriedList = byId<HTMLUListElement>("problem-tried-list");
 const selfButton = byId<HTMLButtonElement>("btn-self");
 const stepsEl = byId<HTMLUListElement>("now-steps");
+// Panel 5 / 6: the checklist, the "Your turn" card and the Take control button (always there during a run).
+const barEls = {
+  bar: byId<HTMLElement>("bar"), count: byId<HTMLSpanElement>("bar-count"), updated: byId<HTMLSpanElement>("bar-updated"),
+  meter: byId<HTMLDivElement>("bar-meter"), fill: byId<HTMLSpanElement>("bar-fill"), waiting: byId<HTMLParagraphElement>("bar-waiting"),
+  list: byId<HTMLUListElement>("bar-list"),
+};
+const turnEl = byId<HTMLElement>("turn");
+const turnTitle = byId<HTMLHeadingElement>("turn-h");
+const takeButton = byId<HTMLButtonElement>("btn-take");
+const controlButton = byId<HTMLButtonElement>("btn-control");
 openApp.href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -123,6 +135,7 @@ type Screen = "none" | "running" | "paused" | "turn" | "stuck" | "taken";
 
 function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): Screen {
   if (!s.device || !s.runId) return "none";
+  if (v?.runId === s.runId && v.phase === "taken_over") return "taken"; // panel 6: the user has the tab, even at a gate
   if (g) return "turn";
   if (v?.runId !== s.runId) return "running";
   if (v.phase === "stuck") return "stuck";
@@ -158,7 +171,7 @@ function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView
     if (v?.stuck?.load) return { line: "The page did not load. Reload the tab or wait, then press the button.", button: done };
     return { line: `I could not do ${v?.stuck?.intent ?? "this step"}. Do it in the tab, then press the button.`, button: done };
   }
-  if (screen === "taken") return { line: "You have control. The AI is off.", button: "hand back to the ai" };
+  if (screen === "taken") return { line: TAKE_CONTROL_TERMS.youHaveControl, button: TAKE_CONTROL_TERMS.handBack };
   if (screen === "paused") return { line: "Paused.", button: "resume" };
   const now = v?.progress?.steps.find((st) => st.state === "working" || st.state === "next_gate");
   return { line: now ? workingLine(now.intent) : "working…" };
@@ -166,7 +179,7 @@ function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView
 
 let shownScreen: Screen | undefined;
 
-function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined): void {
+function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined, bar: ReturnType<typeof barView>): void {
   const screen = screenOf(s, g, v);
   const view = v?.runId === s.runId ? v : undefined;
   if (!s.device) connWord("dim", "not connected");
@@ -179,7 +192,15 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   const p = screen === "stuck" ? panelProblem(view, host) : null;
   stepLine.textContent = p ? p.title : w.line;
   renderProblem(p);
-  renderSteps(screen === "none" || screen === "stuck" ? null : panelSteps(view));
+  // Panel 5: the checklist when the run has a plan; else the compact step list.
+  const showBar = screen === "none" ? null : bar;
+  renderBar(barEls, showBar);
+  renderSteps(screen === "none" || screen === "stuck" || showBar ? null : panelSteps(view));
+  // Panel 6: "Your turn: <step>" at a user's step; Take control is there during the whole run.
+  const turn = screen === "turn" ? turnView(g) : null;
+  turnEl.hidden = !turn;
+  turnTitle.textContent = turn?.title ?? "";
+  controlButton.hidden = screen === "none" || screen === "taken" || !!turn;
   primary.hidden = w.button === undefined;
   primary.textContent = w.button ?? "";
   stopButton.hidden = screen === "none";
@@ -242,7 +263,7 @@ function renderSteps(v: ReturnType<typeof panelSteps>): void {
 }
 
 function setBusy(busy: boolean): void {
-  for (const b of [primary, stopButton]) b.disabled = busy;
+  for (const b of [primary, stopButton, takeButton, controlButton]) b.disabled = busy;
 }
 
 /** Sends a run control to the worker; the worker updates storage.session and the panel re-renders from it. */
@@ -263,7 +284,8 @@ primary.addEventListener("click", () => {
     if (screen === "turn" && g?.approveId && !g.guard) control({ t: "approve" }, "Clicking…", "FINORCH clicks it now.");
     else if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
-    else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
+    else if (screen === "taken") control({ t: "resume" }, "Handing back…", TAKE_CONTROL_TERMS.handedBack);
+    else control({ t: "resume" }, "Resuming…", "The AI goes on from the page as it is now.");
   });
 });
 // Calm chat: [I'll do it] brings the run's tab to the front; the user does the step there, then presses done.
@@ -275,6 +297,17 @@ selfButton.addEventListener("click", () => {
     say("needs", problemHint.textContent ?? "", live);
   });
 });
+/** Panel 6: the user takes the run's tab: the worker refuses every act there until Hand back; the tab comes to the front. */
+function takeControl(): void {
+  control({ t: "take_over" }, "Taking control…", TAKE_CONTROL_TERMS.youHaveControl);
+  void getRunView().then(async (v) => {
+    if (v?.tabId === undefined) return;
+    const tab = await chrome.tabs.update(v.tabId, { active: true }).catch(() => undefined);
+    if (tab?.windowId !== undefined) void chrome.windows.update(tab.windowId, { focused: true });
+  });
+}
+takeButton.addEventListener("click", takeControl);
+controlButton.addEventListener("click", takeControl);
 stopButton.addEventListener("click", () => {
   if (!confirm("Stop this run? FINORCH will not do any more steps in it.")) return stopButton.focus();
   control({ t: "stop" }, "Stopping…", "Run stopped.");
@@ -466,9 +499,10 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function renderAll(changes?: Record<string, chrome.storage.StorageChange>): Promise<void> {
-  const [s, g, v] = await Promise.all([getSession(), getGate(), getRunView()]);
+  const [s, g, v, b] = await Promise.all([getSession(), getGate(), getRunView(), getBar()]);
   const view = v?.runId === s.runId ? v : undefined;
-  renderRun(s, g, v, await runHost(view));
+  const bar = barView(b, view, { hold: !!g, time: (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) });
+  renderRun(s, g, v, await runHost(view), bar);
   void loadSheet(s, v);
   if (changes?.[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
   if (!changes || changes.device) void renderSites();
