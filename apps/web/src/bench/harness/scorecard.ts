@@ -18,7 +18,13 @@ import { world, type World, type WorldOptions } from "./world";
 export type CaseName = "whatsapp" | "form" | "slow-page" | "changed-page" | "moved-button";
 export const CASES: readonly CaseName[] = ["whatsapp", "form", "slow-page", "changed-page", "moved-button"];
 
-export interface RunMetrics { ok: boolean; asks: number; wrong: number; ms: number; modelCalls: number }
+export interface RunMetrics {
+  ok: boolean; asks: number; wrong: number; ms: number; modelCalls: number;
+  /** D-fastA: the run ended Done while the case's result is not there (false Done). */
+  falseDone?: number;
+  /** D-fastA: page-loop calls (page reads, step / final checks, plans, the text-to-type lookups), their tokens (chars / 4 plus image tokens, in and out), screenshots sent to a model, and acts done. */
+  stepCalls?: number; tokensIn?: number; tokensOut?: number; images?: number; acts?: number;
+}
 export interface CaseRow extends RunMetrics { name: CaseName; runs: number; success: number; ms: number }
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -87,6 +93,23 @@ const CASE_WORLD: Record<CaseName, WorldOptions> = {
   "whatsapp": {}, "form": { values: FORM_VALUES }, "slow-page": { wa: { slowOpenMs: 25 } }, "changed-page": {}, "moved-button": {},
 };
 
+/** D-fastA: the tools of the page loop (what one learning step costs), as the scripted model names them. */
+export const STEP_TOOLS = new Set(["explore_act", "effect_check", "task_plan", "order_values", "replay_confirm"]);
+
+/** D-fastA: what the page loop of a finished world cost, and whether its last run ended Done without the result. */
+export async function stepCost(w: World, ok: boolean): Promise<Required<Pick<RunMetrics, "falseDone" | "stepCalls" | "tokensIn" | "tokensOut" | "images" | "acts">>> {
+  const loop = w.model.log.filter((r) => STEP_TOOLS.has(r.tool));
+  const run = await lastRun(w);
+  return {
+    falseDone: run?.status === "done" && !ok ? 1 : 0,
+    stepCalls: loop.length,
+    tokensIn: loop.reduce((n, r) => n + Math.ceil(r.text.length / 4) + r.imageTokens, 0),
+    tokensOut: loop.reduce((n, r) => n + Math.ceil(JSON.stringify(r.answer ?? {}).length / 4), 0),
+    images: loop.reduce((n, r) => n + r.images, 0),
+    acts: w.ext.acts.filter((a) => a.reply === "ok").length,
+  };
+}
+
 /** One run of a case in a fresh world. */
 export async function runCase(name: CaseName, o: { model?: "sonnet" | "opus"; fumbleEvery?: number } = {}): Promise<RunMetrics> {
   const w = await world(CASE_WORLD[name]);
@@ -106,7 +129,7 @@ export async function runCase(name: CaseName, o: { model?: "sonnet" | "opus"; fu
       ok = sentOk(w, 2);
     }
     await w.idle();
-    return { ok, asks: await asksOf(w), wrong: wrongOf(w, name === "form" ? null : TARGET), ms: Math.round(performance.now() - t0), modelCalls: w.model.log.length };
+    return { ok, asks: await asksOf(w), wrong: wrongOf(w, name === "form" ? null : TARGET), ms: Math.round(performance.now() - t0), modelCalls: w.model.log.length, ...(await stepCost(w, ok)) };
   } finally {
     await w.close();
   }
