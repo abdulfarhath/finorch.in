@@ -89,3 +89,12 @@ test("CORE3 A3c: the step the user does shows plain words: no raw [session.x] ta
   assert.match(run("s03"), /step the user does in the tab: "Step 3"/);
   assert.doesNotMatch(run("Type [session.song] now"), /session\./);
 });
+
+test("live run 5: the brain prompt says what to do on a site that cannot give the answer, and how an attached file is used", () => {
+  // novice-wrong-site: "on youtube tell me todays weather in hyderabad" ran a YouTube search and ended "Look in the YouTube tab".
+  assert.match(prompt, /site the user names cannot give what they ask for/);
+  assert.match(prompt, /never answer with "look in the tab"/);
+  assert.match(prompt, /Pick `question`, say\s+in one sentence why that site cannot give it, and ask with `ask_choice`/);
+  // demoqa-upload-l4 / ti-upload-l4: "I cannot pick a file from your computer, so you choose the file in the file window".
+  assert.match(prompt, /Never say that you cannot\s+pick a file from the user's computer/);
+});
