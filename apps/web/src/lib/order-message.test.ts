@@ -2,7 +2,8 @@
 // picks which value takes which piece of the order. (messageFromOrder and its word sets are gone.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptAnswers, keepProposals } from "./order-values";
+import { acceptAnswers, keepProposals, orderHidKind } from "./order-values";
+import { typedValues } from "./brain/context";
 
 const ITEMS = [
   { name: "session.contact", label: "Contact name to message" },
@@ -89,4 +90,22 @@ test("R2: a value name that is its own value is never filled; a kind word that i
   assert.equal(nameIsValue("session.chinnu_kumar", "Chinnu Kumar"), true);
   assert.equal(nameIsValue("session.song", "husn song"), false, "the kind, not the value");
   assert.equal(nameIsValue("session.contact", "chinnu"), false);
+});
+
+// Live run 5 (demoqa-text-l3, msg-send-l3): the order named an email the chat does not keep (not claimed as the user's own:
+// D-rev10), so the run had none of its own and typed the user's PROFILE email (canary1@example.invalid) in its place;
+// demoqa refused it and the run stalled. A kind the order hid is asked for, never filled from the profile.
+test("an email the order named but the chat hid is never replaced by the profile's own email", () => {
+  const goal = typedValues("demoqa textbox Test User test.user@example.com submit").render([]).forBrain;
+  assert.equal(goal, "demoqa textbox Test User [hidden email] submit", "the run's goal holds the kind, never the value");
+  assert.equal(orderHidKind(goal, "session.email"), true);
+  assert.equal(orderHidKind(goal, "session.contact_email"), true, "the kind is the validator, whatever the name");
+  assert.equal(orderHidKind(goal, "session.full_name"), false);
+  assert.equal(orderHidKind(goal, "session.mobile"), false, "another kind keeps the profile fallback");
+  const phone = typedValues("call 9876543210 on demoqa").render([]).forBrain;
+  assert.equal(orderHidKind(phone, "session.phone"), true, "phone and mobile are one kind");
+  // An email the user claims as their own is kept as a value (not hidden): the profile rule does not apply.
+  const mine = typedValues("use my email a.user@example.com on demoqa");
+  assert.equal(orderHidKind(mine.render(mine.found.map((f) => f.name)).forBrain, "session.email"), false);
+  assert.equal(orderHidKind("demoqa textbox Test User submit", "session.email"), false, "no email in the order: the profile's may be used");
 });

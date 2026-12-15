@@ -12,11 +12,12 @@
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { and, isBuiltInValue, putRunValue, readRunValueForTyping, runValueRows, runValues, eq, type Tx } from "@orchesh/db";
-import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, zAiPurpose } from "@orchesh/shared";
+import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, validatorOfName, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { REPEAT_COUNT_NAME } from "./engine/extend-types";
 import { FROM_ORDER, checkValue } from "./sessions";
 import { modelOpt } from "./ai/models";
+import { hiddenValueNames } from "./brain/context";
 
 export { FROM_ORDER };
 const QUOTE_MAX = 200;
@@ -384,4 +385,19 @@ export async function cleanLabel(tx: Tx, runId: string, name: string, label: str
     if (v?.value && textHoldsValue(label, v.value)) return labelOfName(name);
   }
   return label;
+}
+
+/** The kind of a value name: its validator (`session.contact_email` -> email, `session.phone` -> mobile), else its last word. */
+const kindOf = (name: string) => validatorOfName(name) ?? name.replace(/^session\./, "").split("_").at(-1) ?? "";
+
+/**
+ * Live run 5 (demoqa-text-l3, msg-send-l3): "demoqa textbox Test User test.user@example.com submit". The chat keeps an email
+ * only when the user claims it as theirs (D-rev10), so the order reached the run as "... [hidden email] ..." and the run had no
+ * value of its own; the PROFILE email was typed in its place (the user's own address, not the one the order named; demoqa
+ * refused it). True when the order hid a value of the kind `name` takes: the run then asks for it and never types the
+ * profile's. Names and the order's masked words only; never a value.
+ */
+export function orderHidKind(goal: string, name: string): boolean {
+  const want = kindOf(name);
+  return !!want && hiddenValueNames(goal).some((h) => kindOf(h) === want);
 }

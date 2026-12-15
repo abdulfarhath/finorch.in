@@ -46,7 +46,7 @@ import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { cleanLabel, fillFromOrder, reapplyOrderValues, type ValueRole } from "../order-values";
+import { cleanLabel, fillFromOrder, orderHidKind, reapplyOrderValues, type ValueRole } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
@@ -1027,9 +1027,11 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const usable = (!!known?.filled && known.valid) || siteUser || (name === PM_USERNAME_NAME && (await db(l, (t) => hasPmSource(t))));
     // CORE2-1 (V-3): the run's own value first. A name the run does not hold yet is looked for in THIS run's order
     // before a profile value is used; a value the run lacks altogether is an ASK, never a block (CARRY_OVER §3).
+    // Live run 5: a kind the order named but the chat could not keep ("[hidden email]") is asked, never the profile's own value.
+    const hidden = known?.scope === "profile" && orderHidKind(l.goal, name);
     if (known?.scope !== "run" && known?.scope !== "built_in") {
-      const left = await fromOrder(l, [{ name, label }], intent, { search: searchBox });
-      if (left.length && !usable && (await askFor(l, left, intent))) return "done";
+      const left = await fromOrder(l, [{ name, label: hidden ? `${label} named in your order` : label }], intent, { search: searchBox });
+      if (left.length && (!usable || hidden) && (await askFor(l, left, intent))) return "done";
     } else if (!usable && (await askFor(l, [{ name, label }], intent))) return "done";
     act = { ...act, value: name };
   }

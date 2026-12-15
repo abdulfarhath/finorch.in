@@ -101,6 +101,15 @@ const PII_LABEL: Readonly<Record<string, string>> = {
   pan: "PAN", gstin: "GSTIN", aadhaar: "Aadhaar", mobile: "mobile number", email: "email", ifsc: "IFSC", account: "bank account number",
 };
 
+/**
+ * Live run 5: the value names whose kind the user's words named but the chat did not keep ("[hidden email]" in the brain's
+ * copy of an order, `typedValues`). Names only (`session.email`): a run must ask for such a value, never put the user's own
+ * profile value of that kind in its place.
+ */
+export function hiddenValueNames(text: string): string[] {
+  return Object.keys(PII_LABEL).filter((k) => text.includes(`[hidden ${PII_LABEL[k]}]`) && PII_NAME[k]).map((k) => PII_NAME[k]!);
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
