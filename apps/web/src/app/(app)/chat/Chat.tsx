@@ -90,6 +90,8 @@ export function Chat({
   const [pending, start] = useTransition();
   // M10 I7: an order being sent from the input bar (OrderBox); with `pending` it shows the "thinking" line.
   const [sending, setSending] = useState(false);
+  // Panel feature 1: the order box holds text: the reply chips hide while the user types.
+  const [typing, setTyping] = useState(false);
   // Owner 6 Dec: the order just sent, shown as your bubble until the thread holds it (the server answers 1-3 s later).
   const [outgoing, setOutgoing] = useState<{ text: string; at: string; before: number } | null>(null);
   // Same order text in the thread so far (a count, not a time: browser and server clocks differ).
@@ -339,7 +341,7 @@ export function Chat({
                             )
                             : (
                               // Calm chat: only the newest message offers answer chips (an older question is answered).
-                              <LatestOk.Provider value={m.id === lastId && !pending && !sending}>
+                              <LatestOk.Provider value={m.id === lastId && !pending && !sending && !typing}>
                                 <TemplateCard card={m.card} onAction={onAction(m.id)} />
                               </LatestOk.Provider>
                             )}
@@ -386,6 +388,7 @@ export function Chat({
           : empty ? T.newChatPlaceholder : T.replyPlaceholder}
         uploadRoute={uploadRoute}
         onPending={setSending}
+        onDraft={setTyping}
         onSent={(text) => {
           setOutgoing(text ? { text, at: new Date().toISOString(), before: sameText(text) } : null);
           if (text) requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end" }));

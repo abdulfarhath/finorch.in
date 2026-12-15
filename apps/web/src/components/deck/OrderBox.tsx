@@ -39,10 +39,12 @@ type Props = {
   onSent?: (text: string | null) => void;
   /** U11: send the order as soon as the voice turn ends (default off: the user reads and edits first). */
   voiceSendAtOnce?: boolean;
+  /** Panel feature 1: told when the box gets or loses text (the chat hides the reply chips while the user types). */
+  onDraft?: (hasText: boolean) => void;
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending, onSent, voiceSendAtOnce = false },
+  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending, onSent, voiceSendAtOnce = false, onDraft },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -51,6 +53,8 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   useEffect(() => onPending?.(pending), [pending, onPending]);
+  const hasText = text.trim().length > 0;
+  useEffect(() => onDraft?.(hasText), [hasText, onDraft]);
   const box = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
   const plus = useRef<HTMLButtonElement>(null);

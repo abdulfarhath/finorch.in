@@ -8,7 +8,7 @@ import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, LatestOk, type RendererProps } from "../ui";
-import { CALM_TERMS, EXTEND_TERMS, EXTRACT_TERMS, FIND_TERMS, OTHER_CHAT_TERMS, answerChips, calmText } from "@orchesh/shared";
+import { CALM_TERMS, EXTEND_TERMS, EXTRACT_TERMS, FIND_TERMS, OTHER_CHAT_TERMS, answerChips, calmText, chipsToShow } from "@orchesh/shared";
 import { ListCard } from "./list";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
@@ -86,8 +86,10 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
     && !data.extend && !data.list && !data.extendResult && !data.memory;
   const calm = plainCard ? calmText(data.markdown) : { lead: data.markdown, rest: null };
   const latest = useContext(LatestOk);
-  const chips = plainCard && latest ? answerChips(data.markdown) : [];
   const [chipSent, setChipSent] = useState(false);
+  // Panel feature 1: the agent's own chips, else the question's own options; only on the newest message (LatestOk is
+  // false while the user types or a message is on its way), gone after a tap, none about a stop-list act.
+  const chips = chipsToShow({ chips: data.chips, markdown: data.markdown, latest, plain: plainCard, tapped: chipSent, guess: answerChips });
   const sayAll = !!data.buttons?.length && data.buttons.every((x) => x.action.type === "say");
   return (
     <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
@@ -104,7 +106,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
       {chips.length > 0 && (
         <div className="tpl-chips" role="group" aria-label={CALM_TERMS.orType}>
           {chips.map((c) => (
-            <button key={c} type="button" className="tpl-chip" disabled={chipSent} onClick={() => { setChipSent(true); onAction({ type: "say", text: c }); }}>{c}</button>
+            <button key={c} type="button" className="tpl-chip" onClick={() => { setChipSent(true); onAction({ type: "say", text: c }); }}>{c}</button>
           ))}
           <span className="tpl-chips__or">{CALM_TERMS.orType}</span>
         </div>
