@@ -21,6 +21,7 @@
         ],
         "properties": {
           "op": {
+            "description": "DRAG moves the item target_id (a row marked draggable) onto the place to_id, when the goal says drag, drop or move onto.",
             "enum": [
               "CLICK",
               "TYPE",
@@ -45,7 +46,7 @@
           "to_id": {
             "type": "integer",
             "minimum": 0,
-            "description": "DRAG only: the id of the element to drop the target_id element onto."
+            "description": "DRAG only: the id of the place the target_id item is dropped onto (any id in the current table, a text row too)."
           },
           "value": {
             "type": "string",
