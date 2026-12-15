@@ -50,8 +50,8 @@ export function cantReadCard(runId: string) {
   return {
     t: "text" as const, v: 1 as const,
     data: {
-      markdown: `${CANT_READ} The site tab shows nothing I can use (it may still be loading, or need you first). `
-        + "Open or reload the page in the site tab, then press \"I opened it\". Or press \"try again\".",
+      // Calm chat (owner, 15 Dec 2026): one line; the two buttons say the rest.
+      markdown: `${CANT_READ} Open or reload it in the site tab.`,
       pageLoad: { runId },
     },
   } satisfies TemplateCardValue;
