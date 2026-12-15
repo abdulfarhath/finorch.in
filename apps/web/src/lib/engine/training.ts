@@ -2289,11 +2289,28 @@ export async function attachSendFromWords(tx: Tx, runId: string, words: string):
   const held = await runValueHashes(tx, runId);
   const target = approveTarget(el, (x) => held.has(textHash(x)));
   if (!target) return false;
-  return updateTraining(tx, runId, (t) => {
+  const attached = await updateTraining(tx, runId, (t) => {
     if (t.gate?.kind !== "SUBMIT" || t.gate.target || t.gate.sig !== snap.page_sig) return false;
     t.gate.target = target;
     return true;
   });
+  if (attached) await cardForAttached(tx, l, tr, target, snap.page_sig, r?.ls.site ?? tr.domains[0]);
+  return attached;
+}
+
+/**
+ * Panel spec 3 + 4: the owner's words named the control; they never press it. The card for it (approval, or the draft for a Send on a
+ * mail / chat app) is posted now, bound to this gate and page: only its own button presses.
+ */
+async function cardForAttached(tx: Tx, l: Live, tr: TrainingLoopState, target: NonNullable<TrainingLoopState["gate"]>["target"] & object, pageSig: string, site: string | null | undefined): Promise<void> {
+  const [open] = await tx.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
+  if (!open) return;
+  const names = draftNames(tr.steps, tr.valueRoles);
+  const c = await writeGateCard(tx, {
+    runId: l.runId, gateId: open.id, pageSig, kind: "SUBMIT", target, site, host: l.host, stepNo: tr.steps.length + 1,
+    ...(names ? { names } : {}), scope: { runId: l.runId }, write: (card) => appendRunCard(tx, l.userId, l.sessionId, card, l.runId),
+  });
+  sendToRun(l.runId, c.draft ? { t: "gate", gate: "SUBMIT", gate_id: open.id, draft: true } : { t: "gate", gate: "SUBMIT", gate_id: open.id, approve: true });
 }
 
 /**
