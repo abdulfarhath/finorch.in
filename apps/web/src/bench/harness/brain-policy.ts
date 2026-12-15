@@ -64,6 +64,12 @@ export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string
     plan: ["Open the tables page", "Read who owes the most", "Tell you the name"],
   },
   {
+    // Run 4: "drag A onto B" on the drag-and-drop page. The order gives no value.
+    re: /^.*\bdrag\b.*$/i,
+    values: () => ({}),
+    plan: ["Open the drag and drop page", "Drag A onto B"],
+  },
+  {
     re: /^(register|apply|file)\b.*\b(portal|lite)\b.*$/i,
     values: () => ({}),
     plan: ["Open the portal", "Sign in", "Fill the steps", "Submit"],
@@ -233,7 +239,7 @@ export const summaryPolicy: Policy = () => ({ summary: "The user gave orders in 
 
 export const orderSitePolicy: Policy = (req) => {
   const order = tagOf(req.text, "order").toLowerCase();
-  const url = /\b(?:pull|copy|export|download)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /\brepo\b/.test(order) && /\bstars\b/.test(order) ? "https://books.test/facebook/react" : /\btables page\b/.test(order) ? "https://books.test/tables" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
+  const url = /\b(?:pull|copy|export|download)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /\brepo\b/.test(order) && /\bstars\b/.test(order) ? "https://books.test/facebook/react" : /\btables page\b/.test(order) ? "https://books.test/tables" : /\bdrag\b/.test(order) ? "https://books.test/drag_and_drop" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
   return url ? { sites: [{ name: new URL(url).hostname, url, sure: true }] } : { sites: [] };
 };
 

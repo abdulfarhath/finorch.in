@@ -45,7 +45,7 @@ const zFileName = z.string().max(80).regex(/^(file|docs)\.[a-z0-9_]+$/);
 
 // ── acts the executor receives inside `do.act` ─────────────────────────────────────────────────────────────
 
-const exec = ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "OPEN"] as const;
+const exec = ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "OPEN", "DRAG"] as const;
 /**
  * One act to execute: the executable subset of explore-act.schema.json (training) and act.schema.json (replay):
  * `value` (explore) and `bind` (act) are both a value name; `option` = a SELECT option label the AI saw in the
@@ -56,6 +56,8 @@ export const zRunAct = z
   .strictObject({
     op: z.enum(exec),
     target_id: z.int().min(0).optional(),
+    /** Live run 4: DRAG drops `target_id` (the item) onto `to_id` (the place), both ids of the same snapshot. No value. */
+    to_id: z.int().min(0).optional(),
     value: zValueName.optional(),
     bind: zValueName.optional(),
     option: z.string().min(1).max(120).optional(),
@@ -67,7 +69,9 @@ export const zRunAct = z
   })
   .superRefine((a, ctx) => {
     const need = (ok: boolean, path: string, message: string) => ok || ctx.addIssue({ code: "custom", path: [path], message });
-    if (a.op === "CLICK" || a.op === "TYPE" || a.op === "SELECT" || a.op === "UPLOAD") need(a.target_id !== undefined, "target_id", `${a.op} needs target_id`);
+    if (a.op === "CLICK" || a.op === "TYPE" || a.op === "SELECT" || a.op === "UPLOAD" || a.op === "DRAG") need(a.target_id !== undefined, "target_id", `${a.op} needs target_id`);
+    if (a.op === "DRAG") need(a.to_id !== undefined && a.to_id !== a.target_id, "to_id", "DRAG needs to_id, another element than target_id");
+    if (a.op !== "DRAG") need(a.to_id === undefined, "to_id", "only DRAG has to_id");
     if (a.op === "TYPE") need((a.value ?? a.bind) !== undefined, "value", "TYPE needs value");
     if (a.op === "SELECT") need((a.value ?? a.bind ?? a.option) !== undefined, "value", "SELECT needs value or option");
     if (a.op === "UPLOAD") need(a.file !== undefined, "file", "UPLOAD needs file");

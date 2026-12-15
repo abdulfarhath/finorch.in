@@ -6,12 +6,14 @@
 import { z } from "zod";
 import { ENUMS, zExtractFormat } from "@orchesh/shared";
 
-const targetOps = ["CLICK", "TYPE", "SELECT", "CHOOSE", "UPLOAD"] as const;
+const targetOps = ["CLICK", "TYPE", "SELECT", "CHOOSE", "UPLOAD", "DRAG"] as const;
 
 export const zExploreAct = z
   .strictObject({
     op: z.enum(ENUMS.exploreOp),
     target_id: z.int().min(0).optional(),
+    /** Live run 4: DRAG only: the element `target_id` is dropped onto (an id of the same table). */
+    to_id: z.int().min(0).optional(),
     value: z.string().regex(/^session\.[a-z0-9_]+$/).optional(),
     option: z.string().max(120).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
@@ -40,6 +42,7 @@ export const zExploreAct = z
     if (a.op === "SELECT") need(a.value !== undefined || a.option !== undefined, "value", "SELECT needs value or option");
     if (a.op === "CHOOSE") need(a.value !== undefined, "value", "CHOOSE needs value");
     if (a.op === "UPLOAD") need(a.file !== undefined, "file", "UPLOAD needs file");
+    if (a.op === "DRAG") need(a.to_id !== undefined && a.to_id !== a.target_id, "to_id", "DRAG needs to_id, another element than target_id");
     if (a.op === "OPEN") need(a.url !== undefined, "url", "OPEN needs url");
     if (a.op === "ASK") need(a.ask !== undefined, "ask", "ASK needs ask");
     if (a.op === "GATE") need(a.gate !== undefined, "gate", "GATE needs gate");

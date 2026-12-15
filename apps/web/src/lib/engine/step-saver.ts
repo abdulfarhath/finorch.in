@@ -28,7 +28,7 @@ const strip = (t: string) => clean(t.replace(/[*:]+\s*$/, ""));
 const POSITIONAL = new Set(["link", "button", "tab"]);
 
 export function labelsOf(
-  snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key"> | undefined, given: string[] = [],
+  snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key" | "drag"> | undefined, given: string[] = [],
   drop?: (label: string) => boolean,
 ): string[] {
   const out: string[] = [];
@@ -38,6 +38,9 @@ export function labelsOf(
   };
   for (const g of given) { add(g); add(strip(g)); }
   if (el?.label) { add(el.label); add(strip(el.label)); }
+  // Live run 4: a draggable item with no label (two columns "A" and "B" share the heading before them): its own stable
+  // id first, so the replay drags and drops the same two items.
+  if (!out.length && el?.drag && el.key) out.push(`#${el.key}`);
   // A link / button / tab with no label of its own: the heading before it is shared by every sibling ("Dashboard" for
   // each link of a list), so replay found no match or several. Those get the positional label (the resolver's last rule).
   if (!out.length && snap && el && !POSITIONAL.has(el.role)) {
@@ -163,8 +166,10 @@ export function expectOf(op: string, beforeSig: string, after: Snapshot, check: 
 
 /** One saved action step (by ai or you). */
 export function actionStep(s: {
-  id: string; intent: string; page: string; role: string; labels: string[]; op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD";
+  id: string; intent: string; page: string; role: string; labels: string[]; op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD" | "DRAG";
   value?: string; option?: string; file?: string; expect: NonNullable<RecipeStep["expect"]>; by: "ai" | "you";
+  /** Live run 4: DRAG's drop place (role + labels, like the target). */
+  to?: { role: string; labels: string[] };
 }): RecipeStep {
   const step: RecipeStep = {
     id: s.id, intent: (clean(s.intent) || `${s.op.toLowerCase()} ${s.labels[0] ?? ""}`).slice(0, 80), page: s.page,
@@ -173,6 +178,7 @@ export function actionStep(s: {
   if (s.value && (s.op === "TYPE" || s.op === "SELECT")) step.value = s.value;
   if (s.option !== undefined && s.op === "SELECT" && !s.value) step.option = s.option.slice(0, 120);
   if (s.file && s.op === "UPLOAD") step.file = s.file;
+  if (s.op === "DRAG") step.to = { role: (s.to?.role ?? "text").slice(0, 40), label: (s.to?.labels.length ? s.to.labels : [s.to?.role ?? "text"]).slice(0, 3) };
   return step;
 }
 
@@ -186,7 +192,8 @@ export function actKey(a: { op: string; value?: string; option?: string; file?: 
 
 const sameStep = (a: RecipeStep, b: RecipeStep) =>
   !a.gate && !b.gate && !a.extract && !b.extract && a.by === "ai" && b.by === "ai" && a.op === b.op && a.page === b.page && a.value === b.value && a.option === b.option && a.file === b.file
-  && a.target?.role === b.target?.role && JSON.stringify(a.target?.label ?? []) === JSON.stringify(b.target?.label ?? []);
+  && a.target?.role === b.target?.role && JSON.stringify(a.target?.label ?? []) === JSON.stringify(b.target?.label ?? [])
+  && JSON.stringify(a.to ?? null) === JSON.stringify(b.to ?? null);
 
 /**
  * Drops a step that repeats the AI step just before it on the same page (same op, target and value name): a click

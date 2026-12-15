@@ -120,6 +120,11 @@ export interface SnapEl {
   /** D-rev36: the list / log / scrolling region (a small number, in order of first use) this text item sits in. */
   reg?: string;
   /**
+   * Live run 4: the element is, or is inside, an item the page lets the user drag (`draggable="true"`, markup only). The
+   * explorer's table lists it (a text with no kept label too, as `<para …> draggable`), so the AI can DRAG it.
+   */
+  drag?: true;
+  /**
    * Replay-lists: a link or button inside one item of a repeated sibling list (result rows / cards / table rows): the
    * list's markup descriptor (`listKey`: container and item shape from tag, role, class, id; never text) and the item's
    * 0-based place among the items of that shape. Page markup only (value-guarded). Not in the page signature or AI tables.
@@ -313,8 +318,13 @@ interface Raw<R> {
   reg?: string;
   /** Replay-lists: the list item this element sits in (`SnapEl.list` / `SnapEl.item`). */
   at?: ListAt;
+  /** Live run 4: the draggable item this element is or sits in (`SnapEl.drag`). */
+  drag?: DragAt;
   ref?: R;
 }
+
+/** Live run 4: a `draggable="true"` item: its stable site-written id, given to the first element of the item only. */
+type DragAt = { key?: string; keyed: boolean };
 
 /** Replay-lists: the innermost repeated-sibling list item an element sits in. */
 type ListAt = { list: string; item: number };
@@ -372,13 +382,15 @@ function itemsOf<R>(n: SnapNode<R>, keys: ListKeys): (ListAt | undefined)[] {
   });
 }
 
-function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false, at?: ListAt, keys: ListKeys = { of: new Map(), seen: new Map() }): void {
+function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false, at?: ListAt, keys: ListKeys = { of: new Map(), seen: new Map() }, inDrag?: DragAt): void {
   if (isHidden(n)) return;
+  const drag = inDrag ?? (n.attrs.draggable === "true" ? { key: n.key, keyed: false } : undefined);
+  const dragOf = drag ? { drag } : {};
   const layer = inLayer || isLayer(n);
   const items = itemsOf(n, keys);
   const next = (i: number) => items[i] ?? at;
   if (n.hiddenSelf) {
-    n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
+    n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
     return;
   }
   const role = roleOf(n);
@@ -394,22 +406,22 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false,
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ...(at && (role === "link" || role === "button") ? { at } : {}), ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, off: n.off === true, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ...(at && (role === "link" || role === "button") ? { at } : {}), ...dragOf, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
-    if (role === "error" && n.attrs.role !== "alert") n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
+    if (role === "error" && n.attrs.role !== "alert") n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
     return;
   }
   if (n.tag === "label") {
     // Attached labels become the control's name (adapter). A loose label is kept text (V7).
     if (n.attrs.for === undefined && !hasControl(n)) {
-      out.push({ role: "text", name: deepText(n), isLabel: true, secret: false, layer, ref: n.ref });
+      out.push({ role: "text", name: deepText(n), isLabel: true, secret: false, layer, ...dragOf, ref: n.ref });
       return;
     }
-    n.children.forEach((c, i) => walk(c, out, true, layer, next(i), keys));
+    n.children.forEach((c, i) => walk(c, out, true, layer, next(i), keys, drag));
     return;
   }
-  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ...(n.reg !== undefined ? { reg: n.reg } : {}), ref: n.ref });
-  n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys));
+  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ...(n.reg !== undefined ? { reg: n.reg } : {}), ...dragOf, ref: n.ref });
+  n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
 }
 
 /** URL path pattern: no query, SPA hash route kept, id-like segments replaced by `:id`. */
@@ -466,6 +478,11 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     }
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
+    if (r.drag) {
+      el.drag = true;
+      // Live run 4: the item's own stable id names its first element with no label ("#column-a"), so a saved DRAG finds it.
+      if (!r.drag.keyed && el.key === undefined && el.label === undefined && r.drag.key && !looksLikeValue(r.drag.key)) { el.key = r.drag.key; r.drag.keyed = true; }
+    }
     if (r.state) el.state = r.state;
     if (r.options) {
       el.opts = r.options.length;
@@ -520,6 +537,7 @@ export function toTable(s: Snapshot): string {
     if (el.shownOptions?.length && el.shownOptions.length <= OPTIONS_SHOWN && el.shownOptions.join("").length <= OPTIONS_CHARS) line += ` options=[${el.shownOptions.map(q).join(",")}]`;
     if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
+    if (el.drag) line += " draggable";
     lines.push(line);
   }
   return lines.join("\n");
@@ -579,7 +597,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): PageDelta {
  * The `{{snapshot}}` table for the explorer (training), cut to what it can act on and to a hard size budget. Same
  * line format and the SAME element ids as toTable() (validation and the step saver use the full snapshot on the
  * server). Deterministic trim order:
- *   1. drop shape-only text (`<para len=…>`: nothing the AI can read or act on);
+ *   1. drop shape-only text (`<para len=…>`: nothing the AI can read or act on), unless it is a draggable item (`drag`);
  *   2. labels capped per role (links 60, text 80 chars);
  *   3. the same (role, label) again as link / text / button / tab: dropped after the first;
  *   4. a run of more than RUN_KEEP links / texts in a row (no field, button or heading between): the first RUN_KEEP
@@ -620,7 +638,7 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
   const offControls: string[] = [];
   let offTexts = 0;
   for (const raw of s.els) {
-    if (raw.role === "text" && raw.label === undefined) continue; // (1)
+    if (raw.role === "text" && raw.label === undefined && !raw.drag) continue; // (1) (a draggable item stays: the AI can DRAG it)
     const el = cap(raw); // (2)
     const pri = el.layer === true || fresh?.has(el.id) === true;
     if (visibleOnly && el.off && !pri && el.role !== "error") {

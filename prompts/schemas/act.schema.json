@@ -18,7 +18,8 @@
         "SCROLL",
         "WAIT",
         "DONE",
-        "BLOCKED"
+        "BLOCKED",
+        "DRAG"
       ]
     },
     "target_id": {

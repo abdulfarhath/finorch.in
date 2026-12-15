@@ -34,12 +34,18 @@
               "GATE",
               "DONE",
               "STUCK",
-              "EXTRACT"
+              "EXTRACT",
+              "DRAG"
             ]
           },
           "target_id": {
             "type": "integer",
             "minimum": 0
+          },
+          "to_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "DRAG only: the id of the element to drop the target_id element onto."
           },
           "value": {
             "type": "string",
@@ -173,6 +179,21 @@
             "then": {
               "required": [
                 "file"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "DRAG"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "target_id",
+                "to_id"
               ]
             }
           },

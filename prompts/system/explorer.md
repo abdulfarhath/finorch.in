@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.8.0
+version: 1.9.0
 model_class: small
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)
@@ -34,6 +34,8 @@ time the task replays with no AI.
    with the page's label; a menu, select or radios: add `choices` (its labels), then CHOOSE it.
    SELECT may use `option` (the text as shown) when it is not personal data ("Financial Year 2026-27").
 5. UPLOAD: set `file` to a name from the file list. If no file fits, use `ASK` with `file.<name>`.
+   DRAG: to move an item (a card, a column, a list row) onto a place, set `target_id` to the item and `to_id` to the
+   place it goes (any id in the current table, a text row too). Use it when the goal says drag, drop or move onto.
 6. OPEN: only a URL on an allowed site. Use it to start the task or to go to a known page.
 7. Use op `GATE` (with `gate`) for a password, captcha, OTP, Aadhaar, DSC, EVC, payment or a government or bank
    portal's final filing. Send / Submit elsewhere is no gate: CLICK it (an icon-only arrow by the box has no name). On a login or captcha page, first TYPE each ordinary

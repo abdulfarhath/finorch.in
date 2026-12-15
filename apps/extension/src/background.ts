@@ -952,16 +952,18 @@ async function fetchFile(runId: string, key: string): Promise<ExecRequest["file"
  * gets the act with its own id and epoch. Without a matching snapshot (other epoch, worker restarted) the act goes to
  * the top frame as it is, and the page's epoch check answers `stale_target`.
  */
-function route(tabId: number, act: RunAct, epoch: number | undefined): { frameId: number; act: RunAct; epoch: number | undefined } {
+function route(tabId: number, act: RunAct, epoch: number | undefined): { frameId: number; act: RunAct; epoch: number | undefined } | undefined {
   const id = act.target_id;
   const part = id === undefined || page?.tabId !== tabId || page.epoch !== epoch
     ? undefined
     : page.parts.find((p) => id >= p.start && id < p.start + p.count);
   if (!part || id === undefined) return { frameId: 0, act, epoch };
-  return { frameId: part.frameId, act: { ...act, target_id: id - part.start }, epoch: part.epoch };
+  // Live run 4: a DRAG's drop place must be in the same frame as the item (one page's events): another frame is refused.
+  if (act.to_id !== undefined && !(act.to_id >= part.start && act.to_id < part.start + part.count)) return undefined;
+  return { frameId: part.frameId, act: { ...act, target_id: id - part.start, ...(act.to_id !== undefined ? { to_id: act.to_id - part.start } : {}) }, epoch: part.epoch };
 }
 
-const GUARDED_OPS = new Set<string>(["CLICK", "TYPE", "SELECT", "UPLOAD"]);
+const GUARDED_OPS = new Set<string>(["CLICK", "TYPE", "SELECT", "UPLOAD", "DRAG"]);
 
 async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, deadline: number): Promise<ExecFailure | undefined> {
   if (act.op === "WAIT") return (await workerAbort.wait(x.wait_ms ?? WAIT_DEFAULT_MS)) === "aborted" ? "aborted" : undefined; // J6
@@ -969,7 +971,10 @@ async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, de
   // makes the top frame's "Verify" a gate control), so the worker checks the merged snapshot too.
   if (GUARDED_OPS.has(act.op) && act.target_id !== undefined && page?.tabId === tabId && page.epoch === x.epoch && page.scan.controls.has(act.target_id))
     return "gate";
+  // Live run 4: nothing is dropped onto a gate control either (R1).
+  if (act.op === "DRAG" && act.to_id !== undefined && page?.tabId === tabId && page.epoch === x.epoch && page.scan.controls.has(act.to_id)) return "gate";
   const to = route(tabId, act, x.epoch);
+  if (!to) return "invalid_act";
   let file: ExecRequest["file"];
   if (act.op === "UPLOAD") {
     file = act.file ? await fetchFile(runId, act.file) : undefined;

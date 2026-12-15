@@ -252,8 +252,19 @@
             "SELECT",
             "UPLOAD",
             "SCROLL",
-            "WAIT"
+            "WAIT",
+            "DRAG"
           ]
+        },
+        "to": {
+          "type": "object",
+          "description": "Live run 4: a DRAG step's drop place, by role and labels like target.",
+          "additionalProperties": false,
+          "required": ["role", "label"],
+          "properties": {
+            "role": { "type": "string" },
+            "label": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string" } }
+          }
         },
         "file": {
           "type": "string"

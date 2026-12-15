@@ -10,7 +10,7 @@
 import type { ModelRequest } from "./model";
 import { sectionOf, tagOf } from "./model";
 
-export interface Row { id: number; role: string; label?: string; state?: string; secret: boolean; isNew: boolean; line: string }
+export interface Row { id: number; role: string; label?: string; state?: string; secret: boolean; isNew: boolean; line: string; /** The table's `draggable` mark. */ drag?: boolean }
 
 export interface ExplorerView {
   goal: string;
@@ -28,6 +28,8 @@ export interface ExplorerView {
 export type ExploreAnswer = {
   op: string; reason: string; target_id?: number; value?: string; option?: string; url?: string;
   ask?: { name: string; label: string; choices?: string[] }; gate?: string; plan_step?: number; format?: "csv" | "xlsx";
+  /** Live run 4: DRAG's drop place. */
+  to_id?: number;
 };
 export type ExplorerScript = (v: ExplorerView) => ExploreAnswer;
 
@@ -71,7 +73,7 @@ export function viewOf(req: ModelRequest): ExplorerView {
     rows.push({
       id: Number(m[1]), role: m[2]!, ...(m[3] ? { label: JSON.parse(m[3]) as string } : {}),
       ...(/state=(\w+)/.exec(rest) ? { state: /state=(\w+)/.exec(rest)![1]! } : {}),
-      secret: /\bsecret\b/.test(rest), isNew: /\bnew$/.test(rest), line,
+      secret: /\bsecret\b/.test(rest), isNew: /\bnew$/.test(rest), line, ...(/\bdraggable\b/.test(rest) ? { drag: true } : {}),
     });
   }
   const values = new Map<string, { label: string; filled: boolean }>();
@@ -276,6 +278,22 @@ export function tablesScript(): ExplorerScript {
   };
 }
 
+// ── books.test/drag_and_drop: "drag A onto B" (run 4, the-internet /drag_and_drop) ──────────────────────────────────
+
+/**
+ * Opens the page, then drags the first draggable item onto the second, as a careful model reads the value-blind table
+ * (two `<para len=1> draggable` rows in page order: A, then B). DONE once the drag was done.
+ */
+export function dragScript(): ExplorerScript {
+  return (v) => {
+    if (v.noPage || !v.url.startsWith("/drag_and_drop")) return { op: "OPEN", url: "https://books.test/drag_and_drop", reason: "open the drag page" };
+    if (did(v, /drag a onto b/i)) return { op: "DONE", reason: "a is dropped onto b" };
+    const items = v.rows.filter((r) => r.drag);
+    if (items.length < 2) return stuck("no two draggable items on the page");
+    return { op: "DRAG", target_id: items[0]!.id, to_id: items[1]!.id, reason: "drag a onto b" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
 export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript; repo?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
@@ -283,6 +301,7 @@ export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; 
     const goal = v.goal.toLowerCase();
     if (v.url.startsWith("/facebook") || (/\brepo\b/.test(goal) && /\bstars\b/.test(goal))) return (scripts.repo ?? repoScript())(v);
     if (v.url.startsWith("/tables") || /\btables page\b/.test(goal)) return tablesScript()(v);
+    if (v.url.startsWith("/drag_and_drop") || /\bdrag\b/.test(goal)) return dragScript()(v);
     const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
       : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt

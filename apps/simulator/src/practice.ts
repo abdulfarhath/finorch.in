@@ -24,3 +24,37 @@ export function tablesPage(): { html: string; status: number } {
 <h4>Example 2</h4><p>Class and ID attributes to signify groupings of rows and columns</p>${duesTable("table2", true)}`;
   return { html: layout("The Internet", body), status: 200 };
 }
+
+/**
+ * /drag_and_drop: two columns "A" and "B" with the practice site's own HTML5 drag-and-drop script (no library): a drop
+ * swaps the columns' HTML through the drag's DataTransfer. Only real drag events move anything; a click does nothing.
+ */
+export function dragPage(): { html: string; status: number } {
+  const body = `<h3>Drag and Drop</h3>
+<div id="columns"><div class="column" id="column-a" draggable="true"><header>A</header></div><div class="column" id="column-b" draggable="true"><header>B</header></div></div>
+<script>
+(function () {
+  var src = null;
+  var cols = document.querySelectorAll("#columns .column");
+  function start(e) { src = this; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/html", this.innerHTML); }
+  function over(e) { if (e.preventDefault) e.preventDefault(); e.dataTransfer.dropEffect = "move"; return false; }
+  function enter() { this.classList.add("over"); }
+  function leave() { this.classList.remove("over"); }
+  function drop(e) {
+    if (e.stopPropagation) e.stopPropagation();
+    if (src && src !== this) { src.innerHTML = this.innerHTML; this.innerHTML = e.dataTransfer.getData("text/html"); }
+    return false;
+  }
+  function end() { for (var i = 0; i < cols.length; i++) cols[i].classList.remove("over"); }
+  for (var i = 0; i < cols.length; i++) {
+    cols[i].addEventListener("dragstart", start, false);
+    cols[i].addEventListener("dragenter", enter, false);
+    cols[i].addEventListener("dragover", over, false);
+    cols[i].addEventListener("dragleave", leave, false);
+    cols[i].addEventListener("drop", drop, false);
+    cols[i].addEventListener("dragend", end, false);
+  }
+})();
+</script>`;
+  return { html: layout("The Internet", body), status: 200 };
+}

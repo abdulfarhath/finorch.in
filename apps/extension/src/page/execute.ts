@@ -14,7 +14,7 @@ import { choose, isChoiceItem, isOpener } from "./choose.ts";
 import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, boxText, typedOk, typeSteps, type PressEvent } from "./user-events.ts";
 
-const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
+const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL", DRAG: "DRAG" } as const;
 
 /** Executor failures (CONTRACT.md `result.failure`). Names match the resolver failure classes where one exists. */
 export const zExecFailure = z.enum([
@@ -732,6 +732,105 @@ function upload(el: Element, req: ExecRequest): ExecReply {
   return OK;
 }
 
+// ── Live run 4: DRAG (drop the item `target_id` onto the place `to_id`) ───────────────────────────────────────
+
+/** The centre of `el` in the viewport. */
+function centre(el: Element): { x: number; y: number } {
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+/** One drag event with the shared DataTransfer (a MouseEvent carrying it where the page has no DragEvent). */
+function dragEvent(type: string, dt: DataTransfer | null, p: { x: number; y: number }): Event {
+  const init = { bubbles: true, cancelable: type !== "dragleave" && type !== "dragend", composed: true, clientX: p.x, clientY: p.y, view: window };
+  if (typeof DragEvent === "function") return new DragEvent(type, { ...init, dataTransfer: dt });
+  const e = new MouseEvent(type, init);
+  Object.defineProperty(e, "dataTransfer", { value: dt });
+  return e;
+}
+
+/**
+ * What a drop changes, beyond `markPage`: two columns that swap their "A" and "B" keep the page's node count and text
+ * length. The item's place (parent and index) and the text of both ends. Text lengths and ids only: no page text kept.
+ */
+function dropMark(from: Element, to: Element): string {
+  const parent = from.parentElement;
+  const index = parent ? Array.prototype.indexOf.call(parent.children, from) : -1;
+  const said = (e: Element) => `${(e.textContent ?? "").length}:${hashText(e.textContent ?? "")}`;
+  return `${from.isConnected}|${parent ? markId(parent) : 0}|${index}|${said(from)}|${said(to)}|${to.childElementCount}`;
+}
+
+/** A short hash of a text, so a swap of two equal-length labels is seen without keeping the text. */
+function hashText(t: string): number {
+  let h = 0;
+  for (let i = 0; i < t.length; i += 1) h = (Math.imul(h, 31) + t.charCodeAt(i)) | 0;
+  return h;
+}
+
+/** HTML5 drag and drop as a user's drag fires it, with one DataTransfer from dragstart to dragend. False: the page refused the drag. */
+function html5Drag(from: Element, to: Element, a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  const dt = typeof DataTransfer === "function" ? new DataTransfer() : null;
+  if (!from.dispatchEvent(dragEvent("dragstart", dt, a))) return false; // a cancelled dragstart: no drag starts
+  from.dispatchEvent(dragEvent("drag", dt, a));
+  const entered = !to.dispatchEvent(dragEvent("dragenter", dt, b));
+  const over = !to.dispatchEvent(dragEvent("dragover", dt, b));
+  // As in a browser: the drop fires only where the page said the place takes it (dragenter / dragover cancelled).
+  if (entered || over) to.dispatchEvent(dragEvent("drop", dt, b));
+  else to.dispatchEvent(dragEvent("dragleave", dt, b));
+  from.dispatchEvent(dragEvent("dragend", dt, b));
+  return true;
+}
+
+/** The pointer and mouse way (pages that drag with their own mouse code): press on the item, move in steps, release on the place. */
+function pointerDrag(from: Element, to: Element, a: { x: number; y: number }, b: { x: number; y: number }): void {
+  const ev = (type: string, p: { x: number; y: number }, buttons: number) => {
+    const init = { bubbles: true, cancelable: true, composed: true, clientX: p.x, clientY: p.y, button: 0, buttons, view: window, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    return type.startsWith("pointer") ? new PointerEvent(type, init) : new MouseEvent(type, init);
+  };
+  const at = (p: { x: number; y: number }, fallback: Element) => document.elementFromPoint(p.x, p.y) ?? fallback;
+  from.dispatchEvent(ev("pointerdown", a, 1));
+  from.dispatchEvent(ev("mousedown", a, 1));
+  const STEPS = 6;
+  for (let i = 1; i <= STEPS; i += 1) {
+    const p = { x: a.x + ((b.x - a.x) * i) / STEPS, y: a.y + ((b.y - a.y) * i) / STEPS };
+    const over = i === STEPS ? to : at(p, to);
+    over.dispatchEvent(ev("pointermove", p, 1));
+    over.dispatchEvent(ev("mousemove", p, 1));
+  }
+  to.dispatchEvent(ev("pointerup", b, 0));
+  to.dispatchEvent(ev("mouseup", b, 0));
+}
+
+/**
+ * DRAG with an effect check: the HTML5 way first, then the pointer way when the page did not react. No value is
+ * used (value-blind). A place or item that looks like a gate is refused (R1). No reaction to either way: `no_effect`.
+ */
+export async function drag(src: Element, dst: Element): Promise<ExecReply> {
+  if (looksLikeGate(src) || looksLikeGate(dst)) return fail("gate");
+  const from = src.closest('[draggable="true"]') ?? src;
+  if (from === dst || from.contains(dst)) return fail("invalid_act");
+  const self = [from, dst];
+  const root = from.getRootNode();
+  const leave = watchLeave();
+  try {
+    for (const way of ["html5", "pointer"] as const) {
+      const before = markPage(self, root);
+      const mark = dropMark(from, dst);
+      const a = centre(from);
+      const b = centre(dst);
+      if (way === "html5") {
+        if (!html5Drag(from, dst, a, b)) continue;
+      } else pointerDrag(from, dst, a, b);
+      await waitReaction(leave, EFFECT_MS, () => quickReacted(before)() || dropMark(from, dst) !== mark);
+      if (leave.left() || pageReacted(before, markPage(self, root)) || dropMark(from, dst) !== mark) return OK;
+      if (inFlight.aborted) return OK; // J6: the drag was done; no next way after the user's stop
+    }
+    return fail("no_effect");
+  } finally {
+    leave.stop();
+  }
+}
+
 function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   const { act } = req;
   if (act.op === OP.SCROLL && act.target_id === undefined) {
@@ -757,6 +856,12 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   // Setting input.files needs no pointer, and file inputs are often hidden under a styled button.
   if (act.op === OP.UPLOAD) return upload(el, req);
   if (isOccluded(el)) return fail("occluded");
+  if (act.op === OP.DRAG) {
+    const to = act.to_id === undefined ? undefined : refs[act.to_id];
+    if (act.to_id === undefined || !to?.isConnected) return fail("stale_target");
+    if (gated.has(act.to_id)) return fail("gate"); // R1: nothing is dropped onto a gate control
+    return drag(el, to);
+  }
   if (act.op === OP.CLICK) return click(el);
   if (act.op === OP.TYPE) return type(el, req);
   if (act.op === OP.SELECT) return select(el, req);

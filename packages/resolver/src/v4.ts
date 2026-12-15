@@ -113,6 +113,13 @@ export function strictMatch(step: RecipeStep, snap: Snapshot, hashes: ParamHashe
   if (!t) return { failure: "no_match", detail: "step has no target" };
   if (t.within && !hasLandmark(snap, t.within)) return { failure: "no_match", detail: `"${t.within.name}" is not on the page` };
   const name = t.name ?? t.label[0]!;
+  // `#<key>` (step-saver labelsOf, D-116): an element saved with no label of its own, by its stable site-written id (a
+  // draggable column, live run 4). Case-sensitive, like the attribute; one element of that role, never the first of two.
+  if (t.name === undefined && name.startsWith("#")) {
+    const keyed = snap.els.filter((e) => !e.secret && e.role === t.role && e.key === name.slice(1));
+    if (keyed.length === 1) return { el: keyed[0]!, match: "exact" };
+    if (keyed.length > 1) return { failure: "ambiguous", detail: `${keyed.length} elements are a ${t.role} with id "${name.slice(1)}"` };
+  }
   // Replay-lists A2: a list step with no name of its own is found by its place in the list only.
   const byName = !(t.list && t.name === undefined && MADE_NAME.test(name.trim()));
   // Replay-lists A1: case-free only inside a longer name (a result title). A target whose WHOLE name is the value (a chat

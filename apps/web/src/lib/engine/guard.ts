@@ -38,8 +38,8 @@ export const LOAD_MIN_CONTROLS = 2;
  */
 export const LOAD_BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
 const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
-/** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
-export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
+/** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. A draggable item counts (live run 4: a drag page has no other control). */
+export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) || e.drag ? 1 : 0), 0);
 /** The page shows a gate (captcha, OTP, Submit, payment ...): it has loaded, whatever its control count (loadDecision). */
 export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
 

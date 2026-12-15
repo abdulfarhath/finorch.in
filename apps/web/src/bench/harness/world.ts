@@ -12,7 +12,7 @@ import { agents, asc, chats, eq, messages, rules, runs, sql, uuidv7, type Db } f
 import { liteRoute } from "../../../../simulator/src/lite";
 import { invoicesPage, type InvoiceOptions } from "../../../../simulator/src/invoices";
 import { repoPage } from "../../../../simulator/src/repo";
-import { tablesPage } from "../../../../simulator/src/practice";
+import { dragPage, tablesPage } from "../../../../simulator/src/practice";
 import { waPage, waWorld, ytPage, ytWorld, type WaOptions, type WaState, type YtOptions, type YtState } from "../../../../simulator/src/fixtures/index";
 import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
 import { resetGuard, sweep } from "@/lib/ws/act-guard";
@@ -84,9 +84,9 @@ export class World {
     });
     // The site root goes to the list (the run opens the site by its address; a real portal redirects the same way).
     // Run 3: a GitHub-like repository page under /facebook/ (simulator/src/repo.ts).
-    // Run 4: a copy of the practice site's /tables page (simulator/src/practice.ts).
+    // Run 4: copies of the practice site's /tables and /drag_and_drop pages (simulator/src/practice.ts).
     this.browser.serve(HOSTS.inv, ({ url }) => (url.pathname === "/" ? { go: "/invoices" } : url.pathname.startsWith("/facebook/") ? repoPage(url.pathname)
-      : url.pathname === "/tables" ? tablesPage() : invoicesPage(url, this.invoices)));
+      : url.pathname === "/tables" ? tablesPage() : url.pathname === "/drag_and_drop" ? dragPage() : invoicesPage(url, this.invoices)));
     const ex = o.explorer ?? {};
     this.model = new ScriptedModel({
       explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript(), ...(ex.inv ? { inv: ex.inv } : {}), ...(ex.repo ? { repo: ex.repo } : {}) }),
