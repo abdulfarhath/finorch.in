@@ -435,7 +435,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   const tabCheck = end === "draft" ? c.send?.typed : c.check;
   res.tab = end === "error" ? null : await checkTab(c, app, res.answer, tabCheck).catch(() => null);
   const asked = questionCard(res.cards);
-  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed });
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed, waiting: res.runStatus === "waiting_human", askOk: c.askOk, fileGiven: !!c.file });
   res.verdict = v.verdict;
   res.reason = v.reason;
   const sx = site();

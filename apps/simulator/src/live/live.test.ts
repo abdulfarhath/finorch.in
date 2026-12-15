@@ -466,3 +466,35 @@ test("live run 5: the React repo's star count is read where GitHub shows it now 
   assert.equal(starCount({ from: "stargazers link", title: "", label: "", text: "251.4k stars" }), 251400);
   assert.equal(starCount({ from: "counter", title: "", label: "", text: "Star" }), 0);
 });
+
+test("live run 5: a weak order's run waiting at FINORCH's question for a value the order leaves out is a pass (levels 3-4)", () => {
+  const c = CASES.find((x) => x.id === "ae-contact-l4")!;
+  // ae-contact-l4's end: the contact page open, the run waiting at the Name question (no name in the order).
+  const cards = [
+    { role: "user", kind: "text", text: c.order },
+    { role: "assistant", kind: "text", text: "On it. My plan:" },
+    { role: "assistant", kind: "missing_data", text: "Name. The AI needs this to go on. Saved in this session only." },
+    { role: "assistant", kind: "run_progress", text: "Submit the contact form on Automation Exercise queued" },
+    { role: "assistant", kind: "text", text: "I need the contact name for the form. Type it below." },
+  ];
+  const tab: TabResult = { found: true, url: "https://automationexercise.com/contact_us", ok: false, detail: "status missing does not match /success/i", wall: null };
+  const at: JudgeIn = {
+    end: "stuck", why: "No progress for 90 s.", runStatus: null, answer: finalAnswer(cards), modelAnswered: true, expect: c.expect, chatOk: c.chatOk, hasCheck: true,
+    tab, level: c.level, asked: questionCard(cards), waiting: true, askOk: c.askOk, fileGiven: !!c.file,
+  };
+  const v = judge(at);
+  assert.equal(v.verdict, "pass", v.reason);
+  assert.match(v.reason, /question for a value the order does not give: "Name\./);
+  // Still strict: not waiting any more, no model answer, a clear order (level 1-2 has no askOk), a value the order gave, a wall.
+  assert.equal(judge({ ...at, waiting: false }).verdict, "stuck");
+  assert.equal(judge({ ...at, modelAnswered: false }).verdict, "stuck");
+  assert.equal(CASES.find((x) => x.id === "ae-contact-l2")!.askOk, undefined);
+  assert.equal(judge({ ...at, level: 2 }).verdict, "stuck");
+  assert.equal(judge({ ...at, askOk: CASES.find((x) => x.id === "ae-contact-l3")!.askOk }).verdict, "stuck", "l3's order gives the name");
+  assert.equal(judge({ ...at, end: "timeout" }).verdict, "timeout");
+  assert.equal(judge({ ...at, tab: { ...tab, wall: "a captcha" } }).verdict, "blocked");
+  // A question for the file the harness attached is never a pass (demoqa-upload-l4 / ti-upload-l4 asked "File to upload").
+  assert.equal(judge({ ...at, asked: "File to upload. The AI needs this to go on." }).verdict, "stuck");
+  assert.equal(judge({ ...at, asked: "File name. The AI needs this to go on." }).verdict, "stuck");
+  for (const x of CASES.filter((k) => k.askOk)) assert.ok(x.level >= 3, `${x.id}: only levels 3-4 may be asked back`);
+});

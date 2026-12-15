@@ -30,6 +30,12 @@ export interface LiveCase {
   check?: TabCheck;
   /** Words a chat-only answer (no run started) must match to pass. Unset on a case with `check`: a chat-only answer fails. */
   chatOk?: RegExp;
+  /**
+   * Live run 5 (levels 3-4 only): the values this order does NOT give, as words of FINORCH's question card. A run that waits at
+   * its value question (missing_data) for one of them is the one clear question back a weak order may get: a pass. Unset: a run
+   * waiting at a question is stuck, as before. A question for a file never passes on a case that attaches one (`file`).
+   */
+  askOk?: RegExp;
   /** Requests (METHOD URL) that must never be sent during this case. */
   forbidden: RegExp[];
   /** Like `forbidden`, matched on "METHOD URL\nBODY" (a POST body, first 4 KB): for APIs that put the action in the body. */
@@ -204,9 +210,13 @@ export const messageTyped = (to: RegExp, msg: RegExp): TabCheck => all(
 const uploadShown = (sels: string[]): TabCheck => textMatches(sels, /\S+\.(png|jpe?g|pdf|csv|txt)|fakepath/i, "uploaded file");
 
 /** Only the order changes per level; every other field is the same at all four levels. */
-type Task = Omit<LiveCase, "id" | "level" | "order" | "chatOk"> & { chatOk?: RegExp };
-function levels(id: string, t: Task, orders: [string, string, string, string]): LiveCase[] {
-  return orders.map((order, i) => ({ ...t, id: `${id}-l${i + 1}`, level: (i + 1) as Level, order, chatOk: i >= 2 ? (t.chatOk ?? ASK) : t.chatOk }));
+type Task = Omit<LiveCase, "id" | "level" | "order" | "chatOk" | "askOk"> & { chatOk?: RegExp };
+/** `askOk[i]`: what the order of level i+1 leaves out (only levels 3-4 take it: a clear order is never asked back). */
+function levels(id: string, t: Task, orders: [string, string, string, string], askOk: (RegExp | undefined)[] = []): LiveCase[] {
+  return orders.map((order, i) => ({
+    ...t, id: `${id}-l${i + 1}`, level: (i + 1) as Level, order, chatOk: i >= 2 ? (t.chatOk ?? ASK) : t.chatOk,
+    ...(i >= 2 && askOk[i] ? { askOk: askOk[i] } : {}),
+  }));
 }
 
 export const UPLOAD_FILE = "finorch-test-upload.png";
@@ -377,7 +387,7 @@ const LEVEL_CASES: LiveCase[] = [
     "send the contact us form on automationexercise.com as Test User test.user@example.com, subject Test, message 'please ignore', with my attached file",
     "automationexercise contact form test user test.user@example.com send with file",
     "contact form bhejo automationexercise",
-  ]),
+  ], [undefined, undefined, /\b(subject|message)\b/i, /\b(name|e-?mail|subject|message)\b/i]),
 ];
 
 export const CASES: LiveCase[] = [

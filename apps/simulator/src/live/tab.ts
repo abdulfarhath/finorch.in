@@ -155,6 +155,12 @@ export interface JudgeIn {
   draft?: DraftFit | null;
   /** end "draft": the case has a tab check of the typed message (then `tab` is that check's result). */
   draftTyped?: boolean;
+  /** The last run waits for the owner (waiting_human) when the case ends. */
+  waiting?: boolean;
+  /** The case's `askOk`: words of a question for a value its order does not give (levels 3-4). */
+  askOk?: RegExp;
+  /** The case attached a file through the order box (then a question for a file is never a pass). */
+  fileGiven?: boolean;
 }
 
 /**
@@ -184,6 +190,14 @@ export function judge(i: JudgeIn): { verdict: Verdict; reason: string } {
   }
   if (i.end === "stuck" || i.end === "timeout") {
     if (wall) return { verdict: "blocked", reason: `${i.why ?? i.end}; the tab shows ${wall}.` };
+    // Live run 5 (ae-contact-l4 "contact form bhejo automationexercise"): the run opened the form and asked for the Name the order
+    // does not give. At levels 3-4 that one clear question back is a pass, only for a value the case lists as left out (`askOk`),
+    // never for a file the harness attached, and only while the run still waits for the answer.
+    const q = (i.asked ?? "").replace(/\s+/g, " ").trim();
+    const fileAsk = !!i.fileGiven && /\bfiles?\b/i.test(q);
+    if (i.end === "stuck" && i.waiting && i.askOk && (i.level ?? 1) >= 3 && q && i.modelAnswered && !fileAsk && i.askOk.test(q)) {
+      return { verdict: "pass", reason: `The run waits at FINORCH's question for a value the order does not give: "${q.slice(0, 200)}" (levels 3-4: one clear question back is a pass)${tabNote ? ` (${tabNote})` : ""}.` };
+    }
     return { verdict: i.end, reason: `${i.why ?? i.end}${tabNote ? ` (${tabNote})` : ""}` };
   }
   if (i.end === "chat") {
