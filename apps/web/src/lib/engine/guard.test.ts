@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
-import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, siteErrorMessage, siteErrorStop, SITE_ERROR_WAITS, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, siteErrorMessage, siteErrorStop, SITE_ERROR_WAITS, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE, VERIFY_WAITS, verifyWallStop } from "./guard";
 
 const RUN = "0190a000-0000-7000-8000-000000000031";
 
@@ -123,4 +123,13 @@ test("run 6: a refused snapshot is looked at once more, a second in a row stops 
   assert.equal(snapRefusedNext(1), "again");
   assert.equal(snapRefusedNext(2), "stop");
   assert.match(SNAP_REFUSED_MESSAGE, /^I could not read this page/);
+});
+
+test("live run 7 (ae-search-l1): a verifying interstitial stops only after its load looks, and only with no control", () => {
+  assert.equal(VERIFY_WAITS, 6);
+  for (let n = 0; n < VERIFY_WAITS; n++) assert.equal(verifyWallStop({ verifying: true, controls: 0, waits: n }), false, `look ${n}: it may still pass`);
+  assert.equal(verifyWallStop({ verifying: true, controls: 0, waits: VERIFY_WAITS }), true);
+  assert.equal(verifyWallStop({ verifying: true, controls: 0, waits: 9 }), true, "at the end of the wait: never the loading card");
+  assert.equal(verifyWallStop({ verifying: true, controls: 1, waits: 9 }), false);
+  assert.equal(verifyWallStop({ verifying: false, controls: 0, waits: 9 }), false);
 });

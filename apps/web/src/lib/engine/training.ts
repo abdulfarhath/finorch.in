@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallMessage, botWallOf, diffSnapshots, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallMessage, botWallOf, diffSnapshots, verifyingPageOf, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -71,7 +71,7 @@ import {
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
-import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, verifyWallStop, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { ORDER_CHOICES_NOTE, unchosenOrderChoices } from "./order-choices";
 import { pickPopupClose, POPUP_IGNORE_NOTE, POPUP_STEP, popupClosedNote, type PopupMode } from "./popup";
@@ -498,6 +498,10 @@ async function advance(l: Live): Promise<void> {
       if ((d === "wait" || d === "cant_read") && siteErrorStop({ status: l.status, controls, waits: n, errorPage: siteErrorPageOf(snap) })) {
         console.log(`training: run ${l.runId} site error page (HTTP ${l.status ?? "?"}, 0 controls) on ${l.host ?? "the site"}: stopped`);
         return pauseWith(l, siteErrorMessage(pageHost(l.host) ?? l.host ?? "This site", l.status), "UNKNOWN");
+      }
+      // Live run 7 (ae-search-l1): the site kept this browser on its bot check's "request is being verified" page.
+      if ((d === "wait" || d === "cant_read") && verifyWallStop({ verifying: verifyingPageOf(snap), controls, waits: n })) {
+        return siteRefused(l, { kind: "bot_wall", why: "verifying", message: botWallMessage(pageHost(l.host) ?? l.host ?? "This site", "verifying") });
       }
       if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));
       if (d === "wait") {

@@ -280,6 +280,46 @@ scenario("live:r6-site-error-page-stops-plainly-whatever-its-status", ROW, async
   await leave(w, run as never);
 });
 
+// Live run 7 (ae-search-l1): automationexercise.com kept the CI browser on its anti-bot "Please wait while your request is being
+// verified..." page for the whole load wait, and the run said "I can't read this page yet. Open or reload it in the site tab".
+// The site refusing this browser is said plainly and the run stops; a page that passes its check soon after is worked as usual.
+const VERIFYING = `<!doctype html><html><head><title></title></head><body><div style="color:#4a8f5a">Please wait while your request is being verified...</div>
+<script>/* proof-of-work, then reload */</script></body></html>`;
+
+scenario("pop7:verifying-interstitial-is-a-bot-wall-said-plainly", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("shop.test", () => ({ html: VERIFYING }));
+  let calls = 0;
+  w.model.use({ explore_act: () => { calls++; return { op: "STUCK", reason: "nothing here" }; } });
+  const id = await startOn(w, "shop.test", "on shop.test search tshirt and tell me the first 3 products");
+  await w.idle(8000).catch(() => undefined);
+  const run = await runById(w, id);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.equal(run?.status, "paused", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase})`);
+  assert.match(said, /shop\.test is blocking automated browsing: it keeps this browser on its \\"your request is being verified\\" page/, said.slice(0, 500));
+  assert.doesNotMatch(said, /can't read this page yet/, "never the loading card");
+  assert.equal(calls, 0, "no explorer call on the interstitial");
+  assert.equal(run?.loopState.training?.refused, "bot_wall", "the chat's last words name a bot wall");
+  await leave(w, run as never);
+});
+
+scenario("pop7:verifying-interstitial-that-passes-is-worked-as-usual", ROW, async (w) => {
+  await free(w);
+  // The check passes by itself after ~2 s (a real browser's proof-of-work): then the shop page is drawn in its place.
+  const passes = VERIFYING.replace("<script>/* proof-of-work, then reload */</script>",
+    `<script>setTimeout(() => { document.body.innerHTML = '<h1>All Products</h1><input aria-label="Search Product"><button>Search</button><a href="/cart">Cart</a>'; }, 2000)</script>`);
+  w.browser.serve("shop.test", () => ({ html: passes }));
+  let calls = 0;
+  w.model.use({ explore_act: () => { calls++; return { op: "STUCK", reason: "stop here" }; } });
+  const id = await startOn(w, "shop.test", "on shop.test search tshirt and tell me the first 3 products");
+  await w.idle(8000).catch(() => undefined);
+  const run = await runById(w, id);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.doesNotMatch(said, /blocking automated browsing/, "a check that passed is no wall");
+  assert.ok(calls > 0, "the explorer worked the shop page");
+  await leave(w, run as never);
+});
+
 // ── 3. A bot wall: the site blocks automated browsing ──────────────────────────────────────────────────────────────────
 
 const WALL = `<!doctype html><html><head><title>YouTube</title></head><body><div id="player"><div>Sign in to confirm you’re not a bot</div>

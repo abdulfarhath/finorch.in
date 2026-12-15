@@ -6,7 +6,7 @@
 import { textHash, type Snapshot } from "./core.ts";
 
 /** What the run tells the user the page asked (our own words, never the page's text). */
-export type BotWall = "not_a_bot" | "unusual_traffic" | "verify_human" | "access_denied";
+export type BotWall = "not_a_bot" | "unusual_traffic" | "verify_human" | "access_denied" | "verifying";
 
 /** Exact wall sentences as sites print them (both apostrophes), matched by hash on free text. */
 const WALL_SENTENCES: readonly [string, BotWall][] = [
@@ -48,8 +48,29 @@ export function botWallMessage(site: string, wall: BotWall): string {
   const said = wall === "not_a_bot" ? "it asks to confirm you are not a bot"
     : wall === "unusual_traffic" ? "it reports unusual traffic from this computer"
     : wall === "verify_human" ? "it asks to verify you are human"
+    : wall === "verifying" ? "it keeps this browser on its \"your request is being verified\" page and never lets it in"
     : "it denies access to this browser";
   return `${site} is blocking automated browsing: ${said}. FINORCH never tries to get past a bot check, so this run stopped here.`;
+}
+
+// Live run 7 (ae-search-l1, automationexercise.com from the CI machine): the site answered with an anti-bot interstitial, "Please
+// wait while your request is being verified..." and nothing else, for the whole ~40 s load wait; the run then said "I can't read
+// this page yet. Open or reload it in the site tab", as if the page were slow. Such a page may pass by itself in a few seconds
+// (it is a check the site runs on the browser), so it is no wall at once: only a page that still shows it, with no control at
+// all, after the run's load looks (guard.ts VERIFY_WAITS) is the site refusing this browser. Value-blind like botWallOf.
+const VERIFYING_SENTENCES = [
+  "Please wait while your request is being verified...", "Please wait while your request is being verified…", "Please wait while your request is being verified",
+  "Please wait while your request is being verified.", "Checking your browser before accessing", "Checking if the site connection is secure",
+  "Verifying you are human. This may take a few seconds.", "Just a moment...", "Just a moment…",
+];
+const VERIFYING_HASHES = new Set(VERIFYING_SENTENCES.map(textHash));
+const VERIFYING_WORDS = /\byour request is being verified\b|\bchecking (?:your browser before accessing|if the site connection is secure)\b|\bverifying you are human\b/i;
+
+/** The page is a bot check's "please wait, verifying" interstitial: one of its sentences and NO control at all. */
+export function verifyingPageOf(snap: Pick<Snapshot, "els" | "text_hashes">): boolean {
+  if (snap.els.some((e) => e.role !== "heading" && e.role !== "text" && e.role !== "error")) return false;
+  if ((snap.text_hashes ?? []).some((h) => VERIFYING_HASHES.has(h))) return true;
+  return snap.els.some((e) => !!e.label && e.label.length <= WALL_LABEL_MAX && VERIFYING_WORDS.test(e.label));
 }
 
 // Live run 5 (wiki-edit, CI machine): Wikipedia showed "View source" with a locked box and "This IP address range has been

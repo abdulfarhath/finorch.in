@@ -39,6 +39,14 @@ export function siteErrorStop(x: { status: number | undefined; controls: number;
   // its status: a 200 answer with that page is the same refusal, and it never loads further either.
   return ((x.status !== undefined && x.status >= 400) || x.errorPage === true) && x.controls === 0 && (x.waits ?? 0) >= SITE_ERROR_WAITS;
 }
+/**
+ * Live run 7 (ae-search-l1): a bot check's "please wait, your request is being verified" page (site-block.ts verifyingPageOf)
+ * may pass by itself, so it gets this many load looks (~16 s: 0.25 + 0.5 + 1 + 2 + 4 + 8) before it counts as the site refusing
+ * this browser; then the run says so and stops, never "I can't read this page yet".
+ */
+export const VERIFY_WAITS = 6;
+export const verifyWallStop = (x: { verifying: boolean; controls: number; waits: number | undefined }): boolean =>
+  x.verifying && x.controls === 0 && (x.waits ?? 0) >= VERIFY_WAITS;
 /** Plain words for the user (`site` is a host name): what the site answered, that FINORCH does not get round it. */
 export function siteErrorMessage(site: string, status: number | undefined): string {
   if (status === undefined || status < 400) return `${site} answered with its own error page: it shows only an error message and nothing to work on, so this run stopped here. Try again later, or open the site yourself.`;

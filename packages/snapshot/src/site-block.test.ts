@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { snapshot, textHash, type SnapEl, type Snapshot } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
-import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, siteErrorPageOf } from "./site-block.ts";
+import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, siteErrorPageOf, verifyingPageOf } from "./site-block.ts";
 
 const page = (els: Omit<SnapEl, "id">[], texts: string[] = []): Snapshot =>
   ({ page_sig: "p", url_path: "/watch", text_hashes: texts.map(textHash), els: els.map((e, id) => ({ ...e, id })) });
@@ -117,4 +117,23 @@ test("live run 6: myntra's bare error page is a site error page; the same words 
   const banner = live(`<h2>Something went wrong</h2><input aria-label="Search for products"><button>Search</button>`, "https://www.myntra.com/");
   assert.equal(siteErrorPageOf(banner), false, "a page with controls is acted on");
   assert.equal(siteErrorPageOf(live(`<h1>Running shoes</h1><p>Light and fast.</p>`, "https://x.test/")), false, "an ordinary page with no control");
+});
+
+// Live run 7 (ae-search-l1): automationexercise.com answered the CI browser with its anti-bot interstitial (the step screenshots
+// show only "Please wait while your request is being verified..." in green on white). Markup as such pages are built: a styled
+// div, a script that would prove the browser and reload, and nothing to click.
+const VERIFYING = `<style>.c{color:#4a8f5a;letter-spacing:2px}</style><div class="c" id="sg">Please wait while your request is being verified...</div>
+<script>/* proof-of-work, then location.reload() */</script>`;
+
+test("live run 7: a 'request is being verified' interstitial is seen through the real page reader; never at once a bot wall", () => {
+  const s = live(VERIFYING, "https://automationexercise.com/products");
+  assert.equal(verifyingPageOf(s), true);
+  assert.equal(botWallOf(s), undefined, "no wall at once: such a page may pass by itself (the run waits its load looks first)");
+  // Cloudflare's own words, and the same sentence as a kept label.
+  assert.equal(verifyingPageOf(page([], ["Checking if the site connection is secure"])), true);
+  assert.equal(verifyingPageOf(page([{ role: "heading", label: "Just a moment while your request is being verified" }])), true);
+  // A page with anything to act on is no interstitial (a shop's banner that says it verifies an order is page content).
+  assert.equal(verifyingPageOf(live(`${VERIFYING}<a href="/">Home</a>`, "https://automationexercise.com/")), false);
+  assert.equal(verifyingPageOf(live(`<h1>Products</h1><p>All products</p>`, "https://automationexercise.com/")), false);
+  assert.match(botWallMessage("automationexercise.com", "verifying"), /^automationexercise\.com is blocking automated browsing: it keeps this browser on its "your request is being verified" page and never lets it in\. FINORCH never tries to get past a bot check, so this run stopped here\.$/);
 });

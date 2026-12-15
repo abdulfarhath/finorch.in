@@ -174,6 +174,8 @@ test("live tabs: bot checks and sign-in walls are recognised; an ordinary page i
   assert.match(wallReason({ ...s, text: "Sign in to confirm you’re not a bot\nThis helps protect our community." }) ?? "", /not a bot/i);
   assert.match(wallReason({ ...s, title: "Just a moment..." }) ?? "", /Cloudflare/);
   assert.match(wallReason({ ...s, frames: ["https://newassets.hcaptcha.com/captcha/v1/x"] }) ?? "", /captcha/);
+  // Live run 7 (ae-search-l1): automationexercise.com's anti-bot interstitial is a wall (blocked), not a stuck run.
+  assert.match(wallReason({ ...s, text: "Please wait while your request is being verified..." }) ?? "", /being verified/);
   assert.match(wallReason({ ...s, url: "https://www.google.com/sorry/index?continue=x" }) ?? "", /unusual-traffic/);
   assert.equal(wallReason({ ...s, text: "Jai Ho · A. R. Rahman · 300M views" }), null);
   // Live runs 5 and 6 (myntra-shoes): the site's own near-empty error page is the site's refusal, labelled blocked.
