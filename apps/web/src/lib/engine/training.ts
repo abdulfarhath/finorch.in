@@ -70,7 +70,7 @@ import {
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
-import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
 import { openQuestion } from "../open-question";
@@ -221,6 +221,8 @@ interface Live {
   status?: number;
   /** Live run 5: the newest snapshot is of a raw JSON / text document (httpbin's /post): loaded, with no controls. */
   rawDoc?: boolean;
+  /** Live run 6: refused snapshot frames in a row (guard.ts snapRefusedNext). */
+  refusedSnaps?: number;
   /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
   directSent?: { id: string; host: string; path: string; sig: string };
   /** The tag of a direct search that did not land on the site's own results address: code types it itself (see advance). */
@@ -3658,8 +3660,16 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     // M3 C3: never silent. Path and code of the first issue only (never a label or value); the next look asks again.
     const i = p.error.issues[0];
     console.warn(`training: run ${l.runId} snapshot refused (${i?.code ?? "invalid"} at ${(i?.path ?? []).join(".")})`);
+    // Live run 6 (docs-three-pages): two refused looks and then nothing asked again: the run sat on "On it" with no word.
+    // A refused look is asked once more; a second in a row stops the run in plain words (never a silent wait).
+    l.refusedSnaps = (l.refusedSnaps ?? 0) + 1;
+    if (snapRefusedNext(l.refusedSnaps) === "again") { askSnapshot(l, 2_000); return; }
+    l.refusedSnaps = 0;
+    const cur = await current(l);
+    if (cur && !isTerminal(cur.status)) await pauseWith(l, SNAP_REFUSED_MESSAGE, "UNKNOWN");
     return;
   }
+  l.refusedSnaps = 0;
   l.snap = p.data.snapshot;
   l.lastActOp = undefined;
   l.epoch = p.data.epoch;

@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
-import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, siteErrorMessage, siteErrorStop, SITE_ERROR_WAITS, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { CANT_READ, cantReadCard, finalIntent, loadDecision, repeatNote, showsGate, siteErrorMessage, siteErrorStop, SITE_ERROR_WAITS, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 
 const RUN = "0190a000-0000-7000-8000-000000000031";
 
@@ -100,4 +100,11 @@ test("run 6: an error document (HTTP 4xx/5xx, no control) stops with the site's 
   assert.match(m, /^www\.myntra\.com answered with an error page \(HTTP 403\): it refused this browser\./);
   assert.ok(!m.includes(CANT_READ));
   assert.match(siteErrorMessage("x.test", 502), /fault on its side/);
+});
+
+// Live run 6 (docs-three-pages): refused snapshot frames left the run silent. One more look, then plain words.
+test("run 6: a refused snapshot is looked at once more, a second in a row stops in plain words", () => {
+  assert.equal(snapRefusedNext(1), "again");
+  assert.equal(snapRefusedNext(2), "stop");
+  assert.match(SNAP_REFUSED_MESSAGE, /^I could not read this page/);
 });

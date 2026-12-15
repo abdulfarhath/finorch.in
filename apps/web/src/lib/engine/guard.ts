@@ -44,6 +44,13 @@ export function siteErrorMessage(site: string, status: number): string {
 }
 
 /**
+ * Live run 6 (docs-three-pages): the server refused every snapshot of a page (it broke the frame schema) and nothing asked
+ * again, so the run waited with no word. `n`: refused frames in a row. The first is looked at once more; the second stops.
+ */
+export const snapRefusedNext = (n: number): "again" | "stop" => (n < 2 ? "again" : "stop");
+export const SNAP_REFUSED_MESSAGE = "I could not read this page: what the browser sent me about it was not usable, twice. Reload the page in the site tab and press done, or do this step yourself.";
+
+/**
  * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
  * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
  * D-fixg: replay and the self-heal use the same numbers as training (they used to act on the empty page).
