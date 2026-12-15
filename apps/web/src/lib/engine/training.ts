@@ -174,6 +174,10 @@ interface Live {
   playlistNudged?: boolean;
   /** Live run 7 (yt-play): a DONE was refused once because no heading held the played item (the next DONE goes to the final check). */
   playChecked?: boolean;
+  /** Live run 7 (gh-file): the saved-step count at code's own DONE look after the plan was all ticked (once per count). */
+  probedAt?: number;
+  /** Live run 7: code's own DONE act (planDoneProbe) while it is decided: its refusals are no failed try. */
+  probeAct?: ExploreAct;
   runId: string;
   userId: string;
   sessionId: string;
@@ -600,6 +604,18 @@ async function advance(l: Live): Promise<void> {
       }
     }
 
+    // Live run 7 (gh-file-l2): package.json was open and every plan item ticked, yet the explorer (the file's lines are
+    // value-blind page text, the code box reads "disabled") tried "show file code view" 3 times and the user was asked.
+    // When the plan is all done, code asks the final check itself once (planDoneProbe); a "no" costs no try.
+    if (snap && !l.doneAct && planDoneProbe(l, cur.ls, tr, snap)) {
+      const act: ExploreAct = { op: "DONE", reason: PROBE_REASON };
+      l.probedAt = tr.steps.length;
+      l.probeAct = act;
+      const decided = await decide(l, snap, act);
+      if (decided === "again") continue;
+      return;
+    }
+
     // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value). Lean tab: only
     // after a failure or a doubt (shot-policy.ts); the end-of-task check asks for its own (decide, DONE).
     // D-fastA: one call per step reads the table alone unless the table is not enough (an icon-only / image-only page).
@@ -975,12 +991,19 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   switch (act.op) {
     case "DONE": {
       if (!snap) return "again";
-      if (await holdForCheck(l)) return "again"; // lean tab: the last step's check said no: not Done, look again
+      // Live run 7: code's own look after the plan was all ticked (planDoneProbe): a refusal is no failed try and no note.
+      const probe = act === l.probeAct;
+      const refuse = async (why: string) => {
+        if (!probe) return failTry(l, why);
+        l.probeAct = undefined;
+        console.log(`training: run ${l.runId} plan-done look: not done yet (${why.replace(/^"[^"]*": /, "").replace(/\s+/g, " ").slice(0, 60)})`);
+      };
+      if (await holdForCheck(l)) { if (probe) l.probeAct = undefined; return "again"; } // lean tab: the last step's check said no: not Done, look again
       const cur = await current(l);
       const errors = snap.els.filter((e) => e.role === "error").length;
-      if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
-      if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
-      if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await failTry(l, `"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
+      if (!cur?.tr.steps.length) { await refuse(`"${intent}": DONE refused, no step was done yet.`); return "again"; }
+      if (errors) { await refuse(`"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
+      if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await refuse(`"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
       // Live run 7 (yt-play-l2): the song opened (from YouTube's "Mix"), then the Mix played on by itself and the run said done on
       // "Rihanna - Don't Stop The Music". For an order that plays an item, code checks the page now (no model): some heading
       // must hold one of the run's values (the song, the search words; by hash, case-free: no value is read). Once per run:
@@ -989,9 +1012,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
         const names = playNames(lastPlayPost(cur.tr.steps), await filledNames(l));
         const held = names.length ? await db(l, async (t) => { const page = await postPage(l, t, snap); return names.some((n) => checkPost({ kind: "play", title: `{${n}}` }, page).pass); }) : true;
         if (!held) {
-          l.playChecked = true;
+          if (!probe) l.playChecked = true;
           console.log(`training: run ${l.runId} DONE refused: no heading holds the played item (${names.length} value(s) looked for)`);
-          await failTry(l, PLAY_MOVED_NOTE(intent));
+          await refuse(PLAY_MOVED_NOTE(intent));
           return "again";
         }
       }
@@ -1016,10 +1039,11 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
           // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
           // server log, so the next live report shows why a DONE was refused.
           console.log(`training: run ${l.runId} DONE refused by the final check (${fin.happened}, shot ${l.shot ? "yes" : "no"}, ${snap.els.length} els): ${scrubPageText(fin.reason.replace(/\s+/g, " ").slice(0, 120)).text}`);
-          await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
+          await refuse(`"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
           return "again";
         }
       }
+      if (probe) { l.probeAct = undefined; console.log(`training: run ${l.runId} plan-done look: done`); }
       await finish(l);
       return "done";
     }
@@ -3470,6 +3494,29 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
     return "gate";
   }
   return "go";
+}
+
+/** Live run 7 (gh-file): the reason of code's own DONE act after the plan was all ticked (no model words). */
+export const PROBE_REASON = "every plan item is done";
+/** Orders whose end is not the page itself (an answer told, a file kept, a message or payment sent, a form sent): no probe. */
+const NO_PROBE_ACTIONS: ReadonlySet<string> = new Set(["extract", "download", "send_message", "send_email", "pay", "fill_form"]);
+
+/**
+ * Live run 7 (gh-file-l2): code's own DONE look, once per saved-step count, when every item of the plan is ticked (ticks come
+ * from checked acts, never the model's words) and the final check exists (quality mode). Not for an order whose end is an
+ * answer, a file, a send, a payment or a form; not on a gate page, during a list of acts, a ladder rung or an extend run.
+ */
+function planDoneProbe(l: Live, ls: RunLoopState, tr: TrainingLoopState, snap: Snapshot): boolean {
+  return shouldProbe({
+    quality: qualityFirst(), plan: ls.plan?.length ?? 0, ticked: ls.planDone ?? 0, steps: tr.steps.length, probedAt: l.probedAt,
+    action: ls.orderAction, told: toldAnswer(tr), busy: !!tr.batch || !!tr.ladder?.go || !!tr.extend || !!l.prefix || !!tr.inFlight, gate: isGatePage(snap),
+  });
+}
+
+/** The pure rule of planDoneProbe (tested). */
+export function shouldProbe(f: { quality: boolean; plan: number; ticked: number; steps: number; probedAt?: number; action?: string | null; told: boolean; busy: boolean; gate: boolean }): boolean {
+  return f.quality && f.plan > 0 && f.ticked >= f.plan && f.steps > 0 && f.probedAt !== f.steps
+    && !(f.action && NO_PROBE_ACTIONS.has(f.action)) && !f.told && !f.busy && !f.gate;
 }
 
 /** Live run 7: an order that itself asks for a list (a playlist, a Mix, an album): a playlist link is what it wants. */

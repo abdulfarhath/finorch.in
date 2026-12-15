@@ -11,6 +11,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { eq, rules, sql, withUser, workSessions, putTaskState } from "@orchesh/db";
 import { appDb } from "@/lib/db";
+import { setQualityFirst, setStepCalls } from "@/lib/policy";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { intentReply } from "../harness/brain-policy";
@@ -221,6 +222,40 @@ scenario("live:r6-empty-alert-is-no-error-done-on-the-blob-page", ROW, async (w)
   assert.deepEqual(await yourTurns(w), [], `no "do it yourself" card (phase ${run?.loopState.training?.phase}, last error ${run?.loopState.training?.lastError})`);
   assert.doesNotMatch(run?.loopState.training?.lastError ?? "", /error\(s\)/, "no DONE refused for an error the page does not show");
   assert.equal(run?.status, "done", `the run ended done (status ${run?.status})`);
+  await leave(w, run as never);
+});
+
+// Live run 7 (gh-file-l2, main 9ba4593): package.json was open and every plan item ticked, but the explorer (the file's lines
+// are value-blind, the code box reads "disabled") pressed the already shown "Code" view 3 times ("show file code view") and
+// the user was asked. Code now asks the final check itself once the plan is all ticked; a "no" there costs no try.
+const BLOB7 = `${ANNOUNCER}<h1>package.json</h1><button>Code</button><button>Blame</button><textarea aria-label="file content" readonly></textarea>`;
+const REPO7 = `<!doctype html><html><head><title>expressjs/express</title></head><body>${ANNOUNCER}<h1>expressjs/express</h1>
+<button onclick="window.__fixture.log('file', {}); document.body.innerHTML = '${BLOB7.replace(/"/g, "&quot;")}'">package.json</button></body></html>`;
+
+scenario("live:r7-plan-done-look-ends-on-the-blob-page", { ...ROW, before: () => { setQualityFirst(true); setStepCalls("one"); } }, async (w) => {
+  await free(w);
+  // The run starts on another page of the site, so the explorer's OPEN of the repo runs (and ticks the plan's one item).
+  w.browser.serve("code.test", ({ url }) => ({ html: url.pathname === "/start" ? "<!doctype html><html><body><h1>Start</h1><a href=\"/x\">Explore</a></body></html>" : REPO7 }));
+  w.model.use({
+    task_plan: () => ({ steps: ["Open the repo"] }),
+    // The final check sees the file's page by its heading; anything else is not the result.
+    effect_check: (req) => (/heading "package\.json"/.test(req.text) ? { happened: "yes", reason: "package.json is open" } : { happened: "no", reason: "the file is not open" }),
+    explore_act: (req) => {
+      const v = viewOf(req);
+      if (v.noPage || v.url === "/start") return { op: "OPEN", url: "https://code.test/", reason: "open the repo" };
+      const file = button(v, /^package\.json$/);
+      if (file) return { op: "CLICK", target_id: file.id, reason: "open package.json" };
+      const code = button(v, /^Code$/);
+      return code ? { op: "CLICK", target_id: code.id, reason: "show file code view" } : { op: "STUCK", reason: "no code view" };
+    },
+  });
+  const id = await startOn(w, "code.test", "on code.test open package.json of express", "/start");
+  await w.idle(6000).catch(() => undefined);
+  const run = await runById(w, id);
+  assert.equal(run?.status, "done", `the run ended done (status ${run?.status}, last error ${run?.loopState.training?.lastError})`);
+  assert.deepEqual(await yourTurns(w), [], "no 'do it yourself' card");
+  const finals = w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text));
+  assert.ok(finals.length >= 1, "the final check judged the page");
   await leave(w, run as never);
 });
 
