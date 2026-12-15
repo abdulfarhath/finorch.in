@@ -1874,3 +1874,19 @@ export const CALM_TERMS = {
   /** Compact step list: "+3 done" for the done steps above the last few. */
   moreDone: (n: number) => `+${n} done`,
 } as const;
+
+/**
+ * Panel feature 2 (owner spec, 15 Dec 2026): 👍 / 👎 on an agent message. 👍 = seen (no reply). 👎 = one short question that
+ * names the message; the user's next answer is kept as a note for the team. A reaction is never an approval.
+ */
+export const REACTION_TERMS = {
+  group: "Rate this answer",
+  up: "Good answer",
+  down: "Not good",
+  /** The one question after a 👎 (the quote is the message's own first words, cut short by code). */
+  ask: (quote: string) => `What should I change about "${quote}"?`,
+  saved: "Thanks. I saved your note for the team.",
+  notKept: "I did not keep that note: it looked like personal data. Write it again without it.",
+  failed: "That did not save. Try again.",
+  notKeptMark: "(Note not kept: it looked like personal data.)",
+} as const;

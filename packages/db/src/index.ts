@@ -21,7 +21,9 @@ export * from "./work-sessions.ts";
 export * from "./run-values.ts";
 export { TRAIL_LABEL_MAX, TrailError, addTrail, guardTrail, trailCutoff, trailRows, type TrailInput, type TrailRow } from "./trail.ts";
 export * from "./chats.ts";
-export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
+export {
+  ReactionError, chatReactions, listRunFeedback, openFeedbackAsk, saveFeedbackNote, saveMessageReaction, saveRunFeedback, setFeedbackAsk, type SavedReaction,
+} from "./feedback.ts";
 export {
   chatOfRun, chatTaskStateOf, markTaskDone, putBrainSummary, putTaskState, putTaskSummary, setParkedRun, taskSummaryOfRun,
 } from "./task-state.ts";

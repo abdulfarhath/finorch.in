@@ -881,6 +881,32 @@ export const messages = pgTable("messages", {
 });
 
 /**
+ * Panel feature 2 (0043): 👍 / 👎 on an agent message, one per user and message. A 👎 posts one short question (`ask_id`,
+ * a message of the chat); the user's next answer is the `note` (their words, personal data refused by the app). For team
+ * review and evals: who wrote the message (`author`: ai / code / router), the chat's agent, the run and step it is about.
+ * Never an approval: nothing reads this table to move a run. RLS owner_only (orchesh_secure_tables).
+ */
+export const messageFeedback = pgTable("message_feedback", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  author: text("author").notNull(),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  stepId: text("step_id"),
+  vote: feedbackVoteEnum("vote").notNull(),
+  askId: uuid("ask_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
+  note: text("note"),
+  notedAt: ts("noted_at"),
+}, (t) => [
+  unique().on(t.userId, t.messageId),
+  index("message_feedback_chat_id_idx").on(t.chatId),
+  check("message_feedback_author", sql`${t.author} in ('ai', 'code', 'router')`),
+  check("message_feedback_note", sql`${t.note} is null or (${t.vote} = 'down' and char_length(${t.note}) between 1 and 500)`),
+  check("message_feedback_step_id", sql`${t.stepId} is null or char_length(${t.stepId}) between 1 and 64`),
+]);
+
+/**
  * M3 D1: working memory of a chat's task, one row per chat. A message in the same chat is a turn of the task (or its
  * follow-up on the same site) instead of a new order. `goal`: the order as the user gave it, after the PII scan
  * (a PII-looking order is stored as "(not kept)"). `site`: host the task works on. `tab_id` / `summary`: for later.
