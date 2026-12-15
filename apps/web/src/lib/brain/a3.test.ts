@@ -98,3 +98,11 @@ test("live run 5: the brain prompt says what to do on a site that cannot give th
   // demoqa-upload-l4 / ti-upload-l4: "I cannot pick a file from your computer, so you choose the file in the file window".
   assert.match(prompt, /Never say that you cannot\s+pick a file from the user's computer/);
 });
+
+test("live run 6: the brain says a card shows a read value only when a card in the chat shows it", () => {
+  // wikipedia-fact / wiktionary-meaning ended "The result card shows the population" while the only card said "Saved 4 rows
+  // ... to extract.xlsx" (the values were in the file only).
+  assert.match(prompt, /values the user sees are only on a card in <chat> that starts "Here is what the\s+page shows", "The row with" or "The first"/);
+  assert.match(prompt, /the result card never does: then say the data is in that file/);
+  assert.match(prompt, /Never say that a card shows the answer when no such card is in <chat>/);
+});
