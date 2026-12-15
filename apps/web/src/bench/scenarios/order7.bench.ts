@@ -14,7 +14,7 @@ import { lastRun } from "../harness/flows";
 import { intentReply } from "../harness/brain-policy";
 import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { tagOf, type ModelRequest } from "../harness/model";
-import { scenario, shippedStopList } from "../harness/scenario";
+import { scenario, shippedStopList, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const HOST = "demoqa.test";
@@ -58,13 +58,13 @@ async function allowHost(w: World): Promise<void> {
   await w.db.owner.insert(rules).values({ userId: w.user.id, domain: HOST, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() }).onConflictDoNothing();
 }
 
-const ROW = {
+const ROW: ScenarioOptions = {
   invariants: { skip: ["I6"] },
   world: {
     model: { order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }), order_values: orderValues, explore_act: (req: ModelRequest) => textBoxScript(viewOf(req)) },
     brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith(`on ${HOST} text box`) ? intentReply(req, { intent: "new_order", order: msg }, { steps: ["Open the text box page", "Fill the form", "Submit it"] }) : null),
   },
-} as const;
+};
 
 scenario("order7:demoqa-order-email-is-typed-for-this-run-only", ROW, async (w) => {
   shippedStopList();
