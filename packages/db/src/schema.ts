@@ -216,6 +216,8 @@ export interface TrainingLoopState {
     search?: true;
     /** CORE3-A2: this act is a rung of the code's retry ladder (a failure of it does not count as a model try). */
     ladder?: true;
+    /** D-pop7b: code's own press that closes an ordinary pop-up (engine/popup.ts): never saved as a step, never a model try. */
+    popup?: true;
   };
   /**
    * CORE3-A2: the retry ladder of the failure being worked on (code, before any human step). `key` = page signature

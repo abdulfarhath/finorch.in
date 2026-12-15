@@ -73,6 +73,7 @@ import { seenOf } from "./seen";
 import { VALUE_TTL_MS, loginCtxFor, loginUserToType, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, finalIntent, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, siteErrorMessage, siteErrorStop, snapRefusedNext, SNAP_REFUSED_MESSAGE, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
+import { pickPopupClose, POPUP_IGNORE_NOTE, POPUP_STEP, popupClosedNote, type PopupMode } from "./popup";
 import { MAX_BATCH, chooseAsSelect } from "./explore-schema";
 import { openQuestion } from "../open-question";
 import { extractOnce } from "../extract/step";
@@ -266,6 +267,18 @@ interface Live {
   locHints?: string;
   /** EXT: the act decide() is about to send is a saved step of the skill an extend run plays (code's own act: no loop guard). */
   prefix?: boolean;
+  /** D-pop7b: the act decide() is about to send is code's own press that closes an ordinary pop-up (popup.ts); its note for the explorer. */
+  popup?: boolean;
+  popupNote?: string;
+  /** D-pop7b: pop-up closes already tried (page_sig + control), so one control is never pressed twice on a page. */
+  popupTried?: Set<string>;
+  /** D-pop7b: the address `popupTried` is for, and the presses made in this run (POPUP_MAX). */
+  popupPath?: string;
+  popupPresses?: number;
+  /** D-pop7b: the explorer was told once that a pop-up is no reason to stop (then the owner is asked as before). */
+  popupIgnored?: boolean;
+  /** D-pop7b: the last act failed because another element covered its target (the extension's "occluded"). */
+  occluded?: boolean;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -460,6 +473,13 @@ async function advance(l: Live): Promise<void> {
 
     // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
     // (Here `!snap` means the extension said the run has no tab: advance() asks for a snapshot first otherwise.)
+    // D-pop7b: a cookie / consent banner is closed with its most private choice before the AI reads the page; any ordinary
+    // pop-up is closed when it covered the last act's target or the last failed step was about a pop-up.
+    if (snap && !tr.batch && !tr.extend) {
+      const asked = !!l.occluded || (!!tr.lastError && POPUP_STEP.test(lastIntent(tr)));
+      l.occluded = undefined;
+      if (await closePopup(l, snap, asked ? "asked" : "consent")) return;
+    }
     if (tr.tries >= MAX_TRIES) return !snap ? noSite(l, lastIntent(tr)) : humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
 
     // B1: a page that is still loading (fewer than 2 controls) gets no AI call. Code waits and looks again (back-off);
@@ -925,6 +945,52 @@ async function ladderStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promi
   return out === "again" ? "again" : "sent";
 }
 
+/** D-pop7b: pop-up closes code tries in one run (a site that keeps opening new ones goes on to the explorer / the owner). */
+const POPUP_MAX = 8;
+
+/**
+ * D-pop7b (live run 7, weather-hyderabad: "A pop-up blocks the page. Close it in the tab"): code closes an ordinary pop-up
+ * itself with its most private choice (popup.ts: Reject all / Necessary only, else Close / X / No thanks), as code's own
+ * act (never saved, never a model try, never a gate control). `consent`: a cookie / consent banner on any page; `asked`:
+ * the AI's step or the failed act was about a pop-up, or a pop-up covered the target. true = the press was sent.
+ */
+async function closePopup(l: Live, snap: Snapshot, mode: PopupMode): Promise<boolean> {
+  if (l.prefix || isGatePage(snap)) return false;
+  const pick = pickPopupClose(snap, mode);
+  if (pick.do !== "press" || scanGates(snap).controls.has(pick.el.id)) return false;
+  // Once per control per page load: a new address (the same banner comes back on the next page) may get it again.
+  if (l.popupPath !== snap.url_path) { l.popupPath = snap.url_path; l.popupTried = new Set(); }
+  const tried = (l.popupTried ??= new Set());
+  const key = `${snap.page_sig}|${pick.el.role}:${pick.el.label ?? ""}`;
+  if (tried.has(key) || (l.popupPresses ?? 0) >= POPUP_MAX) return false;
+  tried.add(key);
+  l.popupPresses = (l.popupPresses ?? 0) + 1;
+  console.log(`training: run ${l.runId} closing a pop-up (${pick.kind}${pick.consent ? ", consent" : ""}, ${mode})`); // kinds only, no page text
+  l.popup = true;
+  l.popupNote = popupClosedNote(pick.el.label ?? "Close", pick.consent);
+  try {
+    return (await decide(l, snap, { op: "CLICK", target_id: pick.el.id, reason: "close a pop-up" })) === "done";
+  } finally {
+    if (l.popup) { l.popup = undefined; l.popupNote = undefined; } // not sent (refused before send): no note left behind
+  }
+}
+
+/**
+ * D-pop7b: before a step about a pop-up goes to the owner: code closes it, else (an ordinary pop-up code found no safe close
+ * for) the explorer is told once that a pop-up is no reason to stop. A login / payment / captcha / bot-check pop-up stays the
+ * owner's. true = handled (an act was sent or the explorer is asked again).
+ */
+async function popupBeforeHuman(l: Live, snap: Snapshot | undefined, intent: string): Promise<boolean> {
+  if (!snap || !POPUP_STEP.test(intent)) return false;
+  if (await closePopup(l, snap, "asked")) return true;
+  if (l.popupIgnored || pickPopupClose(snap, "asked").do === "user") return false;
+  l.popupIgnored = true;
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.lastError = POPUP_IGNORE_NOTE; tr.tries = Math.min(tr.tries, MAX_TRIES - 1); tr.ladder = undefined; dropBatch(tr); }));
+  l.snap = undefined; // a fresh look, then the explorer is asked again with the note
+  askSnapshot(l);
+  return true;
+}
+
 /** Live run 7 (ti-drag): the drop fact still stands: the last checked act was a DRAG and no step was saved after it. */
 const dropStands = (l: Live, tr: TrainingLoopState) => !!l.dropped || (l.dropSteps !== undefined && l.dropSteps === tr.steps.length);
 
@@ -1062,6 +1128,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
         return true;
       }));
       if (graced) return "again";
+      // D-pop7b: STUCK on an ordinary pop-up: code closes it at once (no re-ask, no owner).
+      if (POPUP_STEP.test(intent) && (await closePopup(l, snap, "asked"))) return "done";
       // CORE3-A2 (plan row 3): STUCK enters the ladder, not the human: one fresh look and a re-ask (full table, the
       // note that several fitting elements are not a reason to stop), then the human.
       // Two or more rows tagged only [starts with session.x] (the "Ram" of Ramesh and Ramya) are the user's pick (D-rev9(4)): no re-ask.
@@ -1188,7 +1256,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   }
   // CORE3-A2: a rung of the retry ladder is code's own act (its other way is the same TYPE as the one just before), so the
   // loop guard, which stops the MODEL repeating itself, does not apply to it.
-  if (act.op !== "SCROLL" && act.op !== "WAIT" && !l.rung && !l.prefix) {
+  if (act.op !== "SCROLL" && act.op !== "WAIT" && !l.rung && !l.prefix && !l.popup) {
     const guard = await repeatGuard(l, snap, act, el, intent);
     if (guard !== "go") return guard;
   }
@@ -1419,9 +1487,10 @@ async function noSite(l: Live, intent: string) {
  * Sends one act. The act is written as in flight (durable) in the same tx that checks the run is running with no gate
  * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
  */
-async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean; back?: boolean } = {}): Promise<"again" | "done"> {
+async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean; back?: boolean; popup?: boolean } = {}): Promise<"again" | "done"> {
   if (await holdForCheck(l)) return "again"; // lean tab: the check of the last step said no: this act is not sent
   if (l.rung) { o = { ...o, ladder: true }; l.rung = undefined; }
+  if (l.popup) { o = { ...o, popup: true }; l.popup = undefined; }
   // CORE3-A2 (plan row 2): a TYPE into a search box (by the page's markup) is followed by Enter, owned by code. Not a
   // Send: no Yes. The AI never names it.
   const tgt = act.target_id !== undefined ? snap?.els.find((e) => e.id === act.target_id) : undefined;
@@ -1454,7 +1523,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.directAct = undefined;
   l.ownAct = undefined;
   const direct: { url?: string } = {};
-  const post = o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
+  const post = o.popup ? undefined : o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
   let planItem: string | undefined;
   let sentId: string | undefined;
   // #12 (D-cc1): the AI named the login's user name: it comes from the source that wins (vault or password manager),
@@ -1498,6 +1567,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
         ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
         ...(a.submit ? { submit: true as const } : {}), ...(search && tgt?.role === "button" ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
+        ...(o.popup ? { popup: true as const } : {}),
       };
       planItem = ls.plan?.[ls.planDone ?? 0];
       sentId = id;
@@ -1834,6 +1904,7 @@ async function settleAct(l: Live, after: Snapshot) {
   const stepNow = flying ? stepIdOf(flying.nextNo) : undefined;
   const noEffect = flying?.inFlight?.op === "CLICK" && !!r && (r.failure === "no_effect"
     || (r.ok && ["none", "unsettled"].includes(clickEffect(before, after, r.check, { search: isSearchSubmit(before?.els.find((e) => e.id === flying.inFlight!.targetId)) }))));
+  l.occluded = r?.failure === "occluded" || undefined; // D-pop7b: a cover over the target: the next look closes a pop-up first
   const downloaded = !!stepNow && noEffect && (await fileArrived(l.userId, l.runId, stepNow, undefined, { since: flying!.inFlight!.sentAt ?? Date.now(), slotted: true }));
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
@@ -1852,6 +1923,15 @@ async function settleAct(l: Live, after: Snapshot) {
       // fix7 (MED-1): never over a page or field error the click showed (r.check.new_error)
       const viaFile = downloaded && inf.op === "CLICK" && !verdict.pass && !r?.check?.new_error && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
       if (viaFile) verdict = { pass: true };
+      // D-pop7b: code's own press that closed an ordinary pop-up: never a saved step (the pop-up may not come back on the
+      // next run), never a model try. It worked: the explorer is told and goes on. It did nothing: the explorer is told too.
+      if (inf.popup) {
+        tr.batch = undefined;
+        if (verdict.pass) { tr.tries = 0; tr.ladder = undefined; tr.lastError = (l.popupNote ?? popupClosedNote("Close", false)).slice(0, 300); }
+        else tr.lastError = `Code pressed the pop-up's close control, but the page did not change. ${POPUP_IGNORE_NOTE}`.slice(0, 300);
+        l.popupNote = undefined;
+        return;
+      }
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.
       const post = asPost(inf.post);
@@ -2853,6 +2933,7 @@ async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
   const refusal = !o.load && l.snap ? handOffRefusal(l, l.snap) : undefined;
   if (refusal) return siteRefused(l, refusal);
+  if (!o.load && (await popupBeforeHuman(l, l.snap, intent))) return; // D-pop7b: an ordinary pop-up is closed by code, not the owner
   await db(l, async (t) => { await endCover(t, l.runId); await updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }); }); // EXT: the owner is asked, so no one-Yes cover goes on
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
