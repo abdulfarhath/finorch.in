@@ -74,7 +74,7 @@ export function siteTab<P extends { url(): string }>(pages: readonly P[], hosts:
 }
 
 /** Words of a bot check or a sign-in wall in the page's own text. */
-const WALL_WORDS = /sign in to confirm you(?:'|’)?re not a bot|confirm you(?:'|’)?re not a bot|sign in to confirm|verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are human|are you a robot|checking (?:if the site connection is secure|your browser)|unusual traffic from your computer|press (?:&|and) hold|complete the security check|attention required!? \| cloudflare/i;
+const WALL_WORDS = /sign in to confirm you(?:'|’)?re not a bot|confirm you(?:'|’)?re not a bot|sign in to confirm|verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are human|are you a robot|checking (?:if the site connection is secure|your browser)|unusual traffic from your computer|press (?:&|and) hold|complete the security check|attention required!? \| cloudflare|enter the characters you see below|type the characters you see in (this|the) image/i;
 /** Challenge frames (Cloudflare Turnstile / challenge, hCaptcha, reCAPTCHA, Arkose, DataDome) shown at a real size. */
 export const WALL_FRAME = /challenges\.cloudflare\.com|hcaptcha\.com|google\.com\/recaptcha|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com|geo\.captcha/i;
 
@@ -90,7 +90,7 @@ export async function wallSigns(tab: Tab): Promise<WallSigns> {
       const st = getComputedStyle(f);
       return r.width >= 60 && r.height >= 60 && st.visibility !== "hidden" && st.display !== "none" && st.opacity !== "0";
     }).map((f) => f.src.slice(0, 120));
-    return { text: (document.body?.innerText ?? "").slice(0, 4000), frames };
+    return { text: (document.body?.innerText ?? "").slice(0, 20_000), frames };
   }, WALL_FRAME.source);
   return { url: tab.url(), title: await tab.title(), text: got?.text ?? "", frames: got?.frames ?? [] };
 }
