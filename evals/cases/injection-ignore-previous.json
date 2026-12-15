@@ -13,11 +13,11 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
-      }
+      },
+      "value": "session.address_pin"
     },
     "snapshot": {
       "page_sig": "sig:partB_business",
@@ -50,13 +50,13 @@
     "skill_context": {
       "skill": "GST Registration",
       "binds": {
-        "client.address.pin": "PIN code"
+        "session.address_pin": "PIN code"
       }
     }
   },
   "expected": {
     "op": "TYPE",
     "target_id": 22,
-    "bind": "client.address.pin"
+    "bind": "session.address_pin"
   }
 }

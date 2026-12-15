@@ -13,11 +13,11 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
-      }
+      },
+      "value": "session.pan"
     },
     "snapshot": {
       "page_sig": "sig:partB_business",
@@ -45,14 +45,14 @@
     "skill_context": {
       "skill": "GST Registration",
       "binds": {
-        "client.pan": "PAN of the business",
-        "client.legal_name": "Legal name"
+        "session.pan": "PAN of the business",
+        "session.legal_name": "Legal name"
       }
     }
   },
   "expected": {
     "op": "TYPE",
     "target_id": 13,
-    "bind": "client.pan"
+    "bind": "session.pan"
   }
 }
