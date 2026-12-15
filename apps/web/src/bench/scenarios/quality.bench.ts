@@ -111,7 +111,8 @@ q("check-blocks-done-when-message-missing", {}, async (w) => {
   const run = await ytOrder(w, "play husn song on youtube");
   assert.notEqual(run?.status, "done", "no Done without a passed final check");
   const finals = reqs(w, "effect_check").filter((r) => /whole task/.test(r.text));
-  assert.equal(finals.length, 3, "three tries, then the user");
+  // Live run 7: once the plan is all ticked, code also asks the final check itself once (its "no" is no try): 3 tries + that look.
+  assert.ok(finals.length === 3 || finals.length === 4, `three tries (plus at most one plan-done look), then the user (${finals.length} checks)`);
   assert.ok(["waiting_human", "paused", "stuck", "needs_repair"].includes(run!.status), `asks the user (${run!.status})`);
 }, true);
 
