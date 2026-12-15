@@ -113,3 +113,10 @@ test("an edited draft's press is held for exactly those words and is taken ONCE 
   assert.equal(takeDraftPress("run-y", "session.message", "hi", 11 * 60_000), undefined, "an old press expires");
   dropDraftPress("run-x");
 });
+
+test("the brain's line of a draft card names neither the recipient nor any word of the message", async () => {
+  const { cardLine } = await import("../brain/context");
+  const c = draftCard({ runId: "r1", gateId: "g1", pageSig: SIG, site: "web.whatsapp.com", to: "Chinnu Rao", body: "my salary slip is attached", names: { body: "session.message", to: "session.contact" } });
+  const line = cardLine(c);
+  for (const v of ["Chinnu", "salary", "slip"]) assert.ok(!line.includes(v), `${v} not in: ${line}`);
+});

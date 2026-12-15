@@ -87,11 +87,13 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
   assert.deepEqual(callers, [
     "apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts", // prepare copy: refuses a secret (below)
     "apps/web/src/lib/connections/server.ts", // C1 (D-conn1): a connector send tool's value, typed by code: refuses a secret (below)
+    "apps/web/src/lib/engine/gate-card-write.ts", // panel spec 4: the draft card shows the user's own message on their card: refuses a secret (below)
     "apps/web/src/lib/engine/loop.ts", // D-stop: the replay's login fill (secret_fill only, below)
     "apps/web/src/lib/engine/swapin.ts", // replay swap-in: refuses a secret bind (below); training's valueToType
     "apps/web/src/lib/engine/training.ts", // the AI's TYPE (never a secret name) and the login fill (secret_fill only)
     "apps/web/src/lib/workflows/scope.ts", // D-wf1: a workflow block's value by name, read by code: refuses a secret (below)
   ]);
+  assert.match(src("apps/web/src/lib/engine/gate-card-write.ts"), /if \(!isSessionValueName\(name\) \|\| isSecretName\(name\)\) return null;\n\s*return valueToType/);
   assert.match(src("apps/web/src/lib/workflows/scope.ts"), /if \(!isSessionValueName\(name\) \|\| isSecretName\(name\)\) return null;\n\s*const v = await readValueForTyping/);
   assert.match(src("apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts"), /isSecretName\(bind\)/);
   assert.match(src("apps/web/src/lib/engine/swapin.ts"), /isSecretName\(bind\)\) throw new SwapInError/);

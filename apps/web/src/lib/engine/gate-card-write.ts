@@ -14,6 +14,7 @@ import type { DraftPart } from "../../components/templates/gate-card-schemas";
 import { settleGateCards } from "../cards/gate-card-state";
 import { approvalCard, draftCard, isDraftGate } from "./gate-cards";
 import { takeDraftPress } from "./draft-press";
+import { isSecretName, isSessionValueName } from "@orchesh/shared";
 import { valueToType, type ValueScope } from "./swapin";
 
 export type GateCardArgs = {
@@ -46,9 +47,15 @@ export async function writeGateCard(t: Tx, a: GateCardArgs): Promise<{ draft: bo
 }
 
 async function draftOf(t: Tx, a: GateCardArgs, n: DraftPart["names"]): Promise<{ to: string; subject?: string; body: string } | undefined> {
-  const body = await valueToType(t, a.scope, n.body);
+  const body = await cardValue(t, a.scope, n.body);
   if (!body?.trim()) return undefined;
-  const to = n.to ? await valueToType(t, a.scope, n.to) : null;
-  const subject = n.subject ? await valueToType(t, a.scope, n.subject) : null;
+  const to = n.to ? await cardValue(t, a.scope, n.to) : null;
+  const subject = n.subject ? await cardValue(t, a.scope, n.subject) : null;
   return { to: to ?? "", body, ...(subject !== null ? { subject } : {}) };
+}
+
+/** M12 J4: a draft card shows the user's own message values, never a secret (a password name reads as nothing here). */
+async function cardValue(t: Tx, scope: ValueScope, name: string): Promise<string | null> {
+  if (!isSessionValueName(name) || isSecretName(name)) return null;
+  return valueToType(t, scope, name);
 }
