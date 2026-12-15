@@ -393,7 +393,11 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false,
     n.children.forEach((c, i) => walk(c, out, quiet, layer, next(i), keys, drag));
     return;
   }
-  const role = roleOf(n);
+  const own = roleOf(n);
+  // Live runs 5 and 6 (gh-file, every level): GitHub's code view keeps an EMPTY `role="alert"` live region on the page (a
+  // screen-reader announcer, `&nbsp;` only). Read as an error, it made the run refuse every DONE ("the page shows 1 error")
+  // with package.json open. An alert with no text says nothing: it is no error, and what it holds is read as usual.
+  const role = own === "error" && !norm(n.label || deepText(n)) ? undefined : own;
   if (role) {
     const field = FIELD_ROLES.has(role);
     const name = field ? (ariaItem(n) ? n.label || deepText(n) : n.label ?? "")
