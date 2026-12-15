@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agents, asc, chatHead, currentChatId, inArray, NEW_CHAT_NAME, runs } from "@orchesh/db";
+import { agents, asc, chatHead, chatReactions, currentChatId, inArray, NEW_CHAT_NAME, runs } from "@orchesh/db";
 import { DECK_TERMS } from "@orchesh/shared";
 import { waitingAsk } from "@/lib/chat-answer";
 import { extensionId } from "@/lib/extension-id";
@@ -26,6 +26,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const head = (asked ? await chatHead(tx, asked) : null) ?? await newestHead(tx);
     const chatId = head?.id ?? null;
     const thread = chatId ? await loadThread(tx, chatId) : [];
+    // Panel feature 2: the caller's 👍 / 👎 in this chat (RLS: own rows only).
+    const reactions = Object.fromEntries((chatId ? await chatReactions(tx, chatId) : []).map((r) => [r.messageId, r.vote]));
     // M9 H4: the status of the runs that your-turn and other-chat cards name (RLS: only the caller's runs), so a used
     // card shows one quiet line instead of live buttons (chat/groups.ts quietCards).
     const ids = cardRunIds(thread);
@@ -41,7 +43,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
     // `chatId` goes to the page only when it is not the newest chat (the default of every action).
     const skills = saved.map((s) => ({ subagentId: s.subagentId, name: s.name, agentName: s.agentName, palette: s.palette }));
-    return { thread, runStatus, skills, agents: agentList, waiting, suggestions, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
+    return { thread, reactions, runStatus, skills, agents: agentList, waiting, suggestions, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
   });
   return (
     <Chat
@@ -56,6 +58,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       title={data.title}
       fill={fill}
       skills={data.skills}
+      reactions={data.reactions}
     />
   );
 }

@@ -10,6 +10,8 @@ import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
 import { LivePanel, type PanelSkill } from "@/components/chat/LivePanel";
+import { Reactions } from "@/components/chat/Reactions";
+import { takesReaction, type Vote } from "@/components/chat/reaction-bar";
 import { PanelRight } from "lucide-react";
 import { ChatHeaderIcons } from "@/components/shell/ChatHeaderIcons";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
@@ -58,7 +60,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], chatId, title, fill, skills = [],
+  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], chatId, title, fill, skills = [], reactions = {},
 }: {
   thread: ThreadMessage[];
   /** M9 H4: status of the runs named by your-turn and other-chat cards (page.tsx); a used card goes quiet. */
@@ -78,6 +80,8 @@ export function Chat({
   fill?: string;
   /** Saved skills (approved), for the live panel's idle agent graph. */
   skills?: PanelSkill[];
+  /** Panel feature 2: the caller's 👍 / 👎 per agent message id (page.tsx). */
+  reactions?: Readonly<Record<string, Vote>>;
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
   useEffect(() => { if (fill) orderRef.current?.fill(fill); }, [fill]);
@@ -349,6 +353,7 @@ export function Chat({
                       )}
                     <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
                   </div>
+                  {takesReaction(m) && <Reactions messageId={m.id} vote={reactions[m.id] ?? null} onError={(e) => setStatus(e, true)} />}
                 </div>
               ),
             )}

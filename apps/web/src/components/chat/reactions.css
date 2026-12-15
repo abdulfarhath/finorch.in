@@ -1,0 +1,11 @@
+/* Panel feature 2: 👍 / 👎 under an agent message: small, quiet until hovered or pressed. */
+.msg-react { display: inline-flex; gap: var(--space-2xs); margin-top: var(--space-2xs); }
+.msg-react__btn {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 var(--space-2xs);
+  border: var(--rule-hair) solid transparent; border-radius: var(--radius-pill); background: transparent; font: inherit; font-size: var(--text-sm);
+  cursor: pointer; opacity: 0.55; transition: opacity var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+}
+.msg-react__btn:hover, .msg-react__btn[aria-pressed="true"] { opacity: 1; }
+.msg-react__btn[aria-pressed="true"] { border-color: var(--color-rule-2); background: color-mix(in oklab, var(--color-accent) 10%, transparent); }
+.msg-react__btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; opacity: 1; }
+.msg-react__btn:disabled { cursor: default; }
