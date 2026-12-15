@@ -55,10 +55,14 @@ test("mustStop: a gov SUBMIT pauses with the toggle on; the toggle off or an ord
   assert.equal(mustStop("SUBMIT", BANK, ORDERED), false);
 });
 
-test("mustStop: a Send on a WhatsApp-like host never pauses, toggle on or off", () => {
-  assert.equal(mustStop("SUBMIT", WA, ON), false);
-  assert.equal(mustStop("SUBMIT", WA, OFF), false);
-  assert.equal(mustStop("SUBMIT", { page: "mail.google.com", more: ["localhost:3100"] }, ON), false);
+// Panel spec 4 (owner, 15 Dec 2026) replaces D-stop's "a WhatsApp Send never pauses": a message to another person always waits for
+// the draft card's own Send (toggle off and order words too), so the agent never sends it.
+test("mustStop: a Send on a mail or chat app always stops for the draft card, toggle on or off, ordered or not", () => {
+  assert.equal(mustStop("SUBMIT", WA, ON), true);
+  assert.equal(mustStop("SUBMIT", WA, OFF), true);
+  assert.equal(mustStop("SUBMIT", WA, ORDERED), true);
+  assert.equal(mustStop("SUBMIT", { page: "mail.google.com", more: ["localhost:3100"] }, ON), true);
+  assert.equal(mustStop("SUBMIT", { page: "shop.example.com" }, ON), false, "an ordinary site's Submit is still pressed by code");
 });
 
 test("mustStop: PAYMENT, DSC and EVC pause on every site, even with the toggle off and \"pay it\" ordered", () => {

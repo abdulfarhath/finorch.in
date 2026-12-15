@@ -108,6 +108,9 @@ import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
+import { writeGateCard } from "./gate-card-write";
+import { draftNames, isDraftGate } from "./gate-cards";
+import { settleGateCards } from "../cards/gate-card-state";
 import { pickSendControl } from "./send-pick";
 import { approveTargetOf } from "./step-saver";
 import { fileArrived } from "./step-file";
@@ -2027,6 +2030,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
   let freeGate = false; // D-free: coverGate was opened by free mode (approved by code, no card)
+  let draftGate: string | undefined; // panel spec 4: a draft card waits for its own Send (the panel offers no approve)
+  let draftPressed = false; // panel spec 4: coverGate is the user's Send on the edited draft (typed again, now sent once)
   // D-stop (15 Dec, owner): the FIXED stop list (lib/stop-policy.ts) decides, not the model and not free mode. A Send / Submit / File
   // is pressed by code (no card) unless the page is a stop site (government portal, net banking, unknown host) with the owner's
   // "Stop before final submit" ON and the order not naming the act. PAYMENT / DSC / EVC and a payment host always stop.
@@ -2065,7 +2070,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen ?? (tr.gate?.kind === "SUBMIT" ? tr.gate.seen : undefined), handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),
       };
       if (kind === "SUBMIT") tr.declinedSig = undefined;
-      review = !free && kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0; // D-free: no field-review card
+      // D-free: no field-review card. Panel spec 4: a Send on a mail / chat app shows its words on the draft card (that is the review).
+      review = !free && kind === "SUBMIT" && !isDraftGate(kind, l.host, target) && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
       tr.phase = review ? "review" : "gate";
     });
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
@@ -2113,8 +2119,22 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         coverGate = gate.id; // the owner's one Yes covers this Send: no card to answer, no panel button; its own audit row below
         return;
       }
-      await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site, words && rp ? { count: rp.count, ...words } : undefined), l.runId);
-      approveGate = gate.id;
+      // EXT: the loop's one question for N sends keeps its own card ([Yes, N] [one at a time] [No]).
+      if ((words && rp) || !/^[0-9a-f]{16}$/.test(g.sig)) {
+        await settleGateCards(t, l.runId, "cancelled");
+        await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site, words && rp ? { count: rp.count, ...words } : undefined), l.runId);
+        approveGate = gate.id;
+        return;
+      }
+      // Panel spec 3 + 4: the approval card (this gate, this page), or the draft card for a Send on a mail / chat app.
+      const names = draftNames(cur.training?.steps ?? [], cur.training?.valueRoles);
+      const c = await writeGateCard(t, {
+        runId: l.runId, gateId: gate.id, pageSig: g.sig, kind: "SUBMIT", target: g.target, site, host: l.host, stepNo,
+        ...(names ? { names } : {}), scope: { runId: l.runId }, write: (card) => appendRunCard(t, l.userId, l.sessionId, card, l.runId),
+      });
+      if (c.pressed) { coverGate = gate.id; draftPressed = true; } // the user's Send on the edited draft: sent once, now
+      else if (c.draft) draftGate = gate.id; // only the draft card's Send sends it: no panel approve button
+      else approveGate = gate.id;
       return;
     }
     if (pw && host && g && !g.filled) {
@@ -2145,6 +2165,9 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   if (coverGate) {
     // EXT: a covered Send has no [Yes] card and no panel approve button (no gate id, no focus): the worker only learns the gate is open.
     sendToRun(l.runId, { t: "gate", gate: kind });
+  } else if (draftGate) {
+    sendToRun(l.runId, { t: "gate", gate: kind, gate_id: draftGate, draft: true }); // panel spec 4: the panel points to the chat's card
+    if (o.announce) sendToRun(l.runId, { t: "focus_tab" });
   } else if (!review && o.announce) {
     sendToRun(l.runId, approveGate ? { t: "gate", gate: kind, gate_id: approveGate, approve: true } : { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
@@ -2154,7 +2177,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     const frame = await db(l, async (t) => {
       const c = await approveCheck(t, l.runId, coverGate!);
       if (!c.ok) return null;
-      if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${STOP_DETAIL}: gate ${coverGate}`.slice(0, 200));
+      if (draftPressed) await auditAs(t, { userId: l.userId, actor: "user" }, "run.approve_click", l.runId, `the draft card's Send (edited words, typed again): gate ${coverGate}`.slice(0, 200));
+      else if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${STOP_DETAIL}: gate ${coverGate}`.slice(0, 200));
       else await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
       return c.frame;
     });
@@ -2411,6 +2435,8 @@ async function onApproved(l: Live, ok: boolean) {
     });
     const r = await closeGate(t, l.runId);
     await endCover(t, l.runId); // EXT: the page is not as it was: the one Yes for the loop is over
+    // Panel spec 3: the pressed card is cancelled in place (nothing was pressed); the run asks again with a new card.
+    await settleGateCards(t, l.runId, "cancelled");
     // D-stop5: a code press asks nothing: the run looks again and presses when the explorer clicks it again.
     await appendRunCard(t, l.userId, l.sessionId, textCard(g.auto ? lookAgainWords(target) : reaskWords(target)), l.runId);
     return r;
@@ -2551,8 +2577,10 @@ async function gateChecked(l: Live, snap: Snapshot) {
       tr.tries = 0;
       tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
     });
+    // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed).
+    const carded = g0.kind === "SUBMIT" ? await settleGateCards(t, l.runId, "done") : 0;
     // D-stop5: the act is said once it happened and the page was looked at: the extension pressed it (`clicked`) and the step is saved.
-    if (g0.kind === "SUBMIT" && g0.clicked && g0.target) await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(g0.target)), l.runId);
+    if (g0.kind === "SUBMIT" && g0.clicked && g0.target && !carded) await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(g0.target)), l.runId);
     await moveTo(l, t, S.running);
   });
   const now = await current(l);
@@ -2624,7 +2652,11 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
     // D-rev36: a Send that is not on the page (WhatsApp hides it while the box is empty): [Yes] cannot click it, so the line
     // says to send it in the tab.
     const shown = !snap || snap.els.some((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.key === target.key));
-    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", shown ? controlWords(target) : undefined, kind === "unknown")), l.runId));
+    await db(l, async (t) => {
+      // Panel spec 4: the card says it was not done and keeps the draft; the gate is asked again with a new card below.
+      await settleGateCards(t, l.runId, "failed", { note: kind === "send" ? "Not sent: I do not see the message in the chat. Your draft is kept." : "Not done: I do not see it done on the page." });
+      await appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", shown ? controlWords(target) : undefined, kind === "unknown")), l.runId);
+    });
     return void await openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
   }
   await db(l, async (t) => {

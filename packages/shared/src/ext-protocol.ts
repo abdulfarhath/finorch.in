@@ -151,6 +151,11 @@ export const zServerFrame = z.discriminatedUnion("t", [
      */
     gate_id: z.string().min(1).max(64).optional(),
     approve: z.literal(true).optional(),
+    /**
+     * Panel spec 4: this SUBMIT gate is a message to another person with a draft card in the chat. Only that card's Send sends it
+     * (with the user's edits): the side panel shows no approve button, it points to the chat.
+     */
+    draft: z.literal(true).optional(),
   }),
   z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
   /** Fix allow-loop: a site rule was confirmed during the run (free-mode auto-allow, a card): the extension reads its allow-list again. */
