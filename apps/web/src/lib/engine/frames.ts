@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { zFieldState, zListKey, zShot, zTraceRole } from "@orchesh/shared";
-import { looksLikeValue, type Snapshot } from "@orchesh/snapshot";
+import { looksLikeValue, SNAP_MAX_ELS, SNAP_MAX_HASHES, type Snapshot } from "@orchesh/snapshot";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
 const zText = z.string().max(200);
@@ -65,9 +65,9 @@ const zEl = z.strictObject({
 export const zSnapshot: z.ZodType<Snapshot> = z.strictObject({
   page_sig: zHash,
   url_path: z.string().max(2048),
-  els: z.array(zEl).max(5000),
+  els: z.array(zEl).max(SNAP_MAX_ELS), // the snapshotter cuts to this itself (core.ts capRaws)
   /** Server-only input for the static text counter; never passed to toTable() or the AI. */
-  text_hashes: z.array(zHash).max(20_000),
+  text_hashes: z.array(zHash).max(SNAP_MAX_HASHES),
 });
 
 /** Raw snapshot frame: the snapshot plus the extra top-level `epoch` (freshness token for the next `do`). */

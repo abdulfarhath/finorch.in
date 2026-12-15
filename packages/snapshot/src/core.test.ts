@@ -1,7 +1,7 @@
 // Tests for the stable key in the value-blind snapshot (loop 3.2, specs/SPEC-1-flowprint.md milestone 3).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escapeTags, fnv64, fnv64Prefixes, snapshot, toBudgetTable, toTable, type Snapshot, type SnapNode } from "./core.ts";
+import { escapeTags, fnv64, fnv64Prefixes, SNAP_MAX_ELS, SNAP_MAX_HASHES, snapshot, toBudgetTable, toTable, type Snapshot, type SnapNode } from "./core.ts";
 
 const node = (tag: string, extra: Partial<SnapNode> = {}): SnapNode => ({ tag, attrs: {}, text: "", children: [], ...extra });
 const page = (...children: SnapNode[]): SnapNode => ({ tag: "body", attrs: {}, text: "", children });
@@ -134,4 +134,19 @@ test("C6: a new element or a dialog row is shown even when it lies off screen", 
   const hit = toBudgetTable(s, 7_000, { fresh: new Set([s.els.find((e) => e.label === "Far heading 0")!.id]), gone: 0, newPage: false }).text;
   assert.match(hit, /Far heading 0/, "priority rows are never cut");
   assert.doesNotMatch(hit, /Far heading 1/);
+});
+
+// Live run 6 (docs-three-pages: nodejs.org/docs/latest/api/fs.html): over 5000 elements, every snapshot was refused by the
+// server's frame schema and the run sat on "On it. My plan:". The snapshot now stays in the frame limits, keeping controls.
+test("a huge page stays inside the frame limits: controls and headings kept, extra text and links cut from the end", () => {
+  const many = Array.from({ length: 6000 }, (_, i) => node(i % 2 ? "a" : "p", { text: `entry number ${i}`, attrs: i % 2 ? { href: `/x${i}` } : {} }));
+  const r = snapshot(page(node("h1", { text: "File system" }), ...many, node("input", { label: "Search" }), node("button", { text: "Next page" })), { url: URL });
+  const s = r.snapshot;
+  assert.equal(s.els.length, SNAP_MAX_ELS);
+  assert.equal(r.refs.length, s.els.length, "refs stay aligned with the ids");
+  assert.ok(s.els.every((e, i) => e.id === i), "ids are positions");
+  assert.equal(s.els[0]?.role, "heading");
+  assert.equal(s.els.at(-1)?.role, "button", "the control at the end of the page is kept");
+  assert.equal(s.els.at(-2)?.role, "textbox");
+  assert.ok(s.text_hashes.length <= SNAP_MAX_HASHES);
 });

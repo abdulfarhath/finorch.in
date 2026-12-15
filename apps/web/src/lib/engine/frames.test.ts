@@ -38,3 +38,15 @@ test("live run 5: a frame's raw_doc flag (a JSON / text tab) is read; a bad valu
   assert.equal(odd.data.raw_doc, undefined);
   assert.equal(zSnapshotFrame.safeParse(frame).data?.raw_doc, undefined);
 });
+
+// Live run 6 (docs-three-pages, nodejs.org fs.html): a page over 5000 elements was refused here on every look, and the run
+// waited with no word. The snapshotter now cuts to the frame's own limits, so such a page is accepted.
+test("run 6: a snapshot of a huge reference page is accepted (the snapshotter keeps to the frame limits)", async () => {
+  const { snapshot } = await import("@orchesh/snapshot");
+  const kids = Array.from({ length: 7000 }, (_, i) => ({ tag: i % 2 ? "a" : "p", attrs: i % 2 ? { href: `/x${i}` } : {}, text: `entry number ${i}`, children: [] }));
+  const root = { tag: "body", attrs: {}, text: "", children: [...kids, { tag: "button", attrs: {}, text: "Next", children: [] }] };
+  const snap = snapshot(root, { url: "https://nodejs.org/docs/latest/api/fs.html" }).snapshot;
+  const p = zSnapshotFrame.safeParse({ epoch: 1, host: "nodejs.org", snapshot: snap });
+  assert.ok(p.success, p.success ? "" : JSON.stringify(p.error.issues[0]?.path));
+  assert.equal(p.data.snapshot.els.at(-1)?.role, "button");
+});

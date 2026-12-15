@@ -433,8 +433,9 @@ export function urlPattern(url: string): string {
 
 /** Builds the value-blind snapshot. Page signature = hash of URL pattern + unique (control role, label) pairs (docs/04 §3). */
 export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotResult<R> {
-  const raws: Raw<R>[] = [];
-  walk(root, raws, false);
+  const all: Raw<R>[] = [];
+  walk(root, all, false);
+  const raws = capRaws(all);
 
   const url_path = urlPattern(opts.url);
   const shape = new Set<string>();
@@ -505,9 +506,28 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
   });
 
   return {
-    snapshot: { page_sig, url_path, els, text_hashes: [...hashes].sort() },
+    snapshot: { page_sig, url_path, els, text_hashes: [...hashes].sort().slice(0, SNAP_MAX_HASHES) },
     refs: raws.map((r) => r.ref),
   };
+}
+
+/**
+ * Live run 6 (docs-three-pages, nodejs.org/docs/latest/api/fs.html): a huge reference page gave more elements than the
+ * server's frame schema takes (5000), so every snapshot of it was refused and the run sat on "On it. My plan:" with no
+ * word. The snapshot itself now stays inside the frame limits: every control, heading and error is kept; past the cap,
+ * free text and links are dropped from the END of the page (the AI table cuts those first anyway). Page order and the
+ * refs stay aligned (ids are positions). The page signature is computed from every control before the cut.
+ */
+export const SNAP_MAX_ELS = 5000;
+/** The frame schema's cap on `text_hashes` (server-only static text counter input). */
+export const SNAP_MAX_HASHES = 20_000;
+const DROPPABLE = new Set<Role>(["text", "link"]);
+function capRaws<R>(raws: Raw<R>[]): Raw<R>[] {
+  if (raws.length <= SNAP_MAX_ELS) return raws;
+  const fixed = raws.reduce((n, r) => n + (DROPPABLE.has(r.role) ? 0 : 1), 0);
+  if (fixed >= SNAP_MAX_ELS) return raws.filter((r) => !DROPPABLE.has(r.role)).slice(0, SNAP_MAX_ELS);
+  let room = SNAP_MAX_ELS - fixed;
+  return raws.filter((r) => !DROPPABLE.has(r.role) || room-- > 0);
 }
 
 /**
