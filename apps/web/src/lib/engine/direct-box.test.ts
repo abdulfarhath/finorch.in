@@ -16,3 +16,11 @@ test("CORE3-B5: a template at the site root never accepts every action", () => {
   assert.equal(directBoxOk(box("/"), "/"), true);
   assert.equal(directBoxOk(box("/orders/search"), "/"), false);
 });
+
+test("owner 15 Dec: the note for the message typed into a search box says the flow and holds no value", async () => {
+  const { MESSAGE_IN_SEARCH_NOTE } = await import("./training");
+  const note = MESSAGE_IN_SEARCH_NOTE("search the chat");
+  assert.match(note, /search for the person, not the message/);
+  assert.match(note, /type the contact name in search, open the chat, then type the message in the message box/);
+  assert.ok(note.startsWith('"search the chat"'), "only the step's own words lead it");
+});

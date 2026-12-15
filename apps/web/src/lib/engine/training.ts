@@ -46,7 +46,7 @@ import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { cleanLabel, fillFromOrder, reapplyOrderValues } from "../order-values";
+import { cleanLabel, fillFromOrder, reapplyOrderValues, type ValueRole } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
@@ -794,11 +794,13 @@ async function directSearchAct(l: Live, snap: Snapshot, undone: readonly string[
   const box = searchBox(snap); // by markup (SnapEl.search), no label word
   const tp = searchTemplateFor(l.host);
   if (!box || !tp.ok || !directBoxOk(box, templatePath(tp.template))) return undefined;
+  if (tr.valueRoles?.[name] === "message") return undefined; // owner 15 Dec: the message is never the search
   const had = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
   // Not in the run yet: look in the order once (the same extraction decide() would do); a value that is not there is the explorer's to ask.
-  if (!had?.filled && (await fromOrder(l, [{ name, label: labelOfName(name) }])).length) return undefined;
+  if (!had?.filled && (await fromOrder(l, [{ name, label: labelOfName(name) }], undefined, { search: true })).length) return undefined;
   const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
-  if (!known?.filled || !known.valid) return undefined;
+  // Owner 15 Dec (bug 3): only a value of THIS order's run goes into a search address (never a profile or another run's value).
+  if (!known?.filled || !known.valid || known.scope !== "run") return undefined;
   return { op: "TYPE", target_id: box.id, value: name, reason: `search the ${name.slice(8).replace(/_/g, " ")}` };
 }
 
@@ -978,6 +980,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     if (isSecretName(name)) return loginGate(l, intent); // D-stop: never typed by the AI: the LOGIN gate opens, code fills it
     // CORE3-VALS: the run id is a built-in for code-written recipe steps; an AI act never types it into a page (code fact).
     if (name === RUN_ID_NAME && !l.prefix) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
+    // Owner 15 Dec: the order's message is never typed into a search box (the contact is searched, then the chat opened).
+    const searchBox = act.op === "TYPE" && !!el && (el.search === true || isSearchBox(el.role, el.label));
+    if (searchBox && !l.prefix && cur.tr.valueRoles?.[name] === "message") { await failTry(l, MESSAGE_IN_SEARCH_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     // #12: a connected password manager may hold the login's user name: code reads it when it types (a miss asks then).
@@ -987,7 +992,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     // CORE2-1 (V-3): the run's own value first. A name the run does not hold yet is looked for in THIS run's order
     // before a profile value is used; a value the run lacks altogether is an ASK, never a block (CARRY_OVER §3).
     if (known?.scope !== "run" && known?.scope !== "built_in") {
-      const left = await fromOrder(l, [{ name, label }], intent);
+      const left = await fromOrder(l, [{ name, label }], intent, { search: searchBox });
       if (left.length && !usable && (await askFor(l, left, intent))) return "done";
     } else if (!usable && (await askFor(l, [{ name, label }], intent))) return "done";
     act = { ...act, value: name };
@@ -1858,14 +1863,17 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
  * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
  * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
  */
-async function fromOrder<T extends { name: string; label: string }>(l: Live, items: T[], why?: string): Promise<T[]> {
+async function fromOrder<T extends { name: string; label: string }>(l: Live, items: T[], why?: string, o: { search?: boolean } = {}): Promise<T[]> {
   const tried = (l.orderTried ??= new Set());
   const todo = items.filter((i) => i.name.startsWith("session.") && !isSecretName(i.name) && !tried.has(i.name)); // J4: a password never goes to the extraction model
   if (!todo.length || !l.goal.trim()) return items;
   for (const i of todo) tried.add(i.name);
   const got = await db(l, async (t) => {
-    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo.map((i) => ({ ...i, why })));
+    // Owner 15 Dec: an item typed into a search box is never filled with the order's message (the AI's role says which piece it is).
+    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo.map((i) => ({ ...i, why })),
+      o.search ? { accept: (x) => x.role !== "message" } : {});
     for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), l.runId);
+    await noteValueRoles(t, l.runId, f);
     return f;
   });
   const done = new Set(got.map((x) => x.name));
@@ -2130,6 +2138,20 @@ const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string 
 export const RUN_ID_NAME = "session.run_id";
 const RUN_ID_NOTE = (intent: string) =>
   `value_not_allowed: "${intent.slice(0, 60)}": the run id is not a value to type on a page. Use a value from the list, or ASK for the one the step needs.`;
+
+/**
+ * Owner 15 Dec ("send hi to <person> on whatsapp" typed "hi" into the contact search): a TYPE of the order's MESSAGE into a
+ * search box. The page never receives it; the note says the flow (names only, no value).
+ */
+export const MESSAGE_IN_SEARCH_NOTE = (intent: string) =>
+  `"${intent.slice(0, 60)}": search for the person, not the message: type the contact name in search, open the chat, then type the message in the message box.`;
+
+/** Owner 15 Dec: who each order value is (person / message / other), by name, kept on the run (TrainingLoopState.valueRoles). Never a value. */
+export async function noteValueRoles(tx: Tx, runId: string, filled: readonly { name: string; role?: ValueRole }[]): Promise<void> {
+  const got = filled.filter((f): f is { name: string; role: ValueRole } => !!f.role);
+  if (!got.length) return;
+  await updateTraining(tx, runId, (tr) => { tr.valueRoles = { ...(tr.valueRoles ?? {}), ...Object.fromEntries(got.map((f) => [f.name, f.role])) }; });
+}
 
 /** M12 J4: the explorer's note when it named a password (ASK or TYPE): code fills it at the login gate. */
 /**
@@ -2873,6 +2895,7 @@ async function correctOrderValues(tx: Tx, runId: string, r: { userId: string; se
     return await tx.transaction(async (sp) => {
       const f = await reapplyOrderValues(sp, { userId: r.userId, sessionId: r.sessionId, runId, runTokenCap: await runTokenCap(sp, r.userId) }, r.goal!, words);
       for (const x of f.changed) await appendRunCard(sp, r.userId, r.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), runId);
+      await noteValueRoles(sp, runId, f.changed);
       return { changed: f.changed, same: f.same, redone: [] };
     });
   } catch (e) {

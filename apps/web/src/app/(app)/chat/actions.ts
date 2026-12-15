@@ -30,7 +30,7 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
 import { correctedWords, hintHasSecret, steerWords, stillWorkingWords } from "@/lib/engine/hints";
-import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRefusedWords, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
+import { abortCurrentStep, attachSendFromWords, declineSubmit, fillLoginNow, humanDone, noteValueRoles, pageLoadAgain, secretsGiven, siteRuleDecided, steerRefusedWords, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
@@ -1658,6 +1658,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // the explorer happens to name them. An AI failure leaves the run as it was (the explorer still asks for a missing one).
   if (!demo && !t.relearn) { // a re-learn fills its values through the skill's own items
     const proposed = await proposeFromOrder(tx, { userId: user.id, sessionId: session.id, runId }, t.taskText);
+    await noteValueRoles(tx, runId, proposed); // owner 15 Dec: who each value is (names and roles only): decide() keeps the message out of a search box
     for (const x of proposed) {
       await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
     }
