@@ -407,6 +407,7 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
+  // shortcut: other providers get two model ids (small / large) and no per-role choice; effort and cache breakpoints are not sent to them — upgrade: a per-role model map and each provider's own reasoning / caching options in Settings
   // D-provider1: another provider takes the user's own model id for the tier. Code's exact pick (quality mode, an
   // Anthropic id) means the large tier there. Anthropic: today's pick exactly. A bench transport is always Anthropic.
   const provider: AiProvider = transport() ? "anthropic" : await activeProvider(ctx);

@@ -32,6 +32,7 @@ export const decodeCallId = (toolUseId: string): { id?: string; sig?: string } =
 
 const TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
 
+// shortcut: tool schemas go to Gemini in its documented OpenAPI subset (if/then, pattern, lengths, non-string enums dropped; zod still checks the answer) — upgrade: send the exact JSON schema once a full-JSON-Schema field for function declarations is confirmed in Gemini's REST reference
 /**
  * A JSON schema in Gemini's Schema subset: type (upper case), description, nullable, enum (strings), properties,
  * required, items, anyOf, minItems / maxItems, minimum / maximum, format (enum / date-time only).
