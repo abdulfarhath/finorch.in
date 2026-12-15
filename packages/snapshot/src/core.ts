@@ -236,7 +236,9 @@ const ARIA_ROLES: Record<string, Role> = {
  * its own; a labelled listbox is an ordinary field of the form).
  */
 const popupLayer = (n: SnapNode<unknown>, role: string | undefined) => role === "menu" || (role === "listbox" && !n.label);
-const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|is-invalid|has-error)(\s|$)/i;
+// Live runs 5 and 6 (demoqa-text): demoqa marks a refused field with "field-error" (red box, no output after Submit); read
+// as a field in error, the explorer sees why Submit did nothing instead of idling on an unchanged page.
+const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|field-error|is-invalid|has-error)(\s|$)/i;
 const SECRET = /password|passcode|otp|one-time|captcha/i;
 
 function roleOf(n: SnapNode<unknown>): Role | undefined {

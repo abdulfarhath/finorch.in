@@ -40,3 +40,25 @@ test("an alert with words is still an error; a blank alert is none", () => {
   assert.equal(blank.els.filter((e) => e.role === "error").length, 0);
   assert.deepEqual(blank.els.map((e) => e.role), ["textbox"]);
 });
+
+// demoqa.com/text-box after Submit with an address demoqa refuses: the email box gets "field-error" (a red border) and the
+// output box stays empty. The field reads as in error, so the explorer is not left looking at an unchanged page.
+const DEMOQA = (emailClass: string) => `
+<div class="text-field-container"><form id="userForm">
+<div id="userName-wrapper"><label class="form-label" id="userName-label">Full Name</label>
+<input autocomplete="off" placeholder="Full Name" type="text" id="userName" class="mr-sm-2 form-control"></div>
+<div id="userEmail-wrapper"><label class="form-label" id="userEmail-label">Email</label>
+<input autocomplete="off" placeholder="name@example.com" type="email" id="userEmail" class="${emailClass}"></div>
+<button id="submit" type="button" class="btn btn-primary">Submit</button></form>
+<div class="border col-md-12 col-sm-12" id="output"></div></div>`;
+
+test("live run 6 (demoqa-text): demoqa's refused email box reads as a field in error", () => {
+  const bad = live(DEMOQA("mr-sm-2 field-error form-control"), "https://demoqa.com/text-box");
+  // The email box is the second text box (its placeholder is an address, so it is named by shape only).
+  const box = (s: typeof bad) => s.els.filter((e) => e.role === "textbox")[1];
+  assert.equal(box(bad)?.state, "error");
+  assert.equal(box(bad)?.label, undefined, "no address-like text as a label");
+  const ok = live(DEMOQA("mr-sm-2 form-control"), "https://demoqa.com/text-box");
+  assert.equal(box(ok)?.state, "empty", "the same box before Submit is no error");
+  assert.ok(!/field-error/.test(toBudgetTable(bad).text), "the class name itself never reaches the table");
+});
