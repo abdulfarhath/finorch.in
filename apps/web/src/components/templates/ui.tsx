@@ -78,6 +78,12 @@ export function Shell({
 export const PrimaryOk = createContext(true);
 
 /**
+ * Calm chat (owner, 15 Dec 2026): true only around the newest message of the chat (Chat.tsx). A plain answer there
+ * that asks a question with known answers shows them as chips; an older one does not (its question is answered).
+ */
+export const LatestOk = createContext(false);
+
+/**
  * M10 I7: an answer said as words: one sentence (or two) and an inline row of small buttons, no title bar, no frame
  * of its own (the chat bubble is the frame). `label` names it for screen readers.
  */

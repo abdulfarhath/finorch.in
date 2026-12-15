@@ -1,13 +1,14 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { Fragment, useId, useState, type CSSProperties, type FormEvent } from "react";
+import { Fragment, useContext, useId, useState, type CSSProperties, type FormEvent } from "react";
+import { ChevronRight } from "lucide-react";
 import type { TemplateAction } from "../actions";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
-import { Btn, type RendererProps } from "../ui";
-import { EXTEND_TERMS, EXTRACT_TERMS, FIND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
+import { Btn, LatestOk, type RendererProps } from "../ui";
+import { CALM_TERMS, EXTEND_TERMS, EXTRACT_TERMS, FIND_TERMS, OTHER_CHAT_TERMS, answerChips, calmText } from "@orchesh/shared";
 import { ListCard } from "./list";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
@@ -23,28 +24,11 @@ function Line({ parts }: { parts: Inline[] }) {
   );
 }
 
-// ---- 3.17 text ----
-// Basic markdown (paragraphs, headings, bullets, numbered lists, small tables, bold, code; links as plain text): ../markdown.ts.
-export function Text({ data, onAction }: RendererProps<TextData>) {
-  const other = data.otherChat;
-  // M12 J3: "No, do this instead" (reject_click) opens a small text box; its words go with the action (steer).
-  // C1 (D-conn1): the connector approve card's "No, do this instead" (reject_tool) opens the same box.
-  const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" | "reject_tool" }> | null>(null);
-  const [words, setWords] = useState("");
-  const insteadId = useId();
-  // EXT (lane X): the end card's name field (the new skill's name); it starts as "<skill> extended".
-  const [newName, setNewName] = useState(`${data.extendResult?.name ?? ""} extended`.trim().slice(0, 40));
-  const sendInstead = (e: FormEvent) => {
-    e.preventDefault();
-    if (!instead) return;
-    const w = words.trim();
-    onAction({ ...instead, ...(w ? { words: w.slice(0, 400) } : {}) });
-    setInstead(null);
-    setWords("");
-  };
+/** Markdown blocks (paragraphs, headings, lists, small tables) as React elements only: no HTML string is ever set. */
+function Blocks({ markdown }: { markdown: string }) {
   return (
-    <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
-      {parseMarkdown(data.markdown).map((b, i) => {
+    <>
+      {parseMarkdown(markdown).map((b, i) => {
         switch (b.t) {
           case "h":
             return <p key={i} className="tpl-title"><Line parts={b.line} /></p>;
@@ -73,6 +57,58 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
             );
         }
       })}
+    </>
+  );
+}
+
+// ---- 3.17 text ----
+// Basic markdown (paragraphs, headings, bullets, numbered lists, small tables, bold, code; links as plain text): ../markdown.ts.
+export function Text({ data, onAction }: RendererProps<TextData>) {
+  const other = data.otherChat;
+  // M12 J3: "No, do this instead" (reject_click) opens a small text box; its words go with the action (steer).
+  // C1 (D-conn1): the connector approve card's "No, do this instead" (reject_tool) opens the same box.
+  const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" | "reject_tool" }> | null>(null);
+  const [words, setWords] = useState("");
+  const insteadId = useId();
+  // EXT (lane X): the end card's name field (the new skill's name); it starts as "<skill> extended".
+  const [newName, setNewName] = useState(`${data.extendResult?.name ?? ""} extended`.trim().slice(0, 40));
+  const sendInstead = (e: FormEvent) => {
+    e.preventDefault();
+    if (!instead) return;
+    const w = words.trim();
+    onAction({ ...instead, ...(w ? { words: w.slice(0, 400) } : {}) });
+    setInstead(null);
+    setWords("");
+  };
+  // Calm chat (owner, 15 Dec 2026): a plain answer (no buttons or other parts) shows one short lead line and the rest
+  // under "details"; the newest one that asks a question with known answers gets them as chips (typing still works).
+  const plainCard = !data.buttons && !other && !data.extract && !data.pageLoad && !data.doneAsk && !data.known && !data.pick
+    && !data.extend && !data.list && !data.extendResult && !data.memory;
+  const calm = plainCard ? calmText(data.markdown) : { lead: data.markdown, rest: null };
+  const latest = useContext(LatestOk);
+  const chips = plainCard && latest ? answerChips(data.markdown) : [];
+  const [chipSent, setChipSent] = useState(false);
+  const sayAll = !!data.buttons?.length && data.buttons.every((x) => x.action.type === "say");
+  return (
+    <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
+      <Blocks markdown={calm.lead} />
+      {calm.rest && (
+        <details className="tpl-more tpl-calm-more">
+          <summary>
+            <ChevronRight aria-hidden="true" size={14} className="tpl-more__icon" />
+            {CALM_TERMS.button.details}
+          </summary>
+          <Blocks markdown={calm.rest} />
+        </details>
+      )}
+      {chips.length > 0 && (
+        <div className="tpl-chips" role="group" aria-label={CALM_TERMS.orType}>
+          {chips.map((c) => (
+            <button key={c} type="button" className="tpl-chip" disabled={chipSent} onClick={() => { setChipSent(true); onAction({ type: "say", text: c }); }}>{c}</button>
+          ))}
+          <span className="tpl-chips__or">{CALM_TERMS.orType}</span>
+        </div>
+      )}
       {other && (
         <div className="btns">
           <Btn
@@ -162,7 +198,14 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
       {data.extendResult && <ExtendResult r={data.extendResult} name={newName} setName={setNewName} onAction={onAction} />}
       {/* M10 I2: the brain's reply buttons (code-made template actions); one small row, the first primary.
           M12 J8: ask_choice options (`say`) are equal answers: none is drawn as the main one. */}
-      {data.buttons && (
+      {data.buttons && sayAll && (
+        <div className="tpl-chips" role="group" aria-label={CALM_TERMS.orType}>
+          {data.buttons.map((b, i) => (
+            <button key={i} type="button" className="tpl-chip" disabled={chipSent} onClick={() => { setChipSent(true); onAction(b.action); }}>{b.label}</button>
+          ))}
+        </div>
+      )}
+      {data.buttons && !sayAll && (
         <div className="btns">
           {data.buttons.map((b, i) => (
             <Btn key={i} primary={i === 0 && b.action.type !== "say"} onClick={() => (b.action.type === "reject_click" || b.action.type === "reject_tool" ? setInstead(b.action) : onAction(b.action))}>{b.label}</Btn>

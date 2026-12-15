@@ -38,3 +38,23 @@ h3 { font-size: var(--text-md); margin: var(--space-sm) 0 var(--space-2xs); colo
 /* CORE2-6 (D-live1): extension version + app build id, small and muted; the update warning in the accent colour. */
 .build-line { margin: 0; font-size: var(--text-xs); overflow-wrap: anywhere; }
 .build-line.is-warn { color: var(--color-accent); }
+/* Calm chat (15 Dec 2026): the chat's problem card and compact step list, same calm look as the app. */
+.xp-problem { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); margin: 0 0 var(--space-sm); }
+.xp-problem .note { margin: 0; }
+.xp-problem__tried { align-self: stretch; padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-input); background: color-mix(in oklab, var(--color-ink) 4%, transparent); }
+.xp-problem__label { margin: 0; font-size: var(--text-xs); color: var(--color-muted); }
+.xp-problem__list { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.xp-problem__list > li::before { content: "· "; color: var(--color-muted); }
+.xp-steps { list-style: none; margin: 0 0 var(--space-sm); padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.xp-step { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.xp-step__mark { flex: none; width: 14px; text-align: center; color: var(--color-muted); }
+.xp-step__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-step.is-done { color: var(--color-muted); }
+.xp-step.is-done .xp-step__mark { color: var(--color-live); }
+.xp-step.is-now { color: var(--color-ink); font-weight: 500; }
+.xp-step.is-now .xp-step__mark::before { content: ""; display: inline-block; width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--color-accent); border-right-color: transparent; animation: xp-spin 800ms linear infinite; }
+.xp-step.is-you, .xp-step.is-you .xp-step__mark { color: var(--color-accent); }
+.xp-step.is-fail .xp-step__mark { color: var(--color-error); }
+.xp-step.is-more { font-size: var(--text-xs); color: var(--color-muted); padding-left: calc(14px + var(--space-xs)); }
+@keyframes xp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .xp-step.is-now .xp-step__mark::before { animation: none; } }

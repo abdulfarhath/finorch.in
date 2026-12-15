@@ -3,14 +3,16 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
-import { DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, STORED_FILES_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { CALM_TERMS, DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, STORED_FILES_TERMS, classifyProblem, problemOf, stepView, type ProblemNext, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
+import type { TemplateAction } from "../actions";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
 import { pickableFiles, pickLabel, slotOfKey, type KeptFile } from "../file-pick";
-import { handoffWords, workingWord } from "../handoff";
+import { handoffWords, siteName, workingWord } from "../handoff";
+import { ProblemCard } from "./problem";
 import { collapseLines, fieldName, maskValue, resultWords, reviewWords, stepLines } from "../say";
 import { missingFooter } from "../missing-footer";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
@@ -43,19 +45,36 @@ function Working({ now }: { now: string | null | undefined }) {
 
 const PLAN_SR: Record<string, string> = { done: "done", now: "working on it", you: "your turn", todo: "to do" };
 
-/** Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn). */
+/**
+ * Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn).
+ * Calm chat (15 Dec 2026): a long plan is compact (stepView): the last 2 done steps, the step now, the next one, and
+ * "+N done" / "+N more" that open the rest.
+ */
 function PlanList({ plan }: { plan: NonNullable<NonNullable<RunProgressData["facts"]>["plan"]> }) {
+  const [all, setAll] = useState(false);
+  const view = stepView(plan.map((it) => ({ text: it.text, state: it.state })), { keepDone: 2, keepTodo: 2 });
+  const compact = !all && plan.length > 5;
+  const shown = compact ? view.items : plan;
+  const hiddenTodo = compact ? plan.length - view.items.length - view.hiddenDone : 0;
   return (
-    <ul className="tpl-plan" aria-label="plan">
-      {plan.map((it, i) => (
-        <li key={i} className={`tpl-plan__item is-${it.state}`}>
-          <span className="tpl-plan__box" aria-hidden="true" />
-          <span className="tpl-plan__text">{it.text}</span>
-          {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
-          <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {compact && view.hiddenDone > 0 && (
+        <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setAll(true)}>{CALM_TERMS.moreDone(view.hiddenDone)}</button>
+      )}
+      <ul className="tpl-plan" aria-label="plan">
+        {shown.map((it, i) => (
+          <li key={i} className={`tpl-plan__item is-${it.state}`}>
+            <span className="tpl-plan__box" aria-hidden="true" />
+            <span className="tpl-plan__text">{it.text}</span>
+            {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
+            <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
+          </li>
+        ))}
+      </ul>
+      {compact && hiddenTodo > 0 && (
+        <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setAll(true)}>+{hiddenTodo} more</button>
+      )}
+    </>
   );
 }
 
@@ -200,6 +219,12 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
   };
+  // Calm chat (owner, 15 Dec 2026): a stuck step or a stop the run waits on (not a gate, no input box) is a small
+  // problem card: title, "What I tried", the next steps; its own words (value-blind, as above) go behind "details".
+  const problemWords = own ? [own] : [];
+  if (data.kind === "OTHER" && !data.needsInput && own && classifyProblem(own) !== "unknown") {
+    return <TurnProblem data={data} lines={problemWords} button={words.button} onAction={onAction} />;
+  }
   // M10 I7 / M12 J5: ONE sentence (handoffWords, by kind) and the buttons inline.
   return (
     <div data-turn={data.runId}>
@@ -236,6 +261,68 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
           </form>
         )}
       </Say>
+    </div>
+  );
+}
+
+/**
+ * Calm chat: what a problem card's button does on a your_turn card. [done] and, for a wait that is not a step, [try
+ * again] are the card's own continue (the run checks the page and goes on); [try again] on a step redoes it
+ * (retry_step); [I'll do it] brings the run's tab to the front ([use this tab] on a held run re-pins it).
+ */
+export function turnNextAction(n: ProblemNext, d: { runId: string; stepNo: number; useTab?: true }): TemplateAction {
+  switch (n) {
+    case "retry": return d.stepNo > 0 ? { type: "run_retry", runId: d.runId } : { type: "continue", runId: d.runId };
+    case "self": return d.useTab ? { type: "use_tab", runId: d.runId } : { type: "focus_tab", runId: d.runId };
+    case "stop": return { type: "run_stop", runId: d.runId };
+    case "fix_key":
+    case "settings": return { type: "open_settings", page: "keys" };
+    case "rules": return { type: "open_settings", page: "rules" };
+    case "done":
+    case "resume": return { type: "continue", runId: d.runId };
+  }
+}
+
+/** Calm chat: what a problem card's button does on an error card (the old card's own actions, M4 W2). */
+export function errorNextAction(n: ProblemNext, d: { runId?: string; stepNo?: number | null }): TemplateAction | null {
+  if (n === "fix_key" || n === "settings") return { type: "open_settings", page: "keys" };
+  if (n === "rules") return { type: "open_settings", page: "rules" };
+  const runId = d.runId;
+  if (!runId) return null;
+  switch (n) {
+    case "resume": return { type: "open_run", runId };
+    case "retry": return { type: "run_retry", runId, fromStep: d.stepNo ?? undefined };
+    case "self": return { type: "take_over", runId };
+    case "stop": return { type: "run_stop", runId };
+    case "done": return { type: "continue", runId };
+  }
+}
+
+/**
+ * Calm chat: the problem card of a your_turn card (a stuck step, a watchdog stop, a setup wait). [done] is the card's
+ * own continue (the hand-off word); [try again] redoes the step (retry_step) or, for a wait that is not a step, checks
+ * again (continue); [I'll do it] brings the tab to the front and then the card waits for [done]; [stop] asks first.
+ */
+function TurnProblem({ data, lines, button, onAction }: { data: YourTurnData; lines: string[]; button: string; onAction: RendererProps<YourTurnData>["onAction"] }) {
+  const [self, setSelf] = useState(false);
+  const site = data.facts?.site ? siteName(data.facts.site) : null;
+  const p = problemOf({ lines, site, stepNo: data.stepNo });
+  const shown = self
+    ? { ...p, hint: CALM_TERMS.hint.self((site ?? "site").replace(/^the /, "")), next: ["done", ...p.next.filter((n) => n === "stop")] as ProblemNext[] }
+    : p;
+  const go = (n: ProblemNext) => {
+    if (n === "self" && !data.useTab) setSelf(true);
+    onAction(turnNextAction(n, data));
+  };
+  return (
+    <div data-turn={data.runId}>
+      <ProblemCard
+        p={shown}
+        label={`${TERMS.gate}: ${shown.title}`}
+        tone="wait"
+        labels={{ done: button, ...(data.useTab ? { self: "use this tab" } : {}) }}
+        onNext={go}
+      />
     </div>
   );
 }
@@ -464,39 +551,48 @@ function RunThumbs({ runId, onAction }: { runId: string; onAction: RendererProps
 }
 
 // ---- 3.11 error ----
-/** M10 I7: one sentence ("Paused: the page … did not load.") and the buttons inline; no state chip, no date line. */
+/**
+ * Calm chat (owner, 15 Dec 2026): a failure or stop as a small problem card (problemOf): a title line, "What I tried",
+ * the next steps with ONE main button (M4 W2: the key fix, else resume, else try again), [stop] asks first, and the
+ * whole message ("Paused: …") with [edit steps] behind "details".
+ */
 export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
   const f = data.facts;
   const where = f?.runLabel
     ? `${f.runLabel} ${f.paused ? "paused" : f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
     : "failed";
   const runId = data.runId;
-  // M4 W2: at most one primary button: the key fix, else resume, else try again.
-  const main = data.code === "KEY_FAILED" ? "key" : runId && f?.paused ? "open" : "retry";
   const lead = f?.paused ? "Paused" : f?.stopped ? "Stopped" : "I could not go on";
+  const p = problemOf({
+    where: "error", lines: [data.message], code: data.code, hasRun: !!runId, paused: !!f?.paused, stopped: !!f?.stopped,
+    canRetry: data.canRetry, stepNo: f?.stepNo ?? null, stepTitle: f?.stepTitle ?? null, retryCount: f?.retryCount ?? 0,
+  });
+  const go = (n: ProblemNext) => {
+    const a = errorNextAction(n, { runId, stepNo: f?.stepNo });
+    if (a) onAction(a);
+  };
   return (
-    <Say
+    <ProblemCard
+      p={{ ...p, details: [] }}
       label={where}
-      actions={
+      tone={f?.paused ? "wait" : "err"}
+      onNext={go}
+      more={
         <>
-          {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}
-          {data.code === "RULE_STOP" && <Btn onClick={() => onAction({ type: "open_settings", page: "rules" })}>open site rules</Btn>}
-          {runId && f?.paused && <Btn primary={main === "open"} onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
-          {runId && data.canRetry && !f?.paused && (
-            <Btn primary={main === "retry"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
-              try again
-            </Btn>
+          <p className="tpl-fine">
+            <span className={f?.paused ? "tpl-lead is-wait" : "tpl-lead is-err"}>{lead}:</span> {data.message}
+            {f && f.retryCount > 0 && ` Tried ${f.retryCount} times.`}
+          </p>
+          {runId && (
+            <div className="btns">
+              <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "edit_steps", runId, stepNo: f?.stepNo ?? undefined })}>
+                {CALM_TERMS.button.editSteps}
+              </button>
+            </div>
           )}
-          {runId && <Btn onClick={() => onAction({ type: "edit_steps", runId, stepNo: f?.stepNo ?? undefined })}>edit steps</Btn>}
-          {runId && <Btn onClick={() => onAction({ type: "take_over", runId })}>take over</Btn>}
         </>
       }
-    >
-      <p className="tpl-wrap">
-        <span className={f?.paused ? "tpl-lead is-wait" : "tpl-lead is-err"}>{lead}:</span> {data.message}
-        {f && f.retryCount > 0 && ` Tried ${f.retryCount} times.`}
-      </p>
-    </Say>
+    />
   );
 }
 

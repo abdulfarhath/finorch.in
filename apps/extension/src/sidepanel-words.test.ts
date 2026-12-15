@@ -51,7 +51,7 @@ function htmlStrings(file: string): string[] {
 
 test("no banned word in the side panel's strings", () => {
   const found = [
-    ...["./sidepanel.ts", "./handoff-words.ts"].flatMap((f) => scriptStrings(f).map((s) => [f, s] as const)),
+    ...["./sidepanel.ts", "./handoff-words.ts", "./panel-view.ts"].flatMap((f) => scriptStrings(f).map((s) => [f, s] as const)),
     ...htmlStrings("../static/sidepanel.html").map((s) => ["sidepanel.html", s] as const),
   ];
   assert.ok(found.length > 150, "the scan reaches the strings");

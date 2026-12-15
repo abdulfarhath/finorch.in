@@ -21,6 +21,8 @@ import {
 import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare.ts";
 import { type RunView, getRunView } from "./run-ui.ts";
 import { buildLine, parseBuild } from "./build-line.ts";
+import { STEP_MARK, panelProblem, panelSteps } from "./panel-view.ts";
+import { CALM_TERMS } from "@orchesh/shared";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -42,6 +44,12 @@ const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
 const sheetFields = byId<HTMLDivElement>("sheet-fields");
 const buildEl = byId<HTMLParagraphElement>("build");
+const problemEl = byId<HTMLElement>("problem");
+const problemHint = byId<HTMLParagraphElement>("problem-hint");
+const problemTried = byId<HTMLDivElement>("problem-tried");
+const problemTriedList = byId<HTMLUListElement>("problem-tried-list");
+const selfButton = byId<HTMLButtonElement>("btn-self");
+const stepsEl = byId<HTMLUListElement>("now-steps");
 openApp.href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -167,7 +175,11 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   else connWord("dim", "connecting");
 
   const w = wordsOf(screen, s, g, view, host);
-  stepLine.textContent = w.line;
+  // Calm chat: a stuck step shows the chat's problem card (title on the step line, hint, What I tried, I'll do it).
+  const p = screen === "stuck" ? panelProblem(view, host) : null;
+  stepLine.textContent = p ? p.title : w.line;
+  renderProblem(p);
+  renderSteps(screen === "none" || screen === "stuck" ? null : panelSteps(view));
   primary.hidden = w.button === undefined;
   primary.textContent = w.button ?? "";
   stopButton.hidden = screen === "none";
@@ -181,6 +193,52 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
     primary.focus();
     say("needs", w.line, live);
   } else stepLine.focus();
+}
+
+/** The problem card's hint and "What I tried" (the title is the step line). */
+function renderProblem(p: ReturnType<typeof panelProblem>): void {
+  problemEl.hidden = !p;
+  if (!p) return;
+  problemHint.textContent = p.hint ?? "";
+  problemHint.hidden = !p.hint;
+  problemTried.hidden = p.tried.length === 0;
+  problemTriedList.replaceChildren(...p.tried.map((t) => {
+    const li = document.createElement("li");
+    li.textContent = t;
+    return li;
+  }));
+  selfButton.hidden = !p.next.includes("self");
+}
+
+/** The compact step list: "+N done", then each step with its mark (the word for screen readers). */
+function renderSteps(v: ReturnType<typeof panelSteps>): void {
+  stepsEl.hidden = !v;
+  if (!v) return stepsEl.replaceChildren();
+  const rows: HTMLLIElement[] = [];
+  if (v.hiddenDone > 0) {
+    const li = document.createElement("li");
+    li.className = "xp-step is-more";
+    li.textContent = CALM_TERMS.moreDone(v.hiddenDone);
+    rows.push(li);
+  }
+  for (const it of v.items) {
+    const li = document.createElement("li");
+    li.className = `xp-step is-${it.state}`;
+    const mark = document.createElement("span");
+    mark.className = "xp-step__mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = STEP_MARK[it.state].mark;
+    const text = document.createElement("span");
+    text.className = "xp-step__text";
+    text.textContent = it.text;
+    text.title = it.text;
+    const sr = document.createElement("span");
+    sr.className = "sr-only";
+    sr.textContent = `, ${STEP_MARK[it.state].word}`;
+    li.append(mark, text, sr);
+    rows.push(li);
+  }
+  stepsEl.replaceChildren(...rows);
 }
 
 function setBusy(busy: boolean): void {
@@ -206,6 +264,15 @@ primary.addEventListener("click", () => {
     else if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
     else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
+  });
+});
+// Calm chat: [I'll do it] brings the run's tab to the front; the user does the step there, then presses done.
+selfButton.addEventListener("click", () => {
+  void getRunView().then(async (v) => {
+    if (v?.tabId === undefined) return;
+    const tab = await chrome.tabs.update(v.tabId, { active: true }).catch(() => undefined);
+    if (tab?.windowId !== undefined) void chrome.windows.update(tab.windowId, { focused: true });
+    say("needs", problemHint.textContent ?? "", live);
   });
 });
 stopButton.addEventListener("click", () => {

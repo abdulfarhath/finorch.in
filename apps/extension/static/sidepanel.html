@@ -26,6 +26,17 @@
       <main class="xp-body">
         <h1 class="sr-only">FINORCH side panel</h1>
         <h2 id="step" class="row-title step" tabindex="-1"></h2>
+        <!-- Calm chat (15 Dec 2026): a stuck step as the chat's problem card: one hint line, "What I tried", I'll do it. -->
+        <section id="problem" class="xp-problem" aria-labelledby="step" hidden>
+          <p id="problem-hint" class="note"></p>
+          <div id="problem-tried" class="xp-problem__tried" hidden>
+            <p class="xp-problem__label">What I tried</p>
+            <ul id="problem-tried-list" class="xp-problem__list"></ul>
+          </div>
+          <button type="button" id="btn-self" class="btn btn--secondary btn--sm">I'll do it</button>
+        </section>
+        <!-- Calm chat: the run's steps in a few lines (the last done ✓, the step now, yours); the full list is in the app. -->
+        <ul id="now-steps" class="xp-steps" aria-label="steps" hidden></ul>
         <p id="live" class="note" role="status"></p>
 
         <!-- Only when a site still needs the browser's ok (site access "ask"): the click must happen in this panel. -->

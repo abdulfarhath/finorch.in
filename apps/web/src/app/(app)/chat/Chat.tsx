@@ -17,7 +17,7 @@ import type { Suggestion } from "@/lib/home-suggestions";
 import { settingsHref } from "../settings/sections";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
-import { PrimaryOk } from "@/components/templates/ui";
+import { LatestOk, PrimaryOk } from "@/components/templates/ui";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
@@ -337,7 +337,12 @@ export function Chat({
                                 <p className="msg-answered"><span aria-hidden="true">✓ </span>{answered.get(m.id)}</p>
                               </>
                             )
-                            : <TemplateCard card={m.card} onAction={onAction(m.id)} />}
+                            : (
+                              // Calm chat: only the newest message offers answer chips (an older question is answered).
+                              <LatestOk.Provider value={m.id === lastId && !pending && !sending}>
+                                <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                              </LatestOk.Provider>
+                            )}
                         </PrimaryOk.Provider>
                       )}
                     <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />

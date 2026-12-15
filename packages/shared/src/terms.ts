@@ -1798,3 +1798,77 @@ export const CHOICE_TERMS = {
     value: "I did not use that: it holds a saved value I could not name safely. Say it again without the value.",
   },
 } as const;
+
+/**
+ * Calm chat (owner, 15 Dec 2026: "communicate in a small way, simple and smooth, polished, calm"): the words of the
+ * problem card (title, "What I tried", next-step buttons), the answer chips and the compact step list. Short lines.
+ * The logic that picks them is in calm.ts (pure, shared by the app's chat and the extension side panel).
+ */
+export const CALM_TERMS = {
+  tried: "What I tried",
+  details: "Details",
+  hideDetails: "Hide details",
+  orType: "Or type your answer.",
+  stopAsk: "Stop this task?",
+  /** Problem titles: one line, what went wrong. `what` is a step's own words, `site` a site's name. */
+  title: {
+    stuck: (what: string) => (what ? `Stuck on “${what}”` : "I am stuck on this step"),
+    no_change: "The page did not change",
+    blocked: (site: string) => `I could not open ${site}`,
+    bot_check: (site: string) => `${site} wants a human check`,
+    key: "Your API key did not work",
+    limit: "Monthly token limit reached",
+    timeout: "The page did not answer",
+    no_extension: "The extension did not answer",
+    page_changed: "The page changed",
+    site_down: (site: string) => `${site} looks down`,
+    rule: "A site rule stopped me",
+    integrity: "The saved steps failed a check",
+    connection: "The connection ran out",
+    unknown: "I could not go on",
+    paused: "Paused",
+  },
+  /** One short line: what the user does now. */
+  hint: {
+    self: (site: string) => `Do it in the ${site} tab, then press done.`,
+    reload: (site: string) => `Check the ${site} tab (reload it if it is empty), then press done.`,
+    bot_check: (site: string) => `Do the check in the ${site} tab, then press done.`,
+    fix: "Fix it, then press done.",
+    key: "Fix the key in Settings, then press done.",
+    limit: "Raise the limit in Settings, then press done.",
+    rule: "Change the site rule, then press done.",
+    no_extension: "Check that the extension is on, then press done.",
+  },
+  /** "What I tried" bullets (no value ever: step names and counts only). */
+  triedLine: {
+    times: (what: string, n: number) => `“${what}”, ${n} times`,
+    inARow: (n: number) => `${n} actions in a row`,
+    last: (what: string) => `Last: “${what}”`,
+    refused: (n: number) => `${n} actions, all refused`,
+    watched: (min: number) => `Watched the page for ${min} min`,
+    waited: (min: number) => `Waited ${min} min`,
+    actions: (n: number) => `${n} actions`,
+    step: (what: string) => `“${what}”`,
+    stepNo: (n: number, what: string) => (what ? `Step ${n}: ${what}` : `Step ${n}`),
+    tries: (n: number) => `${n} ${n === 1 ? "try" : "tries"}`,
+    pointer: "A pointer click",
+    element: "A click on the element",
+    enter: "The Enter key",
+  },
+  button: {
+    retry: "try again",
+    self: "I'll do it",
+    stop: "stop",
+    stopYes: "yes, stop",
+    keepGoing: "keep going",
+    details: "details",
+    hideDetails: "hide details",
+    fixKey: "fix key",
+    settings: "open settings",
+    rules: "site rules",
+    resume: "resume",
+    editSteps: "edit steps",
+  },
+  /** Compact step list: "+3 done" for the done steps above the last few. */
+  moreDone: (n: number) => `+${n} done`,
+} as const;

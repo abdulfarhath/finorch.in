@@ -46,7 +46,7 @@ export function approveCard(
 
 /** J3: the approved click was not made: the page changed (or the control left it). */
 export const reaskWords = (target: { label?: string }) =>
-  `The page changed, so I did not click ${controlWords(target)}. I'm looking at it again and will ask once more. You can also press it yourself in the tab.`;
+  `The page changed, so I did not click ${controlWords(target)}. I look again and ask once more.`;
 
 /** J3: the approved click was made. */
 export const clickedWords = (target: { label?: string }) => `I clicked ${controlWords(target)}.`;
