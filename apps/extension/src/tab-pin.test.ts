@@ -109,3 +109,12 @@ test("D-rev21 [use this tab]: only a tab on the run's own site: a GST tab cannot
   assert.deepEqual(useThisTab(tabs, ok, "web.whatsapp.com"), { tab: 4, origin: "web.whatsapp.com" });
   assert.equal(useThisTab([tabs[1]!], ok, "web.whatsapp.com"), undefined, "the GST tab in front is not used");
 });
+
+test("run 4: the server's OPEN `back` takes the run's own away tab back (pinned or not); never without a tab or an away page", () => {
+  assert.equal(noTabFailure({ pinned: true, away: "docs.other.test", open: true, hadTab: true, back: true }), null, "pinned: its own tab goes back");
+  assert.equal(noTabFailure({ pinned: false, away: "docs.other.test", open: true, hadTab: true, back: true }), null);
+  assert.equal(noTabFailure({ pinned: true, away: undefined, open: true, hadTab: true, back: true }), "tab_gone", "no away page: nothing to take back");
+  assert.equal(noTabFailure({ pinned: true, away: "docs.other.test", open: true, hadTab: false, back: true }), "tab_gone", "no remembered tab");
+  assert.equal(noTabFailure({ pinned: true, away: "docs.other.test", open: false, hadTab: true, back: true }), "away", "only an OPEN");
+  assert.equal(noTabFailure({ pinned: true, away: "docs.other.test", open: true, hadTab: true }), "tab_gone", "without `back` as before");
+});

@@ -50,7 +50,9 @@ export function pinnedTab(
  * plain act (`away`: the run waits there, X13). null: not pinned and an OPEN, which may open the page.
  * `hadTab`: the run's view remembers a tab (it had one before).
  */
-export function noTabFailure(o: { pinned: boolean; away: string | undefined; open: boolean; hadTab?: boolean }): "tab_gone" | "away" | "no_page" | null {
+export function noTabFailure(o: { pinned: boolean; away: string | undefined; open: boolean; hadTab?: boolean; back?: boolean }): "tab_gone" | "away" | "no_page" | null {
+  // Run 4: the server's OPEN `back` takes the run's own away tab back to its site (the run's link led it off): it runs.
+  if (o.open && o.back && o.away !== undefined && o.hadTab) return null;
   if (o.pinned) return o.open || o.away === undefined ? "tab_gone" : "away";
   if (o.open) return null;
   if (o.away !== undefined) return "away";

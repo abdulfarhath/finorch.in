@@ -156,6 +156,8 @@ export class FakeExtension {
   allowFetches = 0;
   /** `do` frames with op OPEN the extension received (a loop shows here even when every one is refused: no act is logged). */
   doOpens = 0;
+  /** Run 4: OPENs with `back` that took the run's own away tab back to its site. */
+  backOpens = 0;
   /** Never-stuck: every `do` frame received (op + a value-free key: op, target id, host + path), refused ones too. */
   readonly doFrames: { runId: string; op: string; key: string; page: string }[] = [];
   /** Never-stuck bench hook: called as each `do` arrives (its op, the run's count of `do` frames so far). */
@@ -515,11 +517,15 @@ export class FakeExtension {
     let acted: Element | undefined;
     // D-rev20 (background.ts noTabFailure): a pinned run with no tab never opens or picks another one. D-rev23: a run
     // that had a tab (the view remembers it) and finds no allowed tab at all answers `tab_gone` too.
+    let back: Tab | undefined;
     if (!tab) {
       const away = await this.awayHostNow();
-      const why = noTabFailure({ pinned: this.pinned, away, open: act.op === "OPEN", hadTab: this.runTabs.has(runId) });
+      const why = noTabFailure({ pinned: this.pinned, away, open: act.op === "OPEN", hadTab: this.runTabs.has(runId), back: raw.back === true });
       if (why === "away") return this.send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) } as never);
       if (why === "tab_gone") return this.send({ t: "result", ok: false, failure: "tab_gone" });
+      // Run 4 (background.ts `back`): the run's own away tab is taken back to the allowed URL of this OPEN.
+      const had = this.runTab ?? this.runTabs.get(runId);
+      if (raw.back === true && away !== undefined && act.op === "OPEN" && had !== undefined) back = this.browser.tab(had);
     }
     if (act.op === "OPEN") {
       this.doOpens++;
@@ -530,7 +536,13 @@ export class FakeExtension {
       if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure, ...(u.failure === "open_not_allowed" ? { ver: factVersion(hosts) } : {}) });
       const started = tick();
       if (tab && hosts.includes(tab.window.location.hostname)) await this.browser.load(tab, act.url!, "GET", new URLSearchParams());
-      else {
+      else if (back) {
+        this.backOpens++;
+        tab = back;
+        await this.browser.load(tab, act.url!, "GET", new URLSearchParams());
+        this.runTab = tab.id;
+        this.runTabs.set(runId, tab.id);
+      } else {
         tab = await this.browser.open(act.url!);
         this.runTab = tab.id;
         this.runTabs.set(runId, tab.id);

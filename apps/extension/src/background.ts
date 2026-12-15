@@ -626,12 +626,13 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
  * one tab live and shows "Use here" in the other, so a new tab could act on a page the user does not look at. Opening
  * the site's home ("/") on a tab already on that site only brings it to the front (no reload, no lost state).
  */
-async function openUrl(url: string, runTab: number | undefined, pinned = false): Promise<number | undefined> {
+async function openUrl(url: string, runTab: number | undefined, pinned = false, back = false): Promise<number | undefined> {
   const hosts = await loadAllowlist();
   const cur = runTab === undefined ? null : await chrome.tabs.get(runTab).catch(() => null);
   const to = new URL(url);
   try {
-    if (cur?.id !== undefined && isAllowedUrl(cur.url, hosts)) return (await chrome.tabs.update(cur.id, { url }))?.id;
+    // Run 4 (`back`): the run's own tab, on the outside page the run's link led it to, goes back to the allowed URL (checked above).
+    if (cur?.id !== undefined && (back || isAllowedUrl(cur.url, hosts))) return (await chrome.tabs.update(cur.id, { url }))?.id;
     if (pinned) return undefined; // D-rev20 (review 2): a pinned run navigates only its own tab, never another one
     const same = (await chrome.tabs.query({ url: `${to.origin}/*` }))
       .filter((t) => t.id !== undefined && !t.discarded)
@@ -993,10 +994,10 @@ async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, de
 const pinnedNow = (view: RunView | null | undefined, runId: string) => !!view?.pinned && view.runId === runId;
 
 /** FX5.3 OPEN: guard, then navigate the run tab (or open one). The snapshot after it is taken by runDo. */
-async function performOpen(runId: string, act: RunAct, tabId: number | undefined, pinned = false): Promise<{ failure?: ExecFailure; tabId?: number }> {
+async function performOpen(runId: string, act: RunAct, tabId: number | undefined, pinned = false, back = false): Promise<{ failure?: ExecFailure; tabId?: number }> {
   const c = await checkUrl(act.url ?? "");
   if (!c.ok) return { failure: c.failure, tabId };
-  const opened = await openUrl(c.url, tabId, pinned);
+  const opened = await openUrl(c.url, tabId, pinned, back);
   if (opened === undefined) return { failure: "no_page", tabId };
   await setRunTab(runId, opened);
   return { tabId: opened };
@@ -1130,16 +1131,18 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   const before = page?.tabId === tabId && page?.epoch === x?.epoch ? page?.snapshot : undefined;
   if (!act.success || !x) failure = "invalid_act";
   else if (prepare && act.data.op !== "WAIT") failure = "invalid_act";
-  else if (tabId === undefined && (pinnedNow(view, frame.run_id) || act.data.op !== "OPEN")) {
+  else if (tabId === undefined && (pinnedNow(view, frame.run_id) || act.data.op !== "OPEN" || x.back)) {
     // X13: the run tab is on an outside page: nothing runs and nothing is snapshotted there; the server waits.
     // D-rev20 (review 2): a pinned run with no tab never opens or picks another one: `tab_gone` (the server holds it).
     const had = await rememberedTab();
     const away = await awayHost(had);
     if (x) x.value = undefined;
-    const why = noTabFailure({ pinned: pinnedNow(view, frame.run_id), away, open: act.data.op === "OPEN", hadTab: had !== undefined });
+    const why = noTabFailure({ pinned: pinnedNow(view, frame.run_id), away, open: act.data.op === "OPEN", hadTab: had !== undefined, back: x.back === true });
     if (why === "away") return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
     if (why === "tab_gone") return void send({ t: "result", ok: false, failure: "tab_gone" });
-    failure = "no_page";
+    // Run 4: the server's OPEN `back`: the run's own act led its tab off the site; that same tab goes back (never another one).
+    if (why === null && x.back && had !== undefined && act.data.op === "OPEN") ({ failure, tabId } = await performOpen(frame.run_id, act.data, had, true, true));
+    else failure = "no_page";
   }
   else if (act.data.op === "OPEN") ({ failure, tabId } = await performOpen(frame.run_id, act.data, tabId, pinnedNow(view, frame.run_id)));
   else if (tabId !== undefined) {
