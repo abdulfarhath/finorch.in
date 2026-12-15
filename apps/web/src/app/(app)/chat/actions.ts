@@ -91,7 +91,7 @@ import { withRequestUser } from "@/lib/session";
 import { takeFeedbackNote } from "@/lib/message-feedback";
 import { chatContext, siteKey } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
-import { SessionActionError, addAskedValue, filledValueNames } from "@/lib/sessions";
+import { SessionActionError, addAskedValue, filledValueNames, saveOrderValues } from "@/lib/sessions";
 import { scopeRunValues } from "@/lib/start-values";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
@@ -366,9 +366,16 @@ function liveDeps(out: ControlOut): HandleDeps {
         // I4: a value typed in plain chat: the same vault path and checks as the missing_data card ("save and continue").
         saveValues: async (found) => {
           const runId = openRun() ?? undefined;
-          const r = await submitMissingData(tx, user, { sessionId: await sessionOf(), runId, ...(runId ? {} : { chatId }), values: found.map((f) => ({ key: f.name, value: f.value })), fileKeys: [] });
-          if (runId && r.filled.length) out.answer = { runId, saved: r.filled };
-          return r.filled;
+          const at = { sessionId: await sessionOf(), runId, ...(runId ? {} : { chatId }) };
+          const vals = (fs: typeof found) => fs.map((f) => ({ key: f.name, value: f.value }));
+          const mine = found.filter((f) => !f.runOnly);
+          // D-order7: a value the order named by its field ("email x@y.in") is this order's run's only, never the profile.
+          const once = found.filter((f) => f.runOnly);
+          const r = mine.length ? await submitMissingData(tx, user, { ...at, values: vals(mine), fileKeys: [] }) : { filled: [] as string[] };
+          const o = once.length ? await saveOrderValues(tx, user, { ...at, values: vals(once) }) : { filled: [] as string[] };
+          const filled = [...r.filled, ...o.filled];
+          if (runId && filled.length) out.answer = { runId, saved: filled };
+          return filled;
         },
         appendUser: (t, o) => appendCard(tx, user.id, "user", textCard(t), { chatId, ...(o.order ? { order: true as const } : {}), ...(out.msgId ? { id: out.msgId } : {}) }),
         // CORE3 A3: the open run's id is in ctx so the ai_usage row names the run (R11), but brain chat calls never

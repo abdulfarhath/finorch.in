@@ -268,6 +268,37 @@ export function checkValue(name: string, raw: string): { value: string } | { err
   return { value };
 }
 
+/**
+ * D-order7 (amends D-rev10): values the order itself named by their field ("email test.user@example.com"), for THIS
+ * order's run only. With a run open: that run's values. With none: they wait in the chat (`chatId`) and move into the
+ * run this order starts (scopeRunValues). Never the profile, never `keep`, never a secret name (a password / OTP is
+ * never typed in chat). Each value is checked (`checkValue`) as on the card. Names only in the audit row.
+ */
+export async function saveOrderValues(
+  tx: Tx,
+  user: User,
+  s: { sessionId: string; runId?: string; chatId?: string; values: { key: string; value: string }[] },
+): Promise<MissingDataResult> {
+  await getWorkSession(tx, s.sessionId);
+  if (s.runId) await runOfSession(tx, s.runId, s.sessionId);
+  else if (s.chatId) await ownChat(tx, s.chatId);
+  const filled: string[] = [];
+  const errors: MissingDataResult["errors"] = [];
+  for (const { key, value } of s.values) {
+    if (!isSessionValueName(key) || isBuiltInValue(key) || isSecretName(key)) { errors.push({ key, error: "Unknown value name." }); continue; }
+    if (!s.runId && !s.chatId) { errors.push({ key, error: "Give this with an order: it belongs to a task." }); continue; }
+    const c = checkValue(key, value);
+    if ("error" in c) { errors.push({ key, error: c.error }); continue; }
+    if (s.runId) await putRunValue(tx, { userId: user.id, runId: s.runId, name: key, value: c.value, source: "you" });
+    else await putChatValue(tx, { userId: user.id, chatId: s.chatId!, sessionId: s.sessionId, name: key, value: c.value, source: "you" });
+    filled.push(key);
+  }
+  if (filled.length) {
+    await auditAs(tx, who(user), "session.value.save", s.sessionId, `order (this run only) · ${s.runId ? `run ${s.runId}` : "chat"} · ${filled.join(" ")}`.slice(0, 500));
+  }
+  return { filled, errors };
+}
+
 export interface MissingDataResult {
   /** Keys (value and file names) that now have a value or file in the session. */
   filled: string[];

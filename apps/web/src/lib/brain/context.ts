@@ -112,6 +112,11 @@ export function hiddenValueNames(text: string): string[] {
   return Object.keys(PII_LABEL).filter((k) => text.includes(`[hidden ${PII_LABEL[k]}]`) && PII_NAME[k]).map((k) => PII_NAME[k]!);
 }
 
+/** D-order7: the PII value names an order holds as kept tags ("email [session.email]"). Names only. */
+export function orderTaggedNames(text: string): string[] {
+  return Object.values(PII_NAME).filter((n) => text.includes(`[${n}]`));
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
@@ -155,7 +160,30 @@ export function claimsValue(before: string, kind: string): boolean {
   return new RegExp(`\\b${CLAIM_LEAD}\\s+(?:${words})\\b[^.!?;,\\n]{0,20}$`, "i").test(tail);
 }
 
-type TypedValue = { name: string; value: string; label: string };
+/**
+ * D-order7 (amends D-rev10): the field words that, written right before a value in an order, name the field it goes in
+ * ("email test.user@example.com", "email: x", "phone 98…"). Email and mobile only: a PAN, Aadhaar, GSTIN, IFSC, card or
+ * bank number keeps D-rev10's rules (claim words or an open ask), and a password / OTP is never typed in chat at all.
+ * Bare "mail" / "whatsapp" / "number" are not field words: "mail ca@firm.in the bill" and "whatsapp 98… hi" stay masked.
+ */
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  email: "e-?mail(?:\\s+(?:id|address))?|mail\\s+id",
+  mobile: "(?:mobile|phone|cell|contact)(?:\\s+(?:number|no))?",
+};
+
+/**
+ * D-order7: true when the words just before a typed value end with a field name for its kind ("fill name Test User,
+ * email ", "email: ", "phone number - "). Such a value is claimed for THIS order's run only (`runOnly`): never the
+ * profile, never shown in clear. Only email and mobile (FIELD_WORDS).
+ */
+export function namesField(before: string, kind: string): boolean {
+  const words = FIELD_WORDS[kind];
+  if (!words) return false;
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words})\\s*(?:[:=\\-–]|\\bis\\b)?\\s*$`, "iu").test(before);
+}
+
+/** `runOnly` (D-order7): the order named the field right before the value; kept for this order's run only. */
+type TypedValue = { name: string; value: string; label: string; runOnly?: true };
 
 /**
  * I4: values typed in plain chat ("my PAN is ABCDE1234F"). `found` = the values to keep (name + value, for the vault
@@ -174,18 +202,23 @@ export function typedValues(raw: string, o: { asked?: ReadonlySet<string>; fille
   let from = 0;
   for (const h of hits) {
     const name = PII_NAME[h.kind];
-    const claimed = claimsValue(raw.slice(from, h.index), h.kind);
+    const before = raw.slice(from, h.index);
+    const claimed = claimsValue(before, h.kind);
     from = h.index + h.match.length;
     if (!name || found.some((f) => f.name === name)) continue;
     const asked = !!o.asked?.has(name) && !o.filled?.has(name); // never overwrite a filled value without the claim words
     if (claimed || asked) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value" });
+    // D-order7: "email test.user@example.com" in an order: this run's value only (the caller never saves it to the profile).
+    else if (namesField(before, h.kind)) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value", runOnly: true });
   }
   const render = (saved: readonly string[]) => {
     const kept = new Set(saved.filter((n) => found.some((f) => f.name === n)));
     const isKept = (k: string) => !!PII_NAME[k] && kept.has(PII_NAME[k]!);
+    // D-order7: a run-only value stays "••••" in the thread exactly as before (no "saved as": it is not saved for the user).
+    const runOnly = (k: string) => !!PII_NAME[k] && found.some((f) => f.name === PII_NAME[k] && f.runOnly);
     return {
       forBrain: maskPii(raw, (k) => (isKept(k) ? `[${PII_NAME[k]}]` : `[hidden ${PII_LABEL[k] ?? "value"}]`)),
-      forChat: maskPii(raw, (k) => (isKept(k) ? `•••• (saved as ${PII_LABEL[k] ?? "a value"})` : "••••")),
+      forChat: maskPii(raw, (k) => (isKept(k) && !runOnly(k) ? `•••• (saved as ${PII_LABEL[k] ?? "a value"})` : "••••")),
     };
   };
   return { found, render };

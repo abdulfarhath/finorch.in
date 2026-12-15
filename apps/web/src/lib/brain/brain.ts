@@ -48,8 +48,12 @@ export interface TurnDeps {
    * `filled`: value NAMES the session already holds (a typed value never replaces one without claim words).
    */
   facts(): Promise<{ facts: BrainFacts; isValue?: IsValue; first: boolean; filled?: ReadonlySet<string> }>;
-  /** I4: keep typed values in the session vault (the missing_data path). Returns the names really saved (`filled`). */
-  saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
+  /**
+   * I4: keep typed values in the session vault (the missing_data path). Returns the names really saved (`filled`).
+   * D-order7: `runOnly` = the order named the field right before the value: the open run's, else waiting in this chat for
+   * the run this order starts; never the profile.
+   */
+  saveValues(found: { name: string; value: string; label: string; runOnly?: true }[]): Promise<string[]>;
   appendUser(text: string, o: { order: boolean }): Promise<void>;
   think: Think;
   /** CORE3 A3: the AiError code of a failed call, so the controller can say the reason in plain words. */
