@@ -81,6 +81,7 @@ import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { setOrderAction } from "../order-action";
 import { withExtract } from "../extract/goal";
+import { planKnown } from "../skills/goal";
 import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -758,7 +759,9 @@ async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
 /** Q2: Opus writes a short plan from the order and the step labels so far; it shows on the run card as the checklist (code ticks it). */
 async function quickPlan(l: Live, tr: TrainingLoopState) {
   l.planTried = true;
-  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, tr.steps.map((s) => s.intent)));
+  // D-goal1: with no step yet, a run that learns a new site way of a saved goal gives the plan the goal's outline (labelled).
+  const known = tr.steps.length ? tr.steps.map((s) => s.intent) : planKnown(tr.goalFrom?.outline);
+  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, known));
   if (!steps?.length) return;
   await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { if (!ls.plan?.length) { ls.plan = steps; ls.planDone = 0; } }));
   const now = await current(l);
