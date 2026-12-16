@@ -53,4 +53,4 @@ synthesized only in memory by `apps/browser-host/src/run-stack.test.ts` (no acco
 | Network | its own VPC (10.90.0.0/16) behind one NAT gateway; no ingress at all; the run subnets' NACL denies 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 both ways before web ports 443 and 80 out (the VPC resolver is allowed first) |
 | Stop | the app's wall clock (45 min, `BROWSER_RUN_MAX_MIN`), 5 min unwatched while waiting, the run's end; the host's own backstop 50 min |
 | Warm pool | config only (`WARM_POOL`: 1 idle task 09:00 to 21:00 Asia/Kolkata), not wired |
-| App env | `BROWSER_LAUNCHER=ecs`, `BROWSER_ECS_CLUSTER`, `BROWSER_ECS_TASK_DEF`, `BROWSER_ECS_SUBNETS`, `BROWSER_ECS_SECURITY_GROUPS` (the stack's outputs); the app role needs `grantLaunch` |
+| App env | `BROWSER_LAUNCHER=ecs`, `BROWSER_ECS_CLUSTER`, `BROWSER_ECS_TASK_DEF`, `BROWSER_ECS_SUBNETS`, `BROWSER_ECS_SECURITY_GROUPS` (the stack's outputs); the app role needs `grantLaunch`. More than one web process: optional `FINORCH_PROCESS_ID` (stable per process, letters, digits, `.`, `_`, `-`; default a random id per boot), and the processes share one Postgres for LISTEN/NOTIFY (D-cloudrun11) |
