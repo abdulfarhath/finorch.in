@@ -30,9 +30,11 @@ import {
   SHOT_JPEG_MAX_EDGE,
   PROTOCOL_VERSION,
   factVersion,
+  type SiteDialog,
 } from "@orchesh/shared";
 import { z } from "zod";
 import { buildCdpCall, createCdpInput, mayAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
+import { createDialogGuard } from "./site-dialog.ts";
 import { allowedWithRefetch } from "./allow-check.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
@@ -182,6 +184,7 @@ async function wake(): Promise<void> {
 /** Forget the active run locally (stop, run over). */
 async function endRunLocal(): Promise<void> {
   void cdp.release(); // B1: the yellow bar goes with the run
+  dialogs.clear(); // D-dialog1: no window or note outlives its run
   stopAutoWatch();
   autoSent = undefined;
   gateOpen = false;
@@ -268,10 +271,27 @@ function startAutoWatch(runId: string, kind: HandoverKind): void {
 }
 
 // ── CORE3-B1 trusted input (cdp-input.ts) ──────────────────────────────────────────────────────────────────────
-const cdp = createCdpInput(chrome.debugger as unknown as DebuggerApi);
+// D-dialog1 (owner 16 Dec, "Finorca presses OK"): a site's own box (alert / confirm / beforeunload) right after FINORCH's act
+// in the run tab gets OK through the same debugger session (site-dialog.ts decides; R1: never while a gate is held).
+const dialogs = createDialogGuard({
+  answer: (tabId) => (chrome.debugger.sendCommand({ tabId }, "Page.handleJavaScriptDialog", { accept: true }) as Promise<unknown>).then(() => undefined),
+  now: () => Date.now(),
+});
+const cdp = createCdpInput(chrome.debugger as unknown as DebuggerApi, { pageEvents: true, hold: () => dialogs.holdMs() });
 chrome.debugger.onDetach.addListener((src) => {
   if (src.tabId !== undefined) cdp.forget(src.tabId); // the user cancelled the bar, or the tab went
 });
+chrome.debugger.onEvent.addListener((src, method, params) => {
+  if (method === "Page.javascriptDialogOpening" && src.tabId !== undefined) void onSiteDialog(src.tabId, (params ?? {}) as { type?: unknown; message?: unknown });
+});
+
+/** D-dialog1: a site box opened in a tab our debugger is attached to. The message stays here (never logged or sent: kind + length only). */
+async function onSiteDialog(tabId: number, p: { type?: unknown; message?: unknown }): Promise<void> {
+  const approving = cdp.approvingNow(); // the worker's own approved click (D-cc2): the user's Yes covers this box
+  const runTab = (await findRunTab()) === tabId;
+  const held = approving || gateOpen || humanHeld() || (await heldBy(await getRunView())) !== undefined;
+  await dialogs.opening(tabId, p, { runTab, held, approving });
+}
 
 /** One trusted input from the run tab's top frame. R1 again here: while a gate / pause / human step is held, no CDP at all. */
 async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.MessageSender): Promise<CdpReply> {
@@ -280,6 +300,7 @@ async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.Mess
   const held = (await heldBy(await getRunView())) !== undefined;
   const call = buildCdpCall(m as Parameters<typeof buildCdpCall>[0], sel, held, () => gateOpen || humanHeld());
   if (!call) return { ok: false, reason: "refused" };
+  if (!held && (m.op === "press" || m.op === "enter")) dialogs.acted(call.tabId); // D-dialog1: a box from here on is this press's own
   return cdp.run(call.tabId, call.ask, call.ctx); // approving: the worker's own approved click (cdp.approvingClick) only
 }
 
@@ -1011,6 +1032,12 @@ async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, de
     file = act.file ? await fetchFile(runId, act.file) : undefined;
     if (!file) return "file_unavailable";
   }
+  // D-dialog1: a click / a search Enter is FINORCH's own act: a site box in the next seconds is its own. The debugger is
+  // attached first (no input) so the box is heard even when the act goes by synthetic events.
+  if (act.op === "CLICK" || (act.op === "TYPE" && act.submit)) {
+    dialogs.acted(tabId);
+    await cdp.watch(tabId, { held: false, isHeld: () => gateOpen || humanHeld() });
+  }
   const req: ExecRequest = { type: "do", act: to.act, epoch: to.epoch, value: x.value, deadline, file };
   x.value = undefined;
   file = undefined;
@@ -1138,6 +1165,12 @@ function expectCheck(before: Snapshot | undefined, beforeEpoch: number | undefin
   return check;
 }
 
+/** D-dialog1: the site boxes noted for `tabId` since the last result, as the frame's extra field (absent when none). */
+function dialogsOf(tabId: number): { dialogs?: SiteDialog[] } {
+  const list = dialogs.take(tabId);
+  return list ? { dialogs: list } : {};
+}
+
 /** Why no act may run now (FX7.1 gate, FX5.5 human step, pause, take over), or undefined. */
 async function heldBy(v: RunView | undefined): Promise<ExecFailure | undefined> {
   if (gateOpen || (await getGate()) !== undefined) return "gate"; // R1 (storage.session survives worker sleep)
@@ -1191,7 +1224,15 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   else if (act.data.op === "OPEN") ({ failure, tabId } = await performOpen(frame.run_id, act.data, tabId, pinnedNow(view, frame.run_id)));
   else if (tabId !== undefined) {
     lastStep = x.step_id ?? lastStep;
-    failure = await perform(tabId, frame.run_id, act.data, x, deadline);
+    // D-dialog1: a site prompt (it asks for typed text) freezes the page, so the act cannot finish: the user answers it.
+    const asked = dialogs.prompted(tabId);
+    const done = await Promise.race([perform(tabId, frame.run_id, act.data, x, deadline).then((f) => ({ f })), asked.done]);
+    asked.cancel();
+    if (done === "prompt") {
+      x.value = undefined;
+      return void send({ t: "result", ok: false, failure: "dialog", ...dialogsOf(tabId) }); // no snapshot: the page is frozen
+    }
+    failure = done.f;
     // The executor refused a gate control and no gate is open (a fill-first page, or a guarded control on a page
     // without a gate): hand over now, before the result, so the server and the panel show the same gate (R1).
     // The gate kind is the refused control's own (a declaration page's Save is SUBMIT), else the page's first gate.
@@ -1222,7 +1263,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   }
   const check = expectCheck(before, x?.epoch, act.success ? act.data : undefined, snap);
   const ms = clampMs(performance.now() - t0);
-  send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
+  const dl = dialogsOf(tabId); // D-dialog1: the boxes this act opened (kind, who, length)
+  send(failure ? { t: "result", ok: false, failure, check, ms, ...dl } : { t: "result", ok: true, check, ms, ...dl });
   await afterSnapshot(frame.run_id, tabId, snap, x, act.success && act.data.op === "WAIT" && !failure, sheet);
 }
 
@@ -1922,16 +1964,24 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
   if (login && part.frameId !== 0) return void send({ t: "approved", ok: false, failure: "refused" }); // the top frame only, as the fill
   let failure: string | undefined;
+  dialogs.acted(look.tabId); // D-dialog1: the approved press is FINORCH's own act; the user's Yes covers its box
+  const asked = dialogs.prompted(look.tabId);
   try {
     // D-cc2: only inside this call may CDP run while the SUBMIT gate is held; the flag is cleared and the bar goes after, even on a throw.
-    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch, ...(login ? { login: true } : {}) }, { frameId: part.frameId })));
+    const click = cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch, ...(login ? { login: true } : {}) }, { frameId: part.frameId }));
+    // D-dialog1: a site prompt after the press freezes the page: the press landed; the user answers the box.
+    const raw = await Promise.race([click, asked.done]);
+    const r = raw === "prompt" ? ({ success: true, data: { ok: true } } as const) : zExecReply.safeParse(raw);
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";
+  } finally {
+    asked.cancel();
   }
-  if (failure) return void send({ t: "approved", ok: false, failure });
+  if (failure) return void send({ t: "approved", ok: false, failure, ...dialogsOf(look.tabId) });
   // D-rev24 (2): approved and the click's own continue (after_click) both durable; then a fresh snapshot.
   await clickDone(runId, {
+    dialogs: dialogsOf(look.tabId).dialogs,
     sendDurable,
     gateDone: async (r) => {
       stopAutoWatch();

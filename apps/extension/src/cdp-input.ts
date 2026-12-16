@@ -52,6 +52,13 @@ export function buildCdpCall(
 export interface CdpOptions {
   commandMs?: number;
   idleMs?: number;
+  /**
+   * D-dialog1: enable the Page domain on every attach, so the worker hears `Page.javascriptDialogOpening` (site-dialog.ts
+   * answers it). Off by default (the tests of the input commands see only Input.*).
+   */
+  pageEvents?: boolean;
+  /** D-dialog1: ms the debugger must stay attached for a site box that may still come after FINORCH's act (the idle detach waits for it). */
+  hold?: () => number;
 }
 
 export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
@@ -90,6 +97,8 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
       return "stale";
     }
     attached.add(tabId);
+    // D-dialog1: site boxes come as Page events; a failure here only means no box is answered (input still works).
+    if (opt.pageEvents) await send(tabId, "Page.enable", {}).catch(() => undefined);
     return "yes";
   }
 
@@ -103,7 +112,8 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
     if (idle) clearTimeout(idle);
     idle = undefined;
     if (busy > 0 || idleMs <= 0) return;
-    idle = setTimeout(() => void release(), idleMs);
+    const wait = Math.max(idleMs, Math.min(opt.hold?.() ?? 0, 30_000)); // D-dialog1: a box may still come (bounded)
+    idle = setTimeout(() => void release(), wait);
     (idle as { unref?: () => void }).unref?.();
   }
 
@@ -120,6 +130,24 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
 
   return {
     attached: (tabId: number) => attached.has(tabId),
+    /** D-dialog1: true only inside the worker's own approved click (D-cc2): a box that press opens is covered by the user's Yes. */
+    approvingNow: () => approving,
+    /**
+     * D-dialog1: attach with no input (an act that goes by synthetic events: an iframe, a missed point), so a site box the
+     * act opens is still heard. Same R1 rule as `run`: nothing at all while held. Never throws.
+     */
+    async watch(tabId: number, ctx: { held: boolean; isHeld?: () => boolean }): Promise<boolean> {
+      if (ctx.held || ctx.isHeld?.() === true) return false;
+      const g = gen;
+      busy++;
+      if (idle) clearTimeout(idle);
+      try {
+        return (await ensure(tabId, g).catch(() => "no" as const)) === "yes";
+      } finally {
+        busy--;
+        scheduleIdle();
+      }
+    },
     /** Run `fn` as the worker's own approved click (D-cc2): only now may an `approved` ask pass. Cleared and detached after, even on a throw. */
     async approvingClick<T>(fn: () => Promise<T>): Promise<T> {
       approving = true;

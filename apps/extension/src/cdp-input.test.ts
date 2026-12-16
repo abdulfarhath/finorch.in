@@ -255,3 +255,51 @@ test("buildCdpCall: wires isHeld and held, strips the message type, and refuses 
   assert.equal(buildCdpCall({ op: "enter" }, { tabId: 8, frameId: 0, runTabId: 7 }, false, isHeld), undefined, "not the run tab");
   assert.equal(buildCdpCall({ op: "enter" }, { tabId: undefined, frameId: 0, runTabId: undefined }, false, isHeld), undefined);
 });
+
+// ── D-dialog1 (owner 16 Dec 2026, "Finorca presses OK") ─────────────────────────────────────────────────────────
+test("D-dialog1: with pageEvents the Page domain is enabled once per attach, before any input", async () => {
+  const { api, calls } = fake();
+  const c = createCdpInput(api, { pageEvents: true, idleMs: 0 });
+  await c.run(7, { op: "move", x: 1, y: 1 }, free);
+  await c.run(7, { op: "press", x: 1, y: 1 }, free);
+  assert.deepEqual(calls.slice(0, 3), ["attach:7", "Page.enable:", "Input.dispatchMouseEvent:mouseMoved"]);
+  assert.equal(calls.filter((x) => x === "Page.enable:").length, 1);
+});
+
+test("D-dialog1: a held gate sends nothing at all, Page.enable included (R1)", async () => {
+  const { api, calls } = fake();
+  const c = createCdpInput(api, { pageEvents: true });
+  assert.deepEqual(await c.run(2, { op: "press", x: 1, y: 1 }, { held: true }), { ok: false, reason: "held" });
+  assert.equal(await c.watch(2, { held: true }), false);
+  assert.equal(await c.watch(2, { held: false, isHeld: () => true }), false);
+  assert.deepEqual(calls, []);
+});
+
+test("D-dialog1: watch attaches with no input (an act by synthetic events still hears the site's box)", async () => {
+  const { api, calls } = fake();
+  const c = createCdpInput(api, { pageEvents: true, idleMs: 0 });
+  assert.equal(await c.watch(4, { held: false }), true);
+  assert.deepEqual(calls, ["attach:4", "Page.enable:"]);
+  assert.equal(c.attached(4), true);
+  assert.equal(await createCdpInput(fake({ attachFails: true }).api).watch(4, { held: false }), false, "devtools open: no attach, no throw");
+});
+
+test("D-dialog1: the idle detach waits while a box may still come (hold), then detaches", async () => {
+  const { api, calls } = fake();
+  let hold = 120;
+  const c = createCdpInput(api, { idleMs: 10, hold: () => hold });
+  await c.run(1, { op: "enter" }, free);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(c.attached(1), true, "still attached inside the window");
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(calls.includes("detach:1"), "detached after the window");
+  hold = 0;
+});
+
+test("D-dialog1: approvingNow is true only inside the worker's own approved click", async () => {
+  const { api } = fake();
+  const c = createCdpInput(api, { idleMs: 0 });
+  assert.equal(c.approvingNow(), false);
+  assert.equal(await c.approvingClick(async () => c.approvingNow()), true);
+  assert.equal(c.approvingNow(), false);
+});
