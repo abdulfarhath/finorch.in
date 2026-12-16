@@ -410,7 +410,7 @@ scenario("r14:msg-send-l1-live-order-word-for-word-types-the-message-not-the-cut
   await w.human.say(MSG_LIVE);
   await w.idle();
   const run = (await lastRun(w))!;
-  assert.match(run.goal, /'hi Asha, meeting at 5' by pressing Submit\.$/, `the run's goal is the whole order: ${run.goal}`);
+  assert.match(run.goal ?? "", /'hi Asha, meeting at 5' by pressing Submit\.$/, `the run's goal is the whole order: ${run.goal}`);
   const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
   assert.doesNotMatch(said, /Used “…”/, "the cut mark is never a value");
   const sent = w.browser.events.find((e) => e.kind === "submitted");
