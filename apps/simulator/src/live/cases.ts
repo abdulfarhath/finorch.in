@@ -226,7 +226,10 @@ function levels(id: string, t: Task, orders: [string, string, string, string], a
   }));
 }
 
-export const UPLOAD_FILE = "finorch-test-upload.png";
+// Live run 8 (ae-contact-l2): the dummy file was "finorch-test-upload.png". "Test User" and "Test" are values these cases type,
+// and R2 hides from the AI any attached file whose name holds a value of the user (file-slot-name.ts slotHoldsValue: the user's
+// values of every run count), so the run never saw the file and asked for it. The dummy's name shares no word with any value.
+export const UPLOAD_FILE = "dummy-upload-image.png";
 const WIKI_EDIT_TEXT = "FINORCH test 4821";
 
 const LEVEL_CASES: LiveCase[] = [

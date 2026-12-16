@@ -592,3 +592,15 @@ test("live run 8: FINORCH's own code-written bot-wall stop is 'blocked' even wit
   assert.equal(botStopOf([{ ...cards[1]!, role: "user" }]), null);
   assert.equal(judge({ ...base, tab: tabOk, botStop: stop }).verdict, "pass", "a done run with the tab check passing stays a pass");
 });
+
+// Live run 8 (ae-contact-l2): the dummy upload's name held "test", a word of values the cases type ("Test User"); R2 hides an
+// attached file whose name holds a value of the user, so the run asked for the file the harness had attached.
+test("live run 8: the dummy upload's name shares no word with any value a case's order gives", async () => {
+  const { UPLOAD_FILE } = await import("./cases.ts");
+  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  const own = new Set(words(UPLOAD_FILE.replace(/\.[a-z0-9]+$/i, "")));
+  const values = CASES.flatMap((c) => [...c.order.matchAll(/'([^']+)'/g)].map((m) => m[1]!)).filter((v) => !v.includes(UPLOAD_FILE));
+  const hits = values.filter((v) => words(v).some((w) => own.has(w)));
+  assert.deepEqual(hits, [], `values that would hide the dummy file: ${hits.join(" | ")}`);
+  assert.ok(CASES.some((c) => c.file?.name === UPLOAD_FILE), "the upload cases still attach it");
+});
