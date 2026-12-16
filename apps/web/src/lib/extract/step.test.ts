@@ -109,7 +109,8 @@ test("no page, and no map from the AI, are failures", async () => {
   const a = await extractOnce({ ...base, port: none, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk(answer()) });
   assert.deepEqual(a, { ok: false, why: "no_page" });
   const b = await extractOnce({ ...base, port: port().p, ask: { reason: "r", format: "csv" }, mapAsk: mapAsk({ none_reason: "no table" }) });
-  assert.deepEqual(b, { ok: false, why: "map_failed" });
+  // Live run 12 (weather-hyderabad): the failure says what the map saw (counts and kinds) and the map model's own reason.
+  assert.deepEqual(b, { ok: false, why: "map_failed", seen: "sources 1/30 (table 1), controls 1/80; map: none (no table)" });
 });
 
 test("a bad cell is flagged in the card without its value", async () => {
@@ -245,7 +246,7 @@ test("prepare (noRepair): a map the code cannot fit asks no AI and is 'no_source
   setExtractFileStore(memoryFileStore());
   const { asks, mapAsk } = rig();
   const r = await extractOnce({ ...base, port: port("Invoice amount").p, noRepair: true, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
-  assert.deepEqual(r, { ok: false, why: "no_source" });
+  assert.deepEqual(r, { ok: false, why: "no_source", seen: "sources 1/30 (table 1), controls 1/80" });
   assert.equal(asks.length, 0);
 });
 

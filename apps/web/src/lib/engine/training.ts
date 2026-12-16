@@ -1471,6 +1471,8 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
   if (!r.ok) {
     // Paused or stopped meanwhile: nothing is saved, no card, no try used. The resume or the stop owns what comes next.
     if (r.why === "stopped") return "done";
+    // Live run 12 (weather-hyderabad): a failed EXTRACT is logged with what the map saw (counts, code words, scrubbed model reason).
+    console.log(`training: run ${l.runId} EXTRACT failed (${r.why})${r.seen ? `: ${r.seen}` : ""}`);
     if (r.why === "duplicate") {
       await clearTry();
       await failTry(l, `"${intent}": this table was already copied into a file in this run. Use DONE, or go on to another table or page.`);

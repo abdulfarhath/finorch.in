@@ -9,7 +9,7 @@
  * (`i.db`); no tx is held across a port round trip (loop.ts data-loss rule).
  */
 import { AiError, scrubPageText, type CallCtx } from "@orchesh/ai-proxy";
-import { EXTRACT_TERMS, PortLost, type ExtractFormat, type ExtractionMap, type ExtractPort, type PageStructure } from "@orchesh/shared";
+import { EXTRACT_LIMITS, EXTRACT_TERMS, PortLost, type ExtractFormat, type ExtractionMap, type ExtractPort, type PageStructure } from "@orchesh/shared";
 import type { Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { runTokenCap } from "../engine/explorer";
@@ -73,7 +73,9 @@ export type ExtractResult =
     answered?: true;
     card: TemplateCardValue;
   }
-  | { ok: false; why: ExtractFail; aiError?: AiError };
+  | { ok: false; why: ExtractFail; aiError?: AiError;
+    /** Live run 12: what the map saw, for the server log (counts and code words; the map model's own "none" reason scrubbed). */
+    seen?: string };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /**
@@ -99,14 +101,27 @@ async function asked<T>(i: ExtractIn, fn: (ask: MapAsk) => Promise<T>): Promise<
   });
 }
 
-type Got = { map: ExtractionMap; repaired: boolean; by?: "code" | "ai" } | { fail: ExtractFail; aiError?: AiError };
+type Got = { map: ExtractionMap; repaired: boolean; by?: "code" | "ai" } | { fail: ExtractFail; aiError?: AiError; none?: string };
+
+/**
+ * Live run 12 (weather-hyderabad): an EXTRACT that found nothing left no trace in the server log, so the report could not say
+ * why. One line: the sources the map saw (count against the cap, by kind), the controls, and the map model's "none" reason
+ * (model words over labels only, scrubbed like any page text, cut short). Never a cell value (R2).
+ */
+export function seenOf(s: PageStructure, none?: string): string {
+  const kinds = new Map<string, number>();
+  for (const x of s.sources) { const k = x.tiles ? "tiles" : x.kind; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  const by = [...kinds.entries()].map(([k, n]) => `${k} ${n}`).join(", ");
+  const why = none ? `; map: none (${scrubPageText(none.replace(/\s+/g, " ")).text.slice(0, 100)})` : "";
+  return `sources ${s.sources.length}/${EXTRACT_LIMITS.sources}${by ? ` (${by})` : ""}, controls ${s.controls.length}/${EXTRACT_LIMITS.controls}${why}`;
+}
 
 /** The map for this page: the AI's (learning), the saved one fitted by code, or repaired from labels only. */
 async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | undefined): Promise<Got> {
   if (!old) {
     const r = await asked(i, (ask) => mapFromStructure(ask, `${i.goal}\n${i.ask?.reason ?? ""}`.trim(), scan, i.ask?.format));
     if (r instanceof AiError) return { fail: "map_failed", aiError: r };
-    return r.map ? { map: r.map, repaired: false } : { fail: "map_failed" };
+    return r.map ? { map: r.map, repaired: false } : { fail: "map_failed", ...(r.why ? { none: r.why } : {}) };
   }
   const fit = fitMap(old, scan);
   if (fit.ok) return changed(fit.map, old) ? { map: fit.map, repaired: true, by: "code" } : { map: old, repaired: false };
@@ -209,7 +224,7 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
   if (!scan) return { ok: false, why: "no_page" };
   let got = await mapFor(i, scan, i.map);
   // Replay: no table like the saved one is "no source" (the AI could not repair it); a learning run's failure is "no map".
-  if ("fail" in got) return { ok: false, why: i.map && !got.aiError ? "no_source" : got.fail, ...(got.aiError ? { aiError: got.aiError } : {}) };
+  if ("fail" in got) return { ok: false, why: i.map && !got.aiError ? "no_source" : got.fail, ...(got.aiError ? { aiError: got.aiError } : {}), seen: seenOf(scan, got.none) };
 
   // The same source of the same page again (a looping explorer) would write the same file twice.
   if (!i.map && i.refuse?.(got.map)) return { ok: false, why: "duplicate" };
@@ -244,8 +259,8 @@ async function extractRun(i: ExtractIn): Promise<ExtractResult> {
     if (again2) return { ok: false, why: again2 };
     if (out.stop === "no_source" || out.missing.length > 0) return { ok: false, why: "no_source" };
   }
-  if (out.stop === "no_source") return { ok: false, why: "no_source" };
-  if (out.stop === "read_failed" || out.stop === "bad_map") return { ok: false, why: "read_failed" };
+  if (out.stop === "no_source") return { ok: false, why: "no_source", seen: seenOf(scan) };
+  if (out.stop === "read_failed" || out.stop === "bad_map") return { ok: false, why: "read_failed", seen: seenOf(scan) };
 
   const map = got.map;
   // A stop before the last page (next did not open, a page repeated, max pages) is a "partial" problem the owner sees.
