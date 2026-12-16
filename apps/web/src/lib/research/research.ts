@@ -41,7 +41,7 @@ const zResearch = z.object({
 type Cached = { at: number; note: ResearchNote };
 // shortcut: one in-memory cache per server process (lost on restart, not shared between instances) — upgrade: a value-free table keyed by host + template if research cost matters (SHORTCUTS 400)
 const cg = globalThis as unknown as { finorchResearchCache?: Map<string, Cached> };
-const cache = (cg.finorchResearchCache ??= new Map());
+const cache = (cg.finorchResearchCache ??= new Map<string, Cached>());
 /** Tests: forget every cached answer. */
 export const clearResearchCache = (): void => cache.clear();
 const cacheKey = (host: string, template: string) => `${host}\n${template}`;
