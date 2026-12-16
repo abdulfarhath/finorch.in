@@ -201,6 +201,7 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   const session = await defaultWorkSession(tx, { userId: a.userId });
   let created;
   try {
+    // shortcut: an API run does not ask where it runs (no one at the chat): it runs in the user's own Chrome (runs.where default), not the Settings > Tasks default — upgrade: use defaultWhere (server when the live browser is set up) with the same hold check as the start card
     created = await createRun(tx, { userId: a.userId, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId });
   } catch (e) {
     if (e instanceof NoCreditsError) throw new ApiError("no_credits", e.message);

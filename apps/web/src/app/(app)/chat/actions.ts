@@ -1337,6 +1337,7 @@ async function startSubagentRun(
   }
   // D-startcard1: where the run's browser is: the card asks (the start is held until its press) or one line tells. A list's
   // row run (row) goes where the list's first run went: the user's own Chrome, or the default (no card per row).
+  // shortcut: a list's row runs always go to the user's own Chrome (no card per row, not the place the list's first run went) — upgrade: keep the first run's place on the list and give it to each row
   let where: "local" | "server" = o.where ?? "local";
   if (!o.where && !row) {
     const held: PlaceHeld = { kind: "replay", subagentId, ...(order ? { order } : {}), ...(keepRunId ? { keepRunId } : {}), ...(action ? { action } : {}), ...(o.repeatCount ? { repeatCount: o.repeatCount } : {}) };

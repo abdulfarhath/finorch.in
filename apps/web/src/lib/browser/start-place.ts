@@ -20,6 +20,7 @@ import { liveMode } from "./live";
 import { taskSettingsOf } from "./task-settings";
 
 /** The user's own Chrome counts as connected when its paired extension was seen this lately (it drops itself after 30 idle min, A-28). */
+// shortcut: "connected" is a paired device of the user's own seen in the last 30 min, not a live socket check (a Chrome closed a minute ago still counts) — upgrade: ask the extension registry for an open socket of the user
 export const EXTENSION_SEEN_MS = 30 * 60_000;
 
 /** A paired extension of the user's own (not a live browser's run-bound device), seen lately. */
@@ -125,6 +126,7 @@ export function dropPlace(userId: string, chatId: string): void {
  * Where a chat's browser task runs. Asks (posts the card, holds `start`) or tells (one line, or nothing) and returns the place.
  * `start` is what the press needs to start the task again (the caller's own start input).
  */
+// shortcut: only a press on the card chooses; words typed while it waits ("use my Chrome") go to the brain as usual and a new order posts a new card — upgrade: read a typed choice as the card's answer in the controller
 export async function placeStart(
   tx: Tx, user: { id: string }, chatId: string, o: { subagentId?: string | null; order: string; start: unknown },
 ): Promise<{ where: RunWhere } | { held: { status: string } }> {
