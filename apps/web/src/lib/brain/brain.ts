@@ -13,7 +13,7 @@ import { cleanChips, zAiPurpose } from "@orchesh/shared";
 import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
-import { asksForSecret, brainVars, endPageLine, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
+import { asksForSecret, brainVars, endPageLine, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
 import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainCall, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars and the allowed intents in, the checked `brain_reply` out (+ tokens for `tok`). */
@@ -108,7 +108,8 @@ const STARTS = new Set(["new_order", "side_task"]);
 export async function brainTurn(raw: string, deps: TurnDeps, view: { controller: string; allowed: readonly IntentName[] }): Promise<BrainPick | null> {
   const { facts, isValue, first, filled } = await deps.facts();
   const asked = new Set(facts.run?.waitingFor?.kind === "value" ? facts.run.waitingFor.items.map((i) => i.name) : []);
-  const tv = typedValues(raw.trim(), { asked, ...(filled ? { filled } : {}) });
+  // D-order8: an order's one email is its run's only while no run is open (a message mid-run never replaces the run's email).
+  const tv = typedValues(raw.trim(), { asked, ...(filled ? { filled } : {}), runOpen: runIsOpen(facts.run) });
   const secret = hintHasSecret(tv.render([]).forBrain.replace(/\[session\.[a-z0-9_]+\]/g, " "));
   // D-rev10 (review bug 2): only claimed / asked values are saved; the texts are built from what the vault took.
   const gave = !secret && tv.found.length ? await deps.saveValues(tv.found) : [];

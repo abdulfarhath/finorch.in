@@ -120,3 +120,18 @@ test("D-order7: an email the order kept for its run: its own name is the run's v
   assert.equal(orderHidKind(goal, "session.contact_email"), true, "another email name: asked, never the profile's");
   assert.equal(orderHidKind(goal, "session.mobile"), false, "another kind keeps the profile fallback");
 });
+
+// Live run 8 (demoqa-text-l3): the run's goal is the router's words; they lost "[hidden email]" and the profile's email was
+// typed. With the tags put back (route-pick withOrderTags) the run reads the order's email (or its hidden kind) again.
+test("D-order8: the router's goal keeps the order's tags, so the profile's email never stands in for the order's", async () => {
+  const { withOrderTags } = await import("./route-pick");
+  const words = 'On DemoQA Text Box, fill Full Name "Test User" and the given email, then click Submit';
+  assert.equal(orderHidKind(words, "session.email"), false, "the live failure: the words alone hid nothing");
+  const t = typedValues("demoqa textbox Test User test.user@example.com submit");
+  const kept = withOrderTags(words, t.render(t.found.map((f) => f.name)).forBrain);
+  assert.match(kept, /\[session\.email\]/);
+  assert.equal(orderHidKind(kept, "session.email"), false, "the tag's own name: the run's value");
+  assert.equal(orderHidKind(kept, "session.recipient_email"), true, "another email name: never the profile's");
+  const hid = withOrderTags(words, typedValues("demoqa textbox Test User a@x.in or b@y.in submit").render([]).forBrain);
+  assert.equal(orderHidKind(hid, "session.email"), true, "two emails hidden: asked, never the profile's");
+});

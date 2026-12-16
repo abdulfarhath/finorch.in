@@ -226,6 +226,23 @@ export function namesField(before: string, kind: string): boolean {
 type TypedValue = { name: string; value: string; label: string; runOnly?: true };
 
 /**
+ * D-order8 (amends D-order7): an order that holds ONE email address and no field word before it ("demoqa textbox Test User
+ * test.user@example.com submit", "send hi to asha rao asha.rao@example.com", "to Asha Rao (asha.rao@example.com)") gives
+ * that email to THIS order's run only, like D-order7. Email only (never a mobile, PAN, Aadhaar, card, bank number, OTP or
+ * password). Not when a run is open (a message mid-run never replaces the run's email unasked), not when the order holds
+ * two or more emails (which one is whose is not known), and not for a message that is only the email (no order: today's
+ * rule, kept only when an open value ask names it): an order has ORDER_WORDS letter words outside the email.
+ */
+const ORDER_WORDS = 2;
+export function orderGivesEmail(raw: string, hits: readonly { kind: string; match: string; index: number }[], runOpen: boolean): boolean {
+  if (runOpen) return false;
+  const emails = hits.filter((h) => h.kind === "email");
+  if (emails.length !== 1) return false;
+  const rest = maskPii(raw, () => " ");
+  return (rest.match(/\p{L}{2,}/gu) ?? []).length >= ORDER_WORDS;
+}
+
+/**
  * I4: values typed in plain chat ("my PAN is ABCDE1234F"). `found` = the values to keep (name + value, for the vault
  * only): a value is kept only when the user's words claim it (`claimsValue`), or an open value ask names it and the
  * session has no value of that name yet (`o.asked`, `o.filled`: names only). Every other PII shape is masked and
@@ -233,12 +250,14 @@ type TypedValue = { name: string; value: string; label: string; runOnly?: true }
  * `filled`): `forBrain` = each saved value as its tag ("my PAN is [session.pan]"), a value not saved as
  * "[hidden PAN]"; `forChat` = the thread copy ("my PAN is •••• (saved as PAN)", a value not saved as "••••").
  */
-export function typedValues(raw: string, o: { asked?: ReadonlySet<string>; filled?: ReadonlySet<string> } = {}): {
+export function typedValues(raw: string, o: { asked?: ReadonlySet<string>; filled?: ReadonlySet<string>; runOpen?: boolean } = {}): {
   found: TypedValue[];
   render(saved: readonly string[]): { forBrain: string; forChat: string };
 } {
   const hits = findPii(raw);
   const found: TypedValue[] = [];
+  // D-order8: the order's one email, with no field word before it, is this run's too (orderGivesEmail).
+  const oneEmail = orderGivesEmail(raw, hits, !!o.runOpen);
   let from = 0;
   for (const h of hits) {
     const name = PII_NAME[h.kind];
@@ -249,7 +268,7 @@ export function typedValues(raw: string, o: { asked?: ReadonlySet<string>; fille
     const asked = !!o.asked?.has(name) && !o.filled?.has(name); // never overwrite a filled value without the claim words
     if (claimed || asked) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value" });
     // D-order7: "email test.user@example.com" in an order: this run's value only (the caller never saves it to the profile).
-    else if (namesField(before, h.kind)) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value", runOnly: true });
+    else if (namesField(before, h.kind) || (oneEmail && h.kind === "email")) found.push({ name, value: h.match.trim(), label: PII_LABEL[h.kind] ?? "value", runOnly: true });
   }
   const render = (saved: readonly string[]) => {
     const kept = new Set(saved.filter((n) => found.some((f) => f.name === n)));
