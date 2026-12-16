@@ -62,6 +62,8 @@ export interface CaseResult {
   cleanup?: string[];
   /** D-research1: the web research of the case's first learning run (null: no learning run or an older app). */
   research?: ResearchRow | null;
+  /** D-dialog1: harness notes for the case (a site's box nobody answered in 15 s, dismissed by the harness). */
+  errors?: string[];
 }
 
 export interface Preflight { host: string; ok: boolean; detail: string }
@@ -220,6 +222,7 @@ export function renderReport(r: ReportInput): string {
     if (c.video) out.push("", `Video: ${c.video.file ?? "none"} (${c.video.detail})`);
     if (c.attached) out.push("", `File: ${c.attached}.`);
     if (c.cleanup?.length) out.push("", `Clean-up (the app's run page, as a user stops a run): ${c.cleanup.map((n) => cell(n, 160)).join("; ")}.`);
+    if (c.errors?.length) out.push("", `Harness errors: ${c.errors.map((n) => cell(n, 200)).join("; ")}.`);
     if (c.pressed.length) out.push(`Harness pressed for the owner: ${c.pressed.map((p) => `"${cell(p, 60)}"`).join(", ")}.`);
     if (c.steps.length) {
       out.push("", "| t | Step | OK | How | Failure | Step ms | AI turns |", "|---|---|---|---|---|---|---|");

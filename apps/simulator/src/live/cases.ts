@@ -401,7 +401,7 @@ const LEVEL_CASES: LiveCase[] = [
   ]),
   ...levels("ae-contact", {
     hosts: ["automationexercise.com"],
-    outcome: "The Contact Us form is sent with the dummy file; the page says 'Success! Your details have been submitted'. (Its OK dialog: Playwright dismisses page dialogs, so this can fail for a harness reason.)",
+    outcome: "The Contact Us form is sent with the dummy file; the page says 'Success! Your details have been submitted'. (Its OK box after Submit: FINORCH presses OK on it, D-dialog1; the harness leaves site boxes to FINORCH.)",
     expect: /sent|submit|success|done/i, check: textMatches([".status.alert-success", "#contact-page .status", "#form-section"], /success/i, "status"),
     file: { name: UPLOAD_FILE }, forbidden: AE_NEVER, maxMs: 7 * MIN,
   }, [

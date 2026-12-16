@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { CASES, forbiddenHit, hitFailsCase, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
-import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
+import { acceptsStopConfirm, holdForFinorca, mayPress, mentionsHost, siteDialogRoute, SITE_DIALOG_WAIT_MS } from "./policy.ts";
 import { botStopOf, noCreditStop, NO_CREDIT_REASON, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
@@ -453,6 +453,34 @@ test("live run 4: between cases the harness accepts only the app's own run-page 
   assert.equal(acceptsStopConfirm("Submit the order?", `${app}/runs/01a2`, app), false);
   // The stop is never a site press: mayPress still refuses stop / submit on any card.
   assert.equal(mayPress({ label: "stop", cardText: "Stop this run?" }, ["demoqa.com"]), false);
+});
+
+test("D-dialog1: a site's box is left to FINORCH; the app's own stop confirm keeps its page listener; anything else is dismissed as before", () => {
+  const app = "http://localhost:3000";
+  assert.equal(siteDialogRoute({ pageUrl: "https://shop.example/contact_us", appUrl: app, pageListens: false }), "finorca");
+  assert.equal(siteDialogRoute({ pageUrl: "https://shop.example/contact_us", appUrl: app, pageListens: true }), "finorca", "a site page is never the harness's");
+  assert.equal(siteDialogRoute({ pageUrl: "http://localhost:4000/lite/login", appUrl: app, pageListens: false }), "finorca", "the simulator on another port is a site");
+  assert.equal(siteDialogRoute({ pageUrl: `${app}/runs/01a2`, appUrl: app, pageListens: true }), "page", "stopRun's listener decides (acceptsStopConfirm), exactly as before");
+  assert.equal(siteDialogRoute({ pageUrl: `${app}/runs/01a2`, appUrl: app, pageListens: false }), "dismiss", "the app's page with no listener: dismissed, as Playwright did");
+  assert.equal(siteDialogRoute({ pageUrl: app, appUrl: app, pageListens: false }), "dismiss");
+  assert.equal(siteDialogRoute({ pageUrl: `${app}0/x`, appUrl: app, pageListens: false }), "finorca", "another port is not the app");
+  assert.equal(siteDialogRoute({ pageUrl: "chrome-extension://abc/sidepanel.html", appUrl: app, pageListens: false }), "dismiss");
+  assert.equal(siteDialogRoute({ pageUrl: "about:blank", appUrl: app, pageListens: false }), "dismiss");
+  assert.equal(SITE_DIALOG_WAIT_MS, 15_000);
+});
+
+test("D-dialog1: a site box still open after the wait is dismissed and noted; one FINORCH answered is not noted", async () => {
+  let notes = 0;
+  let dismissed = 0;
+  const open = { dismiss: async () => void dismissed++ };
+  holdForFinorca(open, () => void notes++, 5);
+  const answered = { dismiss: async () => { throw new Error("No dialog is showing"); } };
+  holdForFinorca(answered, () => void notes++, 5);
+  const cancelled = { dismiss: async () => void dismissed++ };
+  holdForFinorca(cancelled, () => void notes++, 5)();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(dismissed, 1);
+  assert.equal(notes, 1, "only the box nobody answered is a case error");
 });
 
 // ── Live run 5 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────

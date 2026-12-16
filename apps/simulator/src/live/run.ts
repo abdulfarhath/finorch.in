@@ -16,7 +16,7 @@ import { chromium, type BrowserContext, type Dialog, type Page, type Route, type
 import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, hitFailsCase, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
-import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
+import { acceptsStopConfirm, holdForFinorca, mayPress, siteDialogRoute, SITE_DIALOG_WAIT_MS, type CardButton } from "./policy.ts";
 import { cardWords, endWordsPending, botStopOf, noCreditStop, NO_CREDIT_REASON, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, researchRow, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
@@ -45,8 +45,33 @@ const db = new pg.Pool({ connectionString: env.JOBS_DATABASE_URL, max: 2 });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const q = async <T = any>(sql: string, args: unknown[] = []): Promise<T[]> => (await db.query(sql, args)).rows as T[];
 
-/** The case now running: the request guard and the page log write to it. */
-let current: { c: LiveCase; urls: string[]; hit: string | null } | null = null;
+/** The case now running: the request guard and the page log write to it. `errors`: harness notes for the case (D-dialog1). */
+let current: { c: LiveCase; urls: string[]; hit: string | null; errors?: string[] } | null = null;
+
+/**
+ * D-dialog1: one listener for every box in the context (policy.ts siteDialogRoute). With it Playwright no longer dismisses
+ * boxes by itself, so a site's box is left to FINORCH's extension; one still open after SITE_DIALOG_WAIT_MS is dismissed
+ * (dismiss() fails when the box is already answered: then nothing is noted). The box's text is never logged (kind only).
+ */
+/** Pages whose own dialog listener is on now (stopRun's "Stop this run?" handler): the context listener leaves their boxes to it. */
+const pageListens = new WeakSet<Page>();
+
+function watchDialogs(ctx: BrowserContext, appUrl: string, errors: string[]): void {
+  ctx.on("dialog", (d: Dialog) => {
+    const page = d.page();
+    const route = siteDialogRoute({ pageUrl: page?.url() ?? "", appUrl, pageListens: !!page && pageListens.has(page) });
+    if (route === "page") return; // the page's own listener (stopRun) decides, as before
+    if (route === "dismiss") return void d.dismiss().catch(() => undefined);
+    const owner = current;
+    const host = page ? new URL(page.url()).host : "a site page";
+    holdForFinorca(d, () => {
+      const note = `[site dialog] a ${d.type()} box on ${host} was still open after ${SITE_DIALOG_WAIT_MS / 1000} s with nobody answering: the harness dismissed it`;
+      if (owner && owner === current) (owner.errors ??= []).push(note);
+      else errors.push(note);
+      say(`  ${note}`);
+    });
+  });
+}
 
 async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page; panel: Panel; errors: string[] }> {
   const profile = path.join(OUT, "profile");
@@ -234,6 +259,7 @@ async function stopRun(app: Page, appUrl: string, id: string, status: string): P
   if (!(await btn.isVisible({ timeout: 5000 }).catch(() => false))) return `run ${id} (${status}) left open: its run page shows no stop button`;
   const onDialog = (d: Dialog) => { void (acceptsStopConfirm(d.message(), app.url(), appUrl) ? d.accept() : d.dismiss()).catch(() => undefined); };
   app.on("dialog", onDialog);
+  pageListens.add(app);
   try {
     await btn.click({ timeout: 5000 }).catch(() => undefined);
     for (let i = 0; i < 15; i++) {
@@ -243,6 +269,7 @@ async function stopRun(app: Page, appUrl: string, id: string, status: string): P
     }
   } finally {
     app.off("dialog", onDialog);
+    pageListens.delete(app);
   }
   return `run ${id} (${status}) left open: the run page's stop did not end it in 15 s`;
 }
@@ -464,6 +491,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   if (res.video?.file) say(`   video: ${res.video.file} (${res.video.detail})`);
   res.ms = Date.now() - ms0;
   res.urls = [...new Set(current.urls)];
+  if (current.errors?.length) res.errors = [...current.errors];
   current = null;
   await app.screenshot({ path: path.join(OUT, `${c.id}-app.png`), fullPage: true }).catch(() => undefined);
   if (sx) await sx.screenshot({ path: path.join(OUT, `${c.id}-site.png`), timeout: 5000 }).catch(() => undefined);
@@ -534,6 +562,7 @@ async function main(): Promise<void> {
 
     const b = await launch();
     ctx = b.ctx;
+    watchDialogs(ctx, appUrl, b.errors); // D-dialog1: a site's box is FINORCH's to answer, not Playwright's
     report.extId = b.extId;
     log(b.extId === extId, "Extension loaded in Chromium with the id the app expects", b.extId);
     await b.app.goto(`${appUrl}/`);

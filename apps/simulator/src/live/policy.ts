@@ -66,3 +66,34 @@ export function mentionsHost(text: string, host: string): boolean {
 export function acceptsStopConfirm(message: string, pageUrl: string, appUrl: string): boolean {
   return pageUrl.startsWith(`${appUrl}/runs/`) && /^Stop this run\?/.test(message.trim());
 }
+
+/**
+ * D-dialog1 (owner 16 Dec 2026, "Finorca presses OK"): who answers a native box (alert / confirm / prompt /
+ * beforeunload) in the harness's browser. Playwright dismisses every box when nobody listens, which raced FINORCH (a
+ * test shop's contact form called confirm() after Submit; Playwright's dismiss won and the form was never sent). So
+ * the harness listens on the whole context and:
+ *   - a box on a site page (http(s), not the app): `finorca`: the harness does nothing; FINORCH's extension answers it
+ *     (OK after its own act) or hands it to the user. Still open after SITE_DIALOG_WAIT_MS: dismissed, so a case never
+ *     hangs, and noted in the case's errors;
+ *   - a box on the app's own page (or any other page) with its own page listener (stopRun's "Stop this run?"):
+ *     `page`: that listener decides, exactly as before;
+ *   - any other box: `dismiss`, as Playwright did before.
+ */
+export type DialogRoute = "finorca" | "page" | "dismiss";
+export const SITE_DIALOG_WAIT_MS = 15_000;
+export function siteDialogRoute(o: { pageUrl: string; appUrl: string; pageListens: boolean }): DialogRoute {
+  const site = /^https?:\/\//i.test(o.pageUrl) && !(o.pageUrl === o.appUrl || o.pageUrl.startsWith(`${o.appUrl}/`));
+  if (site) return "finorca";
+  return o.pageListens ? "page" : "dismiss";
+}
+
+/**
+ * D-dialog1: a site box left for FINORCH. After `ms` the harness tries to dismiss it: that fails when the box is already
+ * answered (FINORCH pressed OK, or the user step), and then nothing happens; when it succeeds the box was still open with
+ * nobody answering, so `onLeft` notes it in the case's errors. Returns a cancel (unused by the harness; for tests).
+ */
+export function holdForFinorca(d: { dismiss(): Promise<void> }, onLeft: () => void, ms = SITE_DIALOG_WAIT_MS): () => void {
+  const timer = setTimeout(() => void d.dismiss().then(onLeft, () => undefined), ms);
+  (timer as { unref?: () => void }).unref?.();
+  return () => clearTimeout(timer);
+}
