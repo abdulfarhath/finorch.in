@@ -70,7 +70,7 @@ import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
-import { captureMasked, JPEG_BLACK, paintBoxes, scaledShot, shotAllowed, type Box, type VisionIo } from "./page/vision.ts";
+import { captureMasked, inTime, JPEG_BLACK, paintBoxes, scaledShot, SHOT_WAIT_MS, shotAllowed, type Box, type VisionIo } from "./page/vision.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, loginTargetIn, secretBoxIn } from "./hands.ts";
@@ -1235,7 +1235,10 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   // Q6: a masked screenshot only when the server asked for this very page (quality mode).
   // Gate first (R4): the gate scan runs before any capture; a gate page or a fill-first page is never photographed.
   const scan = scanGates(snap.snapshot);
-  const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig && shotAllowed(scan) ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
+  // Live run 8: the screenshot has a time bound (SHOT_WAIT_MS); past it the snapshot goes alone and the mask is taken off.
+  const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig && shotAllowed(scan)
+    ? await inTime(visionShot(tabId, snap, x.shot_ids), SHOT_WAIT_MS, () => void maskAsk(tabId, { type: "mask", op: "off" }))
+    : undefined;
   // M5: a frame over the server's WebSocket limit would close the socket (1009); the shot is dropped, the snapshot goes alone.
   send(withinFrameLimit({ t: "snapshot" as const, snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(snap.rawDoc ? { raw_doc: true as const } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) }));
   const shown = snap.snapshot;

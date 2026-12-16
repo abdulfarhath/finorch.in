@@ -105,3 +105,18 @@ export function paintBoxes(g: { fillStyle: unknown; fillRect(x: number, y: numbe
   g.fillStyle = "#000";
   for (const [x, y, w, h] of boxes) g.fillRect(Math.floor(x * d), Math.floor(y * d), Math.ceil(w * d) + 1, Math.ceil(h * d) + 1);
 }
+
+/**
+ * Live run 8 (weather-hyderabad L1): after a saved step on weather.com the run made no act, no model call and no word for 90 s
+ * (the harness called it stuck). Not proven which wait it was; one wait had no bound: the masked screenshot (a mask message to
+ * the page and the capture), which the server's look waits for. A screenshot is optional ("any failure = no screenshot"), so
+ * it now has a bound: past SHOT_WAIT_MS the snapshot goes alone and `late` runs (the mask is taken off).
+ */
+export const SHOT_WAIT_MS = 15_000;
+export function inTime<T>(p: Promise<T>, ms: number, late?: () => void): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    let over = false;
+    const timer = setTimeout(() => { over = true; late?.(); resolve(undefined); }, ms);
+    p.then((v) => { if (!over) { clearTimeout(timer); resolve(v); } }, () => { if (!over) { clearTimeout(timer); resolve(undefined); } });
+  });
+}

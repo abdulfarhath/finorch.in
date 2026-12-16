@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyBlack } from "@orchesh/snapshot";
 import { VISION_FIELDS, boxes } from "./mask.ts";
-import { captureMasked, scaledShot, secretFocus, shotAllowed, sameBoxes, type Box, type VisionIo } from "./vision.ts";
+import { captureMasked, inTime, scaledShot, secretFocus, shotAllowed, sameBoxes, type Box, type VisionIo } from "./vision.ts";
 
 // ── a fake page: elements that answer getClientRects, a document that answers the selector ──
 type Fake = { tag: string; rect: [number, number, number, number]; isConnected: boolean; getClientRects(): DOMRect[]; shadowRoot: null };
@@ -127,4 +127,16 @@ test("lean tab: a dark-theme field whose mask did not render is refused by the J
   const rects: [number, number, number, number][] = [[10, 10, 100, 30]];
   assert.equal(verifyBlack(fill([32, 33, 36]), W, H, rects, 1, JPEG_BLACK).ok, false, "#202124 is a dark page, not a mask");
   assert.equal(verifyBlack(fill([4, 4, 4]), W, H, rects, 1, JPEG_BLACK).ok, true, "JPEG noise around black is fine");
+});
+
+// Live run 8 (weather-hyderabad L1): a look that waits on a screenshot with no bound can hold the run with no word. The screenshot
+// is optional: past its bound the snapshot goes alone and the mask is taken off.
+test("live run 8: a screenshot past its time bound is dropped (the look goes on) and the mask is taken off", async () => {
+  let off = 0;
+  const never = new Promise<string>(() => undefined);
+  assert.equal(await inTime(never, 20, () => { off++; }), undefined);
+  assert.equal(off, 1, "the mask is taken off once");
+  assert.equal(await inTime(Promise.resolve("shot"), 1000, () => { off++; }), "shot", "a shot in time is kept");
+  assert.equal(await inTime(Promise.reject(new Error("x")), 1000, () => { off++; }), undefined, "a failed shot is no shot");
+  assert.equal(off, 1, "no take-off when the shot came in time or failed by itself");
 });
