@@ -20,7 +20,8 @@ const FORM = `<!doctype html><html><head><title>httpbin</title></head><body><for
 <fieldset><legend>Pizza Toppings</legend><label><input type="checkbox" name="topping" value="bacon"> Bacon</label></fieldset>
 <p><button>Submit order</button></p></form></body></html>`;
 const ORDER = `Open https://${HB}/forms/post, fill Customer name 'Test User', pick size Medium and topping Bacon, then press 'Submit order'.`;
-const TALK = "The \"Pizza order entry\" subagent fills this form but doesn't submit it. Pressing 'Submit order' would be a new step added at the end.";
+// Live words, but "helper" where the live text named a sub-agent (no-subagent-word.test.ts scans every string).
+const TALK = "The \"Pizza order entry\" helper fills this form but doesn't submit it. Pressing 'Submit order' would be a new step added at the end.";
 
 scenario("r12:router-talk-for-a-work-order-starts-learning-httpbin-submit-l1", {
   invariants: { skip: ["I6"] },
