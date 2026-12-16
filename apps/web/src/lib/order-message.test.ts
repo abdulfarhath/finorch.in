@@ -2,7 +2,7 @@
 // picks which value takes which piece of the order. (messageFromOrder and its word sets are gone.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptAnswers, keepProposals, orderHidKind } from "./order-values";
+import { acceptAnswers, keepProposals, namesAttachedFile, orderHidKind } from "./order-values";
 import { typedValues } from "./brain/context";
 
 const ITEMS = [
@@ -144,4 +144,16 @@ test("D-order8: a value tag in the masked order is never a site", async () => {
   assert.deepEqual(extractHosts("demoqa.com textbox Test User [session.email] and [session.mobile] [file.gst_cert] submit"), ["demoqa.com"]);
   assert.deepEqual(extractHosts("open https://demoqa.com/text-box for [session.email]"), ["demoqa.com"]);
   assert.deepEqual(extractHosts("session.example.com is the site"), ["session.example.com"], "a bare host that starts with 'session' is still a host");
+});
+
+// Live run 8 (ae-contact-l1): "attach the file I attached (finorch-test-upload.png)" saved the file's name as a text value, and R2
+// then hid the attached file from the AI (its name held a value of the user): the run asked for the file it had.
+test("live run 8: a quote that is an attached file's name (with or without its extension) is never an order value", () => {
+  const files = ["finorch-test-upload.png"];
+  assert.equal(namesAttachedFile("finorch-test-upload.png", files), true);
+  assert.equal(namesAttachedFile("  Finorch-Test-Upload.PNG ", files), true, "case and spaces ignored");
+  assert.equal(namesAttachedFile("finorch-test-upload", files), true, "without its extension");
+  assert.equal(namesAttachedFile("Test", files), false, "a word of the name is a value of its own");
+  assert.equal(namesAttachedFile("report.pdf", files), false, "another file's name is not the attached one");
+  assert.equal(namesAttachedFile("finorch-test-upload.png", []), false, "no file attached");
 });

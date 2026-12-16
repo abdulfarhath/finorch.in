@@ -15,7 +15,7 @@ import { and, isBuiltInValue, putRunValue, readRunValueForTyping, runValueRows, 
 import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, validatorOfName, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { REPEAT_COUNT_NAME } from "./engine/extend-types";
-import { FROM_ORDER, checkValue } from "./sessions";
+import { FROM_ORDER, checkValue, sessionFileNames } from "./sessions";
 import { modelOpt } from "./ai/models";
 import { oneCallSteps } from "./policy";
 import { hiddenValueNames, orderTaggedNames } from "./brain/context";
@@ -323,6 +323,20 @@ export function keepProposals(text: string, props: readonly { quote: string; rol
 }
 
 /**
+ * Live run 8 (ae-contact-l1: "attach the file I attached (finorch-test-upload.png)"): the order named the owner's attached
+ * file, and it was saved as a text value ("Used ... from your order as Attachment file"). A file is given as a file (its
+ * session slot), never as a text value; saved as one, every name of that file holds a value of the user, so R2 hides the file
+ * from the AI (file-slot-name.ts slotHoldsValue) and the run asks the owner for the file they already attached. Pure: true
+ * when the quote is the file name of a file attached in this session (case and spaces ignored), or that name without its
+ * extension.
+ */
+export function namesAttachedFile(quote: string, fileNames: readonly string[]): boolean {
+  const k = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const q = k(quote);
+  return !!q && fileNames.some((f) => { const n = k(f); return n === q || n.replace(/\.[a-z0-9]{1,5}$/, "") === q; });
+}
+
+/**
  * A learning run (no saved skill) is created from an order: ONE small-model call names the values the order gives
  * (`name`, `label`, `quote`), and code checks each one like `fillFromOrder` does (a session value name, not a secret or
  * gate name, the quote is in the order, the name's validator) before it is saved as a value of THIS run (source `order`).
@@ -347,6 +361,7 @@ export async function proposeFromOrder(
     throw e;
   }
   const held = new Map((await tx.select({ name: runValues.name, token: runValues.vaultToken, valid: runValues.valid }).from(runValues).where(eq(runValues.runId, ctx.runId))).map((r) => [r.name, r]));
+  const attached = (await sessionFileNames(tx, ctx.sessionId)).map((f) => f.label);
   const cands: { name: string; label: string; quote: string; value: string; role: ValueRole }[] = [];
   const seen = new Set<string>();
   for (const p of out.values) {
@@ -354,7 +369,7 @@ export async function proposeFromOrder(
     if (seen.has(p.name) || !label || !isSessionValueName(p.name) || isBuiltInValue(p.name) || deniedName(p.name, label)) continue;
     seen.add(p.name);
     const quote = withoutLabel(verifyQuote(text, p.quote), label);
-    if (!quote) continue;
+    if (!quote || namesAttachedFile(quote, attached)) continue;
     const c = checkValue(p.name, quote);
     if ("error" in c) continue;
     // R2: a name that holds the value ("session.chinnu") would carry it into recipes and every later AI call: dropped.

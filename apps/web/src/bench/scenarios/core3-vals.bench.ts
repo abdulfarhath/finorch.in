@@ -194,6 +194,25 @@ scenario("propose-refuses-built-in-secret-and-unquoted-values", {
   assert.deepEqual(got, [], "a built-in, a secret and a quote that is not in the order are all refused");
 });
 
+// Live run 8 (ae-contact-l1, "attach the file I attached (finorch-test-upload.png)"): the order named the owner's attached file
+// and it was saved as a text value; every name of that file then held a value of the user and R2 hid the file from the AI.
+scenario("propose-never-saves-the-attached-files-name-as-a-value", {
+  world: { model: { order_propose: () => ({ values: [
+    { name: "session.attachment_file", label: "Attachment file", quote: "finorch-test-upload.png", role: "other" },
+    { name: "session.subject", label: "Subject", quote: "Test", role: "other" },
+  ] }) } },
+}, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  const { putSessionBytes } = await import("@/lib/sessions-api");
+  const order = "send the contact form, Subject Test, attach the file I attached (finorch-test-upload.png)";
+  await asOwner(w, async (tx) => {
+    await putSessionBytes(tx, { id: w.user.id }, { sessionId: ctx.sessionId, name: "file.finorch_test_upload", fileName: "finorch-test-upload.png", mime: "image/png", bytes: Buffer.from("x") });
+    const got = await proposeFromOrder(tx, ctx, order);
+    assert.deepEqual(got.map((g) => g.name), ["session.subject"], "the subject is a value; the attached file's name is not");
+  });
+});
+
 // Owner 9 Dec: "search for chinnu, not hi" must change the run's value (the contact was "hi"), and say what changed.
 // invariants off: the run was driven with the wrong value on purpose (I3), and the order text a correction is read from holds the new value (I9).
 scenario("a-correction-changes-the-order-values-of-the-run", {
