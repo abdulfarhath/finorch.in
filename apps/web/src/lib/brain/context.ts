@@ -43,7 +43,7 @@ export type BrainRun = {
   /** D-rev10: the run's page has a password / secret field (pageHasSecret). Code only: never in the prompt. */
   secretField?: boolean;
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
-  refused?: "bot_wall" | "edit_blocked";
+  refused?: "bot_wall" | "edit_blocked" | "no_playback";
   /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
   endPage?: { host: string; heading?: string; query?: string[] };
 };
@@ -413,6 +413,7 @@ export function stopFact(r: BrainRun): string | null {
   // Live run 5: the error card said the site refuses this browser; without this line the brain was told "not known" and
   // ended with "I stopped after the search step, and I do not know why." The site's refusal is the reason, said plainly.
   if (!w && r.refused === "bot_wall") return "Why it stopped: the site refuses automated browsing (it shows a check that asks to confirm the user is not a bot). FINORCH never tries a bot check, so the task stopped there. The user can open the page in their own browser.";
+  if (!w && r.refused === "no_playback") return "Why it stopped: the site does not play videos in this browser (each video it opened says it is unavailable). FINORCH cannot make it play, so the task stopped there. The user can open the video in their own browser.";
   if (!w && r.refused === "edit_blocked") return "Why it stopped: the site does not let this browser edit the page (the page says editing is blocked from this network or there is no permission), so the edit box is locked. FINORCH cannot type there; the block is the site's.";
   // Live run 8 (ae-contact-l1): a start page that did not load waited at a SETUP gate and the chat said "A safety rule stopped me".
   // The setup cause is a code marker on the gate: each one in its own true words.

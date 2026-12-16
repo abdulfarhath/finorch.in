@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallAgainMessage, botWallMessage, botWallOf, diffSnapshots, verifyingPageOf, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallAgainMessage, botWallMessage, botWallOf, playbackRefusedMessage, playbackRefusedOf, diffSnapshots, verifyingPageOf, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -172,6 +172,8 @@ interface Live {
   badIndexAt?: number;
   /** D-fastA: the next explorer call is the one re-ask after a bad index: the full table (and, as a failed try, a screenshot). */
   indexReask?: boolean;
+  /** Live run 8 (yt-play-l2): the step count when a page first said its video does not play (NO_PLAY_NOTE given). */
+  noPlayAt?: number;
   /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
   fileNudged?: boolean;
   /** Live run 7 (yt-play): the explorer was sent back once from a playlist / Mix link (PLAYLIST_NOTE). */
@@ -436,6 +438,20 @@ async function advance(l: Live): Promise<void> {
     // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
     const refusal = snap ? botWallRefusal(l, snap) : undefined;
     if (refusal) return siteRefused(l, refusal);
+    // Live run 8 (yt-play-l2): the asked song's plain result said "Video unavailable", and so did every video YouTube moved on to;
+    // the run searched and clicked again for 8 minutes. The first such page: a note (try another plain result once). A page that
+    // still or again says so after a later step: the site does not play videos to this browser, said plainly, and a stop.
+    if (snap && playbackRefusedOf(snap)) {
+      const n = tr.steps.length;
+      if (l.noPlayAt !== undefined && n > l.noPlayAt) {
+        return siteRefused(l, { kind: "no_playback", why: "unavailable", message: playbackRefusedMessage(pageHost(l.host) ?? l.host ?? "This site") });
+      }
+      if (l.noPlayAt === undefined) {
+        l.noPlayAt = n;
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.lastError = NO_PLAY_NOTE; }));
+        continue; // read the run again: the explorer is asked with the note
+      }
+    }
     // Live run 5: a refusal said earlier (the user pressed resume and the page moved on) is no reason for a later stop.
     if (tr.refused) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.refused = undefined; }));
 
@@ -3643,6 +3659,9 @@ export function playNames(play: Post | undefined, filled: ReadonlySet<string>): 
   const rest = [...filled].filter((n) => n.startsWith("session.") && !isSecretName(n)).map((n) => n.slice("session.".length));
   return [...new Set([...own, ...rest])];
 }
+/** Live run 8 (yt-play-l2): the explorer's note when the open page says its video does not play (code fact, no page text). */
+export const NO_PLAY_NOTE = "The video open now does not play in this browser: the page says it is unavailable. Go back to the search results and CLICK another plain result of the same item (no opens-playlist mark), once. Do not search again and do not answer DONE on this page.";
+
 /** Live run 7: the note when the page now shows another item than the one the run played (a Mix or autoplay moved on). */
 export const PLAY_MOVED_NOTE = (intent: string) =>
   `"${intent.slice(0, 80)}": DONE refused, the item open now is not the one you played: no title on the page holds the order's item (a playlist, Mix or autoplay may have moved on to another). Go back to the search results and CLICK the item's own plain result (no opens-playlist mark).`;
@@ -3651,7 +3670,7 @@ export const PLAY_MOVED_NOTE = (intent: string) =>
 export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click, drag or read (EXTRACT) the items to check it: a plan item that only checks the swap is done by this drop. If the goal asked for this drag, answer DONE (code checks the page).";
 
 /** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
-type SiteRefusal = { kind: "bot_wall" | "edit_blocked"; why: string; message: string };
+type SiteRefusal = { kind: "bot_wall" | "edit_blocked" | "no_playback"; why: string; message: string };
 
 /** Run 4: a bot wall (no gate of its own on the page: a CAPTCHA box stays the user's CAPTCHA gate), as a refusal. */
 function botWallRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {

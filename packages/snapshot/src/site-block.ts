@@ -154,3 +154,26 @@ export function siteErrorPageOf(snap: Pick<Snapshot, "els" | "text_hashes">): bo
   if ((snap.text_hashes ?? []).some((h) => ERROR_PAGE_HASHES.has(h))) return true;
   return snap.els.some((e) => !!e.label && e.label.length <= WALL_LABEL_MAX && ERROR_PAGE_WORDS.test(e.label.trim()));
 }
+
+// Live run 8 (yt-play-l2, YouTube from the CI machine): the plain result of the asked song opened on a watch page that said "Video
+// unavailable / This content isn't available", and every video YouTube then moved on to (its Mix, 60 videos) said the same: the
+// site does not play videos to this browser. The run went back, searched and clicked again for 8 minutes. Value-blind like
+// botWallOf: the player's error sentences are matched by hash on free text, or as a short kept label.
+const UNPLAYABLE_SENTENCES = [
+  "Video unavailable", "This video is unavailable", "This video is unavailable.", "This content isn’t available.", "This content isn't available.",
+  "This content isn’t available", "This content isn't available", "This video isn't available anymore", "This video isn’t available anymore",
+];
+const UNPLAYABLE_HASHES = new Set(UNPLAYABLE_SENTENCES.map((s) => textHash(s)));
+/** A short label that starts with the player's own sentence (the alert reads "Video unavailable This content isn’t available."). */
+const UNPLAYABLE_WORDS = /^(?:video unavailable|this video is unavailable|this content isn['’]t available|this video isn['’]t available anymore)\b/i;
+
+/** True when the page's player says its video does not play (YouTube's "Video unavailable"). Headings, errors and static text only. */
+export function playbackRefusedOf(snap: Pick<Snapshot, "els" | "text_hashes">): boolean {
+  if ((snap.text_hashes ?? []).some((h) => UNPLAYABLE_HASHES.has(h))) return true;
+  return snap.els.some((e) => (e.role === "heading" || e.role === "text" || e.role === "error") && !!e.label && e.label.length <= WALL_LABEL_MAX && UNPLAYABLE_WORDS.test(e.label.trim()));
+}
+
+/** Plain words: the site does not play videos to this browser (after two different videos said so). `site` is a host name. */
+export function playbackRefusedMessage(site: string): string {
+  return `${site} does not play videos in this browser: each video it opened says it is unavailable. FINORCH cannot make the site play it, so this run stopped here. Open the video in your own browser.`;
+}

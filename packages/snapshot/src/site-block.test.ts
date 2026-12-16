@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { snapshot, textHash, type SnapEl, type Snapshot } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
-import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, siteErrorPageOf, verifyingPageOf } from "./site-block.ts";
+import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, playbackRefusedMessage, playbackRefusedOf, siteErrorPageOf, verifyingPageOf } from "./site-block.ts";
 
 const page = (els: Omit<SnapEl, "id">[], texts: string[] = []): Snapshot =>
   ({ page_sig: "p", url_path: "/watch", text_hashes: texts.map(textHash), els: els.map((e, id) => ({ ...e, id })) });
@@ -136,4 +136,25 @@ test("live run 7: a 'request is being verified' interstitial is seen through the
   assert.equal(verifyingPageOf(live(`${VERIFYING}<a href="/">Home</a>`, "https://automationexercise.com/")), false);
   assert.equal(verifyingPageOf(live(`<h1>Products</h1><p>All products</p>`, "https://automationexercise.com/")), false);
   assert.match(botWallMessage("automationexercise.com", "verifying"), /^automationexercise\.com is blocking automated browsing: it keeps this browser on its "your request is being verified" page and never lets it in\. FINORCH never tries to get past a bot check, so this run stopped here\.$/);
+});
+
+// Live run 8 (yt-play-l2): YouTube's player said "Video unavailable / This content isn't available" for the asked song and for every
+// video of the Mix it moved on to. The player's error markup (trimmed from the live watch page) through the real page reader.
+const YT_UNAVAILABLE = `<ytd-watch-flexy><div id="player"><div class="html5-video-player ytp-error-shown">
+<div class="ytp-error" role="alert" data-layer="4"><div class="ytp-error-content"><div class="ytp-error-content-wrap">
+<div class="ytp-error-content-wrap-reason"><span>Video unavailable</span></div>
+<div class="ytp-error-content-wrap-subreason"><span>This content isn’t available.</span></div></div></div></div></div></div>
+<h1 class="style-scope ytd-watch-metadata"><yt-formatted-string>A. R. Rahman, The Pussycat Dolls - Jai Ho (You Are My Destiny) ft. Nicole Scherzinger</yt-formatted-string></h1>
+<button aria-label="Subscribe">Subscribe</button></ytd-watch-flexy>`;
+
+test("live run 8: YouTube's 'Video unavailable' player error is a page that does not play; an ordinary watch page is not", () => {
+  const s = live(YT_UNAVAILABLE, "https://www.youtube.com/watch?v=Yc5OyXmHD0w&list=RDYc5OyXmHD0w&start_radio=1");
+  assert.equal(playbackRefusedOf(s), true, JSON.stringify(s.els.map((e) => [e.role, e.label])));
+  assert.equal(botWallOf(s), undefined, "no bot wall: a different refusal");
+  const ok = live(`<h1>Jai Ho Slumdog Millionaire (Full Song)</h1><button aria-label="Play">Play</button><p>This video is about a song that is unavailable on some radio stations in many places.</p>`, "https://www.youtube.com/watch?v=x");
+  assert.equal(playbackRefusedOf(ok), false);
+  assert.equal(playbackRefusedOf(page([{ role: "link", label: "Video unavailable" }])), false, "a link's label is not the player's error");
+  const m = playbackRefusedMessage("www.youtube.com");
+  assert.match(m, /^www\.youtube\.com does not play videos in this browser/);
+  assert.doesNotMatch(m, /next step|bot check/i);
 });

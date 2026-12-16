@@ -320,6 +320,44 @@ scenario("pop7:verifying-interstitial-that-passes-is-worked-as-usual", ROW, asyn
   await leave(w, run as never);
 });
 
+// Live run 8 (yt-play-l2): the asked song's plain result opened on "Video unavailable / This content isn't available" (player error
+// markup trimmed from the live watch page), and so did every video after it; the run searched and clicked again for 8 minutes.
+// Now: the first such page is a note to the explorer (another plain result, once); a second after a later step is a plain stop.
+const UNPLAYABLE = (next: string) => `<!doctype html><html><head><title>YouTube</title></head><body><div id="player">
+<div class="ytp-error" role="alert"><div class="ytp-error-content-wrap"><div class="ytp-error-content-wrap-reason"><span>Video unavailable</span></div>
+<div class="ytp-error-content-wrap-subreason"><span>This content isn’t available.</span></div></div></div></div>
+<h1>Jai Ho (You Are My Destiny)</h1><a href="/results">Back to results</a>${next}</body></html>`;
+
+scenario("live:r8-video-unavailable-twice-stops-plainly", ROW, async (w) => {
+  await free(w);
+  w.browser.serve("video.test", (req) => {
+    if (req.url.pathname === "/results") return { html: `<!doctype html><html><head><title>Results - YouTube</title></head><body><h1>Results</h1><a href="/watch?v=a">Official music video</a></body></html>` };
+    // The first video's page lists another plain video of the song beside the player (YouTube's "Up next").
+    return { html: UNPLAYABLE(req.url.searchParams.get("v") === "a" ? `<aside><a href="/watch?v=b">Full song audio</a></aside>` : "") };
+  });
+  const notes: string[] = [];
+  let clicks = 0;
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    notes.push(JSON.stringify(req));
+    // Link labels are not in the view (free text): the first link of each page is the result, then the other video.
+    const go = v.rows.filter((r) => r.role === "link").at(-1);
+    if (go && clicks < 2) { clicks++; return { op: "CLICK", target_id: go.id, reason: clicks === 1 ? "click the plain result" : "click another plain video of the song" }; }
+    return { op: "DONE", reason: "it plays" };
+  } });
+  const id = await startOn(w, "video.test", "on video.test play the song jai ho", "/results");
+  await w.idle(12000).catch(() => undefined);
+  const run = await runById(w, id);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.equal(run?.status, "paused", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase}; ${clicks} clicks)`);
+  assert.equal(run?.loopState.training?.refused, "no_playback", "code keeps why the run stopped");
+  assert.match(said, /video\.test does not play videos in this browser: each video it opened says it is unavailable/, said.slice(0, 500));
+  assert.ok(notes.some((n) => n.includes("does not play in this browser")), "the first unavailable page was a note to the explorer");
+  assert.ok(w.browser.liveTabs().some((t) => /watch\?v=b/.test(t.url)), "it tried another plain video before it stopped");
+  assert.doesNotMatch(said, /next step in the/i, "no hand-off of a step the site refuses");
+  await leave(w, run as never);
+});
+
 // ── 3. A bot wall: the site blocks automated browsing ──────────────────────────────────────────────────────────────────
 
 const WALL = `<!doctype html><html><head><title>YouTube</title></head><body><div id="player"><div>Sign in to confirm you’re not a bot</div>
