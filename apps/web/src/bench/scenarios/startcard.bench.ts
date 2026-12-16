@@ -50,6 +50,8 @@ const runWhere = async (w: World, id: string) =>
 const grantOnly = (w: World, credits: number) => q(w,
   `insert into credit_ledger (id, user_id, kind, amount, idempotency_key, note) values (gen_random_uuid(), '${w.user.id}', 'grant', ${credits}, 'grant:${w.user.id}:${new Date().toISOString().slice(0, 7)}', 'bench grant')`);
 
+const holdRows = (w: World) => q<{ message_id: string; taken: boolean }>(w, `select message_id, taken_at is not null as taken from start_holds where user_id = '${w.user.id}'`);
+
 type WhereCard = { messageId: string; markdown: string; labels: string[]; where: { pick: string; off?: string[]; picked?: string; remembered?: true } };
 /** The open chat's start card (the newest one), with its message id for a real press. */
 async function startCard(w: World): Promise<WhereCard | undefined> {
@@ -73,6 +75,8 @@ scenario("startcard:ask-then-my-chrome-run-proceeds", {}, (w) => liveOn(async ()
   assert.equal(card.markdown, START_CARD_TERMS.question, "credits off: the question alone, no numbers");
   assert.deepEqual(card.labels, ["Use my Chrome", "Use the live browser"], "Chrome connected: my Chrome first");
   assert.equal(card.where.pick, "local");
+  // D-startcard2: the held start is a row (not the web process's memory): a restart or a second process keeps it.
+  assert.deepEqual(await holdRows(w), [{ message_id: card.messageId, taken: false }], "the start is held in start_holds, bound to the card");
 
   const p = await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
   assert.equal(p.error, undefined);
@@ -81,6 +85,7 @@ scenario("startcard:ask-then-my-chrome-run-proceeds", {}, (w) => liveOn(async ()
   assert.equal((await runWhere(w, run.id)).where, "local", "runs.where is the choice");
   assert.equal((await startCard(w))!.where.picked, "local", "the card now says where it runs");
   assert.equal(await defaultWhere(w), null, "no tick: the setting is not written");
+  assert.deepEqual(await holdRows(w), [{ message_id: card.messageId, taken: true }], "the press took the hold (once)");
   const again = await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
   assert.ok(again.error, "a second press starts nothing");
   assert.equal((await w.allRuns()).length, 1);
@@ -189,3 +194,34 @@ scenario("startcard:a-saved-skill-run-from-its-page-asks-in-the-chat-then-replay
     assert.equal((await runWhere(w, run.id)).where, "server");
   });
 });
+
+scenario("startcard:a-new-chat-drops-the-held-start-and-the-old-card-says-closed", {}, (w) => liveOn(async () => {
+  await chromeConnected(w);
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  const old = w.human.chatId!;
+  assert.equal((await holdRows(w)).length, 1);
+  await w.human.newChat();
+  assert.deepEqual(await holdRows(w), [], "the new chat closed the old one: its held start is gone");
+  const p = await w.human.action({ type: "where_pick", where: "local" }, old, card.messageId);
+  assert.equal(p.error, START_CARD_TERMS.closed, "a press on the old card says the choice is closed");
+  assert.equal(await lastRun(w), undefined, "and starts nothing");
+}));
+
+scenario("startcard:a-start-refused-at-the-press-keeps-the-hold-for-another-press", {}, (w) => metered(() => liveOn(async () => {
+  await chromeConnected(w);
+  await w.human.say(ORDER); // this month's grant (500) covers both places
+  const card = (await startCard(w))!;
+  // The balance is spent before the press (another task's charge): the start is refused by the meter.
+  await q(w, `insert into credit_ledger (id, user_id, kind, amount, idempotency_key, note) values (gen_random_uuid(), '${w.user.id}', 'expire', -500, 'bench-spent:${w.user.id}', 'bench spend')`);
+  const refused = await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
+  assert.ok(refused.error, "the press is refused in plain words");
+  assert.equal(await lastRun(w), undefined, "nothing starts without its hold");
+  assert.deepEqual(await holdRows(w), [{ message_id: card.messageId, taken: false }], "the refused start rolled back: the hold stays");
+  assert.equal((await startCard(w))!.where.picked, undefined, "the card stays open");
+
+  await q(w, `insert into credit_ledger (id, user_id, kind, amount, idempotency_key, note) values (gen_random_uuid(), '${w.user.id}', 'refund', 500, 'bench-back:${w.user.id}', 'bench refund')`);
+  const p = await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
+  assert.equal(p.error, undefined, "a second press starts it");
+  assert.equal((await runWhere(w, (await lastRun(w))!.id)).where, "local");
+})));

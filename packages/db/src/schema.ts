@@ -862,6 +862,22 @@ export const browserViewerTokens = pgTable("browser_viewer_tokens", {
   usedAt: ts("used_at"),
 });
 
+/**
+ * D-startcard2 (0046, SHORTCUTS 413 closed): the start the chat-start card holds until its press, one per chat (a newer card
+ * replaces it). `start` is the chat's own start input (ids, the order's words, flags; never a value, R2); `plan` the brain's
+ * checklist. 30 min; taken once by one UPDATE (`taken_at`). RLS owner_only.
+ */
+export const startHolds = pgTable("start_holds", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().unique("start_holds_chat_id_unique").references(() => chats.id, { onDelete: "cascade" }),
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  start: jsonb("start").$type<unknown>().notNull(),
+  plan: jsonb("plan").$type<string[]>(),
+  heldAt: ts("held_at").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  takenAt: ts("taken_at"),
+}, (t) => [index("start_holds_user_idx").on(t.userId, t.expiresAt)]);
+
 export const runSteps = pgTable("run_steps", {
   ...owned(),
   runId: uuid("run_id").notNull().references(() => runs.id),

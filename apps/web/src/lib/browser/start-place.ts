@@ -6,7 +6,10 @@
  * held start once and starts it at the chosen place: the run row is made with `runs.where` set, so the meter's hold at start
  * prices that place (the card's numbers come from the same `holdQuote`).
  */
-import { and, desc, eq, extensionSessions, gt, isNotNull, isNull, loadVerifiedSkill, skills, uuidv7, type Tx } from "@orchesh/db";
+import {
+  and, desc, dropHoldOf, eq, extensionSessions, gt, holdStartAt, holdWaitsSince, isNotNull, isNull, loadVerifiedSkill, setHoldPlan, skills, takeHeldStartAt,
+  uuidv7, type Tx,
+} from "@orchesh/db";
 import {
   choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, START_CARD_TERMS,
   type RunWhere, type StartDecision, type StartFacts,
@@ -77,49 +80,34 @@ export function placeCard(d: Extract<StartDecision, { kind: "card" }>): Template
   } as TemplateCardValue;
 }
 
-// ── the held start (one per chat) ──────────────────────────────────────────────────────────────────────────────────
-
-// shortcut: the start held by the card lives in server memory for 30 min (lost on a restart: the press then says the choice is closed and the user gives the order again) — upgrade: keep it on the chat (a pending_start jsonb), as held-start.ts would
-const HOLD_MS = 30 * 60_000;
-type Held = { messageId: string; start: unknown; at: number; plan?: string[] };
-const g = globalThis as unknown as { orcheshPlaceHolds?: Map<string, Held> };
-const holds = (g.orcheshPlaceHolds ??= new Map());
-const key = (userId: string, chatId: string) => `${userId}|${chatId}`;
+// ── the held start (one per chat, in the database: start_holds, D-startcard2) ──────────────────────────────────────────
 
 /** Hold a start for the card `messageId` (a newer card in the same chat replaces it). */
-export function holdPlace(userId: string, chatId: string, messageId: string, start: unknown, now = Date.now()): void {
-  for (const [k, v] of holds) if (v.at + HOLD_MS < now) holds.delete(k);
-  holds.set(key(userId, chatId), { messageId, start, at: now });
+export function holdPlace(tx: Tx, userId: string, chatId: string, messageId: string, start: unknown, now = Date.now()): Promise<void> {
+  return holdStartAt(tx, { userId, chatId, messageId, start, now: new Date(now) });
 }
 
 /** The brain's plan for the task the card holds (its reply's checklist), kept for the run the press starts. */
-export function planForHeld(userId: string, chatId: string, plan: readonly string[] | undefined, since: number): void {
-  const h = holds.get(key(userId, chatId));
-  if (h && h.at >= since && plan?.length) h.plan = plan.slice(0, 8); // only the card this order posted (never an older one)
+export function planForHeld(tx: Tx, userId: string, chatId: string, plan: readonly string[] | undefined, since: number): Promise<void> {
+  return setHoldPlan(tx, { userId, chatId, plan, since: new Date(since) }); // only the card this order posted (never an older one)
 }
 
-/** Take the start held for the card `messageId`, once (a second press, an older card or a lapsed hold: null). */
-export function takePlace(userId: string, chatId: string, messageId: string, now = Date.now()): { start: unknown; plan?: string[] } | null {
-  const h = holds.get(key(userId, chatId));
-  if (!h || h.messageId !== messageId || h.at + HOLD_MS < now) return null;
-  holds.delete(key(userId, chatId));
-  return { start: h.start, ...(h.plan ? { plan: h.plan } : {}) };
-}
-
-/** Put a taken start back (its start failed: the card stays open for another press). */
-export function putBack(userId: string, chatId: string, messageId: string, taken: { start: unknown; plan?: string[] }): void {
-  holds.set(key(userId, chatId), { messageId, start: taken.start, at: Date.now(), ...(taken.plan ? { plan: taken.plan } : {}) });
+/**
+ * Take the start held for the card `messageId`, once (a second press, an older card or a lapsed hold: null). A start that is
+ * then refused throws, and the rollback of the caller's transaction keeps the hold for another press.
+ */
+export function takePlace(tx: Tx, userId: string, chatId: string, messageId: string, now = Date.now()): Promise<{ start: unknown; plan?: string[] } | null> {
+  return takeHeldStartAt(tx, { userId, chatId, messageId, now: new Date(now) });
 }
 
 /** A card posted at or after `since` (ms) waits in this chat (the start it holds). */
-export function placeHeldSince(userId: string, chatId: string, since: number, now = Date.now()): boolean {
-  const h = holds.get(key(userId, chatId));
-  return !!h && h.at >= since && h.at + HOLD_MS >= now;
+export function placeHeldSince(tx: Tx, userId: string, chatId: string, since: number, now = Date.now()): Promise<boolean> {
+  return holdWaitsSince(tx, { userId, chatId, since: new Date(since), now: new Date(now) });
 }
 
 /** A new chat (or a stop before the start) closes the chat: the start its card holds is dropped; a later press says closed. */
-export function dropPlace(userId: string, chatId: string): void {
-  holds.delete(key(userId, chatId));
+export function dropPlace(tx: Tx, userId: string, chatId: string): Promise<void> {
+  return dropHoldOf(tx, { userId, chatId });
 }
 
 /**
@@ -134,7 +122,7 @@ export async function placeStart(
   if (d.kind === "card") {
     const id = uuidv7();
     await appendCard(tx, user.id, "assistant", placeCard(d), { chatId, id });
-    holdPlace(user.id, chatId, id, o.start);
+    await holdPlace(tx, user.id, chatId, id, o.start);
     return { held: { status: START_CARD_TERMS.status } };
   }
   if (d.line) await appendCard(tx, user.id, "assistant", textCard(lineText(d.line, d.where)), { chatId });

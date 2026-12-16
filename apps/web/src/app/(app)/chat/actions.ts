@@ -48,7 +48,7 @@ import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
-import { dropPlace, placeHeldSince, placeStart, planForHeld, putBack, takePlace } from "@/lib/browser/start-place";
+import { dropPlace, placeHeldSince, placeStart, planForHeld, takePlace } from "@/lib/browser/start-place";
 import { setDefaultWhere } from "@/lib/browser/task-settings";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
@@ -538,8 +538,8 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     merge(o);
     const runId = ("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id;
     await planOn(runId);
-    if (!runId && placeHeldSince(user.id, c, since)) out.placeHeld = true;
-    if (!runId) planForHeld(user.id, c, out.plan, since); // D-startcard1: the chat-start card holds the task: its run gets the plan on the press
+    if (!runId && (await placeHeldSince(tx, user.id, c, since))) out.placeHeld = true;
+    if (!runId) await planForHeld(tx, user.id, c, out.plan, since); // D-startcard1: the chat-start card holds the task: its run gets the plan on the press
     return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || ("resumed" in o && !!o.resumed) };
   };
   const statusOf = async (runId: string) => (await tx.select({ status: runs.status, mode: runs.mode, goal: runs.goal, ls: runs.loopState, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1))[0];
@@ -604,7 +604,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction, undefined, repeatCount ? { repeatCount } : {}));
       if (r instanceof RunError) return fail(r.message);
       if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
-      else if (placeHeldSince(user.id, c, since)) out.placeHeld = true; // or the chat-start card holds it (D-startcard1)
+      else if (await placeHeldSince(tx, user.id, c, since)) out.placeHeld = true; // or the chat-start card holds it (D-startcard1)
       // D-fixg: the card's count goes to the run THIS press started (its own id), never to another run; a refused start writes nothing.
       if (r && repeatCount) await applyRepeatCount(tx, user, r.run_id, repeatCount);
       return ok();
@@ -618,7 +618,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     dropStart: async (c) => {
       siteAsks.delete(askKey(user.id, c));
       dropHeldStarts(user.id, c);
-      dropPlace(user.id, c);
+      await dropPlace(tx, user.id, c);
       return ok();
     },
     humanDone: async (runId, force) => {
@@ -1145,7 +1145,7 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
     for (const old of olds) {
       siteAsks.delete(askKey(user.id, old));
       dropHeldStarts(user.id, old);
-      dropPlace(user.id, old);
+      await dropPlace(tx, user.id, old);
     }
     return newOrderChat(tx, { userId: user.id });
   });
@@ -1169,7 +1169,7 @@ export async function openHome(input?: unknown): Promise<{ from?: string; error?
     for (const old of new Set([newest, open].filter((x): x is string => !!x))) {
       siteAsks.delete(askKey(user.id, old));
       dropHeldStarts(user.id, old);
-      dropPlace(user.id, old);
+      await dropPlace(tx, user.id, old);
     }
     await newOrderChat(tx, { userId: user.id });
     return newest ?? undefined;
@@ -2509,23 +2509,20 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const part = d?.where;
           if (!part || part.picked || part.closed) return { error: START_CARD_TERMS.closed };
           if (part.off?.includes(a.where) || !d?.buttons?.some((b) => b.action?.type === "where_pick" && b.action.where === a.where)) return { error: "Invalid action." };
-          const taken = takePlace(user.id, c, messageId);
+          const taken = await takePlace(tx, user.id, c, messageId);
           if (!taken) {
             await tx.execute(sql`update messages set card = jsonb_set(card, '{data,where,closed}', 'true'::jsonb) where id = ${messageId}`);
             return { error: START_CARD_TERMS.closed };
           }
-          try {
-            const out = await tx.transaction(async (sp) => {
-              if (a.remember) await setDefaultWhere(sp, user.id, a.where);
-              await sp.execute(sql`update messages set card = jsonb_set(card, '{data,where}', (card->'data'->'where') || ${JSON.stringify({ picked: a.where, ...(a.remember ? { remembered: true } : {}) })}::jsonb) where id = ${messageId}`);
-              await auditAs(sp, who(user), "run.where_pick", messageId, `${a.where}${a.remember ? " · remembered" : ""}`);
-              return startPlaced(sp, user, c, taken.start as PlaceHeld, a.where, taken.plan);
-            });
-            return { ...out, ...(out.start ? {} : out.error ? {} : { status: a.remember ? START_CARD_TERMS.remembered : START_CARD_TERMS.picked(a.where) }) };
-          } catch (e) {
-            putBack(user.id, c, messageId, taken); // the start was refused (credits, a slot): the card stays open for another press
-            throw e;
-          }
+          // A start that is refused (credits, a slot) throws: this transaction rolls back, the take with it, so the hold (in
+          // start_holds) stays and the card stays open for another press.
+          const out = await tx.transaction(async (sp) => {
+            if (a.remember) await setDefaultWhere(sp, user.id, a.where);
+            await sp.execute(sql`update messages set card = jsonb_set(card, '{data,where}', (card->'data'->'where') || ${JSON.stringify({ picked: a.where, ...(a.remember ? { remembered: true } : {}) })}::jsonb) where id = ${messageId}`);
+            await auditAs(sp, who(user), "run.where_pick", messageId, `${a.where}${a.remember ? " · remembered" : ""}`);
+            return startPlaced(sp, user, c, taken.start as PlaceHeld, a.where, taken.plan);
+          });
+          return { ...out, ...(out.start ? {} : out.error ? {} : { status: a.remember ? START_CARD_TERMS.remembered : START_CARD_TERMS.picked(a.where) }) };
         });
         return paths(r);
       }
