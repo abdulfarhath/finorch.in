@@ -164,12 +164,12 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 |---|---|---|
 | **EXT A4** `hello` | `protocol` (int, shared `PROTOCOL_VERSION`), `build` (`<sha>[+dirty]@<MMDD-HHMMSS>`, set by build.mjs) | The first frame (seq 1) of every socket, before the outbox. Another `protocol` than the server's, or no `hello` within 3 s (a build from before A4): the server sends `start`, holds the run with "Your FINORCH extension is out of date: rebuild and reload it." and sends **no** `do` / `approve_click` / `secret_fill`. Same protocol, another build: a server log line and the side panel's soft line only. Bump `PROTOCOL_VERSION` whenever a frame changes in a way an older extension cannot follow |
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame), **CORE2-5** `tab_id?` (the tab it was taken in: the first one pins the run, `runs.tab_id`; a snapshot from another tab is dropped), **CORE3-B5** `status?` (int 100-599: `responseStatus` of the top frame's navigation entry, absent when the browser gives none; additive, the server treats 401 / 403 / 3xx as "not landed" for a direct search), and on a search box element `enter: true` (the shared `mayPressEnterOn` allows Enter there) and `action?` (the path its form sends to: same origin only, no query or fragment, ids as `:id`; absent = unknown) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
-| `result` | `ok`, `failure?` (§5.3; **D-rev20** `tab_gone`: a pinned run's tab is gone, nothing ran, no snapshot), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
+| `result` | `ok`, `failure?` (§5.3; **D-rev20** `tab_gone`: a pinned run's tab is gone, nothing ran, no snapshot), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only), **D-dialog1** `dialogs?` (§5.4) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | **EXT M10** `auto?: true` | User pressed **i did it, continue**; with `auto: true`: the extension saw a LOGIN / OTP / CAPTCHA gate finished and went on by itself (§6). Never `auto` on SUBMIT / PAYMENT; the server ignores an `auto` continue on any other gate kind |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
 | **EXT D-core2-2d** `approve` | `gate_id` | The user pressed [Yes] in the side panel at an approve gate (D-cc2). The server takes it as the chat's [Yes] for `gate_id` (one controller event per run id + seq; another gate's id clicks nothing) and answers with `approve_click`. The extension keeps its SUBMIT gate open until its own `continue` after the click. Panel `continue`, `control` and this frame go through the app's controller as the device's user |
-| **EXT M12** `approved` | `ok`, `failure?` (`no_gate` \| `no_page` \| `page_changed` \| `not_found` \| `refused` \| an executor code) | J3: the answer to `approve_click`. ok = clicked (`continue` follows). Not ok = nothing was clicked: the server asks again (training: closes the gate unclicked and looks again; replay: posts the question again) |
+| **EXT M12** `approved` | `ok`, `failure?` (`no_gate` \| `no_page` \| `page_changed` \| `not_found` \| `refused` \| an executor code), **D-dialog1** `dialogs?` (§5.4: the approved press's boxes; a prompt after it is reported here with `ok: true`) | J3: the answer to `approve_click`. ok = clicked (`continue` follows). Not ok = nothing was clicked: the server asks again (training: closes the gate unclicked and looks again; replay: posts the question again) |
 | **EXT M12** `secret_filled` | `ok` | J4: the answer to `secret_fill` (ok = the password box was filled). The server then posts "I filled your login. Type the captcha and press Login, then [I signed in]" (ok) or the usual your-turn card |
 | **EXT** `control` | `action`: `pause` \| `resume` \| `take_over` \| `skip` \| `stop` | Side panel buttons (§8) |
 | **EXT X16** `extract_reply` | `req_id`, `ok`, `structure?` (scan: PageStructure, labels and shapes only), `result?` (read: ReadResult, the cell values), `clicked?` (next), `error?` (`no_page` / `bad_request` / `bad_reply` / `gate` / `read_failed`; never page text) | Answer to `extract`. `result` carries cell values for the server's CODE only (R2): the extension and server never log them, and no model sees them. Not kept in the outbox (the server asks again) |
@@ -258,6 +258,25 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `taken_over` | The user took over: no act runs, no snapshot |
 | `aborted` | **M12 J6** `abort_step` cut the act (the user steered or said stop). Not a failed try; no snapshot: the server asks for a fresh look and the explorer's next call has the guidance |
 | `away` | **X13** The run tab is on a host outside the allow-list (sign-in, payment, any outside page). Nothing ran, no snapshot; `host` = that host (absent when the browser hides it). The run tab is kept (never another allowed tab instead). OPEN still runs. The server shows "your turn" and polls with `do WAIT` until a snapshot comes back from an allowed host |
+| `dialog` | **D-dialog1** The act opened the site's own `prompt` box (it asks for typed text). FINORCH never types into it: no snapshot follows (the box freezes the page) and `dialogs` names it (`by: "user"`). Training: the run hands this one step to the user ("The site opened its own question box…"); replay: the run pauses and says why. Not a failed try |
+
+### 5.4 The site's own boxes (D-dialog1, owner 16 Dec 2026: "Finorca presses OK")
+
+A site's native box (`alert`, `confirm`, `beforeunload`, `prompt`) that opens on the **run tab** within 10 s of FINORCH's
+own act (CLICK, TYPE with submit / Enter, a CDP press, the approved click) is answered by the worker through
+`chrome.debugger` (`Page.enable`, `Page.javascriptDialogOpening` → `Page.handleJavaScriptDialog accept: true`;
+`apps/extension/src/site-dialog.ts` decides, pure):
+- `alert`, `confirm`, `beforeunload`: FINORCH presses OK. On a gov / bank site after an approved final Submit this OK is
+  part of the press the user approved; it is logged like any other.
+- `prompt`: never answered by FINORCH; the act ends with `failure: "dialog"` and the user does the step.
+- Never while a gate is held (R1: an open gate, a human step, a held view) unless it is the approved press itself; never on
+  another tab; never a box that opens with no own act in the last 10 s (the user's own clicks, OPEN navigation).
+
+Each box is reported on the act's `result` (or `approved`) as `dialogs: [{ kind, by: "finorca" | "user", len }]`
+(1-4 items; `len` = the message's length). **Never the box's text** (it may hold the user's values). A box that opens
+after the result went out is reported on the next one. The server writes one run_trail row per box (`DIALOG`, outcome
+`ok` / `human`, a code-made note with kind and length) and tells the next explorer turn once that OK was pressed.
+Additive and optional: an old server drops the field, an old extension never sends it (no `PROTOCOL_VERSION` bump).
 
 ## 6. Gate flow (FX7.1, TRAINING_LOOP §4)
 

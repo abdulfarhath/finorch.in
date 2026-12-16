@@ -492,6 +492,44 @@
               "maxLength": 253,
               "pattern": "^[a-z0-9.-]+$",
               "description": "EXTENSION X13: with failure away only: the host the run tab is on, outside the allow-list. Host only, never a path, query or page content."
+            },
+            "dialogs": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "alert",
+                      "confirm",
+                      "prompt",
+                      "beforeunload"
+                    ]
+                  },
+                  "by": {
+                    "type": "string",
+                    "enum": [
+                      "finorca",
+                      "user"
+                    ]
+                  },
+                  "len": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "by",
+                  "len"
+                ],
+                "additionalProperties": false
+              },
+              "description": "D-dialog1: the site's own boxes after this act: kind, who answered (finorca pressed OK; user: a prompt left for the user) and the message length. Never the box's text. The approved frame carries the same field (CONTRACT.md \u00a75.4)."
             }
           },
           "required": [
@@ -500,7 +538,7 @@
             "seq",
             "ok"
           ],
-          "description": "Extension -> server: answer to each do. EXTENSION X6: check (expect-check data) and failure codes open_bad_url, open_not_allowed, open_not_granted, human_step, paused, taken_over (CONTRACT.md \u00a75.3). X13: failure away + host."
+          "description": "Extension -> server: answer to each do. EXTENSION X6: check (expect-check data) and failure codes open_bad_url, open_not_allowed, open_not_granted, human_step, paused, taken_over (CONTRACT.md \u00a75.3). X13: failure away + host. D-dialog1: failure dialog + dialogs."
         },
         {
           "type": "object",
