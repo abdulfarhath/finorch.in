@@ -407,6 +407,20 @@ test("live run 7: a done sentence names the page the run ended on (prompt fact, 
   assert.equal(s!.text, "I am stuck.");
 });
 
+// Live run 9 (demoqa-text): code saw the form's page answer the Submit below the form (a count, no words): <page_data> says so,
+// brain.md 2.8.4 says to name what was submitted and that the page shows it. No value and no page text reach the model.
+test("live run 9: a done form run whose page answered the Submit tells the brain so, value-blind", async () => {
+  const run: BrainRun = { status: "done", mode: "training", done: ["type the full name", "type the email", "approve: click Submit"], endPage: { host: "demoqa.com", heading: "Text Box", answered: true } };
+  const log = newLog();
+  await brainSentence(facts(run, { goal: "demoqa textbox Test User [session.email] submit", site: "demoqa.com", event: "done" }), isValue, fakeThink(log, { reply: "I filled the Text Box form on demoqa.com and pressed Submit; the page shows what was submitted.", tools: [] }));
+  assert.match(log.prompts[0]!.page!, /after Submit: the page answered below the form, showing what was submitted/);
+  assert.match(promptText(log.prompts[0]!), /When <page_data> has the line "after Submit"/);
+  assertBlind(log.prompts[0]!);
+  const plain = newLog();
+  await brainSentence(facts({ ...run, endPage: { host: "demoqa.com", heading: "Text Box" } }, { goal: "x", site: "demoqa.com", event: "done" }), isValue, fakeThink(plain, { reply: "Done.", tools: [] }));
+  assert.doesNotMatch(plain.prompts[0]!.page!, /after Submit/, "no line without code's reading");
+});
+
 // D-pop7e (live run 7, ae-search-l4 "tshirt dhundo automation exercise": "I searched for the product, and the results are in the
 // site tab."): the end address's query value that is the order's own word is named in code's line ("for “tshirt”"); the model
 // never sees it, and a query value the order does not name (a site's own id, a stored value) is never shown.

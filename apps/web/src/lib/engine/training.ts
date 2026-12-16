@@ -95,7 +95,7 @@ import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
-import { endPageOf, noteEndPage } from "../brain/end-page";
+import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
 import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, textRows } from "./submit-answer";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
@@ -3826,7 +3826,8 @@ async function finish(l: Live, note?: string) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }
-  noteEndPage(l.runId, endPageOf(l.snap, l.host)); // live run 7: the done sentence names the page the tab shows
+  // Live run 7: the done sentence names the page the tab shows. Live run 9: and says the page answered the Submit (code's reading).
+  noteEndPage(l.runId, withAnswer(endPageOf(l.snap, l.host), answeredLast(tr.submitAnswered, tr.steps.length, l.snap)));
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
   brainEventLater(l.userId, l.runId, "done"); // M10 I8

@@ -45,7 +45,7 @@ export type BrainRun = {
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
   refused?: "bot_wall" | "edit_blocked" | "no_playback";
   /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
-  endPage?: { host: string; heading?: string; query?: string[] };
+  endPage?: { host: string; heading?: string; query?: string[]; answered?: true };
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -498,6 +498,8 @@ function pageData(f: BrainFacts, isValue?: IsValue, strict?: IsValue): string {
     const h = r.endPage.heading?.replace(/\s+/g, " ").trim();
     const named = !h ? "" : blind(h, strict, 200) === h ? `${pageItem(h, isValue, 100)} on ` : "a page whose heading is a value of the order (say it with the order's own words) on ";
     lines.push(`page open at the end: ${named}${pageItem(r.endPage.host, isValue, 80)}`);
+    // Live run 9 (demoqa): code saw the page answer the Submit below the form (a count of new text; the words are never read).
+    if (r.endPage.answered) lines.push("after Submit: the page answered below the form, showing what was submitted (code saw it appear; its words are not given)");
   }
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);

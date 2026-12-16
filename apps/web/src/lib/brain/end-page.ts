@@ -15,7 +15,11 @@ import type { Snapshot } from "@orchesh/snapshot";
  * site tab."): the values of the end address's query ("/products?search=tshirt" -> "tshirt"). Never sent to the brain:
  * code names one in the user's line only when it is the order's own words (context.ts endPageLine).
  */
-export type EndPage = { host: string; heading?: string; query?: string[] };
+export type EndPage = {
+  host: string; heading?: string; query?: string[];
+  /** Live run 9 (demoqa): the run's last step pressed Submit and this page answered it below the form (code's count, no page text). */
+  answered?: true;
+};
 
 const QUERY_MAX = 60;
 /** The non-empty values of an address's query, decoded (`+` = space), at most 3 of at most QUERY_MAX characters. Pure. */
@@ -58,6 +62,9 @@ export function endPageOf(snap: Pick<Snapshot, "url_path" | "els"> | undefined, 
   const query = queryOf(snap?.url_path ?? "");
   return { host, ...(heading ? { heading } : {}), ...(query.length ? { query } : {}) };
 }
+
+/** Live run 9: the end page, marked when the run's last step was a Submit this page answered (submit-answer.ts). Pure. */
+export const withAnswer = (p: EndPage | null, answered: boolean): EndPage | null => (p && answered ? { ...p, answered: true } : p);
 
 /** The run loop: the page the run ended on (null: nothing known). */
 export function noteEndPage(runId: string, page: EndPage | null): void {
