@@ -110,8 +110,16 @@ export function putBack(userId: string, chatId: string, messageId: string, taken
   holds.set(key(userId, chatId), { messageId, start: taken.start, at: Date.now(), ...(taken.plan ? { plan: taken.plan } : {}) });
 }
 
-/** A card waits in this chat (the start it holds). */
-export const placeHeldIn = (userId: string, chatId: string): boolean => holds.has(key(userId, chatId));
+/** A card posted at or after `since` (ms) waits in this chat (the start it holds). */
+export function placeHeldSince(userId: string, chatId: string, since: number, now = Date.now()): boolean {
+  const h = holds.get(key(userId, chatId));
+  return !!h && h.at >= since && h.at + HOLD_MS >= now;
+}
+
+/** A new chat (or a stop before the start) closes the chat: the start its card holds is dropped; a later press says closed. */
+export function dropPlace(userId: string, chatId: string): void {
+  holds.delete(key(userId, chatId));
+}
 
 /**
  * Where a chat's browser task runs. Asks (posts the card, holds `start`) or tells (one line, or nothing) and returns the place.

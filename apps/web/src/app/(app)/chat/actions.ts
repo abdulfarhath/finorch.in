@@ -48,7 +48,7 @@ import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
-import { placeStart, planForHeld, putBack, takePlace } from "@/lib/browser/start-place";
+import { dropPlace, placeHeldSince, placeStart, planForHeld, putBack, takePlace } from "@/lib/browser/start-place";
 import { setDefaultWhere } from "@/lib/browser/task-settings";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
@@ -233,6 +233,8 @@ type ControlOut = {
    * the commit, so the panel keeps its loop behaviour while the controller decides whether it is allowed.
    */
   panel?: { toLoop: boolean };
+  /** D-startcard1: this act posted the chat-start card; the start waits for its press (the skill page then opens the chat). */
+  placeHeld?: true;
 };
 
 /** M10 / CORE2-2: honest lines when an effect could not do what the intent asked (never a canned refusal). */
@@ -286,7 +288,7 @@ async function controlChat(
     const run = await activeRunForChat(tx, out.chatId);
     return run ? startAgain(tx, run.id) : undefined;
   }).catch(() => undefined);
-  const status = h.reply || out.site?.status;
+  const status = out.placeHeld ? START_CARD_TERMS.status : h.reply || out.site?.status;
   return paths({
     chatId: out.chatId, ...(out.site ?? {}), ...(status ? { status } : {}), ...(start ? { start } : {}),
     ...(out.checking.length || out.site?.checking?.length ? { checking: [...out.checking, ...(out.site?.checking ?? [])] } : {}),
@@ -536,6 +538,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     merge(o);
     const runId = ("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id;
     await planOn(runId);
+    if (!runId && placeHeldSince(user.id, c, since)) out.placeHeld = true;
     if (!runId) planForHeld(user.id, c, out.plan, since); // D-startcard1: the chat-start card holds the task: its run gets the plan on the press
     return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || ("resumed" in o && !!o.resumed) };
   };
@@ -597,9 +600,11 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     },
     runSkill: async (c, subagentId, order, orderAction, repeatCount) => {
       // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
+      const since = Date.now();
       const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction, undefined, repeatCount ? { repeatCount } : {}));
       if (r instanceof RunError) return fail(r.message);
       if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
+      else if (placeHeldSince(user.id, c, since)) out.placeHeld = true; // or the chat-start card holds it (D-startcard1)
       // D-fixg: the card's count goes to the run THIS press started (its own id), never to another run; a refused start writes nothing.
       if (r && repeatCount) await applyRepeatCount(tx, user, r.run_id, repeatCount);
       return ok();
@@ -613,6 +618,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     dropStart: async (c) => {
       siteAsks.delete(askKey(user.id, c));
       dropHeldStarts(user.id, c);
+      dropPlace(user.id, c);
       return ok();
     },
     humanDone: async (runId, force) => {
@@ -1139,6 +1145,7 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
     for (const old of olds) {
       siteAsks.delete(askKey(user.id, old));
       dropHeldStarts(user.id, old);
+      dropPlace(user.id, old);
     }
     return newOrderChat(tx, { userId: user.id });
   });
@@ -1162,6 +1169,7 @@ export async function openHome(input?: unknown): Promise<{ from?: string; error?
     for (const old of new Set([newest, open].filter((x): x is string => !!x))) {
       siteAsks.delete(askKey(user.id, old));
       dropHeldStarts(user.id, old);
+      dropPlace(user.id, old);
     }
     await newOrderChat(tx, { userId: user.id });
     return newest ?? undefined;

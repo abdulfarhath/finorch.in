@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { SUBAGENT_TERMS as T } from "@orchesh/shared";
+import { START_CARD_TERMS, SUBAGENT_TERMS as T } from "@orchesh/shared";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { getWhere, startServerRun } from "@/lib/browser/where";
 import { startRun } from "@/lib/browser/start-run";
@@ -13,6 +13,9 @@ import { endUnstartedRun, runAction } from "../../chat/actions";
  * chat session, gov mode, run_progress card), then the extension gets the v3 start. A run the extension did not take
  * ends at once (`endUnstartedRun`); the chat shows the run.
  */
+/** The start waits on the chat's "How should I do this?" card (its status line). */
+const placeHeld = (r: { status?: string }) => r.status === START_CARD_TERMS.status;
+
 export function RunSubagentButton({ subagentId, extensionId, label, onStarted }: {
   subagentId: string;
   extensionId: string | null;
@@ -30,6 +33,11 @@ export function RunSubagentButton({ subagentId, extensionId, label, onStarted }:
     setError("");
     try {
       const r = await runAction({ type: "start_run", subagentId });
+      // D-startcard1: the chat asks where the task runs first (the start card); the start waits there.
+      if (!r.error && !r.start && placeHeld(r)) {
+        router.push(r.chatId ? `/?chat=${r.chatId}` : "/");
+        return;
+      }
       if (r.error || !r.start) {
         setError(r.error ?? T.runFailed);
         return;
