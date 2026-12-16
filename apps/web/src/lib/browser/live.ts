@@ -7,18 +7,28 @@
  * Both: the run is marked `runs.where = 'server'` (G4); a pairing code made FOR THIS RUN pairs a device bound to it (G6);
  * the run's end revokes that device and stops its browser.
  */
-import { afterCommit, and, eq, extensionPairCodes, isNull, onRunEnd, revokeRunDevices, runs, withUser } from "@orchesh/db";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import type { WebSocketServer } from "ws";
+import {
+  afterCommit, and, claimStartTicket, createBrowserTask, endBrowserTask, eq, extensionPairCodes, isNull, onRunEnd, revokeRunDevices, runs,
+  setTaskRef, transition, withUser,
+} from "@orchesh/db";
 import { startRefusal } from "./guards";
 import { hostConfig, httpHostClient } from "./host-client";
+import { dialUrlOf, launcherFromEnv } from "./launcher";
+import { handleHostUpgrade } from "./link";
 import { serverRuns } from "./registry";
+import { Supervisor, type SupervisorDeps } from "./supervisor";
 
 /** What the app hands the worker (ids, mode, page, title, palette: never a value, R2). */
 export interface LiveStart { run_id: string; mode: string; start_url?: string; title?: string; who?: string }
 export interface LiveResult { ok: boolean; error?: string; /** The live browser did not start: offer the user's own Chrome (the extension). */ offerExtension?: true }
 
 export type LiveMode = "per_run" | "shared" | "off";
+type Env = Record<string, string | undefined>;
 
-export function liveMode(env: NodeJS.ProcessEnv = process.env): LiveMode {
+export function liveMode(env: Env = process.env): LiveMode {
   if (env.BROWSER_LAUNCHER === "local" || env.BROWSER_LAUNCHER === "ecs") return "per_run";
   return hostConfig(env) ? "shared" : "off";
 }
@@ -80,8 +90,56 @@ const appDeps = (): LiveDeps => ({
     const cfg = hostConfig();
     return cfg ? httpHostClient(cfg) : null;
   },
-  perRun: async () => ({ ok: false, error: "The FINORCH browser is not set up on this server.", offerExtension: true }),
+  perRun: (userId, s) => supervisor().launch(userId, s, startMessage(s)),
 });
+
+// ── per run (D-cloudrun3) ────────────────────────────────────────────────────
+
+const appDbOf = async () => (await import("../db")).appDb();
+
+/** The supervisor's database and run moves, as this app does them (RLS: each under the run's own user). */
+export const appSupervisorDeps = (): SupervisorDeps => ({
+  launcher: () => launcherFromEnv(),
+  dialUrl: () => dialUrlOf(),
+  createTask: async (userId, runId, launcher, start) => withUser(await appDbOf(), userId, (tx) => createBrowserTask(tx, { userId, runId, launcher, start })),
+  setRef: async (userId, taskId, ref) => withUser(await appDbOf(), userId, (tx) => setTaskRef(tx, taskId, ref)),
+  markServer: (runId, userId) => serverRuns.mark(runId, userId, true),
+  pairCode: createRunPairCode,
+  endTask: async (userId, taskId, reason) => withUser(await appDbOf(), userId, (tx) => endBrowserTask(tx, { taskId, reason })),
+  failRun: async (userId, runId, code) => {
+    const [{ auditAs }, { runStatusChanged }] = await Promise.all([import("../audit"), import("../runs")]);
+    const run = await withUser(await appDbOf(), userId, async (tx) => {
+      const r = await transition(tx, runId, "failed");
+      await auditAs(tx, { userId, actor: "system" }, "run.fail", runId, code);
+      return r;
+    });
+    runStatusChanged(run.id, run.status);
+  },
+  pauseRun: async (userId, runId, why) => {
+    const [{ controlRun, runStatusChanged }] = await Promise.all([import("../runs")]);
+    const run = await withUser(await appDbOf(), userId, (tx) => controlRun(tx, { userId, actor: `system:${why}` }, runId, "pause"));
+    runStatusChanged(run.id, run.status);
+  },
+  log: (m) => console.warn(m),
+});
+
+const gs = globalThis as unknown as { finorchSupervisor?: Supervisor };
+/** One supervisor per process (dev reloads share it). */
+export const supervisor = (): Supervisor => (gs.finorchSupervisor ??= new Supervisor(appSupervisorDeps()));
+
+/** server.ts: the host's dial-home upgrade (only when this server starts per-run browsers). */
+export function hostLinkUpgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer): void {
+  if (liveMode() !== "per_run") {
+    socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  void handleHostUpgrade(wss, req, socket, head, {
+    // The ticket is claimed with the jobs role: the host is no user. The claimed row names the user and the run.
+    claim: async (ticket) => claimStartTicket((await import("../db")).dbFor("JOBS_DATABASE_URL"), { ticket }),
+    onLink: (link) => void supervisor().onLink(link).catch(() => link.close(1011, "start failed")),
+  });
+}
 
 export const startLive = (userId: string, s: LiveStart): Promise<LiveResult> => startLiveWith(appDeps(), userId, s);
 
@@ -98,6 +156,7 @@ export async function endLive(runId: string): Promise<void> {
   const ids = await withUser((await import("../db")).appDb(), r.userId, (tx) => revokeRunDevices(tx, runId));
   for (const id of ids) deviceRevoked(id);
   const mode = liveMode();
+  if (mode === "per_run") await supervisor().stop(runId, "ended");
   if (mode === "shared") {
     const cfg = hostConfig();
     if (cfg) await httpHostClient(cfg).end({ userId: r.userId, runId }).catch(() => undefined);

@@ -61,3 +61,19 @@ test("stream origin rule: only the app's own origin", () => {
   assert.equal(originOk(undefined, APP), false);
   assert.equal(originOk(APP, null), false);
 });
+
+test("handleStreamUpgrade per run: the viewer goes over the run's link (no host port); no link yet gives 503", async () => {
+  const written: string[] = [];
+  let upgraded = 0;
+  const socket = { write: (s: string) => void written.push(s), destroy: () => undefined } as unknown as Duplex;
+  const wss = { handleUpgrade: () => void upgraded++ } as unknown as WebSocketServer;
+  const req = { url: `/api/browser/stream?token=${"p".repeat(43)}`, headers: { origin: APP } } as unknown as IncomingMessage;
+  const base = { userOf: async () => "user-a", appOrigin: APP, run: () => true, claim: async () => ({ runId: RUN }), mode: () => "per_run" as const };
+  await handleStreamUpgrade(wss, req, socket, Buffer.alloc(0), undefined, { ...base, viewerOf: () => null });
+  assert.match(written[0] ?? "", /^HTTP\/1.1 503/);
+  const v = { send: () => undefined, close: () => undefined, onMessage: () => undefined, onClose: () => undefined };
+  await handleStreamUpgrade(wss, req, socket, Buffer.alloc(0), undefined, { ...base, viewerOf: (id) => (id === RUN ? v : null) });
+  assert.equal(upgraded, 1);
+  await handleStreamUpgrade(wss, req, socket, Buffer.alloc(0), undefined, { ...base, mode: () => "off" as const });
+  assert.match(written.at(-1) ?? "", /^HTTP\/1.1 503/, "no live browser on this server");
+});
