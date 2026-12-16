@@ -46,12 +46,12 @@ await withUser(db, userId, async (tx) => {
   if (!sub) throw new Error("the user has no GST › Registration sub-agent");
 
   // ── the skill version ──
-  // Compare the 3 base files only: a version may carry the owner's rules.json (inherited), which is not part of the seed.
+  // Compare the 3 base files only: a version may carry the owner's rules.json (inherited) or a goal.json, which are not part of the seed.
   const versions = await tx.select().from(skills).where(and(eq(skills.userId, userId), eq(skills.subagentId, sub.id)));
   let same: (typeof versions)[number] | undefined;
   for (const v of versions) {
     const files = (await tx.select({ path: skillFiles.path, sha256: skillFiles.sha256 }).from(skillFiles).where(eq(skillFiles.skillId, v.id)))
-      .filter((f) => f.path !== "rules.json");
+      .filter((f) => f.path !== "rules.json" && f.path !== "goal.json"); // D-goal1: goal.json is not part of the seed either
     if (contentHash(files) === hash) { same = v; break; }
   }
   let draft = same;

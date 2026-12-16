@@ -18,6 +18,7 @@ import { similarSkill, type SimilarSkill } from "../similar-skill";
 import { finderCandidate } from "../skills/find/near";
 import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
+import { goalForDraft } from "../skills/goal";
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "subagent";
 const freeSlug = (name: string, taken: string[]) => {
@@ -63,10 +64,17 @@ interface DraftInput {
  */
 /** D-rev25 (3): the re-learn's draft as the next version of `old` (writeDraft's tail, without a new subagent). */
 async function relearnDraft(
-  tx: Tx, d: DraftInput, recipe: Recipe, steps: Recipe["steps"], fieldmap: unknown, gates: unknown, old: { id: string; agentId: string; name: string },
+  tx: Tx, d: DraftInput, recipe: Recipe, steps: Recipe["steps"], fieldmap: unknown, gates: unknown, old: { id: string; agentId: string; name: string }, goal: GoalFile,
 ): Promise<string> {
-  const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: old.id, files: { "recipe.json": { ...recipe, name: old.name.slice(0, 40) }, "fieldmap.json": fieldmap, "gates.json": gates } as never });
+  const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: old.id, files: { "recipe.json": { ...recipe, name: old.name.slice(0, 40) }, "fieldmap.json": fieldmap, "gates.json": gates, ...goal } as never });
   return endWithDraft(tx, d, steps, skill.id, { name: old.name, agentId: old.agentId });
+}
+
+/** D-goal1: the draft's goal.json, as a files entry (none when no goal could be made: the draft is saved goal-less, as before). */
+type GoalFile = { "goal.json"?: unknown };
+async function goalFile(tx: Tx, o: Parameters<typeof goalForDraft>[1]): Promise<GoalFile> {
+  const goal = await tx.transaction((sp) => goalForDraft(sp, o)).catch(() => null);
+  return goal ? { "goal.json": goal } : {};
 }
 
 export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
@@ -88,7 +96,10 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   // failed replays stay on the old version, so it is not due any more, and route_skill reads the new version.
   const relearnOf = own?.ls?.training?.relearnOf;
   const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(and(eq(subagents.id, relearnOf), isNull(subagents.mergedInto))).limit(1) : []; // a merged-away skill takes no next version: the draft is a new skill
-  if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old);
+  // D-goal1 (two-part skills): the goal part (kind, value names, site-free outline) beside the site way. A run that learned a
+  // new site way of a saved goal (tr.goalFrom) keeps that goal's id; a re-learn keeps its skill's own goal id.
+  const goal = await goalFile(tx, { recipe, action: own?.ls?.orderAction, goalFrom: own?.ls?.training?.goalFrom, ...(old ? { sameSkill: old.id } : {}) });
+  if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old, goal);
   const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
   const hint = chat?.agentId ?? d.agentId;
   const chatAgent = hint ? (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, hint)))[0]?.id : undefined;
@@ -113,7 +124,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
     userId: d.userId, agentId, name, slug: freeSlug(name, taken), keywords, examples: [d.goal.replace(/\s+/g, " ").trim().slice(0, 200)].filter(Boolean),
   }).returning({ id: subagents.id });
 
-  const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
+  const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates, ...goal } });
   // D-fixg: a saved skill of the same site and the same action already exists: the card offers [Update] / [Save as new].
   // FIND: the finder's best skill for this order (its own past orders, its description; no model call) is offered first;
   // the site-and-action rule below stays the one rule and the one update path (updateFromDraft re-checks it).

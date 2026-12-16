@@ -59,6 +59,7 @@ import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
 import { askCard, closePickCards, resolvePick } from "@/lib/skills/find/ask";
 import { notePhrasing } from "@/lib/skills/find/store";
+import { attachGoalHint } from "@/lib/skills/goal";
 import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
 import { REPEAT_COUNT_NAME, REPEAT_MAX } from "@/lib/engine/extend-types";
 import { repeatCountOf } from "@/lib/engine/repeat";
@@ -1752,6 +1753,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       if (old) tr.guide = [tr.guide, old].filter(Boolean).join("\n\n").slice(0, 4000);
     });
   }
+  // D-goal1 (two-part skills): a saved goal of this order's kind with no way on this host yet: the run learns only the site
+  // way, with the goal's site-free outline as a labelled hint (lib/skills/goal.ts). A re-learn or an extend has its own skill.
+  if (!demo && !t.relearn && !t.extend) await attachGoalHint(tx, { runId, action: t.orderAction, host, order: t.taskText });
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
   const hint = await chatTab(tx, chatId);

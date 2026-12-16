@@ -172,6 +172,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
           ...newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
           // D-rev26: a retried re-learn is still that skill's re-learn (a save is its next version, not a second skill).
           ...(old?.relearnOf ? { relearnOf: old.relearnOf } : {}),
+          ...(old?.goalFrom ? { goalFrom: old.goalFrom } : {}), // D-goal1: a retried run still learns that goal's new site way (its guide keeps the hint)
         },
         ...(host ? { site: host } : {}),
         ...(r.loopState.orderAction ? { orderAction: r.loopState.orderAction } : {}), // D-rev28: the same order
