@@ -91,6 +91,10 @@ const nextControl = (controls: ParsedRequest["controls"], want?: { role: string;
 
 export const extractMapPolicy: Policy = (req) => {
   const p = parseMapRequest(req);
+  // A careful model (prompt rule 2): the `Page title` fields source is the page's own title, a source only when the goal
+  // asks for a title; for any other goal it is not there.
+  const asksTitle = /\btitle\b/i.test(req.user.split(/\nFormat: /)[0]!);
+  p.sources = p.sources.filter((s) => asksTitle || !(s.kind === "fields" && s.headers.length === 1 && s.headers[0]!.h === "Page title"));
   if (!p.sources.length) return { none_reason: "no table, list or fields on this page" };
   if (!p.old) {
     const sorted = [...p.sources].sort((a, b) => b.rows - a.rows || a.index - b.index);

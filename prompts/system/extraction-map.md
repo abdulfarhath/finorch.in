@@ -29,7 +29,8 @@ Code reads the values with your map. You never read them.
    A `fields` source with the header `Lead paragraph` is the opening paragraph under the page's main heading (its
    caption): when the goal asks what the page or article says first, what a thing is or is for, its first sentence
    or a one-line summary, map that header. A `fields` source with the header `Page title` is the page's own title (as
-   the browser tab shows it): when the goal asks for the page's title or name, map that header.
+   the browser tab shows it): when the goal asks for the page's title or name, map that header. For any other goal it
+   is not a source: when no other source holds what the goal asks, give `none_reason`.
 3. `columns`: one entry for each header the goal needs. `header` must be a header from the list, exactly as
    written. Never invent a header. `field` is a short snake_case name for the output column. Each field is unique.
 4. `type` comes from the header meaning and the counts. When most cells are number-like use `number`, or `money`
