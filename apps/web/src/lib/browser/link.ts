@@ -4,12 +4,14 @@
  * the upgrade completes, and the host's first frame must be `hello` for the very run the ticket was made for.
  * After that the link carries the run's control (start, takeover, end) and its viewers (view_open / view_in / view_out).
  * The host has no port of its own: nothing can reach it but this socket.
+ * D-cloudrun10: after a drop the host dials again with `Authorization: Redial <token>` (a single-use redial token the app handed
+ * it over the link); the token is claimed the same way and the supervisor re-attaches the task (the run goes on).
  */
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { randomUUID } from "node:crypto";
 import type { WebSocket, WebSocketServer } from "ws";
-import { type HostDown, type HostUp, parseLinkFrame, zHostUp } from "@orchesh/shared";
+import { type HostDown, type HostUp, LINK_REDIAL_SCHEME, LINK_TICKET_SCHEME, parseLinkFrame, zHostUp } from "@orchesh/shared";
 import type { ClaimedTask } from "@orchesh/db";
 
 type Down = HostDown extends infer D ? (D extends { id: number } ? Omit<D, "id"> : never) : never;
@@ -159,31 +161,42 @@ export class HostLink {
 
 /** The bearer token of an upgrade request, or null. Never a query parameter (it would land in access logs). */
 export function bearerOf(req: Pick<IncomingMessage, "headers" | "url">): string | null {
+  const a = linkAuthOf(req);
+  return a?.kind === "ticket" ? a.secret : null;
+}
+
+/** The dial's credential: a start ticket (`Bearer`) or, after a drop, a redial token (`Redial`). Never in the query string. */
+export function linkAuthOf(req: Pick<IncomingMessage, "headers" | "url">): { kind: "ticket" | "redial"; secret: string } | null {
   if ((req.url ?? "").includes("?")) return null;
   const h = req.headers.authorization;
-  const m = typeof h === "string" ? /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(h) : null;
-  return m ? m[1]! : null;
+  const m = typeof h === "string" ? /^(\w+) ([A-Za-z0-9_-]{20,100})$/.exec(h) : null;
+  if (!m) return null;
+  if (m[1] === LINK_TICKET_SCHEME) return { kind: "ticket", secret: m[2]! };
+  if (m[1] === LINK_REDIAL_SCHEME) return { kind: "redial", secret: m[2]! };
+  return null;
 }
 
 export interface HostUpgradeDeps {
   claim: (ticket: string) => Promise<ClaimedTask | null>;
-  /** The link is up (hello matched the run): the supervisor takes it from here. */
-  onLink: (link: HostLink) => void;
+  /** D-cloudrun10: spend a redial token (null: no redial on this server, or the token is not good). */
+  redial?: (token: string) => Promise<ClaimedTask | null>;
+  /** The link is up (hello matched the run): the supervisor takes it from here. `again`: a redial of a task that was live. */
+  onLink: (link: HostLink, again: boolean) => void;
   helloWithinMs?: number;
 }
 
 /**
- * The host's upgrade at HOST_LINK_PATH. Refused (401, no socket) without a valid unspent ticket; closed (4401) when the first
- * frame is not `hello` for the ticket's run within 10 s.
+ * The host's upgrade at HOST_LINK_PATH. Refused (401, no socket) without a valid unspent ticket or redial token; closed (4401)
+ * when the first frame is not `hello` for the task's run within 10 s.
  */
 export async function handleHostUpgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer, d: HostUpgradeDeps): Promise<void> {
   const refuse = (code: number): void => {
     socket.write(`HTTP/1.1 ${code} Refused\r\nConnection: close\r\n\r\n`);
     socket.destroy();
   };
-  const ticket = bearerOf(req);
-  if (!ticket) return refuse(401);
-  const task = await d.claim(ticket).catch(() => null);
+  const auth = linkAuthOf(req);
+  if (!auth || (auth.kind === "redial" && !d.redial)) return refuse(401);
+  const task = await (auth.kind === "ticket" ? d.claim(auth.secret) : d.redial!(auth.secret)).catch(() => null);
   if (!task) return refuse(401);
   wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
     const timer = setTimeout(() => ws.close(4401, "no hello"), d.helloWithinMs ?? 10_000);
@@ -192,7 +205,7 @@ export async function handleHostUpgrade(wss: WebSocketServer, req: IncomingMessa
       clearTimeout(timer);
       const m = parseLinkFrame(zHostUp, data as Buffer);
       if (!m || m.t !== "hello" || m.run_id !== task.runId) return ws.close(4401, "bad hello");
-      d.onLink(new HostLink(task, ws as unknown as LinkSocket));
+      d.onLink(new HostLink(task, ws as unknown as LinkSocket), auth.kind === "redial");
     });
   });
 }

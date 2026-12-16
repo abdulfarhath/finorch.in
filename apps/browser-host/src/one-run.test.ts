@@ -43,7 +43,7 @@ async function app() {
   };
 }
 
-function oneRun(url: string, o: { startWithinMs?: number } = {}) {
+function oneRun(url: string, o: { startWithinMs?: number; redialGraceMs?: number; redialBackoffMs?: number[] } = {}) {
   const log: string[] = [];
   const cookies = [
     { name: "sid", value: "v1", domain: ".portal.example", path: "/", secure: true },
@@ -139,4 +139,78 @@ test("cookie of site: the site itself and its subdomains only", () => {
   assert.equal(cookieOfSite("www.portal.example", "portal.example"), true);
   assert.equal(cookieOfSite("evilportal.example", "portal.example"), false);
   assert.equal(cookieOfSite("portal.example.evil", "portal.example"), false);
+});
+
+// one-run-redial (D-cloudrun10)
+test("one run: a dropped link is dialled again with the redial token (its own scheme); the run goes on; a refused token or the grace past ends it", async (t) => {
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
+  const REDIAL = "r".repeat(43);
+  const auths: string[] = [];
+  let refuse = false;
+  const wss = new WebSocketServer({
+    port: 0, host: "127.0.0.1",
+    verifyClient: (info, cb) => {
+      auths.push(String(info.req.headers.authorization));
+      cb(!(refuse && String(info.req.headers.authorization).startsWith("Redial")), 401);
+    },
+  });
+  await new Promise((r) => wss.once("listening", r));
+  const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}/api/browser/host`;
+  const socks: WebSocket[] = [];
+  const got: Record<string, unknown>[] = [];
+  wss.on("connection", (ws) => {
+    socks.push(ws);
+    ws.on("message", (d) => void got.push(JSON.parse(String(d)) as Record<string, unknown>));
+  });
+  const until = async (pred: () => boolean) => {
+    for (let i = 0; i < 300 && !pred(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(pred(), "timed out");
+  };
+  const last = () => socks.at(-1)!;
+  try {
+    const { one } = oneRun(url, { redialGraceMs: 2_000, redialBackoffMs: [20, 40] });
+    await one.dial();
+    await until(() => got.some((m) => m.t === "hello"));
+    last().send(JSON.stringify({ t: "start", id: 1, start: { t: "start", run_id: RUN }, pairCode: "ABCD2345" }));
+    await until(() => got.some((m) => m.t === "reply" && m.id === 1));
+    last().send(JSON.stringify({ t: "redial", id: 2, token: REDIAL, ttl_ms: 150_000 }));
+    await until(() => got.some((m) => m.t === "reply" && m.id === 2 && m.ok === true));
+    last().terminate();
+    await until(() => socks.length === 2 && got.filter((m) => m.t === "hello").length === 2);
+    assert.deepEqual(auths, [`Bearer ${TICKET}`, `Redial ${REDIAL}`], "the ticket first; after the drop the redial token, in its own scheme");
+    assert.equal(one.relinking, false);
+    assert.equal(await Promise.race([one.done, new Promise((r) => setTimeout(() => r("running"), 50))]), "running", "the run goes on");
+    // The token was spent on that redial: a second drop with no new token ends the host.
+    last().terminate();
+    assert.equal(await one.done, "link_lost");
+
+    // A refused redial (spent, or the task ended at the app) ends the host at once, not after the grace.
+    refuse = true;
+    const b = oneRun(url, { redialGraceMs: 60_000, redialBackoffMs: [10] });
+    await b.one.dial();
+    await until(() => socks.length === 3);
+    last().send(JSON.stringify({ t: "start", id: 1, start: { t: "start", run_id: RUN } }));
+    last().send(JSON.stringify({ t: "redial", id: 2, token: REDIAL, ttl_ms: 150_000 }));
+    await until(() => got.filter((m) => m.t === "reply" && m.id === 2).length === 2);
+    const t0 = Date.now();
+    last().terminate();
+    assert.equal(await b.one.done, "link_lost");
+    assert.ok(Date.now() - t0 < 5_000, "a 401 stops the tries");
+
+    // The grace past with no answer: the host ends.
+    refuse = false;
+    const c = oneRun(url, { redialGraceMs: 150, redialBackoffMs: [50] });
+    await c.one.dial();
+    await until(() => socks.length === 4);
+    last().send(JSON.stringify({ t: "start", id: 1, start: { t: "start", run_id: RUN } }));
+    last().send(JSON.stringify({ t: "redial", id: 2, token: REDIAL, ttl_ms: 150_000 }));
+    await until(() => got.filter((m) => m.t === "reply" && m.id === 2).length === 3);
+    const closed = new Promise((r) => wss.close(r)); // the app is gone (a restart): every try fails
+    for (const s of socks) s.terminate();
+    assert.equal(await c.one.done, "link_lost");
+    await closed;
+  } finally {
+    wss.close();
+  }
 });

@@ -12,8 +12,8 @@ import { blobStoreFromEnv, keyProviderFromEnv } from "@orchesh/vault";
 import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import {
-  afterCommit, and, browserTasks, claimStartTicket, createBrowserTask, endBrowserTask, eq, extensionPairCodes, isNull, isTerminal, lastBrowserTask, onRunEnd,
-  meterBrowserTask, ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
+  afterCommit, and, browserTasks, claimRedialToken, claimStartTicket, createBrowserTask, dropOtherRedialTokens, endBrowserTask, eq, extensionPairCodes,
+  isNull, isTerminal, issueRedialToken, lastBrowserTask, onRunEnd, meterBrowserTask, ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
 } from "@orchesh/db";
 import { startRefusal } from "./guards";
 import { hostConfig, httpHostClient } from "./host-client";
@@ -151,6 +151,8 @@ export const appSupervisorDeps = (): SupervisorDeps => ({
   keepSites: async (userId) => (await withUser(await appDbOf(), userId, (tx) => taskSettingsOf(tx, userId))).keepSignedIn,
   loadState: async (userId, sites) => (await stateStore()?.load(userId, sites)) ?? [],
   saveState: async (userId, site, cookies) => void (await stateStore()?.save(userId, site, cookies)),
+  issueRedial: async (userId, taskId, ttlMs) => withUser(await appDbOf(), userId, (tx) => issueRedialToken(tx, { userId, taskId, ttlMs })),
+  dropOtherRedials: async (userId, taskId, keepId) => withUser(await appDbOf(), userId, (tx) => dropOtherRedialTokens(tx, { taskId, keepId })),
   maxMs: (Number(process.env.BROWSER_RUN_MAX_MIN) > 0 ? Number(process.env.BROWSER_RUN_MAX_MIN) * 60_000 : WALL_CLOCK_MS),
   log: (m) => console.warn(m),
 });
@@ -183,7 +185,9 @@ export function hostLinkUpgrade(wss: WebSocketServer, req: IncomingMessage, sock
   void handleHostUpgrade(wss, req, socket, head, {
     // The ticket is claimed with the jobs role: the host is no user. The claimed row names the user and the run.
     claim: async (ticket) => claimStartTicket((await import("../db")).dbFor("JOBS_DATABASE_URL"), { ticket }),
-    onLink: (link) => void supervisor().onLink(link).catch(() => link.close(1011, "start failed")),
+    // D-cloudrun10: a host whose link dropped dials again with its redial token (single use, the task must still be live).
+    redial: async (token) => claimRedialToken((await import("../db")).dbFor("JOBS_DATABASE_URL"), { token }),
+    onLink: (link, again) => void (again ? supervisor().onRelink(link) : supervisor().onLink(link)).catch(() => link.close(1011, "start failed")),
   });
 }
 

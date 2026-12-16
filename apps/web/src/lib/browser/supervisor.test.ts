@@ -7,9 +7,11 @@ import { HostLink, type LinkSocket } from "./link";
 import { END_GRACE_MS, IDLE_NO_VIEWER_MS, NOT_STARTED_MS, Supervisor, type SupervisorDeps, WALL_CLOCK_MS, decide } from "./supervisor";
 
 const RUN = "44444444-4444-4444-8444-444444444444";
+/** The redial grace in these tests (not the 60 s rotation, so a fired timer is one or the other). */
+const GRACE = 61_000;
 const s = { run_id: RUN, mode: "training" };
 
-function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boolean } = {}) {
+function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boolean; redial?: boolean } = {}) {
   const log: string[] = [];
   const metered = new Map<string, { ms: number; bytes: number }>();
   const clock = { now: 1_000_000, status: "running" as string | null, resumable: null as { userId: string; start: Record<string, unknown> } | null, keep: [] as string[] };
@@ -45,6 +47,15 @@ function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boo
     loadState: async (_u, sites) => (log.push(`load:${sites.join(",")}`), sites.map((x) => ({ name: "sid", value: "kept", domain: x, path: "/" }))),
     saveState: async (_u, site, cookies) => void log.push(`save:${site}:${cookies.map((c) => c.name).join(",")}`),
     resumable: async () => clock.resumable,
+    ...(o.redial ? {
+      issueRedial: async (_u: string, t: string, ttl: number) => {
+        const n = log.filter((l) => l.startsWith("redial:")).length + 1;
+        log.push(`redial:${t}:${n}:${ttl}`);
+        return { id: `rt-${n}`, token: `R${n}`.padEnd(43, "x") };
+      },
+      dropOtherRedials: async (_u: string, t: string, keep: string) => void log.push(`keep:${t}:${keep}`),
+      redialGraceMs: GRACE,
+    } : {}),
     setTimer: (fn, ms) => {
       const t = { fn, ms, live: true };
       timers.push(t);
@@ -313,4 +324,74 @@ test("supervisor stay signed in: only opted-in sites; their cookies go in before
   await stopping;
   assert.deepEqual(log.filter((l) => l.startsWith("save:")), ["save:portal.example:a", "save:bank.example:b"], "each site keeps only its own; another site's cookie is never kept");
   assert.deepEqual(h.sent.at(-1), { t: "end", why: "ended" }, "end goes after the sign-ins are kept");
+});
+
+// live-redial (D-cloudrun10)
+test("supervisor redial: after the start the host gets a redial token; a drop then does not pause the run; the host dials again and the task goes on", async () => {
+  const { sup, log, fire } = rig({ redial: true });
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p.then(() => undefined, () => undefined);
+  await tick();
+  const rd = h.sent.find((m) => m.t === "redial")!;
+  assert.deepEqual([rd.t, rd.token, rd.ttl_ms], ["redial", "R1".padEnd(43, "x"), 150_000], "a redial token goes over the link once the run started");
+  h.reply(rd.id as number);
+  await tick();
+  assert.ok(log.includes("keep:task-1:rt-1"), "acknowledged: the task's older tokens go");
+  // Rotation: a new token every REDIAL_ROTATE_MS while the link is up.
+  await fire(60_000);
+  await tick();
+  const rd2 = h.sent.filter((m) => m.t === "redial")[1]!;
+  assert.equal(rd2.token, "R2".padEnd(43, "x"));
+  h.reply(rd2.id as number);
+  await tick();
+
+  h.l.close(1006, "gone");
+  await tick();
+  assert.ok(!log.some((l) => /^(pause|stop|end):/.test(l)), "the run goes on while the host dials again");
+  assert.equal(sup.stateOf(RUN), "starting", "the page waits (no viewer token) while the link is down");
+  assert.equal(sup.linkOf(RUN), undefined, "no takeover over a dead link");
+
+  const back = link();
+  await sup.onRelink(back.l);
+  await tick();
+  assert.equal(back.l.closed, false);
+  assert.equal(sup.linkOf(RUN), back.l);
+  assert.equal(sup.stateOf(RUN), "live");
+  assert.ok(back.sent.some((m) => m.t === "redial"), "a fresh token over the new link");
+  assert.ok(!back.sent.some((m) => m.t === "start"), "the run is not started again");
+  await fire(GRACE);
+  assert.ok(!log.some((l) => /^(pause|stop|end):/.test(l)), "the grace timer was cancelled by the redial");
+  back.meter(5_000, 10);
+  await tick();
+  assert.ok(log.includes(`credits:${RUN}:5000:10`), "the meter goes on over the new link");
+  await sup.stop(RUN, "ended");
+  assert.deepEqual(back.sent.at(-1), { t: "end", why: "ended" });
+});
+
+test("supervisor redial: the grace past with no redial pauses the run as before; a redial for a task that is not waiting is turned away", async () => {
+  const { sup, log, fire } = rig({ redial: true });
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p;
+  await tick();
+  const stray = link();
+  await sup.onRelink(stray.l);
+  assert.equal(stray.l.closed, true, "the link is up: a redial is not expected");
+  h.reply(h.sent.find((m) => m.t === "redial")!.id as number);
+  await tick();
+  h.l.close(1006, "gone");
+  await tick();
+  await fire(GRACE);
+  await tick();
+  assert.deepEqual(log.slice(-3), ["stop:ref-1:host_lost", "end:task-1:host_lost", `pause:${RUN}:host_lost`]);
+  const late = link();
+  await sup.onRelink(late.l);
+  assert.equal(late.l.closed, true, "too late: the task is over");
 });

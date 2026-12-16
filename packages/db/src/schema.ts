@@ -863,6 +863,18 @@ export const browserViewerTokens = pgTable("browser_viewer_tokens", {
 });
 
 /**
+ * D-cloudrun10 (0048, SHORTCUTS 406 closed): a redial token of one live-browser task, sha256 only. Handed to the host over its
+ * live link once the run started (rotated); after a drop the host dials again with it within the grace. Single use (one UPDATE).
+ */
+export const browserRedialTokens = pgTable("browser_redial_tokens", {
+  ...owned(),
+  taskId: uuid("task_id").notNull().references(() => browserTasks.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+}, (t) => [index("browser_redial_tokens_task_idx").on(t.taskId)]);
+
+/**
  * D-startcard2 (0046, SHORTCUTS 413 closed): the start the chat-start card holds until its press, one per chat (a newer card
  * replaces it). `start` is the chat's own start input (ids, the order's words, flags; never a value, R2); `plan` the brain's
  * checklist. 30 min; taken once by one UPDATE (`taken_at`). RLS owner_only.

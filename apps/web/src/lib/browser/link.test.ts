@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import WebSocket, { WebSocketServer } from "ws";
-import { HostLink, type LinkSocket, bearerOf, handleHostUpgrade } from "./link";
+import { HostLink, type LinkSocket, bearerOf, handleHostUpgrade, linkAuthOf } from "./link";
 
 const RUN = "66666666-6666-4666-8666-666666666666";
 const GOOD = "g".repeat(43);
@@ -30,6 +30,12 @@ test("bearer: only an Authorization header, never a query string", () => {
   assert.equal(bearerOf({ url: `/api/browser/host?ticket=${GOOD}`, headers: { authorization: `Bearer ${GOOD}` } }), null);
   assert.equal(bearerOf({ url: "/api/browser/host", headers: { authorization: "Bearer short" } }), null);
   assert.equal(bearerOf({ url: "/api/browser/host", headers: {} }), null);
+  // D-cloudrun10: a redial token rides in its own scheme, never as a ticket, never in the query string.
+  assert.equal(bearerOf({ url: "/api/browser/host", headers: { authorization: `Redial ${GOOD}` } }), null);
+  assert.deepEqual(linkAuthOf({ url: "/api/browser/host", headers: { authorization: `Redial ${GOOD}` } }), { kind: "redial", secret: GOOD });
+  assert.deepEqual(linkAuthOf({ url: "/api/browser/host", headers: { authorization: `Bearer ${GOOD}` } }), { kind: "ticket", secret: GOOD });
+  assert.equal(linkAuthOf({ url: `/api/browser/host?r=1`, headers: { authorization: `Redial ${GOOD}` } }), null);
+  assert.equal(linkAuthOf({ url: "/api/browser/host", headers: { authorization: `Basic ${GOOD}` } }), null, "another scheme");
 });
 
 test("host link: requests get their own reply; viewers get only their own frames; a dropped link answers every open request", async (t) => {
@@ -116,6 +122,41 @@ test("host upgrade: no ticket or a spent one is refused before the socket opens;
     assert.equal(links.length, 1);
     assert.equal(links[0]!.runId, RUN);
     ok.close();
+  } finally {
+    wss.close();
+    server.close();
+  }
+});
+
+// host-link-redial-upgrade
+test("host upgrade (D-cloudrun10): a redial token is claimed by its own claim, once; the link comes up as a redial; no redial claim = refused", async () => {
+  const wss = new WebSocketServer({ noServer: true });
+  const spent = new Set<string>();
+  const links: { l: HostLink; again: boolean }[] = [];
+  const server = createServer();
+  let redialOn = true;
+  server.on("upgrade", (req, socket, head) => void handleHostUpgrade(wss, req, socket, head, {
+    claim: async () => null,
+    ...(redialOn ? { redial: async (t: string) => (t === GOOD && !spent.has(t) ? (spent.add(t), task) : null) } : {}),
+    onLink: (l, again) => void links.push({ l, again }),
+    helloWithinMs: 100,
+  }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/api/browser/host`;
+  const dial = (auth: string) => new WebSocket(url, { headers: { authorization: auth } });
+  const status = (ws: WebSocket) => new Promise<number | "open">((r) => (ws.once("unexpected-response", (_q, res) => r(res.statusCode ?? 0)), ws.once("open", () => r("open"))));
+  try {
+    assert.equal(await status(dial(`Bearer ${GOOD}`)), 401, "a redial token is not a start ticket");
+    const ok = dial(`Redial ${GOOD}`);
+    assert.equal(await status(ok), "open");
+    ok.send(JSON.stringify({ t: "hello", v: 1, run_id: RUN }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(links.map((x) => [x.l.runId, x.again]), [[RUN, true]]);
+    assert.equal(await status(dial(`Redial ${GOOD}`)), 401, "single use");
+    ok.close();
+    redialOn = false;
+    spent.clear();
+    assert.equal(await status(dial(`Redial ${GOOD}`)), 401, "a server with no redial claim refuses it");
   } finally {
     wss.close();
     server.close();

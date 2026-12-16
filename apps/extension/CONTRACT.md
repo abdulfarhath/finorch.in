@@ -474,16 +474,23 @@ Connectivity). The extension reads it for the app page; the server never talks t
   it to `POST /api/sessions/:id/files` as `file.tally_<kind>`. The AI and the chat learn only the file name, the row
   count and the column names (`tallySummaryLine`).
 
-## 13. Live browser link (D-cloudrun2, D-cloudrun3)
+## 13. Live browser link (D-cloudrun2, D-cloudrun3, D-cloudrun10)
 
 Per-run mode only (`BROWSER_LAUNCHER=local|ecs` on the app, `HOST_MODE=one_run` on the host). Shapes: `packages/shared/src/host-link.ts`.
 
 - **Dial**: the host opens `wss://<app>/api/browser/host` (plain `ws` only to loopback) with `Authorization: Bearer <start ticket>`.
   A ticket in the query string is refused. The app claims the ticket (60 s, single use, hash in `browser_tasks`) before the
   upgrade, else 401. The host's first frame is `{t:"hello", v:1, run_id}` within 10 s, for the ticket's run, else close 4401.
-  Frames are JSON, at most 4 MiB. A lost link is not redialled: the host ends and the app pauses the run.
+  Frames are JSON, at most 4 MiB.
+- **Redial** (D-cloudrun10): once the run has started, the app sends `redial {id, token, ttl_ms}` (a single-use token, 150 s,
+  hash in `browser_redial_tokens`) and a new one every 60 s; the host answers `reply {id, ok:true}` and keeps the newest (the app
+  then drops the older ones). If the link drops, the run goes on (the worker has its own socket) and the host dials the same
+  path again with `Authorization: Redial <token>`, waiting 1, 2, 4, 8, then 15 s between tries, for up to 60 s. The app claims
+  the token (once, only for a task that is still live; every other token of the task goes with it), the first frame is `hello`
+  again, and the task is re-attached: no new `start`, the meter goes on, viewers open again. A 401 or the 60 s past: the host
+  ends (`link_lost`) and the app pauses the run (`host_lost`), as before. A link that drops before the run started is not redialled.
 - **Down (app to host)**: `start {id, start, pairCode?}` (begin the run; the host pairs its worker with the run-bound code),
-  `takeover {id, on}`, `state_in {cookies}` (saved sign-ins for the kept sites, before `start`), `state_out {id, sites}`
+  `redial {id, token, ttl_ms}`, `takeover {id, on}`, `state_in {cookies}` (saved sign-ins for the kept sites, before `start`), `state_out {id, sites}`
   (ask for those sites' cookies before stopping), `view_open {vid}`, `view_in {vid, m}`, `view_close {vid}`, `end {why}`.
 - **Up (host to app)**: `hello`, `reply {id, ok, error?, data?}` (answers a down message with an `id`),
   `view_out {vid, m}`, `meter {browser_ms, stream_bytes}` (running totals, every 15 s and at the end), `bye {why}`.

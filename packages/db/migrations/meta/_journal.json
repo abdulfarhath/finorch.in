@@ -302,6 +302,13 @@
       "when": 1798800000000,
       "tag": "0047_list_where",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798900000000,
+      "tag": "0048_browser_redial",
+      "breakpoints": true
     }
   ]
 }

@@ -36,6 +36,17 @@ test("0044: runs.where is local or server (default local); browser tables are ow
   assert.ok(journal.entries.some((e) => e.tag === "0045_browser_per_run"));
 });
 
+test("0048 (D-cloudrun10): redial tokens are owned, secured, go with their task, and only their hash is stored", () => {
+  const sql = mig("0048_browser_redial.sql");
+  assert.match(sql, /CREATE TABLE "browser_redial_tokens" \([\s\S]*?"user_id" uuid NOT NULL REFERENCES "users"\("id"\)/);
+  assert.match(sql, /"task_id" uuid NOT NULL REFERENCES "browser_tasks"\("id"\) ON DELETE CASCADE/);
+  assert.match(sql, /"token_hash" text NOT NULL/);
+  assert.doesNotMatch(sql, /"token" text/, "only hashes are stored");
+  assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
+  const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
+  assert.ok(journal.entries.some((e) => e.tag === "0048_browser_redial"));
+});
+
 // shortcut: the single-use rules are checked on a pg-proxy fake that applies the WHERE of each UPDATE, not on a real Postgres — upgrade: run against a throwaway migrated database as the app role
 type Row = Record<string, unknown>;
 function fakeDb() {

@@ -4,9 +4,11 @@
  * (link.ts), pair it with a code bound to the run (G6) and start the run; stop it when the run ends.
  * State is in this process (the link lives where the host dialled); the database keeps the task row, the ticket's hash, the
  * end reason and the meters.
+ * D-cloudrun10: once the run has started, the host holds a redial token (rotated over the link). A link that drops then is not
+ * the end: the run goes on and the host dials again within REDIAL_GRACE_MS; only past the grace is the run paused (host_lost).
  */
 import type { BrowserEnd } from "@orchesh/db";
-import { type LinkCookie, zLinkCookie } from "@orchesh/shared";
+import { type LinkCookie, REDIAL_GRACE_MS, REDIAL_ROTATE_MS, REDIAL_TOKEN_TTL_MS, zLinkCookie } from "@orchesh/shared";
 import { cookieOfSite } from "./storage-state";
 import type { HostLink } from "./link";
 import type { Launcher } from "./launcher";
@@ -73,6 +75,12 @@ export interface SupervisorDeps {
   keepSites: (userId: string) => Promise<string[]>;
   loadState: (userId: string, sites: string[]) => Promise<LinkCookie[]>;
   saveState: (userId: string, site: string, cookies: LinkCookie[]) => Promise<void>;
+  /** D-cloudrun10: a new redial token for the task (its hash is kept); absent = no redial (a lost link pauses at once). */
+  issueRedial?: (userId: string, taskId: string, ttlMs: number) => Promise<{ id: string; token: string }>;
+  /** The host acknowledged token `keepId`: the task's other tokens go. */
+  dropOtherRedials?: (userId: string, taskId: string, keepId: string) => Promise<void>;
+  /** The grace after a drop (default REDIAL_GRACE_MS). */
+  redialGraceMs?: number;
   maxMs?: number;
   idleMs?: number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
@@ -97,6 +105,13 @@ interface Entry {
   /** The "stay signed in" sites read at the start (the same list is kept at the end). */
   keep?: string[];
   timers: { cancel(): void }[];
+  /** D-cloudrun10: the host acknowledged a redial token (it can dial again after a drop). */
+  redialReady?: boolean;
+  /** The link dropped at (ms) and the host may still dial again (no link meanwhile). */
+  lostAt?: number;
+  /** The next redial token rotation, and the end of the grace after a drop. */
+  rotate?: { cancel(): void };
+  relink?: { cancel(): void };
 }
 
 const defaultTimer = (fn: () => void, ms: number) => {
@@ -154,19 +169,55 @@ export class Supervisor {
     if (!r.ok) return void this.stop(e.runId, "not_started");
     e.started = true;
     for (const t of e.timers.splice(0)) t.cancel();
+    void this.rotateRedial(e, link);
   }
 
-  /** Where the run's browser is: coming up, up, or none here. */
+  /**
+   * D-cloudrun10: the host of a live task dialled again with its redial token (claimed already) after its link dropped: the
+   * task is re-attached and the run goes on. Turned away when this task is not waiting for its host here.
+   */
+  async onRelink(link: HostLink): Promise<void> {
+    const e = this.runs.get(link.runId);
+    if (!e || e.taskId !== link.task.taskId || e.ending || !e.started || e.lostAt === undefined) return link.close(4409, "not expected");
+    e.relink?.cancel();
+    e.relink = undefined;
+    e.lostAt = undefined;
+    e.link = link;
+    link.onUp((m) => {
+      if (m.t === "meter") void this.metered(e, m.browser_ms, m.stream_bytes);
+    });
+    link.onClose(() => void this.linkClosed(e));
+    this.d.log?.("live browser link back (redial)");
+    void this.rotateRedial(e, link);
+  }
+
+  /** Hand the host a new redial token over its link (and again every REDIAL_ROTATE_MS while the link is up). */
+  private async rotateRedial(e: Entry, link: HostLink): Promise<void> {
+    e.rotate?.cancel();
+    e.rotate = undefined;
+    if (!this.d.issueRedial || e.ending || e.link !== link || link.closed) return;
+    const t = await this.d.issueRedial(e.userId, e.taskId, REDIAL_TOKEN_TTL_MS).catch(() => null);
+    if (t && e.link === link && !link.closed && !e.ending) {
+      const r = await link.request({ t: "redial", token: t.token, ttl_ms: REDIAL_TOKEN_TTL_MS }, 10_000);
+      if (r.ok) {
+        e.redialReady = true;
+        await this.d.dropOtherRedials?.(e.userId, e.taskId, t.id).catch(() => undefined);
+      }
+    }
+    if (e.link === link && !link.closed && !e.ending) e.rotate = this.timer(() => void this.rotateRedial(e, link), REDIAL_ROTATE_MS);
+  }
+
+  /** Where the run's browser is: coming up (or dialling again after a drop), up, or none here. */
   stateOf(runId: string): "starting" | "live" | null {
     const e = this.runs.get(runId);
     if (!e || e.ending) return null;
-    return e.started ? "live" : "starting";
+    return e.started && e.link ? "live" : "starting";
   }
 
-  /** The link of a run (for the viewer relay and takeover), when its browser is up. */
+  /** The link of a run (for the viewer relay and takeover), when its browser is up (not while it dials again). */
   linkOf(runId: string): HostLink | undefined {
     const e = this.runs.get(runId);
-    return e?.started && !e.ending ? e.link : undefined;
+    return e?.started && !e.ending && e.link && !e.link.closed ? e.link : undefined;
   }
 
   /** Stop the run's browser: `end` over the link, and the task is stopped from outside if it has not said bye in time. */
@@ -175,6 +226,8 @@ export class Supervisor {
     if (!e || e.ending) return;
     e.ending = why;
     for (const t of e.timers.splice(0)) t.cancel();
+    e.rotate?.cancel();
+    e.relink?.cancel();
     if (e.link && !e.link.closed && e.started && e.keep?.length) await this.keepState(e, e.link);
     if (e.link && !e.link.closed) {
       e.link.send({ t: "end", why });
@@ -235,6 +288,26 @@ export class Supervisor {
 
   private async linkClosed(e: Entry): Promise<void> {
     if (e.ending) return this.finish(e, e.launcher.kind === "ecs");
+    e.rotate?.cancel();
+    e.rotate = undefined;
+    // D-cloudrun10: a started run whose host holds a redial token goes on; the host dials again within the grace.
+    const grace = this.d.redialGraceMs ?? REDIAL_GRACE_MS;
+    if (e.started && e.redialReady && grace > 0) {
+      e.link = undefined;
+      e.lostAt = this.now();
+      e.relink = this.timer(() => void this.relinkLapsed(e), grace);
+      return;
+    }
+    return this.hostLost(e);
+  }
+
+  /** The grace after a drop passed with no redial: as a lost link always did. */
+  private async relinkLapsed(e: Entry): Promise<void> {
+    if (e.link || e.ending || e.lostAt === undefined || this.runs.get(e.runId) !== e) return;
+    return this.hostLost(e);
+  }
+
+  private async hostLost(e: Entry): Promise<void> {
     // The browser went away while the run was on: pause the run at its last saved step (resume starts a new browser).
     e.ending = "host_lost";
     await this.finish(e, true);
@@ -247,6 +320,8 @@ export class Supervisor {
     this.runs.delete(e.runId);
     await e.metering?.catch(() => undefined); // the last meter (sent before bye) is kept before the task is closed
     for (const t of e.timers.splice(0)) t.cancel();
+    e.rotate?.cancel();
+    e.relink?.cancel();
     if (e.link && !e.link.closed) e.link.close(1000, "end");
     if (stopTask && e.ref) await e.launcher.stop(e.ref, e.ending ?? "ended").catch(() => undefined);
     await this.d.endTask(e.userId, e.taskId, e.ending ?? "ended").catch(() => undefined);

@@ -12,6 +12,23 @@ export const HOST_LINK_PATH = "/api/browser/host";
 /** One frame of the link at most (a viewer frame is a JPEG in base64: well under this). */
 export const HOST_LINK_MAX_BYTES = 4 * 1024 * 1024;
 
+/**
+ * D-cloudrun10 (SHORTCUTS 406 closed): a lost link is redialled. Once the run has started, the app hands the host a redial
+ * token over the link (`redial`), a new one every REDIAL_ROTATE_MS, each good for REDIAL_TOKEN_TTL_MS and once only (its sha256
+ * is in browser_redial_tokens, like the start ticket). After a drop the host dials again with `Authorization: Redial <token>`
+ * (backoff REDIAL_BACKOFF_MS, the last step repeated) for up to REDIAL_GRACE_MS; the app re-attaches the task and the run goes
+ * on. Past the grace the app pauses the run as before (host_lost) and the host ends.
+ */
+export const REDIAL_GRACE_MS = 60_000;
+export const REDIAL_TOKEN_TTL_MS = 150_000;
+export const REDIAL_ROTATE_MS = 60_000;
+export const REDIAL_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
+/** The Authorization schemes of a dial: the start ticket (first dial) and a redial token (after a drop). */
+export const LINK_TICKET_SCHEME = "Bearer";
+export const LINK_REDIAL_SCHEME = "Redial";
+/** A start ticket or redial token: 32 random bytes in base64url (43 characters); 20-100 accepted. */
+export const LINK_SECRET_RE = /^[A-Za-z0-9_-]{20,100}$/;
+
 const zId = z.int().min(0).max(2 ** 31);
 const zVid = z.string().regex(/^[A-Za-z0-9-]{1,40}$/);
 const zHost = z.string().regex(/^[a-z0-9.-]{1,253}$/);
@@ -35,6 +52,8 @@ export const zHostDown = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("start"), id: zId, start: z.record(z.string(), z.unknown()), pairCode: z.string().regex(/^[A-Z0-9]{8}$/).optional() }),
   /** [Take over] / [Give back] (the worker's own take_over / resume, in the extension's order). */
   z.strictObject({ t: z.literal("takeover"), id: zId, on: z.boolean() }),
+  /** D-cloudrun10: a redial token for this task (sent after the start and rotated); the host keeps the newest it acknowledged. */
+  z.strictObject({ t: z.literal("redial"), id: zId, token: z.string().regex(LINK_SECRET_RE), ttl_ms: z.int().min(1_000).max(600_000) }),
   /** The run is over or must stop (idle, wall clock): the host sends its last meter and `bye`, then exits. */
   z.strictObject({ t: z.literal("end"), why: z.string().regex(/^[a-z_]{1,40}$/) }),
   /** A viewer opened / sent a message / left (the app's relay, after its own checks). */
