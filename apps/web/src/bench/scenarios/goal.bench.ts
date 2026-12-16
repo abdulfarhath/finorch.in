@@ -103,7 +103,7 @@ scenario("goal-less-skill-still-replays-and-lends-its-goal", {}, async (w) => {
     return g;
   }));
   assert.equal(only?.subagentId, bare.id);
-  assert.equal(only?.goal.id, bare.id, "a goal-less skill's goal id is its subagent id");
+  assert.equal(only?.goal.id, bare.id, "a goal-less skill lends its goal under its own skill id");
   assert.equal(only?.goal.kind, "send_message");
 });
 
