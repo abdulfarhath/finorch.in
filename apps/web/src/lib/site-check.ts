@@ -22,6 +22,8 @@ import { heldStart } from "./held-start";
 export const MAX_HOSTS = 3;
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+/** A value tag in a masked message: a value's name, never a host. */
+const VALUE_TAG_RE = /\[(?:session|file|profile)\.[a-z0-9_]+\]/gi;
 /** Bare names like example.com or www.shop.example.co.in; not part of an email (no @ before) or a longer word. */
 const BARE_RE = /(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![\w-]|\.[a-z0-9])/gi;
 // shortcut: bare names are told apart from file names by a short list of file endings, not the public suffix list — upgrade: check the last label against the IANA TLD list
@@ -44,6 +46,9 @@ export function cleanHost(h: string): string | null {
 
 /** Hosts named in a chat message: http(s) links first, then bare names. Lowercase, deduped, at most MAX_HOSTS. */
 export function extractHosts(message: string): string[] {
+  // D-order8: a value tag of the masked order ("[session.email]", "[file.gst_cert]") is a name, never a site: ".email",
+  // ".mobile" read as top-level domains, so "session.email" became "a new site" with its own rule card.
+  message = message.replace(VALUE_TAG_RE, " ");
   const out = new Set<string>();
   const add = (h: string | null) => {
     if (h && out.size < MAX_HOSTS) out.add(h);

@@ -135,3 +135,13 @@ test("D-order8: the router's goal keeps the order's tags, so the profile's email
   const hid = withOrderTags(words, typedValues("demoqa textbox Test User a@x.in or b@y.in submit").render([]).forBrain);
   assert.equal(orderHidKind(hid, "session.email"), true, "two emails hidden: asked, never the profile's");
 });
+
+// D-order8 bench (live:r8): "give [session.email]" in the masked order read as the site "session.email" (".email" is a TLD)
+// and got its own new-site rule card. A value tag is a name, never a host.
+test("D-order8: a value tag in the masked order is never a site", async () => {
+  const { extractHosts } = await import("./site-check");
+  assert.deepEqual(extractHosts("message chinnu saying hi on whatsapp and give [session.email]"), []);
+  assert.deepEqual(extractHosts("demoqa.com textbox Test User [session.email] and [session.mobile] [file.gst_cert] submit"), ["demoqa.com"]);
+  assert.deepEqual(extractHosts("open https://demoqa.com/text-box for [session.email]"), ["demoqa.com"]);
+  assert.deepEqual(extractHosts("session.example.com is the site"), ["session.example.com"], "a bare host that starts with 'session' is still a host");
+});

@@ -67,13 +67,27 @@ const PROFILE_EMAIL = "owner.profile@example.com";
 
 // invariants off: the bench's fake order reader takes "hi on whatsapp and give [hidden email]" as the message (its regex), and
 // I9 then flags that masked text in the brain's request; nothing of a real value is involved.
+// D-order8: an order's ONE email is now the run's own (typed, this run only); with two emails which is whose is unknown,
+// so the run still asks, and never types the profile's in their place.
 scenario("live:r5-order-email-is-asked-never-the-profile-email", { world: { explorer: { wa: emailFirst() } }, invariants: false }, async (w) => {
   await withUser(appDb(), w.user.id, (tx) => putProfileValue(tx, { userId: w.user.id, name: "session.email", value: PROFILE_EMAIL, source: "you" }));
-  await w.human.say("message chinnu saying hi on whatsapp and give asha.rao@example.com");
+  await w.human.say("message chinnu saying hi on whatsapp and give asha.rao@example.com or ravi.k@example.com");
   const run = (await lastRun(w))!;
   const typed = w.typed(w.browser ? "whatsapp.test" : undefined).map((t) => t.text);
   assert.ok(!typed.includes(PROFILE_EMAIL), `the user's own profile email never stands in for the order's: ${typed.join(" | ")}`);
   const asks = (await w.human.cards()).filter((c) => c.t === "missing_data").map((c) => JSON.stringify(c.data));
   assert.ok(asks.some((a) => a.includes("session.email")), `the run asks for the email the order named: ${asks.join(" | ")}`);
   assert.equal(run.status, "waiting_human");
+});
+
+// D-order8: the masked order "give [session.email]" once read as the site "session.email" (extractHosts); a tag is no site.
+scenario("live:r8-order-one-email-is-typed-never-the-profile-email", { world: { explorer: { wa: emailFirst() } }, invariants: false }, async (w) => {
+  await withUser(appDb(), w.user.id, (tx) => putProfileValue(tx, { userId: w.user.id, name: "session.email", value: PROFILE_EMAIL, source: "you" }));
+  await w.human.say("message chinnu saying hi on whatsapp and give asha.rao@example.com");
+  await w.idle();
+  const typed = w.typed(w.browser ? "whatsapp.test" : undefined).map((t) => t.text);
+  assert.ok(!typed.includes(PROFILE_EMAIL), `the user's own profile email never stands in for the order's: ${typed.join(" | ")}`);
+  assert.ok(typed.includes("asha.rao@example.com"), `the order's email is typed for this run: ${typed.join(" | ")}`);
+  const asks = (await w.human.cards()).filter((c) => c.t === "missing_data").map((c) => JSON.stringify(c.data));
+  assert.ok(!asks.some((a) => a.includes("session.email")), `no ask for the email the order gave: ${asks.join(" | ")}`);
 });
