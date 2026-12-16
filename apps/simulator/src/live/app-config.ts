@@ -9,11 +9,11 @@ import { pathToFileURL } from "node:url";
 const repo = process.argv[2] ?? path.resolve(import.meta.dirname, "../../../..");
 const web = (f: string) => pathToFileURL(path.join(repo, "apps/web/src/lib", f)).href;
 const models = (await import(web("ai/models.ts"))) as { modelMap(): Record<string, string>; modelTier(): string };
-const policy = (await import(web("policy.ts"))) as { qualityFirst(): boolean; leanShots(): boolean; freeDefault(): boolean; stepCalls?(): string };
+const policy = (await import(web("policy.ts"))) as { qualityFirst(): boolean; leanShots(): boolean; freeDefault(): boolean; stepCalls?(): string; researchOn?(): boolean };
 const env = Object.fromEntries(
-  ["MODEL_SMALL", "MODEL_LARGE", "FINORCH_MODEL_TIER", "QUALITY_FIRST", "QUALITY_PAGE_MODEL", "QUALITY_SHOTS", "FINORCH_FREE_DEFAULT", "FINORCH_STEP_CALLS"]
+  ["MODEL_SMALL", "MODEL_LARGE", "FINORCH_MODEL_TIER", "QUALITY_FIRST", "QUALITY_PAGE_MODEL", "QUALITY_SHOTS", "FINORCH_FREE_DEFAULT", "FINORCH_STEP_CALLS", "FINORCH_RESEARCH"]
     .filter((k) => (process.env[k] ?? "").trim())
     .map((k) => [k, process.env[k]!.trim().slice(0, 80)]),
 );
-console.log(JSON.stringify({ models: models.modelMap(), tier: models.modelTier(), qualityFirst: policy.qualityFirst(), leanShots: policy.leanShots(), freeDefault: policy.freeDefault(), ...(policy.stepCalls ? { stepCalls: policy.stepCalls() } : {}), env }));
+console.log(JSON.stringify({ models: models.modelMap(), tier: models.modelTier(), qualityFirst: policy.qualityFirst(), leanShots: policy.leanShots(), freeDefault: policy.freeDefault(), ...(policy.stepCalls ? { stepCalls: policy.stepCalls() } : {}), ...(policy.researchOn ? { research: policy.researchOn() } : {}), env }));
 process.exit(0);

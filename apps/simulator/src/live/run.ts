@@ -17,7 +17,7 @@ import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
-import { cardWords, endWordsPending, botStopOf, noCreditStop, NO_CREDIT_REASON, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, endWordsPending, botStopOf, noCreditStop, NO_CREDIT_REASON, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, researchRow, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { liveTier, tierEnv, tierMismatch } from "./tier.ts";
@@ -352,7 +352,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
     let quietAnswer = 0;
     for (;;) {
       await sleep(1500);
-      const runs = await q<{ id: string; status: string; outcome: string | null }>("select id, status, outcome from runs where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
+      const runs = await q<{ id: string; status: string; outcome: string | null; research: unknown }>("select id, status, outcome, loop_state->'training'->'research' as research from runs where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
       const ids = runs.map((r) => r.id);
       const steps = ids.length ? await q<{ created_at: Date; step_id: string; ok: boolean; method: string; failure_class: string | null; ms: number | null; ai_turns: number | null }>(
         "select created_at, step_id, ok, method, failure_class, ms, ai_turns from run_steps where run_id = any($1) order by created_at", [ids]) : [];
@@ -365,6 +365,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
         "select created_at, purpose, model, input_t, output_t, ms from ai_usage where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
       res.runIds = ids;
       res.runStatus = runs.at(-1)?.status ?? null;
+      res.research = researchRow(runs.find((r) => r.research)?.research); // D-research1: the first learning run's note
       res.steps = steps.map((s): StepRow => ({ at: rel(s.created_at), stepId: s.step_id, ok: s.ok, method: s.method, failure: s.failure_class, ms: s.ms, aiTurns: s.ai_turns }));
       res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms }));
       res.cards = msgs.map(toRow(rel));

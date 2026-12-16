@@ -51,6 +51,8 @@ import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
 import { checkEffect, qualityPlan } from "./quality";
+import { researchTask } from "../research/research";
+import { webNotes } from "../research/notes";
 import { shotIds } from "../ai/shot";
 import { leanShots, oneCallSteps, qualityFirst } from "../policy";
 import { doneLookAllowed, shotNeededForExplore, tableThin } from "./shot-policy";
@@ -700,6 +702,9 @@ async function advance(l: Live): Promise<void> {
       }));
     }
 
+    // D-research1: web research once per learning run with no saved skill, before its first step (fail open, short timeout).
+    if (!tr.research && !tr.steps.length && !tr.relearnOf && !tr.extend) await webResearch(l, tr, cur.ls.site ?? tr.domains[0]);
+
     // Q2: the plan (Opus), once, before the first act of a run that has none (the chat's own plan wins).
     if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
 
@@ -711,6 +716,7 @@ async function advance(l: Live): Promise<void> {
       try {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withExtract(withPlan(l.goal, cur.ls.plan), cur.ls.orderAction), guide: guideWithHints(tr.guide, tr.hints),
+          webNotes: webNotes(tr.research), // D-research1: information only, its own slot below the user's guide
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(l.host ? { tabHost: l.host } : {}), // D-sites: only the notes of the site the tab is on reach the explorer
           ...(full ? { full: true } : {}),
@@ -757,12 +763,28 @@ async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
   return true;
 }
 
+/**
+ * D-research1: the web research (lib/research), once per run: its note is saved on the run's training state (value-free; the
+ * live report reads it) and kept in `tr` for this turn's plan and explorer call. Any failure is a note, never a stop.
+ */
+async function webResearch(l: Live, tr: TrainingLoopState, site: string | null | undefined) {
+  let note: NonNullable<TrainingLoopState["research"]>;
+  try {
+    note = await db(l, async (t) => researchTask(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId, runTokenCap: await runTokenCap(t, l.userId) }, { site, order: l.goal }));
+  } catch (e) {
+    logErr("web research", l.runId, e);
+    note = { status: "failed", reason: "error" };
+  }
+  tr.research = note;
+  await db(l, (t) => updateTraining(t, l.runId, (x) => { x.research ??= note; }));
+}
+
 /** Q2: Opus writes a short plan from the order and the step labels so far; it shows on the run card as the checklist (code ticks it). */
 async function quickPlan(l: Live, tr: TrainingLoopState) {
   l.planTried = true;
   // D-goal1: with no step yet, a run that learns a new site way of a saved goal gives the plan the goal's outline (labelled).
   const known = tr.steps.length ? tr.steps.map((s) => s.intent) : planKnown(tr.goalFrom?.outline);
-  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, known));
+  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, known, webNotes(tr.research)));
   if (!steps?.length) return;
   await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { if (!ls.plan?.length) { ls.plan = steps; ls.planDone = 0; } }));
   const now = await current(l);

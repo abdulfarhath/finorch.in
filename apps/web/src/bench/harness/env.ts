@@ -34,6 +34,8 @@ const BENCH_ENV: Record<string, string> = {
   // D-stop: the test WhatsApp and portal hosts are stop sites here (FINORCH_STOP_HOSTS only adds stop sites), so the older rows keep
   // testing the approve card; a stop-list row (stop.bench.ts, whatsapp:send-*-no-pause) clears it and sees the shipped list.
   FINORCH_STOP_HOSTS: "whatsapp.test,portal.test",
+  // D-research1: no web research in the older rows (their model logs and steps stay as they were); research.bench.ts turns it on per row.
+  FINORCH_RESEARCH: "off",
   // fix6: how long a click with no page change waits for its download (production 3000 ms).
   FINORCH_DOWNLOAD_GRACE_MS: "600",
 };

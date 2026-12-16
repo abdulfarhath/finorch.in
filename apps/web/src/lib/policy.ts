@@ -130,3 +130,18 @@ export const stepCalls = (): StepCalls => {
 export const oneCallSteps = (): boolean => qualityFirst() && stepCalls() === "one";
 /** Tests: force the switch (null = follow the env again). */
 export const setStepCalls = (v: StepCalls | null): void => { stepCallsOverride = v; };
+
+/**
+ * D-research1 (owner, 16 Dec 2026): web research before a learning run (lib/research): a short step plan from the site's
+ * help pages and guides, given to the planner and the explorer as information (the live page wins). Env
+ * FINORCH_RESEARCH=on|off (also 1/0, true/false); unset or anything else = RESEARCH_DEFAULT. Read at each run.
+ */
+export const RESEARCH_DEFAULT = true;
+let researchOverride: boolean | null = null;
+export const researchOn = (): boolean => {
+  if (researchOverride !== null) return researchOverride;
+  const e = (process.env.FINORCH_RESEARCH ?? "").trim().toLowerCase();
+  return e === "off" || e === "0" || e === "false" ? false : e === "on" || e === "1" || e === "true" ? true : RESEARCH_DEFAULT;
+};
+/** Tests: force the switch (null = follow the env again). */
+export const setResearch = (v: boolean | null): void => { researchOverride = v; };

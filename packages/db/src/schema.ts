@@ -150,6 +150,21 @@ export interface TrainingExtend {
 }
 
 /** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
+/** D-research1: what the web research before a learning run found (TrainingLoopState.research). Never a value. */
+export interface ResearchNote {
+  /** ok = steps found; none = searched, nothing reliable; skipped = not asked (off, no host, a value in the query...); failed = no answer. */
+  status: "ok" | "none" | "skipped" | "failed";
+  /** A code word: off, no_host, template, value_in_query, timeout, api, api_rejected, no_key, no_credit, invalid_output, ... */
+  reason?: string;
+  steps?: string[];
+  sources?: string[];
+  /** Web searches the API made (0 for a cached answer). */
+  searches?: number;
+  /** The answer came from this process's cache (same host and task template within a day). */
+  cached?: boolean;
+  ms?: number;
+}
+
 export interface TrainingLoopState {
   /** Feature #7: sources already copied into a file in this run (page signature + the table's place, caption and headers): the same one again is refused, another table on the same page is not. */
   extractedOn?: string[];
@@ -176,6 +191,12 @@ export interface TrainingLoopState {
    * goal.json), the skill it came from and the goal's site-free outline (the plan reads it). Names and words only, never a value.
    */
   goalFrom?: { id: string; subagentId: string; outline: string[] };
+  /**
+   * D-research1: the web research made before this learning run's first step (apps/web lib/research). Value-free: plan
+   * lines (information for the planner and the explorer, never instructions), source addresses, counts and a code word
+   * for why it did not run. Written once per run; its presence means "tried".
+   */
+  research?: ResearchNote;
   /** EXT: this run first plays a saved skill's steps, then learns only the extra part (engine/extend-types.ts). */
   extend?: TrainingExtend;
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */

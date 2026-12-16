@@ -18,12 +18,16 @@ export interface AppConfig {
   freeDefault: boolean;
   /** D-fastA: "one" (one page-reading call per learning step) or "checked" (a step check per step); absent in older reports. */
   stepCalls?: string;
+  /** D-research1: the web-research step before a learning run (FINORCH_RESEARCH); absent in older reports. */
+  research?: boolean;
   /** MODEL_SMALL / MODEL_LARGE and the like, as set in the env (model names, not secrets). */
   env: Record<string, string>;
   error?: string;
 }
 
 export interface StepRow { at: number; stepId: string; ok: boolean; method: string; failure: string | null; ms: number | null; aiTurns: number | null }
+/** D-research1: the web-research note of a case's learning run (runs.loop_state training.research), value-free. */
+export interface ResearchRow { ran: boolean; status: string; reason?: string; lines: number; sources: number }
 export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number }
 /** `asks`: a card that puts a question to the owner with answers to tap (reply chips or ask_choice options); the chips' words are never read. */
 export interface CardRow { at: number; role: string; kind: string; text: string; shows?: string; asks?: boolean }
@@ -56,6 +60,8 @@ export interface CaseResult {
   repeat?: number;
   /** Runs the harness stopped through the app's run page (left open by an earlier case, or this case's own at its end). */
   cleanup?: string[];
+  /** D-research1: the web research of the case's first learning run (null: no learning run or an older app). */
+  research?: ResearchRow | null;
 }
 
 export interface Preflight { host: string; ok: boolean; detail: string }
@@ -104,6 +110,30 @@ export function levelTotals(all: CaseResult[]): { level: number; n: number; pass
   });
 }
 
+/** A run's stored research note as a report row, or null. A request went out ("ran") unless it was skipped. Pure. */
+export function researchRow(note: unknown): ResearchRow | null {
+  const n = note as { status?: unknown; reason?: unknown; steps?: unknown; sources?: unknown } | null;
+  if (!n || typeof n !== "object" || typeof n.status !== "string") return null;
+  const row: ResearchRow = { ran: n.status !== "skipped", status: n.status, lines: Array.isArray(n.steps) ? n.steps.length : 0, sources: Array.isArray(n.sources) ? n.sources.length : 0 };
+  if (typeof n.reason === "string") row.reason = n.reason;
+  return row;
+}
+
+/**
+ * D-research1: pass rate and mean steps per task, cases whose learning run got web notes ("with": status ok) against the rest
+ * ("without"). First runs only, as levelTotals. Steps = the run_steps rows of the case. Pure.
+ */
+export function researchTotals(all: CaseResult[]): { group: "with" | "without"; n: number; pass: number; rate: string; meanSteps: string }[] {
+  const cases = all.filter((c) => (c.repeat ?? 1) === 1);
+  return (["with", "without"] as const).map((group) => {
+    const at = cases.filter((c) => (c.research?.status === "ok") === (group === "with"));
+    const pass = at.filter((c) => c.verdict === "pass").length;
+    const steps = at.reduce((a, c) => a + c.steps.length, 0);
+    return { group, n: at.length, pass, rate: pct(pass, at.length), meanSteps: at.length ? (steps / at.length).toFixed(1) : "-" };
+  });
+}
+const researchCell = (r: ResearchRow | null | undefined) => (!r ? "-" : `${r.status}${r.reason ? ` (${r.reason})` : ""}, ${r.lines} plan line(s), ${r.sources} source(s)`);
+
 export const LEVEL_NAME: Record<number, string> = { 1: "clear", 2: "average", 3: "weak", 4: "very weak" };
 
 /** Pass counts of a group of cases: all, and without the ones a site or the AI account blocked. */
@@ -141,6 +171,7 @@ export function renderReport(r: ReportInput): string {
     if (r.requestedTier !== undefined) out.push(`| Tier asked by the workflow (tier input) | ${r.requestedTier || "shipped default"} |`);
     out.push(`| Quality mode (QUALITY_FIRST) | ${cfg.qualityFirst ? "ON" : "OFF"} |`, `| Model tier (FINORCH_MODEL_TIER) | ${cfg.tier} |`, `| Lean screenshots (QUALITY_SHOTS) | ${cfg.leanShots ? "yes" : "every step"} |`);
     out.push(`| Free mode (demo user) | ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"} (default for a new user: ${cfg.freeDefault ? "ON" : "OFF"}) |`);
+    if (cfg.research !== undefined) out.push(`| Web research before a learning run (FINORCH_RESEARCH) | ${cfg.research ? "ON" : "OFF"} |`);
     out.push(`| Stop before final submit (demo user) | ${r.stopFinal == null ? "unknown" : r.stopFinal ? "ON" : "OFF"} |`);
     for (const [k, v] of Object.entries(cfg.env)) out.push(`| ${cell(k, 60)} | ${cell(v, 80)} |`);
     out.push("", "| Step role | Model |", "|---|---|");
@@ -165,6 +196,8 @@ export function renderReport(r: ReportInput): string {
     for (const l of held.levels) out.push(`| ${l.level} ${LEVEL_NAME[l.level] ?? ""} | ${l.n} | ${l.pass} | ${l.rate} | ${l.blocked} | ${l.rateNoBlocks} | ${l.falseDone} |`);
     out.push(`| All | ${held.n} | ${held.pass} | ${held.rate} | ${held.blocked} | ${held.rateNoBlocks} | ${held.falseDone} |`);
   }
+  out.push("", "## With vs without web research (D-research1)", "", "First runs only. \"With\": the learning run got web notes; \"without\": research off, skipped, found nothing or failed. Steps: the case's run steps.", "", "| Group | Cases | Passed | Pass rate | Mean steps per task |", "|---|---|---|---|---|");
+  for (const g of researchTotals(r.cases)) out.push(`| ${g.group} research | ${g.n} | ${g.pass} | ${g.rate} | ${g.meanSteps} |`);
   const rep = replayTotals(r.cases);
   if (rep.length) {
     out.push("", "## First run vs repeat (LIVE_REPEAT)", "", "The same order sent again after the first run. A saved skill replays by code; model calls left are checks and repairs.", "", "| Case | Run | Verdict | Model calls | Tokens | Steps by method | Tokens by model |", "|---|---|---|---|---|---|---|");
@@ -181,7 +214,8 @@ export function renderReport(r: ReportInput): string {
   for (const c of r.cases) {
     out.push("", `### ${c.id}: ${c.verdict}`, "", `Level ${c.level} (${LEVEL_NAME[c.level] ?? "?"})${c.heldOut ? ", held-out site" : ""}. Order: "${cell(c.order, 300)}"`, "", `Allowed outcome: ${c.outcome}`, "");
     out.push(`Reason: ${c.reason}`, "");
-    out.push(`Runs: ${c.runIds.join(", ") || "none"}; last status ${c.runStatus ?? "-"}; time ${s(c.ms)}.`);
+    out.push(`Runs: ${c.runIds.join(", ") || "none"}; last status ${c.runStatus ?? "-"}; ${c.steps.length} step(s); time ${s(c.ms)}.`);
+    if (c.research !== undefined) out.push("", `Web research: ${researchCell(c.research)}.`);
     if (c.tab) out.push("", `Tab check: ${tabCell(c.tab)}${c.tab.url ? ` (\`${cell(c.tab.url, 120)}\`)` : ""}`);
     if (c.video) out.push("", `Video: ${c.video.file ?? "none"} (${c.video.detail})`);
     if (c.attached) out.push("", `File: ${c.attached}.`);
@@ -234,6 +268,7 @@ export function reportJson(r: ReportInput): string {
     levels: levelTotals(r.cases),
     heldOut: heldOutTotals(r.cases),
     replay: replayTotals(r.cases),
+    research: researchTotals(r.cases),
   };
   return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);
 }

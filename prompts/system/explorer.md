@@ -67,6 +67,7 @@ time the task replays with no AI.
 {{guide}}
 </guide>
 {{site_notes}}
+{{web_notes}}
 # Values you may name (name: label)
 {{value_names}}
 

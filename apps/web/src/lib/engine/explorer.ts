@@ -27,6 +27,7 @@ import { guideWithRules } from "../memory/memory";
 import { qualityFirst, rulesForUser } from "../policy";
 import { lowEffortAllowed, MODEL_IDS, modelFor } from "../ai/models";
 import { acceptShot } from "../ai/shot";
+import { NO_WEB_NOTES } from "../research/notes";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 const TRAINING_TOKEN_CAP = 120_000;
@@ -54,6 +55,8 @@ export interface ExplorerInput {
   sessionId: string;
   goal: string;
   guide?: string;
+  /** D-research1: the web notes block (lib/research/notes.ts webNotes): information only; unset = no block. */
+  webNotes?: string;
   /** Intents of the steps saved so far, in order. */
   done: string[];
   lastError?: string;
@@ -139,7 +142,7 @@ export const siteNotesSection = (hints: readonly string[]): string => (hints.len
  * first in `guide` as "Rules the user taught you:" (lib/memory), before the hints and the guide.
  */
 export function explorerVars(
-  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap" | "tabHost">,
+  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap" | "tabHost" | "webNotes">,
   got: { values: { name: string; label: string; filled: boolean }[]; files: { name: string; label: string }[]; sites: string[]; rules: Pick<MemoryRow, "text">[]; table?: string; notes?: readonly SiteNote[] },
 ) {
   return {
@@ -148,6 +151,7 @@ export function explorerVars(
     // D-sites: the product's own lines about the site the tab is on (its site note), never page text; no other site's notes.
     // A whole section (heading + lines) or "": with no hint lines the prompt is the same text as before the slot existed.
     site_notes: siteNotesSection(siteHints(input.tabHost, got.notes)),
+    web_notes: input.webNotes ?? NO_WEB_NOTES, // D-research1: its own block (capped in guard.ts), ranked below the guide
     // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
     value_names: valueNamesBlock(got.values),
     file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),
