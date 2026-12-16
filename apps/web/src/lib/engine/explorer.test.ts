@@ -62,10 +62,10 @@ test("M5 D3: approved rules for the run's site + me reach the explorer as the fi
 test("D-sites: only the notes of the site the tab is on reach the explorer ({{site_notes}}), and none when the tab is elsewhere", () => {
   const notes = [{ id: "a", hosts: ["shop-a.test"], hints: ["Shop A lists sizes under the price."] }, { id: "b", hosts: ["shop-b.test"], hints: ["Shop B only."] }];
   const got = { values: [], files: [], sites: [], rules: [], notes };
-  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "www.shop-a.test" }, got).site_notes, "Shop A lists sizes under the price.");
-  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "other.test" }, got).site_notes, "(none)");
-  assert.equal(explorerVars({ goal: "g", done: [], snap: null }, got).site_notes, "(none)", "no tab host: no site's notes");
-  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "web.whatsapp.com" }, { values: [], files: [], sites: [], rules: [] }).site_notes, "(none)", "the real notes hold no hint lines today");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "www.shop-a.test" }, got).site_notes, "\n# Notes on the site the tab is on (written by FINORCH)\nShop A lists sizes under the price.\n");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "other.test" }, got).site_notes, "", "no section, no tokens");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null }, got).site_notes, "", "no tab host: no site's notes");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "web.whatsapp.com" }, { values: [], files: [], sites: [], rules: [] }).site_notes, "", "the real notes hold no hint lines today");
 });
 
 /**

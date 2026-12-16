@@ -130,6 +130,10 @@ export async function sessionValueTags(tx: Tx, runId: string): Promise<{ exact: 
   return runValueTags(tx, runId);
 }
 
+const H_NOTES = "# Notes on the site the tab is on (written by FINORCH)";
+/** D-sites: the {{site_notes}} slot: "" with no hint lines (no tokens added), else a blank line, the heading and the lines. */
+export const siteNotesSection = (hints: readonly string[]): string => (hints.length ? `\n${H_NOTES}\n${hints.join("\n").slice(0, 2000)}\n` : "");
+
 /**
  * The explorer prompt vars from what explore() read (pure; tested). M5 D3: the user's approved rules (site + me) go
  * first in `guide` as "Rules the user taught you:" (lib/memory), before the hints and the guide.
@@ -142,7 +146,8 @@ export function explorerVars(
     goal: input.goal.slice(0, 500),
     guide: (guideWithRules(input.guide, got.rules) ?? "").slice(0, 4000),
     // D-sites: the product's own lines about the site the tab is on (its site note), never page text; no other site's notes.
-    site_notes: list(siteHints(input.tabHost, got.notes)).slice(0, 2000),
+    // A whole section (heading + lines) or "": with no hint lines the prompt is the same text as before the slot existed.
+    site_notes: siteNotesSection(siteHints(input.tabHost, got.notes)),
     // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
     value_names: valueNamesBlock(got.values),
     file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),
@@ -312,7 +317,6 @@ export async function runAiStats(tx: Tx, runId: string) {
 }
 
 const H_GUIDE = "# Guide from the user (taught rules and guidance, may be empty)";
-const H_NOTES = "# Notes on the site the tab is on (written by FINORCH, may be empty)";
 const H_VALUES = "# Values you may name (name: label)";
 const H_FILES = "# Files you may name (name: label)";
 const H_SITES = "# Allowed sites";
@@ -396,7 +400,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   if (reuse && conv) {
     const upd: string[] = [];
     if (vars.guide !== conv.sent.guide) upd.push(`${H_GUIDE}\n<guide>\n${vars.guide}\n</guide>`);
-    if (vars.site_notes !== conv.sent.site_notes) upd.push(`${H_NOTES}\n${vars.site_notes}`);
+    if (vars.site_notes !== conv.sent.site_notes) upd.push(vars.site_notes.trim() || `${H_NOTES}\n(none)`);
     // The static tag note stays as the first message has it: an update names the values only.
     if (vars.value_names !== conv.sent.value_names) upd.push(`${H_VALUES}\n${vars.value_names.replace(`\n${SESSION_TAG_NOTE}`, "")}`);
     if (vars.file_names !== conv.sent.file_names) upd.push(`${H_FILES}\n${vars.file_names}`);

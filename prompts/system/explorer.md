@@ -66,10 +66,7 @@ time the task replays with no AI.
 <guide>
 {{guide}}
 </guide>
-
-# Notes on the site the tab is on (written by FINORCH, may be empty)
 {{site_notes}}
-
 # Values you may name (name: label)
 {{value_names}}
 
