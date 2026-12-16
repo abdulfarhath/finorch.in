@@ -154,6 +154,18 @@ test("M12 J8: an ask_choice card goes quiet (the question only, no options) once
   assert.equal(quietM12([stop, said], {}).has("c"), false, "a brain [stop] button is not a choice");
 });
 
+test("D-startcard1: the chat-start card goes quiet once the user typed on; a picked one is not a choice (it shows its own line)", () => {
+  const card = {
+    id: "w", role: "assistant" as const,
+    card: { t: "text", data: { markdown: "How should I do this?", buttons: [{ label: "Use my Chrome", action: { type: "where_pick", where: "local" } }, { label: "Use the live browser", action: { type: "where_pick", where: "server" } }], where: { pick: "local" } } },
+  };
+  const said = { id: "u", role: "user" as const, card: { t: "text", data: { markdown: "something else" } } };
+  assert.equal(quietM12([card], {}).has("w"), false, "open: its buttons stay");
+  assert.equal(quietM12([card, said], {}).get("w"), "answered");
+  const picked = { ...card, card: { ...card.card, data: { ...card.card.data, where: { pick: "local", picked: "server" } } } };
+  assert.equal(quietM12([picked, said], {}).has("w"), false, "picked: its own one line, not the question");
+});
+
 test("J11: a result with [Save] asks; after Save (\"Saved as …\") it no longer does", () => {
   const save = { draftSkillId: "d", name: "x", agentId: "a" };
   assert.equal(actionable({ t: "result", data: { save } }), true);

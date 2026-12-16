@@ -8,7 +8,7 @@ import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
-import { chats, gateEvents, runSteps, runs, skills, subagents, users, type RunLoopState, type TrainingLoopState } from "./schema.ts";
+import { chats, gateEvents, runSteps, runs, skills, subagents, users, type RunLoopState, type RunWhere, type TrainingLoopState } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
@@ -116,6 +116,8 @@ export async function createRun(
   r: {
     userId: string; sessionId: string; chatId?: string | null; mode: RunMode; subagentId?: string | null; goal?: string | null;
     loopState?: RunLoopState;
+    /** D-startcard1: where the run's browser is (the chat-start card's answer), written with the row so the hold at start prices it. Default local. */
+    where?: RunWhere;
   },
 ) {
   const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
@@ -147,7 +149,7 @@ export async function createRun(
   }
   const [run] = await tx.insert(runs).values({
     userId: r.userId, sessionId: r.sessionId, chatId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
-    ...(r.loopState ? { loopState: r.loopState } : {}),
+    ...(r.loopState ? { loopState: r.loopState } : {}), ...(r.where ? { where: r.where } : {}),
   }).returning();
   // Credits plan: the hold is taken in the same transaction as the run row; a refusal (NoCreditsError) rolls both back.
   await mg.orcheshRunMeter?.created(tx, run!);

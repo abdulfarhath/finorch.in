@@ -91,7 +91,8 @@ export async function startLiveWith(d: LiveDeps, userId: string, s: LiveStart): 
 const appDeps = (): LiveDeps => ({
   mode: () => liveMode(),
   hasSocket: async (runId) => (await import("../ws/gateway")).hasSocket(runId),
-  isServer: serverRuns.isServer,
+  // D-startcard1: a run placed in the live browser at creation is not refused; one whose live browser is up already is.
+  isServer: serverRuns.isLive,
   mark: serverRuns.mark,
   pairCode: createRunPairCode,
   shared: () => {

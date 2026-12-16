@@ -32,6 +32,11 @@ export type ExtStart = {
   tab_hint?: number;
   /** CORE2-5 phase 2 [use this tab]: re-pin the held run to the allowed tab in front. */
   use_tab?: true;
+  /**
+   * D-startcard1: where the server placed the run (runs.where, the chat-start card's answer or the Settings default). The page's
+   * start path reads it (lib/browser/start-run.ts) and never sends it to the extension.
+   */
+  where?: "local" | "server";
 };
 
 type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown> };

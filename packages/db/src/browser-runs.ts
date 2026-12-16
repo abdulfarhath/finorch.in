@@ -30,6 +30,17 @@ export async function setRunWhere(tx: Tx, runId: string, where: RunWhere): Promi
   return r.length === 1;
 }
 
+/**
+ * D-startcard1: the run already HAS a live browser (an open container task, or an active device bound to it). A run placed
+ * in the live browser at creation (runs.where = server) has neither until its start: that start is not "a second device".
+ */
+export async function runHasLiveBrowser(tx: Tx, runId: string): Promise<boolean> {
+  const [t] = await tx.select({ id: browserTasks.id }).from(browserTasks).where(and(eq(browserTasks.runId, runId), ne(browserTasks.status, "ended"))).limit(1);
+  if (t) return true;
+  const [d] = await tx.select({ id: extensionSessions.id }).from(extensionSessions).where(and(eq(extensionSessions.runId, runId), eq(extensionSessions.status, "active"))).limit(1);
+  return !!d;
+}
+
 /** A new viewer token for the user's own run (the caller checked the run is a server run). Returns the token itself once. */
 export async function createViewerToken(tx: Tx, o: { userId: string; runId: string; now?: Date; ttlMs?: number }): Promise<{ token: string; expiresAt: Date }> {
   const token = newBrowserSecret();

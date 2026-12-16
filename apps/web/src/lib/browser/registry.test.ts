@@ -38,3 +38,18 @@ test("start: refused when the run is already in the server browser or has a devi
   assert.match(startRefusal({ hasSocket: false, isServerRun: true }) ?? "", /already in the FINORCH browser/);
   assert.ok(startRefusal({ hasSocket: true, isServerRun: true }));
 });
+
+// startcard-placed-run-may-start
+test("isLive (D-startcard1): a run placed in the live browser may start once; one with a live browser up already may not", async () => {
+  const rows = [{ id: RUN, user_id: "user-a", where: "server" }];
+  let up = false;
+  const s = serverRunsOn(rlsRuns(rows), async () => up);
+  assert.equal(await s.isServer(RUN, "user-a"), true, "placed in the live browser at creation");
+  assert.equal(await s.isLive(RUN, "user-a"), false, "nothing started there yet: the start is not a second device");
+  up = true;
+  assert.equal(await s.isLive(RUN, "user-a"), true, "an open task or a bound device: a second start is refused");
+  assert.equal(await s.isLive(RUN, "user-b"), false, "another user: not theirs");
+  rows[0]!.where = "local";
+  assert.equal(await s.isLive(RUN, "user-a"), false, "a local run never has a live browser");
+  assert.equal(await serverRunsOn(async () => { throw new Error("db down"); }).isLive(RUN, "user-a"), false);
+});

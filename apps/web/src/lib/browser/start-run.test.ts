@@ -32,3 +32,17 @@ test("a refused server start (409) is said and not ok", async () => {
   d.server = async () => ({ ok: false, error: "already running" });
   assert.deepEqual(await startRun(d, null, START, undefined, "Started"), { ok: false, said: "already running" });
 });
+
+test("D-startcard1: the server's placement wins over the page's choice and is never sent to the extension", async () => {
+  const sent: unknown[] = [];
+  const { d, calls } = make("local");
+  d.extension = async (_id, s) => { sent.push(s); calls.push("extension"); return { ok: true, said: "ext" }; };
+  await startRun(d, "ext1", { ...(START as object), where: "server" } as never, undefined, "Started");
+  assert.deepEqual(calls, ["server:r1"], "placed in the live browser: the server starts it although this page says local");
+  const page = make("server");
+  page.d.extension = d.extension;
+  await startRun(page.d, "ext1", { ...(START as object), where: "local" } as never, undefined, "Started");
+  assert.deepEqual(page.calls, [], "placed in the user's Chrome: the extension starts it although this page says server");
+  assert.equal(sent.length, 1);
+  assert.equal("where" in (sent[0] as object), false, "the extension never gets the placement");
+});

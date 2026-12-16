@@ -43,5 +43,5 @@ export {
 } from "./password-sources.ts";
 export {
   START_TICKET_TTL_MS, VIEWER_TOKEN_TTL_MS, claimStartTicket, claimViewerToken, createBrowserTask, createViewerToken, endBrowserTask,
-  lastBrowserTask, meterBrowserTask, openBrowserTask, revokeRunDevices, runWhereOf, setRunWhere, setTaskRef, type ClaimedTask,
+  lastBrowserTask, meterBrowserTask, openBrowserTask, revokeRunDevices, runHasLiveBrowser, runWhereOf, setRunWhere, setTaskRef, type ClaimedTask,
 } from "./browser-runs.ts";

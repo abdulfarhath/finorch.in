@@ -54,6 +54,8 @@ export type StartTrainingInput = {
   guideText?: string;
   /** Who caused the start: "user" = an order or a button press (default); "code" = a re-learn that was due or a held start resumed. */
   startedBy?: "user" | "code";
+  /** D-startcard1: where the run's browser is (the chat-start card's answer); written on the run row, so the hold prices it. */
+  where?: "local" | "server";
 };
 
 /** Checks the start page: https (http on localhost), a confirmed allow rule, not a government portal with automation off. */
@@ -83,7 +85,7 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
   if (!goal) throw new TrainingRefusedError("Say what the task is, then start training.");
   const host = await checkStart(tx, user.id, input.startUrl);
   const run = await createRun(tx, {
-    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "training", goal,
+    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "training", goal, ...(input.where ? { where: input.where } : {}),
     loopState: {
       training: newTrainingState({
         startUrl: input.startUrl, guide: input.guideText?.slice(0, 4000), agentId: input.agentId, domains: host ? [host] : [],

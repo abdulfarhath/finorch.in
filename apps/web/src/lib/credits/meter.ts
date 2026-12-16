@@ -16,7 +16,7 @@ import { aiUsage, apiKeys, and, eq, inArray, isNotNull, isNull, NoCreditsError, 
 import type { CreditVerdict } from "@orchesh/ai-proxy";
 import {
   canStart, creditsMode, endCause, extendBy, LEDGER_KEY, needsAsk, reserveFor, RUN_CREDITS_TERMS, runUse, settle, stopAboveOf,
-  type BrowserUse, type PriceRow, type Settlement,
+  type BrowserUse, type Estimate, type PriceRow, type RunWhere, type Settlement,
 } from "@orchesh/shared";
 import { CREDITS_SETUP_STEP } from "@/lib/engine/wait-kind";
 import { estimateCredits, loadPriceBook } from "./estimate";
@@ -62,16 +62,27 @@ async function usedBy(tx: Tx, run: { id: string; creditsMode: "byok" | "platform
   return { use: runUse({ mode: run.creditsMode, usage, browser: await browserUseOf(tx, run.id), book: prices, at: now }), usage };
 }
 
+/**
+ * The hold a run would take at start, for a place: the estimate (as the hold reads it: the skill's own past, else the task class)
+ * and ceil(1.5 x likely) capped at the user's "stop a task above". The start (reserveAtStart) and the chat-start card (D-startcard1)
+ * both call this, so the card never offers a place whose hold the balance does not cover.
+ */
+export async function holdQuote(
+  tx: Tx, o: { userId: string; skillId?: string | null; subagentId?: string | null; where: RunWhere }, now = new Date(), book?: readonly PriceRow[],
+): Promise<{ est: Estimate; hold: number; mode: "byok" | "platform" }> {
+  const mode = creditsMode({ platformKeyOn: platformKeyOn(), ownKey: await ownKey(tx, o.userId) });
+  const prices = book ?? await loadPriceBook(tx);
+  const est = await estimateCredits(tx, { skillId: o.skillId ?? null, subagentId: o.subagentId ?? null, where: o.where, aiBilled: mode === "platform", now }, prices);
+  const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, o.userId)).limit(1);
+  return { est, hold: reserveFor(est.likely, stopAboveOf(u?.settings.creditStopAbove)), mode };
+}
+
 /** Start: the hold. No-op when the flag is off (the run is not metered: credits_mode stays null). */
 async function reserveAtStart(tx: Tx, run: { id: string; userId: string; skillId: string | null }, now = new Date()): Promise<void> {
   if (!creditsOn()) return;
   await settleMissed(tx, run.userId, now); // a hold a missed settle kept is released before the balance is read
-  const mode = creditsMode({ platformKeyOn: platformKeyOn(), ownKey: await ownKey(tx, run.userId) });
-  const book = await loadPriceBook(tx);
   const [placed] = await tx.select({ where: runs.where }).from(runs).where(eq(runs.id, run.id)).limit(1);
-  const est = await estimateCredits(tx, { skillId: run.skillId, where: placed?.where === "server" ? "server" : "local", aiBilled: mode === "platform", now }, book);
-  const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, run.userId)).limit(1);
-  const hold = reserveFor(est.likely, stopAboveOf(u?.settings.creditStopAbove));
+  const { est, hold, mode } = await holdQuote(tx, { userId: run.userId, skillId: run.skillId, where: placed?.where === "server" ? "server" : "local" }, now);
   const { total } = await balance(tx, run.userId, now);
   if (!canStart(total, hold)) throw new NoCreditsError(RUN_CREDITS_TERMS.noStart(hold, total), hold, total);
   await writeLedger(tx, run.userId, [{ kind: "reserve", amount: -hold, idempotencyKey: LEDGER_KEY.reserve(run.id, 1), runId: run.id, note: `set aside at start (estimate ${est.likely})` }]);

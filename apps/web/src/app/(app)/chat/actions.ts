@@ -20,7 +20,7 @@ import {
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CHOICE_TERMS, cleanChips,
+  SKILL_MSG_TERMS, CHOICE_TERMS, START_CARD_TERMS, cleanChips,
 } from "@orchesh/shared";
 import { zTemplateAction, type TemplateAction } from "@/components/templates/actions";
 import { gateCardOf, setGateCard, settleGateCards } from "@/lib/cards/gate-card-state";
@@ -48,6 +48,8 @@ import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
+import { placeStart, planForHeld, putBack, takePlace } from "@/lib/browser/start-place";
+import { setDefaultWhere } from "@/lib/browser/task-settings";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, nextRunSite, siteStartUrl } from "@/lib/chat-turn";
@@ -526,6 +528,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     const task = await chatTaskStateOf(tx, c);
     const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, out.ended) : null;
     const turn = chatTurn({ text: order, hosts: extractHosts(order), task, chatRun });
+    const since = Date.now(); // D-startcard1: a chat-start card this order posts holds its start from now
     // An open run here is parked already (park_and_start): the order is a new task in this chat (J7).
     const o = turn.kind === "next"
       ? await nextRun(tx, user, c, { text: order, agentId: out.agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
@@ -533,6 +536,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     merge(o);
     const runId = ("start" in o ? o.start?.run_id : undefined) ?? out.site?.start?.run_id;
     await planOn(runId);
+    if (!runId) planForHeld(user.id, c, out.plan, since); // D-startcard1: the chat-start card holds the task: its run gets the plan on the press
     return { failed: "failed" in o && typeof o.failed === "string" ? o.failed : null, started: !!runId || ("resumed" in o && !!o.resumed) };
   };
   const statusOf = async (runId: string) => (await tx.select({ status: runs.status, mode: runs.mode, goal: runs.goal, ls: runs.loopState, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).limit(1))[0];
@@ -593,7 +597,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     },
     runSkill: async (c, subagentId, order, orderAction, repeatCount) => {
       // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
-      const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction));
+      const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction, undefined, repeatCount ? { repeatCount } : {}));
       if (r instanceof RunError) return fail(r.message);
       if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
       // D-fixg: the card's count goes to the run THIS press started (its own id), never to another run; a refused start writes nothing.
@@ -1095,7 +1099,7 @@ async function nextRunRouted(
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
       return { chatId, checking: [] as string[] };
     }
-    const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text, undefined, pick.action);
+    const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text, undefined, pick.action, undefined, pick.repeatCount ? { repeatCount: pick.repeatCount } : {});
     if (start && pick.repeatCount) await applyRepeatCount(tx, user, start.run_id, pick.repeatCount); // D-fixg: a skill that loops keeps the count
     return { chatId, checking: [] as string[], ...(start ? { start } : {}) };
   }
@@ -1308,7 +1312,11 @@ async function relearnStart(
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string, row?: { values: Record<string, string> }): Promise<ExtStart | null> {
+async function startSubagentRun(
+  tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string, row?: { values: Record<string, string> },
+  /** D-startcard1: `where` = the place the chat-start card's press chose; `repeatCount` = kept with a start the card holds. */
+  o: { where?: "local" | "server"; repeatCount?: number } = {},
+): Promise<ExtStart | null> {
   // A skill merged into another is retired: no run starts on it (round 2, MED-2).
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, subagentId), isNull(subagents.mergedInto))).for("share").limit(1); // FOR SHARE: a merge (FOR UPDATE) and a start cannot race
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
@@ -1319,10 +1327,19 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
     await appendCard(tx, user.id, "assistant", relearnAskCard(s.name, subagentId, (order ?? s.name).slice(0, 200), due, s.agentId), { chatId });
     return null;
   }
+  // D-startcard1: where the run's browser is: the card asks (the start is held until its press) or one line tells. A list's
+  // row run (row) goes where the list's first run went: the user's own Chrome, or the default (no card per row).
+  let where: "local" | "server" = o.where ?? "local";
+  if (!o.where && !row) {
+    const held: PlaceHeld = { kind: "replay", subagentId, ...(order ? { order } : {}), ...(keepRunId ? { keepRunId } : {}), ...(action ? { action } : {}), ...(o.repeatCount ? { repeatCount: o.repeatCount } : {}) };
+    const p = await placeStart(tx, user, chatId, { subagentId, order: order ?? s.name, start: held });
+    if ("held" in p) return null;
+    where = p.where;
+  }
   const session = await sessionHere(tx, user, chatId);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
-  const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, goal });
+  const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, goal, where });
   // D-rev28: the run's order action from creation: the router's reading, else the source run's or the skill's own.
   await setOrderAction(tx, created.id, action ?? (await skillOrderAction(tx, subagentId, keepRunId)));
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
@@ -1352,7 +1369,7 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   await closeKnownCards(tx, chatId); // a run started: the chat's open offers are over (also [run it])
   const hint = startUrl ? null : await chatTab(tx, chatId);
   return {
-    run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}),
+    run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}), where,
     ...(hint !== null ? { tab_hint: hint } : {}),
   };
 }
@@ -1388,6 +1405,31 @@ async function hostRule(tx: Tx, host: string) {
   return open ? { kind: "proposal" as const, row: open } : { kind: "none" as const };
 }
 
+/** D-startcard1: a start the chat-start card holds until its press (the press starts it again at the chosen place). */
+type PlaceHeld =
+  | { kind: "training"; input: TrainInput }
+  | { kind: "replay"; subagentId: string; order?: string; keepRunId?: string; action?: string; repeatCount?: number };
+
+/**
+ * D-startcard1: the card's press. The held start is started again with the chosen place (no card again): the run row is made
+ * with runs.where set, so the hold at start prices that place. The brain's plan for the task goes on the run as planOn does.
+ */
+async function startPlaced(tx: Tx, user: { id: string }, chatId: string, held: PlaceHeld, where: "local" | "server", plan?: readonly string[]): Promise<ChatResult> {
+  let out: ChatResult;
+  if (held.kind === "training") out = await startTraining(tx, user, chatId, { ...held.input, where });
+  else {
+    const start = await startSubagentRun(tx, user, chatId, held.subagentId, held.order, held.keepRunId, held.action, undefined, { where });
+    if (start && held.repeatCount) await applyRepeatCount(tx, user, start.run_id, held.repeatCount);
+    out = start ? { start } : {};
+  }
+  const runId = out.start?.run_id;
+  if (runId && plan?.length) {
+    const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+    if (r) await tx.update(runs).set({ loopState: { ...(r.ls ?? {}), plan: plan.slice(0, 8), planDone: 0 } }).where(eq(runs.id, runId));
+  }
+  return out;
+}
+
 type TrainInput = {
   taskText: string;
   /**
@@ -1409,6 +1451,8 @@ type TrainInput = {
   extend?: { extendOf: string; repeatCount?: number };
   /** Audit cause of the run start: "code" = a re-learn that was due or a held start resumed; default "user". */
   startedBy?: "user" | "code";
+  /** D-startcard1: the place the chat-start card's press chose (no card again); absent = ask or tell now (placeStart). */
+  where?: "local" | "server";
 };
 
 /**
@@ -1714,10 +1758,18 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       }
     }
   }
+  // D-startcard1: where the run's browser is. The card "How should I do this?" asks (the start is held until its press: no run,
+  // no hold yet) or one line tells; "i will show you" (demo) records in the user's own Chrome.
+  let where: "local" | "server" = t.where ?? "local";
+  if (!t.where && !demo) {
+    const p = await placeStart(tx, user, chatId, { subagentId: t.relearn ?? t.extend?.extendOf ?? null, order: t.taskText, start: { kind: "training", input: t } satisfies PlaceHeld });
+    if ("held" in p) return { status: p.held.status };
+    where = p.where;
+  }
   const session = await sessionHere(tx, user, chatId);
   const input = { sessionId: session.id, chatId, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
   const guideText = [t.context, t.guide?.text].filter(Boolean).join("\n\n") || undefined;
-  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText, ...(t.startedBy ? { startedBy: t.startedBy } : {}) });
+  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText, where, ...(t.startedBy ? { startedBy: t.startedBy } : {}) });
   await closeKnownCards(tx, chatId);
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
   // D-rev28: every run keeps its order's action from creation (a re-learn: the skill's own action).
@@ -1761,7 +1813,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   const hint = await chatTab(tx, chatId);
   return {
     start: {
-      run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
+      run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80), where,
       // M3 C1: a follow-up works in the site's open tab (a chat app in a second tab says "open in another window").
       // CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id, from its last run's pin) is the extension's first choice.
       ...(host && startUrl && !t.followUp ? { start_url: startUrl } : {}),
@@ -2435,6 +2487,38 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         });
         if (!out) return { error: "This question is closed." };
         return paths({ status: out });
+      }
+
+      case "where_pick": {
+        // D-startcard1: the chat-start card's answer. The card row is locked (a double press waits, then finds it picked); the place
+        // must be one the card drew on (never one it drew off for credits); the held start is taken once and started there.
+        if (!where.messageId) return { error: "Invalid action." };
+        const messageId = where.messageId;
+        const r = await inChat(async (tx, user, c): Promise<ChatResult> => {
+          const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, messageId), eq(messages.chatId, c))).for("update").limit(1);
+          const d = (m?.card as { data?: { where?: { off?: string[]; picked?: string; closed?: boolean }; buttons?: { action?: { type?: string; where?: string } }[] } } | undefined)?.data;
+          const part = d?.where;
+          if (!part || part.picked || part.closed) return { error: START_CARD_TERMS.closed };
+          if (part.off?.includes(a.where) || !d?.buttons?.some((b) => b.action?.type === "where_pick" && b.action.where === a.where)) return { error: "Invalid action." };
+          const taken = takePlace(user.id, c, messageId);
+          if (!taken) {
+            await tx.execute(sql`update messages set card = jsonb_set(card, '{data,where,closed}', 'true'::jsonb) where id = ${messageId}`);
+            return { error: START_CARD_TERMS.closed };
+          }
+          try {
+            const out = await tx.transaction(async (sp) => {
+              if (a.remember) await setDefaultWhere(sp, user.id, a.where);
+              await sp.execute(sql`update messages set card = jsonb_set(card, '{data,where}', (card->'data'->'where') || ${JSON.stringify({ picked: a.where, ...(a.remember ? { remembered: true } : {}) })}::jsonb) where id = ${messageId}`);
+              await auditAs(sp, who(user), "run.where_pick", messageId, `${a.where}${a.remember ? " · remembered" : ""}`);
+              return startPlaced(sp, user, c, taken.start as PlaceHeld, a.where, taken.plan);
+            });
+            return { ...out, ...(out.start ? {} : out.error ? {} : { status: a.remember ? START_CARD_TERMS.remembered : START_CARD_TERMS.picked(a.where) }) };
+          } catch (e) {
+            putBack(user.id, c, messageId, taken); // the start was refused (credits, a slot): the card stays open for another press
+            throw e;
+          }
+        });
+        return paths(r);
       }
 
       case "skill_pick": {

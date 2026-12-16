@@ -133,6 +133,9 @@ const zTemplateOwnAction = [
   // M12 J8: an ask_choice option: its text goes as the user's message through the normal order path (same checks
   // as a typed message: 1-400 chars, PII scan, the brain). Code builds it from the checked options.
   z.strictObject({ type: z.literal("say"), text: z.string().trim().min(1).max(400) }),
+  // D-startcard1: the chat-start card's answer: where the held task runs (the server reads the held start and the card's own
+  // places; a place the card drew off is refused). `remember` = "Remember my choice" (users.settings.defaultWhere).
+  z.strictObject({ type: z.literal("where_pick"), where: z.enum(["local", "server"]), remember: z.boolean().optional() }),
   /** D-rev28: "Is this for the running … task, or a new task?": the user's words again, for the run or as a new order. */
   z.strictObject({ type: z.literal("task_words"), runId: Id, as: z.enum(["steer", "answer", "new"]), text: z.string().trim().min(1).max(400) }),
   // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──

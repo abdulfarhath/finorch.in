@@ -54,8 +54,10 @@ const topRunId = (m: CardMsg) => {
 };
 /** M12 J8: an ask_choice card (a text card whose buttons are all `say` options). */
 const isChoice = (m: CardMsg) => {
-  const b = m.card.t === "text" ? (m.card.data as { buttons?: { action?: { type?: unknown } }[] } | null)?.buttons : undefined;
-  return Array.isArray(b) && b.length > 0 && b.every((x) => x.action?.type === "say");
+  const d = m.card.t === "text" ? (m.card.data as { buttons?: { action?: { type?: unknown } }[]; where?: { picked?: unknown } } | null) : null;
+  const b = d?.buttons;
+  // D-startcard1: the chat-start card is a choice too while it is open (picked, it shows its own one line).
+  return Array.isArray(b) && b.length > 0 && (b.every((x) => x.action?.type === "say") || (!d?.where?.picked && b.every((x) => x.action?.type === "where_pick")));
 };
 const otherRunId = (m: CardMsg) => {
   if (m.card.t !== "text") return undefined;

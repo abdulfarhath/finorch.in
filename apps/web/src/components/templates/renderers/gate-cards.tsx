@@ -11,10 +11,12 @@ import type { ApprovalPart, DraftPart } from "../gate-card-schemas";
 import type { TextData } from "../schemas";
 import { Btn, type RendererProps } from "../ui";
 import { TextWithMemory } from "./memory";
+import { WhereCard } from "./where-card";
 import { GATE_CARD_TERMS, stateLine } from "../../../lib/engine/gate-cards";
 
 /** The registry's text renderer: an approval or draft card, else the plain text card as before. */
 export function TextCard({ data, onAction }: RendererProps<TextData>) {
+  if (data.where) return <WhereCard data={data} onAction={onAction} />; // D-startcard1: the chat-start card
   if (data.draft) return <DraftCard data={data} draft={data.draft} onAction={onAction} />;
   if (data.approval) return <ApprovalCard data={data} approval={data.approval} onAction={onAction} />;
   return <TextWithMemory data={data} onAction={onAction} />;

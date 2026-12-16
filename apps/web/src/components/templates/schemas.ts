@@ -532,6 +532,18 @@ export const text = {
     feedbackAsk: z.strictObject({ messageId: Id }).optional(),
     approval: zApprovalPart.optional(),
     draft: zDraftPart.optional(),
+    /**
+     * D-startcard1: the chat-start card "How should I do this?" (code only). Its `buttons` are the places (`where_pick`); `pick` is
+     * the one drawn first, `off` the places the balance does not cover (drawn disabled), `picked` the answer (the card then shows one
+     * line), `closed` = the start it held is gone (a newer order, a restart).
+     */
+    where: z.strictObject({
+      pick: z.enum(["local", "server"]),
+      off: z.array(z.enum(["local", "server"])).max(2).optional(),
+      picked: z.enum(["local", "server"]).optional(),
+      remembered: z.literal(true).optional(),
+      closed: z.literal(true).optional(),
+    }).optional(),
   }).superRefine((d, ctx) => {
     // Owner 15 Dec 2026: a PAYMENT / DSC / EVC card is the user's own step. No button on it ever approves, presses or sends
     // (no approve_click, no draft_send, no act word): its buttons are Take control, Not now and Hand back only.
