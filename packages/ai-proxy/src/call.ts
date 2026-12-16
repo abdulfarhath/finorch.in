@@ -4,7 +4,7 @@
  */
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import type { ContentBlockParam, Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
-import { aiUsage, sql, type Tx } from "@orchesh/db";
+import { afterTxEnd, aiUsage, sql, uuidv7, withUser, type Db, type Tx } from "@orchesh/db";
 import { AI_PROVIDER_LABEL, zAiProvider, type AiProvider, type AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { openApiKey } from "./keys.ts";
@@ -357,15 +357,15 @@ const isKeyFailure = (e: unknown) => {
 };
 
 /** R14: one row per API request, failed ones too (0 tokens when the API returned no usage). */
-// shortcut: ai_usage rows are written in the caller's tx, so a caller that rolls back on AiError loses them — upgrade: write usage on its own connection (jobs role or a separate withUser tx)
 const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null, provider: AiProvider = "anthropic") => {
   const n = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
   // runs.tokens_total feeds the run card, run page, on-mission list and soldier averages; nothing else writes it.
+  // shortcut: tokens_total stays in the caller's tx (a rolled-back step's tokens are not on the run card; ai_usage keeps them, P7) — upgrade: derive the run card's number from ai_usage
   if (ctx.runId && n > 0) await ctx.tx.execute(sql`update runs set tokens_total = tokens_total + ${n} where id = ${ctx.runId}`);
-  await ctx.tx.insert(aiUsage).values({
+  const row: UsageRow = {
+    id: uuidv7(),
     userId: ctx.userId,
     runId: ctx.runId ?? null,
-    sessionId: ctx.sessionId ?? (ctx.runId ? sql`(select session_id from runs where id = ${ctx.runId})` : null),
     purpose,
     model,
     provider,
@@ -374,8 +374,54 @@ const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: num
     cacheReadT: u?.cache_read_input_tokens ?? 0,
     cacheWriteT: u?.cache_creation_input_tokens ?? 0,
     ms,
-  });
+  };
+  const sessionId = ctx.sessionId ?? null;
+  // P7 (credits plan): the row below lives in the caller's transaction, so the caps of this transaction see it at once. A
+  // caller that rolls back (an AiError, a failed step) or a rolled-back savepoint would drop it, and a step that failed would
+  // cost nothing: once the transaction ended, the same row (same id) is written again on its own connection; after a commit
+  // it is there already and nothing changes. Set before the insert, so a caller whose transaction is already broken keeps it
+  // too. Outside withUser there is no end to wait for (the caller's own commit keeps it).
+  afterTxEnd((db) => keepUsage(db, row, sessionId));
+  await ctx.tx.insert(aiUsage).values({ ...row, sessionId: sessionId ?? (ctx.runId ? sql`(select session_id from runs where id = ${ctx.runId})` : null) });
 };
+
+/** The Postgres error code of a failed query (node-postgres error, or drizzle's wrapper around it). */
+const pgCode = (e: unknown): string | undefined => {
+  const o = e as { code?: unknown; cause?: { code?: unknown } } | null;
+  return typeof o?.code === "string" ? o.code : typeof o?.cause?.code === "string" ? o.cause.code : undefined;
+};
+
+type UsageRow = Omit<typeof aiUsage.$inferInsert, "sessionId"> & { id: string; userId: string; runId: string | null };
+
+/**
+ * P7: writes one ai_usage row on its own connection (a fresh withUser transaction), idempotent on the row id. When the run
+ * itself is gone (it was created in the transaction that rolled back), the row is kept without its run: the tokens were
+ * still spent by this user. Never throws (one log line by error name).
+ */
+export async function keepUsage(db: Db, row: UsageRow, sessionId: string | null): Promise<"kept" | "kept_without_run" | "failed"> {
+  const put = (r: UsageRow, withRun: boolean) => withUser(db, r.userId, (tx) =>
+    tx.insert(aiUsage).values({
+      ...r,
+      ...(withRun ? {} : { runId: null }),
+      sessionId: withRun ? sessionId ?? (r.runId ? sql`(select session_id from runs where id = ${r.runId})` : null) : null,
+    }).onConflictDoNothing({ target: aiUsage.id }));
+  try {
+    await put(row, true);
+    return "kept";
+  } catch (e) {
+    if (pgCode(e) !== "23503") {
+      console.error("ai-proxy: ai_usage row not kept:", e instanceof Error ? e.name : typeof e);
+      return "failed";
+    }
+  }
+  try {
+    await put(row, false); // 23503: the run or its work session was created in the transaction that rolled back
+    return "kept_without_run";
+  } catch (e) {
+    console.error("ai-proxy: ai_usage row not kept:", e instanceof Error ? e.name : typeof e);
+    return "failed";
+  }
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -446,7 +492,8 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
 /**
  * Run one prompt and return its tool input, checked by `schema` (R13).
  * `turns` = model requests made (1 or 2); callers add it to the step's AI turn count.
- * Note: ai_usage rows live in ctx.tx. A caller that rolls back on AiError also drops those rows.
+ * Note: ai_usage rows are written in ctx.tx AND kept after the transaction ends (P7, keepUsage): a caller that rolls back on
+ * AiError no longer drops them.
  */
 /** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
 type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };

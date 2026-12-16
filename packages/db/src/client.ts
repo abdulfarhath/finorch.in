@@ -9,8 +9,11 @@ export const createDb = (url: string) => drizzle(new pg.Pool({ connectionString:
 export type Db = ReturnType<typeof createDb>;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** The hooks of one `withUser` transaction. `open` is false once it ended (commit OR rollback): a late `afterCommit` is refused. */
-interface CommitStore { fns: Array<() => unknown>; open: boolean }
+/**
+ * The hooks of one `withUser` transaction. `open` is false once it ended (commit OR rollback): a late hook is refused.
+ * `fns` run after a commit only; `ends` (P7) run after the transaction ended either way and get the pool it ran on.
+ */
+interface CommitStore { fns: Array<() => unknown>; ends: Array<(db: Db) => unknown>; open: boolean }
 const commitHooks = new AsyncLocalStorage<CommitStore>();
 
 /**
@@ -29,9 +32,23 @@ export function afterCommit(fn: () => unknown): boolean {
   return true;
 }
 
+/**
+ * P7 (credits plan): runs `fn(db)` once the CURRENT `withUser` transaction has ENDED, committed or rolled back, with the pool
+ * the transaction ran on, so `fn` can write on its own connection (a fresh `withUser`). It is how a record that must outlive a
+ * rollback is kept (an ai_usage row: a rolled-back step still costs tokens). `fn` must be idempotent: after a commit the row is
+ * usually there already (and after a rolled-back SAVEPOINT inside a committed transaction it is not). Started after the end, not
+ * awaited (a failure is logged by name only). false: no `withUser` transaction is open here (nothing is kept for later).
+ */
+export function afterTxEnd(fn: (db: Db) => unknown): boolean {
+  const store = commitHooks.getStore();
+  if (!store?.open) return false;
+  store.ends.push(fn);
+  return true;
+}
+
 /** Runs `fn` in one transaction with `app.user_id` set, so RLS shows only this user's rows. Hooks of `afterCommit` run after the commit. */
 export const withUser = async <T>(db: Db, userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> => {
-  const store: CommitStore = { fns: [], open: true };
+  const store: CommitStore = { fns: [], ends: [], open: true };
   let out: T;
   try {
     out = await commitHooks.run(store, () =>
@@ -41,6 +58,10 @@ export const withUser = async <T>(db: Db, userId: string, fn: (tx: Tx) => Promis
       }));
   } finally {
     store.open = false; // committed or rolled back: no more hooks
+    // P7: end hooks run on commit AND rollback, outside the transaction's async context (a new withUser opens its own).
+    for (const h of store.ends) {
+      void commitHooks.exit(() => Promise.resolve().then(() => h(db))).catch((e: unknown) => console.error("tx-end hook failed:", e instanceof Error ? e.name : typeof e));
+    }
   }
   for (const h of store.fns) {
     void Promise.resolve().then(h).catch((e: unknown) => console.error("after-commit hook failed:", e instanceof Error ? e.name : typeof e));
