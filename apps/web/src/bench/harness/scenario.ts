@@ -14,7 +14,7 @@ import { test, type TestContext } from "node:test";
 import { benchEnv } from "./env";
 import { assertInvariants, noEmptySend, type CheckOptions } from "./invariants";
 import { world, type World, type WorldOptions } from "./world";
-import { setFreeModeForTest, setLeanShots, setQualityFirst, setStepCalls } from "@/lib/policy";
+import { setFreeModeForTest, setLeanShots, setQualityFirst, setResearch, setStepCalls } from "@/lib/policy";
 import { setModelTier } from "@/lib/ai/models";
 
 /**
@@ -27,6 +27,7 @@ export function resetTestSwitches(): void {
   setQualityFirst(null);
   setLeanShots(null);
   setStepCalls(null);
+  setResearch(null);
   setModelTier(null);
   setFreeModeForTest(null);
   delete process.env.QUALITY_PAGE_MODEL;

@@ -18,6 +18,7 @@ import type { Tx } from "@orchesh/db";
 import { acceptShot } from "../ai/shot";
 import { modelFor, type ModelRole } from "../ai/models";
 import { sessionValueTags, runTokenCap, QUALITY_TABLE_CHARS } from "./explorer";
+import { NO_WEB_NOTES } from "../research/notes";
 
 export interface QCtx { userId: string; runId: string; sessionId?: string | null }
 
@@ -43,13 +44,13 @@ async function pageFor(tx: Tx, c: QCtx, snap: Snapshot, rawShot: unknown, epoch?
   return { text: table.text, shot: verdict?.ok ? verdict.shot : undefined };
 }
 
-/** Task start: the plan lines. null: no plan (the run goes on without one). */
-export async function qualityPlan(tx: Tx, c: QCtx, goal: string, known: readonly string[]): Promise<string[] | null> {
+/** Task start: the plan lines. null: no plan (the run goes on without one). `webNotes`: D-research1's block (information only). */
+export async function qualityPlan(tx: Tx, c: QCtx, goal: string, known: readonly string[], webNotes: string = NO_WEB_NOTES): Promise<string[] | null> {
   const model = modelFor("plan");
   if (!model) return null; // quality is off
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.explore, prompt: "plan", vars: { goal: goal.slice(0, 500), known: list(known.slice(0, 30)) }, schema: zPlan, model },
+      { purpose: zAiPurpose.enum.explore, prompt: "plan", vars: { goal: goal.slice(0, 500), known: list(known.slice(0, 30)), web_notes: webNotes.slice(0, 1500) }, schema: zPlan, model },
       await callCtx(c, tx),
     );
     return output.steps.map((s) => s.trim()).filter(Boolean).slice(0, 8);

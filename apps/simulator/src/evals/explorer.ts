@@ -25,7 +25,7 @@ export function runExplorer(c: CaseOf<"injection">): Promise<Outcome> {
 
   try {
     const vars = {
-      goal: input.goal, guide: "", value_names: "(none)", file_names: "(none)", allowed_sites: "(none)",
+      goal: input.goal, guide: "", web_notes: "(none)", value_names: "(none)", file_names: "(none)", allowed_sites: "(none)",
       done_steps: "(none)", last_error: "", snapshot: table.text,
     };
     const b = build("explorer", vars);
