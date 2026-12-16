@@ -253,6 +253,9 @@ test("live checks: video playing, echo, message box vs name box, GitHub stars", 
   const gh = fakeTab({ url: "https://github.com/facebook/react", read: [{ from: "counter", title: "243,512", label: "", text: "244k" }] });
   assert.equal((await starsMatch(gh, { answer: "It has about 244k stars." })).ok, true);
   assert.equal((await starsMatch(gh, { answer: "It has 12 stars." })).ok, false);
+  const ghText = { ...fakeTab({ url: "https://github.com/react/react", read: [] }), text: async () => "About\nThe library for web\n251.4k stars\n6.6k watching" };
+  assert.equal((await starsMatch(ghText, { answer: "stars: 251.4k" })).ok, true);
+  assert.equal((await starsMatch(ghText, { answer: "stars: 12" })).ok, false);
 });
 
 test("live cases: four prompt levels per new task, each with a tab check; picks by prefix and level", () => {
