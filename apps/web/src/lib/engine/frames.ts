@@ -102,13 +102,15 @@ export const zExecFailure = z.enum([
   "aborted",
   // D-rev20: a pinned run's tab is gone; nothing ran, no snapshot. The gateway holds the run and hands it on as held.
   "tab_gone",
+  // D-dialog1: the act opened the site's own prompt box (it asks for typed text): left for the user, the page is frozen, no snapshot.
+  "dialog",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 
 /** v3: failures after which the extension sends NO snapshot (CONTRACT.md §5.3, §8 b). */
 export const NO_SNAPSHOT: ReadonlySet<string> = new Set<ExecFailure>([
   "no_page", "snapshot_failed", "gate", "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
-  "away", "aborted", "tab_gone",
+  "away", "aborted", "tab_gone", "dialog",
 ]);
 /** v3: the extension holds the run (pause, take over, human step): the act did not run. The loop stops quietly. */
 export const HELD: ReadonlySet<string> = new Set<ExecFailure>(["human_step", "paused", "taken_over"]);

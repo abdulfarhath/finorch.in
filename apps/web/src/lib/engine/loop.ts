@@ -78,6 +78,7 @@ import { approveTargetFor, approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { trailOfStep, writeTrail } from "./trail-hook";
+import { dialogTrail, PROMPT_PAUSE } from "./site-dialog"; // D-dialog1
 import { sessionValueTags } from "./explorer";
 import { confirmStep as askConfirm } from "./quality";
 import { isGatePage, shotIds } from "../ai/shot";
@@ -2123,10 +2124,26 @@ async function staleCopy(st: RunState, failure: string): Promise<void> {
   setTimeout(() => poll(st, 0), Math.min(NO_PAGE_RETRY_MS * 2 ** (st.staleRefusals - 1), 10_000));
 }
 
+/** D-dialog1: the site's own boxes an act or an approved press opened go to the run's step log (kind, who, length; never the text). */
+function noteDialogs(st: RunState, dialogs: Extract<InFrame, { t: "result" }>["dialogs"]) {
+  if (!dialogs?.length) return;
+  const stepId = st.current?.id ?? null;
+  later("replay: site box", () => tx(st, async (t) => { for (const row of dialogTrail(dialogs, stepId)) await writeTrail(t, st.runId, st.userId, row); }));
+}
+
 function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
+  noteDialogs(st, msg.dialogs);
   const head = st.queue[0];
   if (!head || head.result) return;
   const parsed = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
+  if (parsed === "dialog") {
+    // D-dialog1: the act opened the site's own question box (typed text): FINORCH never answers it. Stop quietly (the act is
+    // not a failed step) and pause with plain words; the user's resume looks at the page again.
+    head.result = { ok: false, failure: "halt" };
+    settle(st, head, head.result);
+    later("replay: site question box", () => pauseRun(st, PROMPT_PAUSE));
+    return;
+  }
   if (parsed && HELD.has(parsed)) later("replay: stale copy", () => staleCopy(st, parsed));
   // v3: a held extension (pause / take over) refused the act; it did not run. Stop quietly; resume polls again.
   const failure = parsed && HELD.has(parsed) ? "halt" : parsed;
@@ -2227,7 +2244,10 @@ function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   // result / snapshot touch the reply queue synchronously, so frame order is kept.
   if (msg.t === "result") return onResult(st, msg);
   if (msg.t === "snapshot") return onSnapshot(st, raw);
-  if (msg.t === "approved") return onApproved(st, msg.ok); // M12 J3: never a continue (the extension sends that itself)
+  if (msg.t === "approved") {
+    noteDialogs(st, msg.dialogs); // D-dialog1: the approved press's box (the user's Yes covers its OK)
+    return onApproved(st, msg.ok);
+  } // M12 J3: never a continue (the extension sends that itself)
   if (msg.t === "secret_filled") return onLoginFilled(st, msg.ok); // D-stop: the replay's login fill answered (never a continue)
   // A Continue right behind a gate frame must close that gate, not race it.
   const kind = msg.t === "gate" ? msg.gate : undefined;

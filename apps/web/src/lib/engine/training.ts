@@ -130,6 +130,7 @@ import { bindHash, chatOfRun, loadVerifiedSkill, notePmValue, runValueTags } fro
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
 import { trailOfStep, writeTrail } from "./trail-hook"; // lane rules #11
+import { dialogExplorerNote, dialogTrail, PROMPT_INTENT, PROMPT_LINES, promptLeft } from "./site-dialog"; // D-dialog1
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -248,6 +249,8 @@ interface Live {
   offsiteBacks?: number;
   /** Run 4: why the run took its tab back, for the next explorer turn (the back OPEN's own settle clears tr.lastError). */
   backNote?: string;
+  /** D-dialog1: the site's own box after the last act was answered by FINORCH (OK): the next explorer turn is told once. */
+  dialogNote?: string;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
   /** CORE2-4: looks taken for the in-flight act's (or the closed gate's) postcondition (POST_POLL_MS, ~5 s). */
@@ -726,6 +729,7 @@ async function advance(l: Live): Promise<void> {
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
           dropped ? DROP_WORKED_NOTE : undefined,
           answeredLast(tr.submitAnswered, tr.steps.length, snap) ? SUBMIT_ANSWERED_NOTE : undefined, // live run 9 (form site)
+          snap ? takeDialogNote(l) : undefined, // D-dialog1: the site's own box after the last act was answered (once)
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
@@ -1863,7 +1867,29 @@ async function clearInFlight(l: Live, why: string | undefined, countTry: boolean
 
 // ── Results and the step saver (FX5.4) ─────────────────────────────────────
 
+/**
+ * D-dialog1: the site's own boxes the last act opened go to the run's step log (run_trail: kind, who, message length;
+ * never the text) and, when FINORCH pressed OK on one, to the next explorer turn as a one-shot note.
+ */
+async function noteDialogs(l: Live, dialogs: Extract<TrainingInFrame, { t: "result" }>["dialogs"]) {
+  if (!dialogs?.length) return;
+  const tr = (await current(l))?.tr;
+  const stepId = tr?.inFlight ? stepIdOf(tr.nextNo) : null; // the step the act in flight would be saved as
+  await db(l, async (t) => { for (const row of dialogTrail(dialogs, stepId)) await writeTrail(t, l.runId, l.userId, row); });
+  const note = dialogExplorerNote(dialogs);
+  if (note) l.dialogNote = note;
+  console.log(`training: run ${l.runId} site box ${dialogs.map((d) => `${d.kind}:${d.by}`).join(",")}`); // kinds only, never the text
+}
+
+/** D-dialog1: the explorer's one-shot note about an answered site box (read once, then gone). */
+function takeDialogNote(l: Live): string | undefined {
+  const n = l.dialogNote;
+  l.dialogNote = undefined;
+  return n;
+}
+
 async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>) {
+  await noteDialogs(l, msg.dialogs);
   if (!msg.ok && msg.failure === "away") {
     // X13: the run tab is on a host outside the allow-list. Nothing ran there; not a failed try (D-99).
     l.sent.shift();
@@ -1984,6 +2010,11 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     l.snap = undefined;
     setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), retryMs(tries));
     return;
+  }
+  if (failure === "dialog") {
+    // D-dialog1: the act opened the site's own question box (a prompt: typed text). FINORCH never types into it: the user does
+    // this one step (no failed try; the page is frozen until they answer, so no look is asked for now).
+    return humanStep(l, PROMPT_INTENT, { box: true });
   }
   if (failure === "aborted") {
     // M12 J6: the user stopped this step (abort_step): not a failed try. Look again; the explorer gets the guidance.
@@ -3094,11 +3125,12 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
 
 // ── Human step (FX5.5, TRAINING_LOOP §5) ───────────────────────────────────
 
-async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
+async function humanStep(l: Live, intent: string, o: { load?: boolean; box?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
-  const refusal = !o.load && l.snap ? handOffRefusal(l, l.snap) : undefined;
+  // D-dialog1 (`box`): the site's own question box is open over a frozen page: no refusal check and no pop-up close (no act can run).
+  const refusal = !o.load && !o.box && l.snap ? handOffRefusal(l, l.snap) : undefined;
   if (refusal) return siteRefused(l, refusal);
-  if (!o.load && (await popupBeforeHuman(l, l.snap, intent))) return; // D-pop7b: an ordinary pop-up is closed by code, not the owner
+  if (!o.load && !o.box && (await popupBeforeHuman(l, l.snap, intent))) return; // D-pop7b: an ordinary pop-up is closed by code, not the owner
   await db(l, async (t) => { await endCover(t, l.runId); await updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }); }); // EXT: the owner is asked, so no one-Yes cover goes on
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
@@ -3122,8 +3154,7 @@ async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
     if (o.load) return appendRunCard(t, l.userId, l.sessionId, cantReadCard(l.runId));
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
     await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", [
-      `I could not do: ${text}.`,
-      "Do this one step yourself in the site tab. I will save it.",
+      ...(o.box ? PROMPT_LINES : [`I could not do: ${text}.`, "Do this one step yourself in the site tab. I will save it."]),
       handoffChatLine(site, handoffWords("OTHER", site).button), // M8 F6: never "in the side panel"
     ]));
   });
@@ -4233,7 +4264,11 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
     case "gate": return enqueue(l, "gate", () => onGateFrame(l, msg.gate));
     case "continue": return enqueue(l, "continue", () => onContinue(l, msg.auto));
     case "manual_step": return enqueue(l, "manual step", () => onManualStep(l, msg.step));
-    case "approved": return enqueue(l, "approved", () => onApproved(l, msg.ok));
+    case "approved": return enqueue(l, "approved", async () => {
+      await noteDialogs(l, msg.dialogs); // D-dialog1: the approved press's box (the user's Yes covers its OK)
+      await onApproved(l, msg.ok);
+      if (promptLeft(msg.dialogs)) await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, { t: "text", v: 1, data: { markdown: PROMPT_LINES.join(" ") } }, l.runId));
+    });
     case "secret_filled": return enqueue(l, "secret filled", () => onSecretFilled(l, msg.ok));
   }
 }
