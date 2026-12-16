@@ -141,6 +141,13 @@ export const ANSWER_TEXT_MAX = 600;
  */
 export function answerOf(map: ExtractionMap, rows: readonly (readonly string[])[]): { label: string; value: string }[] | undefined {
   if (map.columns.length > ANSWER_MAX) return undefined;
+  // Live run 11 (ae-search, "the names of the first 3 products"): `first` with a count shows that many rows in page order, one
+  // value each, numbered (one column read; several columns stay one row).
+  const n = map.pick?.want === "first" && map.columns.length === 1 ? Math.min(map.pick.count ?? 1, ANSWER_MAX) : 1;
+  if (n > 1) {
+    const got = rows.map((r) => (r[0] ?? "").trim().slice(0, 200)).filter((v) => v !== "").slice(0, n).map((value, i) => ({ label: String(i + 1), value }));
+    return got.length ? got : undefined;
+  }
   const row = map.pick ? pickedRow(map, rows) : rows.length === 1 ? rows[0] : undefined;
   if (!row) return undefined;
   // Live run 6: one asked text (an article's lead paragraph) is shown whole up to ANSWER_TEXT_MAX; several values stay short.

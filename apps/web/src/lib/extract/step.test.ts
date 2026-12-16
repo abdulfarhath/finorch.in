@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { ExtractionMap, ExtractPort, PageStructure, ReadResult } from "@orchesh/shared";
-import { EXTRACT_TERMS } from "@orchesh/shared";
+import { EXTRACT_TERMS, zExtractionMap } from "@orchesh/shared";
 import { assertNoValues } from "./leak";
 import { memoryFileStore, setExtractFileStore } from "./file-store";
 import type { MapAsk } from "./map-ai";
@@ -307,6 +307,16 @@ test("run 3: answerOf only for one row of at most 8 columns, empty cells left ou
   assert.equal(answerOf(m(2), [["1", "2"], ["3", "4"]]), undefined, "a table is the file");
   assert.equal(answerOf(m(9), [Array(9).fill("1")]), undefined, "too many values for a card");
   assert.equal(answerOf(m(1), [[""]]), undefined, "nothing read");
+});
+
+test("live run 11: pick first with a count shows that many values in page order, numbered; one column only", () => {
+  const one = { columns: [{ header: "#2", field: "name", type: "text" }], pick: { header: "#2", want: "first", count: 3 } } as unknown as ExtractionMap;
+  const rows = [["Men Tshirt"], [""], ["Pure Cotton V-Neck T-Shirt"], ["Green Side Placket Detail T-Shirt"], ["Premium Polo T-Shirts"]];
+  assert.deepEqual(answerOf(one, rows), [{ label: "1", value: "Men Tshirt" }, { label: "2", value: "Pure Cotton V-Neck T-Shirt" }, { label: "3", value: "Green Side Placket Detail T-Shirt" }]);
+  assert.deepEqual(answerOf(one, [["Men Tshirt"]]), [{ label: "1", value: "Men Tshirt" }], "fewer rows than asked");
+  const two = { columns: [{ header: "a", field: "a", type: "text" }, { header: "b", field: "b", type: "text" }], pick: { header: "a", want: "first", count: 3 } } as unknown as ExtractionMap;
+  assert.deepEqual(answerOf(two, [["x", "1"], ["y", "2"]]), [{ label: "a", value: "x" }, { label: "b", value: "1" }], "several columns: the first row");
+  assert.equal(zExtractionMap.safeParse({ v: 1, source: { kind: "list", headers: ["#1"], index: 0 }, columns: [{ header: "#1", field: "n", type: "text" }], format: "xlsx", pick: { header: "#1", want: "max", count: 3 } }).success, false, "count only with first");
 });
 
 // Live run 6 (wiki-open-l1, mdn-fact): the article's lead paragraph is read by code and shown whole on the owner's card (one

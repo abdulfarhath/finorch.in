@@ -17,6 +17,9 @@
 //  - list: ul / ol / role=list with >= 2 items. Items with dt/dd pairs, or with children that carry a label (aria-label
 //    with text, or a <label> followed by its sibling), give columns by label; items with only free text give one column
 //    "#1". Nested lists are their own sources.
+//  - tiles (live run 11): at least 3 NEIGHBOUR siblings of one tag + class set with the same text paths (a product grid of
+//    `div`s) are a list marked `tiles`, a column per text place (`#1`, ...). Never inside or made of table, list, menu or form
+//    option parts; a tile of headings alone is a page's section titles, not a tile.
 //  - the gate check of a next control looks at the control's own labels and whether it wraps a heading, image or list
 //    item (gateOfFacts). It does not look at the form around it.
 import {
@@ -153,6 +156,8 @@ interface Raw {
   caption?: string;
   /** D-pop7d: a numbered list (`<ol>`): markup only. */
   numbered?: true;
+  /** Live run 11: a grid of repeated tiles (readTiles): markup only. */
+  tiles?: true;
   /** Display headers (value-like or empty ones replaced by `#<i+1>`). */
   headers: string[];
   /** One array per data row, indexed like `headers`. */
@@ -430,6 +435,91 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
 }
 const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
 
+// ---------- tiles (live run 11, ae-search: automationexercise.com's product grid) ----------
+//
+// A grid of repeated tiles that is no list or table in the markup: sibling elements with the same tag and classes, each with
+// the same inner shape (the same paths to its text), such as a shop's product cards (`div.col-sm-4` > price `h2`, name `p`,
+// "Add to cart" link) or a site's search results in `div`s. Before, no source held them: the map AI had only the category
+// and brand lists and answered none, 3 times ("I could not read the product names after 3 tries"). Structure only, no word
+// list: at least MIN_TILES neighbour siblings of one signature whose text paths match; a column per text path (in tile order), text in
+// a control (a link or button) is not data, and a column that repeats an earlier one in every tile (a hover overlay that
+// shows the same price and name again) is dropped. The headers are places (`#1`, `#2`, ...): a tile has no header cells, and
+// its texts are values (R3). The caption is the container's own heading (a heading child that is no tile: "Searched
+// Products"). Marked `tiles` for the AI (markup only).
+const MIN_TILES = 3;
+const TILE_PATH_DEPTH = 8;
+const sigOf = (n: DomLike) => `${tagOf(n)}.${(attr(n, "class") ?? "").split(/\s+/).filter(Boolean).sort().join(".")}`;
+
+/** The text leaves of one tile: [path, text] in document order (controls, fields, hidden parts and nested tables/lists' own controls skipped). */
+function tileLeaves(tile: DomLike, rd: Reader): [string, string][] {
+  const out: [string, string][] = [];
+  const walk = (n: DomLike, path: string, depth: number) => {
+    if (depth > TILE_PATH_DEPTH) return;
+    for (const c of elKids(n)) {
+      if (rd.hid(c) === 1 || SKIP_TAGS.has(tagOf(c)) || VALUE_TAGS.has(tagOf(c)) || controlOf(c, rd) || isTableEl(c)) continue;
+      const p = `${path}/${sigOf(c)}`;
+      const own = kidsOf(c).some((k) => k.nodeType === TEXT && squash(k.nodeValue ?? "") !== "");
+      if (own) { const t = rd.sq(c); if (t) out.push([p, t]); continue; }
+      walk(c, p, depth + 1);
+    }
+  };
+  walk(tile, "", 0);
+  return out;
+}
+
+/** Parts of a table, a list, a form control or a menu: their own reader covers them, they are never a tile or a grid. */
+const NO_TILE_TAGS = new Set(["table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "ul", "ol", "li", "dl", "dt", "dd", "select", "optgroup", "option", "datalist", "menu"]);
+const NO_TILE_ROLES = new Set(["table", "grid", "treegrid", "rowgroup", "row", "cell", "gridcell", "rowheader", "columnheader", "list", "listitem", "listbox", "option", "menu", "menubar", "menuitem", "tablist", "tab", "tree", "treeitem"]);
+const noTile = (n: DomLike) => NO_TILE_TAGS.has(tagOf(n)) || NO_TILE_ROLES.has(roleAttr(n));
+
+function readTiles(el: DomLike, rd: Reader, maxRows: number): (Got & { caption?: string }) | undefined {
+  if (noTile(el)) return undefined;
+  const kids = elKids(el).filter((k) => rd.hid(k) !== 1 && !SKIP_TAGS.has(tagOf(k)));
+  // Runs of NEIGHBOUR siblings of one signature: a grid's tiles stand side by side (a page's section wrappers, apart from each
+  // other between paragraphs, are no grid).
+  const groups: DomLike[][] = [];
+  let run: DomLike[] = [];
+  for (const k of kids) {
+    const fit = !(noTile(k) || HEADINGS.has(tagOf(k)) || controlOf(k, rd));
+    if (fit && run.length && sigOf(run[0]!) === sigOf(k)) { run.push(k); continue; }
+    if (run.length) groups.push(run);
+    run = fit ? [k] : [];
+  }
+  if (run.length) groups.push(run);
+  let best: { tiles: DomLike[]; leaves: [string, string][][]; paths: string[] } | undefined;
+  for (const g of groups) {
+    if (g.length < MIN_TILES) continue;
+    const leaves = g.map((t) => tileLeaves(t, rd));
+    // The shape most tiles share (their text paths, in order); tiles of another shape are no rows of this grid. A shape of
+    // headings alone is a page's section titles, not a tile.
+    const shapes = new Map<string, number>();
+    for (const ls of leaves) if (ls.some(([p]) => !HEADINGS.has(p.slice(p.lastIndexOf("/") + 1).split(".")[0]!))) { const k = ls.map((x) => x[0]).join("|"); shapes.set(k, (shapes.get(k) ?? 0) + 1); }
+    const top = [...shapes.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (!top || top[1] < MIN_TILES) continue;
+    const keep = g.map((t, i) => ({ t, ls: leaves[i]! })).filter((x) => x.ls.map((y) => y[0]).join("|") === top[0]);
+    if (!best || keep.length > best.tiles.length) best = { tiles: keep.map((x) => x.t), leaves: keep.map((x) => x.ls), paths: top[0].split("|") };
+  }
+  if (!best) return undefined;
+  // A column that equals an earlier column in every tile is a copy (a hover overlay): dropped.
+  const cols = best.paths.map((_, i) => i).filter((i) => !best!.paths.slice(0, i).some((_, j) => best!.leaves.every((ls) => ls[j]![1] === ls[i]![1])))
+    .slice(0, EXTRACT_LIMITS.cols);
+  const headers = cols.map((_, i) => `#${i + 1}`);
+  const rows: string[][] = [];
+  let chars = 0;
+  for (const ls of best.leaves) {
+    if (rows.length >= maxRows || chars >= ROW_CHARS) break;
+    const row = cols.map((i) => clipTo(ls[i]![1], EXTRACT_LIMITS.cell));
+    chars += JSON.stringify(row).length;
+    rows.push(row);
+  }
+  const head = kids.find((k) => HEADINGS.has(tagOf(k)) || roleAttr(k) === "heading");
+  const cap = head ? clipTo(rd.sq(head), EXTRACT_LIMITS.label) : "";
+  return {
+    kind: "list", tiles: true, headers, rows, rowCount: best.tiles.length, cut: best.tiles.length > rows.length, data: best.tiles,
+    ...(cap && !valueLike(cap) ? { caption: cap } : {}),
+  };
+}
+
 // ---------- facts (run 3: "githb react repo how many stars") ----------
 //
 // A public fact the page shows outside any table or list: a count beside its name in ONE short element ("Star 251k",
@@ -576,8 +666,9 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
     if (isTableEl(n)) got = readTable(n, rd, maxRows);
     else if (tag === "dl") got = readDl(n, rd);
     else if (isListEl(n)) got = readList(n, rd, maxRows);
+    else got = readTiles(n, rd, maxRows);
     if (got && got.headers.length > 0) {
-      const caption = captionOf(n, rd);
+      const caption = captionOf(n, rd) ?? (got as { caption?: string }).caption;
       out.push({ ...got, index: out.length, el: n, ...(caption ? { caption } : {}) });
     }
     for (const c of kidsOf(n)) visit(c);
@@ -597,6 +688,7 @@ export function scanStructure(root: DomLike, opts: ScanOpts = {}): PageStructure
     kind: r.kind,
     ...(r.caption ? { caption: r.caption } : {}),
     ...(r.numbered ? { numbered: true as const } : {}),
+    ...(r.tiles ? { tiles: true as const } : {}),
     headers: r.headers,
     rows: r.rowCount,
     shapes: r.headers.map((_, i) => shapeOf(r.rows, i)),

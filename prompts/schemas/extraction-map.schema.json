@@ -55,10 +55,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["header", "want"],
-      "description": "Only when the goal asks for one row: the highest or lowest value of a column (who owes the most, the cheapest item: want = max or min), or the first row in page order (the first meaning, the top headline: want = first). header = that column's header (one of columns[].header). Code picks that row and shows it to the user.",
+      "description": "Only when the goal asks for one row: the highest or lowest value of a column (who owes the most, the cheapest item: want = max or min), or the first row in page order (the first meaning, the top headline: want = first). header = that column's header (one of columns[].header). Code picks that row and shows it to the user. With want = first, count = how many rows in page order the goal asks for (the first 3 results: count 3); leave it out for one.",
       "properties": {
         "header": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "want": { "enum": ["max", "min", "first"] }
+        "want": { "enum": ["max", "min", "first"] },
+        "count": { "type": "integer", "minimum": 2, "maximum": 8 }
       }
     },
     "none_reason": { "type": "string", "maxLength": 200 }

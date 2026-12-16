@@ -1,6 +1,6 @@
 ---
 id: extraction-map
-version: 1.5.0
+version: 1.6.0
 model_class: large
 schema: prompts/schemas/extraction-map.schema.json
 used_by: data extraction (lib/extract/map-ai.ts): a new map, and a repair of a saved map
@@ -31,6 +31,11 @@ Code reads the values with your map. You never read them.
    or a one-line summary, map that header. A `fields` source with the header `Page title` is the page's own title (as
    the browser tab shows it): when the goal asks for the page's title or name, map that header. For any other goal it
    is not a source: when no other source holds what the goal asks, give `none_reason`.
+   A `tiles list` is a grid of repeated tiles on the page (a shop's product cards, a site's search results): one row
+   per tile, one column per text place in the tile (`#1`, `#2`, ... in reading order). When the goal asks for the
+   products, results or items found (their names, the first few), that is the source, not the page's menus or link
+   lists. Map only the column that holds what the goal asks: an item's name is usually the column of letter text with
+   the longest cells and few number-like cells; a short column with digits is usually a price or a count.
 3. `columns`: one entry for each header the goal needs. `header` must be a header from the list, exactly as
    written. Never invent a header. `field` is a short snake_case name for the output column. Each field is unique.
 4. `type` comes from the header meaning and the counts. When most cells are number-like use `number`, or `money`
@@ -47,7 +52,8 @@ Code reads the values with your map. You never read them.
 6b. When the goal asks for ONE fact (tell me the population, the first meaning, the top headline) and the source
    that holds it has several rows, also set `pick`, so the user sees that fact:
    - the first one in page order (the first meaning, the top headline, the first result): `want` = `first`,
-     `header` = the column that holds the fact;
+     `header` = the column that holds the fact; when the goal asks for the first few (the first 3 products, the top 5
+     headlines), also set `count` to that number (2 to 8);
    - the latest value of a series (a population by year): `want` = `max`, `header` = the year or date column.
    Without such a question (copy the table, list the rows), leave `pick` out.
 7. When no source fits the goal, return `none_reason` (one short sentence) and nothing else. Never guess.

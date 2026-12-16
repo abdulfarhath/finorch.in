@@ -99,6 +99,11 @@ export const zSourceInfo = z.strictObject({
    * column (Wiktionary's Pronunciation bullets and the numbered meanings) differ by it.
    */
   numbered: z.literal(true).optional(),
+  /**
+   * Live run 11 (ae-search, automationexercise.com): a grid of repeated tiles (product or result cards) read as a list: one
+   * row per tile, one column per text place in the tile (`#1`, `#2`, ...). Markup only, no text.
+   */
+  tiles: z.literal(true).optional(),
   headers: z.array(zLabel).max(EXTRACT_LIMITS.cols),
   rows: z.int().min(0),
   shapes: z.array(zColShape).max(EXTRACT_LIMITS.cols),
@@ -156,7 +161,15 @@ export const zExtractionMap = z
      * column. `header` is one of `columns[].header`. Code compares the cells (the model never sees one, R2) and shows that
      * row to the owner on the card (`answerOf`). Absent = no such question.
      */
-    pick: z.strictObject({ header: zLabel.min(1), want: z.enum(["max", "min", "first"]) }).optional(),
+    pick: z.strictObject({
+      header: zLabel.min(1),
+      want: z.enum(["max", "min", "first"]),
+      /**
+       * Live run 11 (ae-search, "the names of the first 3 products"): with `first`, how many rows in page order the owner is
+       * shown (2 to 8). Absent = one.
+       */
+      count: z.int().min(2).max(8).optional(),
+    }).optional(),
   })
   .superRefine((m, ctx) => {
     const fields = new Set<string>();
@@ -165,6 +178,7 @@ export const zExtractionMap = z
       fields.add(c.field);
     }
     if (m.pick && !m.columns.some((c) => c.header === m.pick!.header)) ctx.addIssue({ code: "custom", path: ["pick", "header"], message: "pick.header must be one of the columns' headers" });
+    if (m.pick?.count !== undefined && m.pick.want !== "first") ctx.addIssue({ code: "custom", path: ["pick", "count"], message: "pick.count only with want = first" });
   });
 export type ExtractionMap = z.infer<typeof zExtractionMap>;
 

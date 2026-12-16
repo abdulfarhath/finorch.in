@@ -481,3 +481,43 @@ test("run 8: a page's <title> is a 'Page title' fields source that survives the 
   const none = scanStructure(body(`<p>no title here</p>`));
   assert.ok(!none.sources.some((s) => s.headers.includes("Page title")), "an empty <title> is no source");
 });
+
+// Live run 11 (ae-search, automationexercise.com/products?search=tshirt): one `div.col-sm-4` tile per product (price h2, name p,
+// "Add to cart"; the same again in a hover overlay; "View Product" in a one-item list), beside the category and brand link lists.
+const AE_TILE = (id: number, price: number, name: string) => `<div class="col-sm-4"><div class="product-image-wrapper"><div class="single-products">
+<div class="productinfo text-center"><img src="/p/${id}" alt="ecommerce website products"><h2>Rs. ${price}</h2><p>${name}</p>
+<a href="#" data-product-id="${id}" class="btn btn-default add-to-cart"><i class="fa fa-shopping-cart"></i>Add to cart</a></div>
+<div class="product-overlay"><div class="overlay-content"><h2>Rs. ${price}</h2><p>${name}</p><a href="#" class="btn add-to-cart">Add to cart</a></div></div>
+</div><div class="choose"><ul class="nav nav-pills"><li><a href="/product_details/${id}">View Product</a></li></ul></div></div></div>`;
+const AE_NAMES = ["Men Tshirt", "Pure Cotton V-Neck T-Shirt", "Green Side Placket Detail T-Shirt", "Premium Polo T-Shirts"];
+const AE_PAGE = `<div class="left-sidebar"><h2>Category</h2><div class="panel-body"><ul><li><a href="/c/1">Dress</a></li><li><a href="/c/2">Tops</a></li></ul></div>
+<h2>Brands</h2><ul class="nav nav-pills nav-stacked">${["Polo", "H&M", "Madame", "Biba", "Babyhug"].map((b, i) => `<li><a href="/b/${i}"><span class="pull-right">(${i + 3})</span>${b}</a></li>`).join("")}</ul></div>
+<div class="features_items"><h2 class="title text-center">Searched Products</h2>${AE_NAMES.map((n, i) => AE_TILE(i + 2, 400 + i * 100, n)).join("")}</div>`;
+
+test("live run 11: a product tile grid (no list in the markup) is a tiles list: a row per tile, a column per text place, no copy, no value in the structure", () => {
+  const root = body(AE_PAGE);
+  const st = zPageStructure.parse(scanStructure(root));
+  const tiles = st.sources.filter((s) => s.tiles);
+  assert.equal(tiles.length, 1, JSON.stringify(st.sources));
+  const t = tiles[0]!;
+  assert.equal(t.kind, "list");
+  assert.equal(t.caption, "Searched Products");
+  assert.equal(t.rows, 4);
+  assert.deepEqual(t.headers, ["#1", "#2"], "price and name; the hover overlay's copy is dropped; links are no data");
+  assert.ok(t.shapes[1]!.len[1] > t.shapes[0]!.len[1], "the name column has the longest text");
+  const text = JSON.stringify(st);
+  for (const n of AE_NAMES) assert.ok(!text.includes(n), `no product name in the structure: ${n}`);
+  assert.ok(!st.controls.some((c) => /add to cart|view product/i.test(c.label)), "a tile's own links are row actions, not page controls");
+  const map = mk({ source: { kind: "list", headers: ["#1", "#2"], caption: "Searched Products", index: t.index }, columns: [col("#2", "name")] });
+  const r = zReadResult.parse(readSource(root, map));
+  assert.deepEqual(r.rows.map((x) => x[0]), AE_NAMES);
+});
+
+test("live run 11: two or three look-alike siblings, layout columns of another shape, and a list's own items are no tiles", () => {
+  const two = body(`<div><div class="c"><p>Alpha one</p></div><div class="c"><p>Beta two</p></div></div>`);
+  assert.equal(scanStructure(two).sources.filter((s) => s.tiles).length, 0, "fewer than 3 tiles");
+  const mixed = body(`<div class="row"><div class="col"><h3>About</h3><p>We sell shirts</p></div><div class="col"><p>Contact</p></div><div class="col"><span>Follow</span><em>us</em></div></div>`);
+  assert.equal(scanStructure(mixed).sources.filter((s) => s.tiles).length, 0, "columns of different shapes");
+  const list = body(`<ul><li><div class="c"><p>a1</p></div></li><li><div class="c"><p>a2</p></div></li><li><div class="c"><p>a3</p></div></li></ul>`);
+  assert.equal(scanStructure(list).sources.filter((s) => s.tiles).length, 0, "a list is read as a list");
+});

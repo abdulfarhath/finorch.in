@@ -19,8 +19,8 @@ function formatOf(user: string): string {
 }
 
 export interface ParsedSource {
-  index: number; kind: string; caption?: string; rows: number;
-  headers: { h: string; n: number; num: number; date: number; id: number }[];
+  index: number; kind: string; caption?: string; rows: number; tiles?: true;
+  headers: { h: string; n: number; num: number; date: number; id: number; len: number }[];
 }
 export interface ParsedRequest {
   goal: string; format: string; sources: ParsedSource[]; controls: { role: string; label: string; disabled: boolean }[];
@@ -39,9 +39,9 @@ export function parseMapRequest(req: ModelRequest): ParsedRequest {
   let inControls = false;
   for (const raw of page.split("\n")) {
     const line = raw.replace(/\s+$/, "");
-    const sm = /^Source (\d+): (\w+)(?:, caption ("(?:[^"\\]|\\.)*"))?, (\d+) rows?$/.exec(line);
+    const sm = /^Source (\d+): (tiles )?(\w+)(?:, caption ("(?:[^"\\]|\\.)*"))?, (\d+) rows?$/.exec(line);
     if (sm) {
-      cur = { index: Number(sm[1]), kind: sm[2]!, ...(sm[3] ? { caption: unq(sm[3]) } : {}), rows: Number(sm[4]), headers: [] };
+      cur = { index: Number(sm[1]), kind: sm[3]!, ...(sm[2] ? { tiles: true as const } : {}), ...(sm[4] ? { caption: unq(sm[4]) } : {}), rows: Number(sm[5]), headers: [] };
       sources.push(cur);
       continue;
     }
@@ -51,8 +51,8 @@ export function parseMapRequest(req: ModelRequest): ParsedRequest {
       if (cm) controls.push({ role: cm[1]!, label: unq(cm[2]!), disabled: !!cm[3] });
       continue;
     }
-    const hm = /^\s+header ("(?:[^"\\]|\\.)*"): (?:cells (\d+), empty (\d+), number-like (\d+), date-like (\d+), id-like (\d+).*|no shape)$/.exec(line);
-    if (hm && cur) cur.headers.push({ h: unq(hm[1]!), n: Number(hm[2] ?? 0), num: Number(hm[4] ?? 0), date: Number(hm[5] ?? 0), id: Number(hm[6] ?? 0) });
+    const hm = /^\s+header ("(?:[^"\\]|\\.)*"): (?:cells (\d+), empty (\d+), number-like (\d+), date-like (\d+), id-like (\d+)(?:, length \d+-(\d+))?.*|no shape)$/.exec(line);
+    if (hm && cur) cur.headers.push({ h: unq(hm[1]!), n: Number(hm[2] ?? 0), num: Number(hm[4] ?? 0), date: Number(hm[5] ?? 0), id: Number(hm[6] ?? 0), len: Number(hm[7] ?? 0) });
   }
   const out: ParsedRequest = { goal: /^Goal: (.*)$/m.exec(user)?.[1] ?? "", format: formatOf(user), sources, controls };
   const oldAt = user.indexOf("Saved map to repair");
@@ -109,6 +109,17 @@ export const extractMapPolicy: Policy = (req) => {
       return {
         v: 1, source: { kind: fact.s.kind, headers: fact.s.headers.map((h) => h.h), ...(fact.s.caption ? { caption: fact.s.caption } : {}), index: fact.s.index },
         columns: [{ header: fact.h.h, field: snake(fact.h.h), type: typeOf(fact.h) }], format: p.format,
+      };
+    }
+    // Live run 11 (prompt rule 2, tiles): the products / results found are the tile grid, and only its name column (the
+    // longest letter text, few number-like cells) answers "the names of the first 3 products".
+    const tiles = !named && /\b(products?|results?|items?|found)\b/i.test(`${p.goal} ${ask}`) ? p.sources.find((s) => s.tiles) : undefined;
+    if (tiles) {
+      const nameCol = [...tiles.headers].filter((h) => !(h.n && h.num >= h.n / 2)).sort((a, b) => b.len - a.len)[0] ?? tiles.headers[0]!;
+      return {
+        v: 1, source: { kind: tiles.kind, headers: tiles.headers.map((h) => h.h), ...(tiles.caption ? { caption: tiles.caption } : {}), index: tiles.index },
+        columns: [{ header: nameCol.h, field: "name", type: "text" }], format: p.format,
+        ...(() => { const n = Number(/\bfirst (\d)\b/i.exec(`${p.goal} ${ask}`)?.[1] ?? 0); return n >= 2 && n <= 8 ? { pick: { header: nameCol.h, want: "first", count: n } } : {}; })(),
       };
     }
     const src = named ?? sorted[0]!;
