@@ -285,3 +285,63 @@ export function monthlyRows(o: { userId: string; monthly: number; rows: readonly
 
 /** "1,234" (en-IN grouping is not used: credits are plain counts). */
 export const fmtCredits = (n: number): string => Math.round(n).toLocaleString("en-US");
+
+// ── Estimate (the chat-start card and the hold at start) ─────────────────
+
+/** Where a task runs: the user's own Chrome (extension) or FINORCH's live browser. */
+export type RunWhere = "local" | "server";
+export type TaskClass = "short" | "form" | "portal";
+
+/**
+ * Credits per task class: Opus, extension mode, AI only (ESTIMATES from the plan: run 14 measured ~101 on average; replace
+ * with measured averages when rows exist) and the live-browser minutes of that class.
+ */
+export const TASK_CLASS: Record<TaskClass, { maxSteps: number; ai: number; minutes: number }> = {
+  short: { maxSteps: 3, ai: 60, minutes: 4 },
+  form: { maxSteps: 10, ai: 100, minutes: 9 },
+  portal: { maxSteps: Infinity, ai: 250, minutes: 25 },
+};
+
+/** The class of a task by its step count; a government-portal host is at least a portal task. */
+export function taskClass(steps: number | undefined, portalHost = false): TaskClass {
+  if (portalHost) return "portal";
+  if (steps === undefined || !(steps > 0)) return "form";
+  return steps <= TASK_CLASS.short.maxSteps ? "short" : steps <= TASK_CLASS.form.maxSteps ? "form" : "portal";
+}
+
+export type Estimate = { low: number; high: number; likely: number; basis: "history" | "plan" | "class"; cls: TaskClass };
+
+/**
+ * The estimate of one task, in credits (never under-quoted: `likely` is never below the mean of what it cost before).
+ * Order: (1) a saved skill with past runs: their own AI credits (`history`) and step count; (2) a new task with a plan:
+ * the plan's step count x the site class; (3) no plan: the class default (form) with the full short..portal range.
+ * `aiBilled` false (BYOK, D1): the AI part is 0. `where` server adds the live browser (start + the class's minutes).
+ * Unsure (fewer than 3 past runs, or no history) = a wider range.
+ */
+export function estimateFrom(o: { history?: readonly number[]; steps?: number; portalHost?: boolean; where: RunWhere; aiBilled: boolean; book?: readonly PriceRow[]; at?: Date }): Estimate {
+  const at = o.at ?? new Date(0);
+  const book = o.book ?? [];
+  const live = (cls: TaskClass) => browserCredits({ live: o.where === "server", ms: TASK_CLASS[cls].minutes * 60_000 }, book, at);
+  const ai = (n: number) => (o.aiBilled ? Math.max(0, Math.ceil(n)) : 0);
+  const hist = (o.history ?? []).filter((n) => Number.isFinite(n) && n >= 0);
+  if (hist.length) {
+    const cls = taskClass(o.steps, o.portalHost);
+    const mean = hist.reduce((s, n) => s + n, 0) / hist.length;
+    const max = Math.max(...hist);
+    const likely = ai(mean);
+    const high = Math.max(ai(max), hist.length < 3 ? ai(mean * 1.5) : likely);
+    return { low: ai(Math.min(...hist)) + live(cls), likely: likely + live(cls), high: high + live(cls), basis: "history", cls };
+  }
+  if (o.steps !== undefined && o.steps > 0) {
+    const cls = taskClass(o.steps, o.portalHost);
+    const base = TASK_CLASS[cls].ai;
+    return { low: ai(base * 0.6) + live(cls), likely: ai(base) + live(cls), high: ai(base * 1.5) + live(cls), basis: "plan", cls };
+  }
+  const cls = taskClass(undefined, o.portalHost);
+  return {
+    low: ai(TASK_CLASS.short.ai) + live("short"),
+    likely: ai(TASK_CLASS[cls].ai) + live(cls),
+    high: ai(TASK_CLASS.portal.ai) + live("portal"),
+    basis: "class", cls,
+  };
+}

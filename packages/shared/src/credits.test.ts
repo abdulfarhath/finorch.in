@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  aiCredits, ASK_AT, balanceOf, browserCredits, canStart, creditsMode, creditsOfUsd, DEFAULT_STOP_ABOVE, endCause, extendBy, fallbackRates,
-  LEDGER_KEY, monthKey, monthlyRows, needsAsk, pots, priceAt, requestUsd, reserveFor, runUse, settle, stopAboveOf, tokenRates,
+  aiCredits, ASK_AT, balanceOf, browserCredits, canStart, creditsMode, creditsOfUsd, DEFAULT_STOP_ABOVE, endCause, estimateFrom, extendBy, fallbackRates,
+  LEDGER_KEY, monthKey, monthlyRows, needsAsk, pots, priceAt, requestUsd, reserveFor, runUse, settle, stopAboveOf, taskClass, tokenRates,
   type LedgerRow, type PriceRow,
 } from "./credits.ts";
 
@@ -190,4 +190,34 @@ test("ledger keys are unique per run and per user + month", () => {
   assert.notEqual(LEDGER_KEY.reserve("r", 1), LEDGER_KEY.reserve("r", 2));
   assert.notEqual(LEDGER_KEY.grant("a", "2026-12"), LEDGER_KEY.grant("b", "2026-12"));
   for (const k of [LEDGER_KEY.release("r"), LEDGER_KEY.charge("r"), LEDGER_KEY.refund("r"), LEDGER_KEY.expirePlan("u", "2026-12")]) assert.ok(k.length <= 120);
+});
+
+test("estimate (1): a saved skill's own past runs; fewer than 3 = a wider range; never below the mean", () => {
+  const e = estimateFrom({ history: [20, 30, 40], steps: 5, where: "local", aiBilled: true });
+  assert.deepEqual(e, { low: 20, likely: 30, high: 40, basis: "history", cls: "form" });
+  const one = estimateFrom({ history: [20], steps: 2, where: "local", aiBilled: true });
+  assert.deepEqual([one.low, one.likely, one.high], [20, 20, 30], "one run: high = 1.5 x");
+  assert.equal(estimateFrom({ history: [10, 11], where: "local", aiBilled: true }).likely, 11, "10.5 rounds up");
+});
+
+test("estimate (2): a new task's plan steps x the site class; a government portal host is a portal task", () => {
+  assert.deepEqual(estimateFrom({ steps: 3, where: "local", aiBilled: true }), { low: 36, likely: 60, high: 90, basis: "plan", cls: "short" });
+  assert.equal(estimateFrom({ steps: 8, where: "local", aiBilled: true }).likely, 100);
+  assert.equal(estimateFrom({ steps: 25, where: "local", aiBilled: true }).likely, 250);
+  assert.equal(estimateFrom({ steps: 3, portalHost: true, where: "local", aiBilled: true }).cls, "portal");
+});
+
+test("estimate (3): no plan = the form class with the full short..portal range", () => {
+  assert.deepEqual(estimateFrom({ where: "local", aiBilled: true }), { low: 60, likely: 100, high: 250, basis: "class", cls: "form" });
+});
+
+test("estimate: the live browser adds start 5 + the class minutes (short 4, form 9, portal 25); BYOK has no AI part", () => {
+  const live = estimateFrom({ steps: 8, where: "server", aiBilled: true, book: BOOK, at: NOW });
+  assert.deepEqual([live.low, live.likely, live.high], [60 + 14, 100 + 14, 150 + 14]);
+  assert.deepEqual(estimateFrom({ where: "server", aiBilled: false, book: BOOK, at: NOW }), { low: 9, likely: 14, high: 30, basis: "class", cls: "form" });
+  assert.deepEqual(estimateFrom({ history: [50, 60, 70], where: "local", aiBilled: false }), { low: 0, likely: 0, high: 0, basis: "history", cls: "form" }, "BYOK in the user's Chrome costs no credits");
+  assert.equal(taskClass(0), "form");
+  assert.equal(taskClass(3), "short");
+  assert.equal(taskClass(10), "form");
+  assert.equal(taskClass(11), "portal");
 });
