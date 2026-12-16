@@ -13,6 +13,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { rules } from "@orchesh/db";
 import { lastRun } from "../harness/flows";
+import { leave } from "../harness/states";
 import { intentReply } from "../harness/brain-policy";
 import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { sectionOf, tagOf, type ModelRequest } from "../harness/model";
@@ -371,4 +372,79 @@ scenario("r13:msg-send-l3-plan-ends-with-read-the-result-ends-done", liveRow(MSG
   await w.idle();
   await endsDone(w);
   assert.match(outputBox(w), /Current Address :hi Asha, meeting at 5/);
+});
+
+// Live run 13 (msg-send-l1, a FALSE DONE): the live order word for word (241 characters with the email masked). The router's task
+// words were that order cut at 200 ("... Send the message '…"), so the words to send were not in the run's goal; the small model
+// quoted the cut mark "…" as the message, the run typed "…" into Current Address, pressed Submit, and code's reading said done.
+const MSG_LIVE = `Open https://${HOST}/text-box and use it like a messenger: the recipient goes in Full Name ('Asha Rao', email 'asha.rao@example.com') and the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' by pressing Submit.`;
+/** The live small model: the quote when the order holds it; else (the words were cut away) the cut mark itself. */
+const liveOrderValues = (req: ModelRequest) => {
+  const order = tagOf(req.text, "order");
+  const q = QUOTES.messenger!;
+  const names = [...new Set([...req.user.matchAll(/(session\.[a-z0-9_]+)/g)].map((m) => m[1]!))];
+  return { answers: names.map((name) => {
+    const want = q[name.slice(8)];
+    return { name, quote: want ? (order.includes(want) ? want : "…") : null, role: name.endsWith("current_address") ? "message" : "other" };
+  }) };
+};
+const liveRouter = (req: ModelRequest) => {
+  const order = tagOf(req.text, "user");
+  return { t: "teach", v: 1, data: { taskText: order.length > 200 ? `${order.slice(0, 199)}…` : order } };
+};
+
+scenario("r14:msg-send-l1-live-order-word-for-word-types-the-message-not-the-cut-mark", {
+  ...row(MSG_LIVE, liveLike({ "full name": "session.full_name", email: "session.email", "current address": "session.current_address" })),
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }),
+      order_values: liveOrderValues,
+      show_card: liveRouter,
+      explore_act: (req: ModelRequest) => liveLike({ "full name": "session.full_name", email: "session.email", "current address": "session.current_address" })(viewOf(req)),
+      effect_check: blindCheck,
+    },
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith(MSG_LIVE.slice(0, 24)) ? intentReply(req, { intent: "new_order", order: msg }, { steps: PLAN }) : null),
+  },
+}, async (w) => {
+  await setUp(w);
+  await w.human.say(MSG_LIVE);
+  await w.idle();
+  const run = (await lastRun(w))!;
+  assert.match(run.goal, /'hi Asha, meeting at 5' by pressing Submit\.$/, `the run's goal is the whole order: ${run.goal}`);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.doesNotMatch(said, /Used “…”/, "the cut mark is never a value");
+  const sent = w.browser.events.find((e) => e.kind === "submitted");
+  assert.ok(sent, `Submit was pressed: ${said.slice(0, 400)}`);
+  assert.equal(sent.data.current, "hi Asha, meeting at 5", "the message in Current Address");
+  assert.equal(run.status, "done");
+});
+
+// The guard behind it: whatever the goal, a run whose order gives words to send never ends done while none of them was typed.
+const namesOnly = (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: `https://${HOST}/text-box`, reason: "open the text box page", plan_step: 1 };
+  if (v.done.some((d) => /submit/i.test(d))) return { op: "DONE", reason: "the message is sent" };
+  return liveLike({ "full name": "session.full_name", email: "session.email" })(v);
+};
+
+scenario("r14:an-order-message-never-typed-is-never-done", {
+  ...row(MSG_LIVE, namesOnly),
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }),
+      order_values: orderValues,
+      order_propose: () => ({ values: [{ name: "session.message", label: "Message", quote: "hi Asha, meeting at 5", role: "message" }] }),
+      explore_act: (req: ModelRequest) => namesOnly(viewOf(req)),
+      effect_check: () => ({ happened: "yes", reason: "the page shows what was submitted" }),
+    },
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith(MSG_LIVE.slice(0, 24)) ? intentReply(req, { intent: "new_order", order: msg }, { steps: PLAN }) : null),
+  },
+}, async (w) => {
+  await setUp(w);
+  await w.human.say(MSG_LIVE);
+  await w.idle();
+  const run = (await lastRun(w))!;
+  assert.notEqual(run.status, "done", "never done while the order's words to send were never typed");
+  const notes = w.model.byTool("explore_act").map((r) => r.text).join("\n");
+  assert.match(notes, /the order's words to send \(session\.message\) were never typed/, "the explorer is told why");
+  await leave(w, run as never);
 });

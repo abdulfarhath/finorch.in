@@ -51,3 +51,22 @@ export function orderMessageFor(
 /** The explorer's note once the copy is made (names only, under the 300-char lastError cut). */
 export const ORDER_MESSAGE_COPIED_NOTE = (asked: string, from: string) =>
   `${asked} now holds the order's words to send (code copied ${from}, the order's message). TYPE ${asked} in the box for the message; never ask for it.`.slice(0, 300);
+
+/**
+ * Live run 13 (msg-send-l1, a false done): the run said done though the order's words to send never reached the message box.
+ * The order's message values (role `message`, by name) none of which a saved TYPE step typed: DONE is refused while this is
+ * non-empty. A code copy (orderMessageFor) that was typed counts for its source, so one typed message value is enough.
+ */
+export function messageNeverTyped(
+  roles: Readonly<Record<string, OrderRole>> | undefined,
+  steps: readonly { op?: string; value?: string }[],
+): string[] {
+  const msgs = Object.entries(roles ?? {}).filter(([, role]) => role === "message").map(([name]) => name);
+  if (!msgs.length) return [];
+  const typed = new Set(steps.filter((s) => s.op === "TYPE" && s.value?.startsWith("session.")).map((s) => s.value));
+  return msgs.some((n) => typed.has(n)) ? [] : msgs.slice(0, 3);
+}
+
+/** The explorer's note for that refusal (names only, under the 300-char lastError cut). */
+export const MESSAGE_NEVER_TYPED_NOTE = (intent: string, names: readonly string[]) =>
+  `"${intent}": DONE refused, the order's words to send (${names.join(", ")}) were never typed. TYPE ${names[0]} in the message box, then send it.`.slice(0, 300);

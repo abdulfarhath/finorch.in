@@ -97,7 +97,7 @@ import { failureClass, knownPageLook, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
 import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, resultLooksDone, textRows } from "./submit-answer";
-import { ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
+import { MESSAGE_NEVER_TYPED_NOTE, messageNeverTyped, ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
@@ -1150,6 +1150,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const errors = snap.els.filter((e) => e.role === "error").length;
       if (!cur?.tr.steps.length) { await refuse(`"${intent}": DONE refused, no step was done yet.`); return "again"; }
       if (errors) { await refuse(`"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
+      // Live run 13 (msg-send-l1): never done while the order's words to send never reached a box (a false done is the worst outcome).
+      const unsent = messageNeverTyped(cur.tr.valueRoles, cur.tr.steps);
+      if (unsent.length) { console.log(`training: run ${l.runId} DONE refused: the order's message was never typed (${unsent.join(", ")})`); await refuse(MESSAGE_NEVER_TYPED_NOTE(intent, unsent)); return "again"; }
       if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await refuse(`"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
       // Live run 7 (yt-play-l2): the song opened (from YouTube's "Mix"), then the Mix played on by itself and the run said done on
       // "Rihanna - Don't Stop The Music". For an order that plays an item, code checks the page now (no model): some heading

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
+import { MESSAGE_NEVER_TYPED_NOTE, messageNeverTyped, ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
 
 const roles = { "session.contact": "person", "session.message": "message", "session.city": "other" } as const;
 
@@ -35,4 +35,16 @@ test("not 'the message': another name, a typed message, two message values, or t
   assert.equal(orderMessageFor({ ...r, "session.body": "message" }, [], "session.message"), undefined);
   assert.equal(orderMessageFor({ "session.message": "message" }, [], "session.message"), undefined);
   assert.equal(orderMessageFor(undefined, [], "session.message"), undefined);
+});
+
+// Live run 13 (msg-send-l1, false done): the order's words to send never reached the message box and the run said done.
+test("live run 13: done waits until one of the order's message values was typed", () => {
+  const roles = { "session.contact": "person", "session.message": "message" } as const;
+  assert.deepEqual(messageNeverTyped(roles, [{ op: "TYPE", value: "session.contact" }, { op: "CLICK" }]), ["session.message"]);
+  assert.deepEqual(messageNeverTyped(roles, [{ op: "TYPE", value: "session.message" }]), []);
+  // A code copy (orderMessageFor) that was typed counts for the order's message.
+  assert.deepEqual(messageNeverTyped({ ...roles, "session.current_address": "message" }, [{ op: "TYPE", value: "session.current_address" }]), []);
+  assert.deepEqual(messageNeverTyped({ "session.contact": "person" }, []), [], "no message in the order: nothing to wait for");
+  assert.deepEqual(messageNeverTyped(undefined, []), []);
+  assert.match(MESSAGE_NEVER_TYPED_NOTE("send it", ["session.message"]), /DONE refused, the order's words to send \(session\.message\) were never typed/);
 });
