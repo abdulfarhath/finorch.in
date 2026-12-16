@@ -407,3 +407,24 @@ export function orderHidKind(goal: string, name: string): boolean {
   // (`session.contact_email`) is asked, never filled from the profile. The tag's own name is the value the user gave.
   return orderTaggedNames(goal).some((h) => h !== name && kindOf(h) === want);
 }
+
+/**
+ * D-order8: an order that sends to a named person and gives that person's one email ("send hi to asha rao
+ * asha.rao@example.com") keeps it for its run as ONE tag (`[session.email]`, typedValues). When the run then needs ANOTHER
+ * name of the email kind (`session.recipient_email`, `session.contact_email`) that it does not hold, that name takes the
+ * order's email: copied in code (vault to vault, this run only, never the profile, never shown to a model). Only when the
+ * order tags exactly one email name and the run holds it as its own value. Returns true when the name was filled.
+ */
+export async function orderEmailAlias(tx: Tx, ctx: { userId: string; runId: string }, goal: string, name: string): Promise<boolean> {
+  if (!isSessionValueName(name) || kindOf(name) !== "email" || isSecretName(name)) return false;
+  const tags = orderTaggedNames(goal).filter((t) => kindOf(t) === "email");
+  if (tags.length !== 1 || tags[0] === name) return false;
+  const rows = (await runValueRows(tx, ctx.runId, { userId: ctx.userId, builtIns: false })).filter((r) => r.scope === "run");
+  if (rows.some((r) => r.name === name && r.filled && r.valid)) return false;
+  const from = rows.find((r) => r.name === tags[0] && r.filled && r.valid);
+  if (!from) return false;
+  const v = await readRunValueForTyping(tx, ctx.runId, from.name);
+  if (!v || v.scope !== "run" || !v.valid) return false;
+  await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name, value: v.value, source: "you", label: labelOfName(name) });
+  return true;
+}

@@ -46,7 +46,7 @@ import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { cleanLabel, fillFromOrder, orderHidKind, reapplyOrderValues, type ValueRole } from "../order-values";
+import { cleanLabel, fillFromOrder, orderEmailAlias, orderHidKind, reapplyOrderValues, type ValueRole } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
@@ -1243,6 +1243,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     // Owner 15 Dec: the order's message is never typed into a search box (the contact is searched, then the chat opened).
     const searchBox = act.op === "TYPE" && !!el && (el.search === true || isSearchBox(el.role, el.label));
     if (searchBox && !l.prefix && cur.tr.valueRoles?.[name] === "message") { await failTry(l, MESSAGE_IN_SEARCH_NOTE(intent)); return "again"; }
+    // D-order8: a send to a named person whose order gave ONE email: another email name the run needs takes that email (code copy, this run only).
+    if (act.op === "TYPE" && Object.values(cur.tr.valueRoles ?? {}).includes("person")) await db(l, (t) => orderEmailAlias(t, { userId: l.userId, runId: l.runId }, l.goal, name));
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     // #12: a connected password manager may hold the login's user name: code reads it when it types (a miss asks then).
