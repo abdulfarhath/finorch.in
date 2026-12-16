@@ -521,3 +521,27 @@ test("live run 11: two or three look-alike siblings, layout columns of another s
   const list = body(`<ul><li><div class="c"><p>a1</p></div></li><li><div class="c"><p>a2</p></div></li><li><div class="c"><p>a3</p></div></li></ul>`);
   assert.equal(scanStructure(list).sources.filter((s) => s.tiles).length, 0, "a list is read as a list");
 });
+
+// Live run 12 (weather-hyderabad): weather.com's page is mostly menus (nav, location, news and footer link lists) before its
+// forecast. In document order they filled the 30-source cap, the forecast never reached the map AI, and it answered that no
+// source held the temperature. Menus now yield first when the cap is full; the forecast is seen and read.
+test("live run 12: link menus never crowd a page's data source out of the cap", () => {
+  const menus = Array.from({ length: 34 }, (_, i) => `<nav><ul><li><a href="/a${i}">Today</a></li><li><a href="/b${i}">Hourly</a></li><li><a href="/c${i}">10 Day</a></li></ul></nav>`).join("");
+  const forecast = `<section><h2>Daily Forecast</h2><table><thead><tr><th>Time</th><th>Sky condition</th><th>Temperature</th><th>Humidity</th></tr></thead>
+<tbody><tr><td>Now</td><td>Mist</td><td>74°</td><td>70%</td></tr><tr><td>10 am</td><td>Mostly Cloudy</td><td>78°</td><td>65%</td></tr></tbody></table></section>`;
+  const page = body(`${menus}${forecast}<footer><ul><li><a href="/x">Feedback</a></li><li><a href="/y">Careers</a></li></ul></footer>`);
+  const st = scanStructure(page, { url_path: "/in/telangana/city/hyderabad/hourbyhour/day-1" });
+  zPageStructure.parse(st);
+  assert.equal(st.sources.length, 30, "the cap holds");
+  const t = st.sources.find((s) => s.kind === "table");
+  assert.ok(t, "the forecast table is a source");
+  assert.deepEqual(t.headers, ["Time", "Sky condition", "Temperature", "Humidity"]);
+  assert.deepEqual(st.sources.map((s) => s.index), st.sources.map((_, i) => i), "indices in order");
+  const map = mk({ source: { kind: "table", headers: t.headers, index: t.index }, columns: [col("Temperature", "temperature")], pick: { header: "Temperature", want: "first" } });
+  const r = readSource(page, map);
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[0]?.[0], "74°", "code reads the same source back by its index");
+  // A page under the cap keeps every source as before (menus included), in document order.
+  const small = scanStructure(body(`${menus.slice(0, menus.indexOf("</nav>") + 6)}${forecast}`), {});
+  assert.deepEqual(small.sources.map((s) => s.kind), ["list", "table"]);
+});

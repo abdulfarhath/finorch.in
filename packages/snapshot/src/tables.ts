@@ -651,6 +651,19 @@ function readTitle(root: DomLike): Got | undefined {
 
 /** Every source of the page in page order (internal: carries the cell texts). The page's facts, lead paragraph and title come
  *  last, and keep their room under the source cap (live run 8: on a page of 500 lists they were cut). */
+/** Candidates gathered past the source room (a multiple of it), so a page's data sources after its menus are still seen. */
+const SCAN_OVER = 4;
+/**
+ * The sources kept under the room: all when they fit; else data sources first, then menus (a list, not a tile grid, whose every
+ * item is only a link or button: `data` holds no item), each in document order; the kept ones stay in document order.
+ */
+export function keepSources<R extends { kind: string; tiles?: true; data: readonly unknown[] }>(found: readonly R[], room: number): R[] {
+  if (found.length <= room) return [...found];
+  const menu = (r: R) => r.kind === "list" && !r.tiles && r.data.length === 0;
+  const keep = new Set([...found.filter((r) => !menu(r)), ...found.filter(menu)].slice(0, Math.max(0, room)));
+  return found.filter((r) => keep.has(r));
+}
+
 function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const rd = makeReader(opts);
   const out: Raw[] = [];
@@ -658,8 +671,13 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const lead = readLead(root, rd);
   const title = readTitle(root);
   const room = EXTRACT_LIMITS.sources - [facts, lead, title].filter(Boolean).length;
+  // Live run 12 (weather-hyderabad): a page of many menus (weather.com: nav, location, news and footer link lists) filled the
+  // source cap in document order before its forecast, and the map AI answered that no source held the temperature. Candidates
+  // are gathered past the cap (bounded); when there are more than the room, a menu (a list whose every item is only a link or
+  // button: no data item) yields first. The kept sources keep document order, so their indices stay stable between reads.
+  const found: Raw[] = [];
   const visit = (n: DomLike) => {
-    if (!isEl(n) || out.length >= room) return;
+    if (!isEl(n) || found.length >= room * SCAN_OVER) return;
     const tag = tagOf(n);
     if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
     let got: Got | undefined;
@@ -669,11 +687,12 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
     else got = readTiles(n, rd, maxRows);
     if (got && got.headers.length > 0) {
       const caption = captionOf(n, rd) ?? (got as { caption?: string }).caption;
-      out.push({ ...got, index: out.length, el: n, ...(caption ? { caption } : {}) });
+      found.push({ ...got, index: found.length, el: n, ...(caption ? { caption } : {}) });
     }
     for (const c of kidsOf(n)) visit(c);
   };
   visit(root);
+  for (const r of keepSources(found, room)) out.push({ ...r, index: out.length });
   if (facts) out.push({ ...facts, index: out.length, el: root });
   if (lead) out.push({ ...lead, index: out.length });
   if (title) out.push({ ...title, index: out.length, el: root });
