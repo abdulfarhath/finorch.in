@@ -35,7 +35,9 @@ async function metered<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 type Line = { kind: string; amount: number; run_id: string | null; note: string | null };
-const ledger = (w: World) => q<Line>(w, `select kind, amount, run_id, note from credit_ledger where user_id = '${w.user.id}' order by created_at, id`);
+/** The user's ledger lines, oldest first; lines of one transaction (one created_at) in the order the meter writes them. */
+const ledger = (w: World) => q<Line>(w, `select kind, amount, run_id, note from credit_ledger where user_id = '${w.user.id}'
+  order by created_at, array_position(array['grant','topup','expire','reserve','release','charge','refund'], kind), id`);
 const sum = (rows: readonly Line[]) => rows.reduce((s, r) => s + r.amount, 0);
 const runRow = async (w: World, id: string) =>
   (await q<{ status: string; credits_mode: string | null; credits_reserved: number; credits_charged: number | null }>(w,
