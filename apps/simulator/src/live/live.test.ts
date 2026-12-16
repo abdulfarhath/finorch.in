@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, hitFailsCase, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, holdForFinorca, mayPress, mentionsHost, siteDialogRoute, SITE_DIALOG_WAIT_MS } from "./policy.ts";
-import { botStopOf, noCreditStop, NO_CREDIT_REASON, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { botStopOf, callUsd, caseUsd, costTotals, noCreditStop, NO_CREDIT_REASON, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -83,7 +83,7 @@ test("live report: card words come from the template data; cells never break the
   assert.match(md, /Anthropic key MISSING/);
   assert.match(md, /## What the owner must do\n\n- Add ANTHROPIC_API_KEY/);
   assert.match(md, /\| x \| 2 \| blocked \| - \| - \| 1 \| 7 \| - \| 1\.2 s \|/);
-  assert.match(md, /Model calls: 1 \(3 in \/ 4 out tokens\)/);
+  assert.match(md, /Model calls: 1 \(3 in \/ 4 out tokens, est\. \$0\.0000\)/);
 });
 
 test("live stack: the unpacked extension id is Chrome's (sha256 of the path, a-p digits)", () => {
@@ -349,7 +349,34 @@ test("live report: repeats (LIVE_REPEAT) are left out of pass rates and compared
   const rep = replayTotals(cases);
   assert.deepEqual(rep.map((x) => [x.id, x.repeat, x.tokens, x.methods]), [["a-l1", 1, 1010, { ai: 1 }], ["a-l1-r2", 2, 110, { replay: 1 }]]);
   const md = renderReport({ date: "d", appUrl: "u", extId: "e", keyPresent: true, freeMode: true, preflight: [], plumbing: [], cases, ownerTodo: [] });
-  assert.match(md, /## First run vs repeat[\s\S]*\| a-l1-r2 \| repeat 2 \| pass \| 1 \| 110 \| replay 1 \|/);
+  assert.match(md, /## First run vs repeat[\s\S]*\| a-l1-r2 \| repeat 2 \| pass \| 1 \| 110 \| 0 \/ 0 \| \$0\.0006 \| replay 1 \|/);
+});
+
+test("live report: cache tokens and an estimated cost per call, case and level (list prices; unknown model unpriced)", () => {
+  const call = (model: string, inT: number, outT: number, cacheR = 0, cacheW = 0) => ({ at: 1, purpose: "page", model, inT, outT, ms: 1, cacheR, cacheW });
+  // Opus: 1M in = $4, 1M out = $20, 1M cache read = $0.20, 1M cache write = $5.
+  assert.equal(callUsd(call("claude-opus-5-5", 1_000_000, 0)), 4);
+  assert.equal(callUsd(call("claude-opus-5-5", 0, 1_000_000)), 20);
+  assert.equal(callUsd(call("claude-opus-5-5", 0, 0, 1_000_000, 0)), 0.2);
+  assert.equal(callUsd(call("claude-opus-5-5", 0, 0, 0, 1_000_000)), 5);
+  assert.equal(callUsd(call("claude-haiku-5-5", 1_000_000, 1_000_000)), 0.6);
+  assert.equal(callUsd(call("gpt-x", 10, 10)), null, "another provider has no price here");
+  const mk = (id: string, level: number, calls: ReturnType<typeof call>[], repeat?: number): CaseResult => ({ id, level, order: "o", outcome: "x", verdict: "pass", reason: "", ms: 1, runIds: [], runStatus: "done", steps: [], calls, cards: [], pressed: [], urls: [], ...(repeat ? { repeat } : {}) });
+  const cases = [
+    mk("a-l1", 1, [call("claude-opus-5-5", 1000, 100, 5000, 2000)]),
+    mk("b-l2", 2, [call("claude-opus-5-5", 2000, 0), call("gpt-x", 1, 1)]),
+    mk("a-l1-r2", 1, [call("claude-opus-5-5", 100, 10)], 2),
+  ];
+  const caseA = caseUsd(cases[0]!);
+  assert.ok(Math.abs(caseA.usd - (1000 * 4 + 100 * 20 + 5000 * 0.2 + 2000 * 5) / 1e6) < 1e-12);
+  assert.deepEqual(caseUsd(cases[1]!).unpriced, 1);
+  const tot = costTotals(cases);
+  assert.deepEqual(tot.map((t) => [t.level, t.n, t.unpriced]), [[1, 1, 0], [2, 1, 1], ["all", 2, 1]], "a repeat is not a first run");
+  const md = renderReport({ date: "d", appUrl: "u", extId: "e", keyPresent: true, freeMode: true, preflight: [], plumbing: [], cases, ownerTodo: [] });
+  assert.match(md, /## AI cost \(estimate\)[\s\S]*\| All \| 2 \| \$0\.0250 \| \$0\.0125 \| 1 \|/);
+  assert.match(md, /\| t \| Purpose \| Model \| In \| Cache read \| Cache write \| Out \| ms \|/);
+  assert.match(md, /\| page \| claude-opus-5-5 \| 1000 \| 5000 \| 2000 \| 100 \|/);
+  assert.match(md, /## First run vs repeat[\s\S]*\| a-l1 \| first \| pass \| 1 \| 1100 \| 5000 \/ 2000 \| \$0\.0170 \|/);
 });
 
 // ── Live run 4 (15 Dec 2026): harness misjudgments ───────────────────────────────────────────────────────────────

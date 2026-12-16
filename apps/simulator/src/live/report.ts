@@ -28,7 +28,48 @@ export interface AppConfig {
 export interface StepRow { at: number; stepId: string; ok: boolean; method: string; failure: string | null; ms: number | null; aiTurns: number | null }
 /** D-research1: the web-research note of a case's learning run (runs.loop_state training.research), value-free. */
 export interface ResearchRow { ran: boolean; status: string; reason?: string; lines: number; sources: number }
-export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number }
+/** `cacheR` / `cacheW`: prompt-cache read and write tokens (ai_usage.cache_read_t / cache_write_t); `inT` is uncached input only. */
+export interface CallRow { at: number; purpose: string; model: string; inT: number; outT: number; ms: number; cacheR?: number; cacheW?: number }
+
+/**
+ * US$ per 1M tokens, Anthropic list prices (claude-api skill model table, 3 Nov 2026; cache write = 5-minute cache, 1.25x input).
+ * Keyed by model family; a model of another provider or family has no price and its calls count as unpriced.
+ */
+export const PRICE_PER_MTOK: Record<string, { in: number; write: number; read: number; out: number }> = {
+  opus: { in: 4, write: 5, read: 0.2, out: 20 },
+  sonnet: { in: 2, write: 2.5, read: 0.1, out: 10 },
+  haiku: { in: 0.1, write: 0.125, read: 0.01, out: 0.5 },
+};
+/** Estimated US$ of one model call from its token counts; null when the model has no list price here. Pure. */
+export function callUsd(c: CallRow): number | null {
+  const fam = Object.keys(PRICE_PER_MTOK).find((f) => c.model.toLowerCase().includes(f));
+  if (!fam) return null;
+  const p = PRICE_PER_MTOK[fam]!;
+  return (c.inT * p.in + (c.cacheW ?? 0) * p.write + (c.cacheR ?? 0) * p.read + c.outT * p.out) / 1e6;
+}
+/** A case's estimated US$ (priced calls only) and how many calls had no price. Pure. */
+export function caseUsd(c: Pick<CaseResult, "calls">): { usd: number; unpriced: number } {
+  let usd = 0;
+  let unpriced = 0;
+  for (const k of c.calls) {
+    const v = callUsd(k);
+    if (v === null) unpriced++;
+    else usd += v;
+  }
+  return { usd, unpriced };
+}
+const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
+/** First-run cost by level and in all (estimates from list prices). Pure. */
+export function costTotals(cases: CaseResult[]): { level: number | "all"; n: number; usd: number; mean: number; unpriced: number }[] {
+  const first = cases.filter((c) => (c.repeat ?? 1) === 1);
+  const row = (level: number | "all", g: CaseResult[]) => {
+    const t = g.map(caseUsd);
+    const sum = t.reduce((a, x) => a + x.usd, 0);
+    return { level, n: g.length, usd: sum, mean: g.length ? sum / g.length : 0, unpriced: t.reduce((a, x) => a + x.unpriced, 0) };
+  };
+  const levels = [...new Set(first.map((c) => c.level))].sort((a, b) => a - b);
+  return [...levels.map((l) => row(l, first.filter((c) => c.level === l))), row("all", first)];
+}
 /** `asks`: a card that puts a question to the owner with answers to tap (reply chips or ask_choice options); the chips' words are never read. */
 export interface CardRow { at: number; role: string; kind: string; text: string; shows?: string; asks?: boolean }
 
@@ -200,11 +241,13 @@ export function renderReport(r: ReportInput): string {
   }
   out.push("", "## With vs without web research (D-research1)", "", "First runs only. \"With\": the learning run got web notes; \"without\": research off, skipped, found nothing or failed. Steps: the case's run steps.", "", "| Group | Cases | Passed | Pass rate | Mean steps per task |", "|---|---|---|---|---|");
   for (const g of researchTotals(r.cases)) out.push(`| ${g.group} research | ${g.n} | ${g.pass} | ${g.rate} | ${g.meanSteps} |`);
+  out.push("", "## AI cost (estimate)", "", "First runs only. Token counts from ai_usage priced at Anthropic list prices (US$ per 1M tokens: Opus in 4 / cache write 5 / cache read 0.20 / out 20). An estimate, not a bill.", "", "| Level | Cases | Est. cost | Mean per task | Unpriced calls |", "|---|---|---|---|---|");
+  for (const g of costTotals(r.cases)) out.push(`| ${g.level === "all" ? "All" : `${g.level} ${LEVEL_NAME[g.level] ?? ""}`} | ${g.n} | ${usd(g.usd)} | ${usd(g.mean)} | ${g.unpriced} |`);
   const rep = replayTotals(r.cases);
   if (rep.length) {
-    out.push("", "## First run vs repeat (LIVE_REPEAT)", "", "The same order sent again after the first run. A saved skill replays by code; model calls left are checks and repairs.", "", "| Case | Run | Verdict | Model calls | Tokens | Steps by method | Tokens by model |", "|---|---|---|---|---|---|---|");
+    out.push("", "## First run vs repeat (LIVE_REPEAT)", "", "The same order sent again after the first run. A saved skill replays by code; model calls left are checks and repairs.", "", "| Case | Run | Verdict | Model calls | Tokens | Cache read / write | Est. cost | Steps by method | Tokens by model |", "|---|---|---|---|---|---|---|---|---|");
     const kv = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ") || "-";
-    for (const x of rep) out.push(`| ${x.id} | ${x.repeat === 1 ? "first" : `repeat ${x.repeat}`} | ${x.verdict} | ${x.calls} | ${x.tokens} | ${kv(x.methods)} | ${kv(x.models)} |`);
+    for (const x of rep) out.push(`| ${x.id} | ${x.repeat === 1 ? "first" : `repeat ${x.repeat}`} | ${x.verdict} | ${x.calls} | ${x.tokens} | ${x.cacheR} / ${x.cacheW} | ${usd(x.usd)} | ${kv(x.methods)} | ${kv(x.models)} |`);
   }
   out.push("", "## Plumbing", "", "| Check | OK | Detail |", "|---|---|---|");
   for (const p of r.plumbing) out.push(`| ${cell(p.what)} | ${p.ok ? "yes" : "NO"} | ${cell(p.detail, 300)} |`);
@@ -231,8 +274,8 @@ export function renderReport(r: ReportInput): string {
     if (c.calls.length) {
       const tin = c.calls.reduce((a, x) => a + x.inT, 0);
       const tout = c.calls.reduce((a, x) => a + x.outT, 0);
-      out.push("", `Model calls: ${c.calls.length} (${tin} in / ${tout} out tokens).`, "", "| t | Purpose | Model | In | Out | ms |", "|---|---|---|---|---|---|");
-      for (const m of c.calls) out.push(`| ${s(m.at)} | ${m.purpose} | ${m.model} | ${m.inT} | ${m.outT} | ${m.ms} |`);
+      out.push("", `Model calls: ${c.calls.length} (${tin} in / ${tout} out tokens, est. ${usd(caseUsd(c).usd)}).`, "", "| t | Purpose | Model | In | Cache read | Cache write | Out | ms |", "|---|---|---|---|---|---|---|---|");
+      for (const m of c.calls) out.push(`| ${s(m.at)} | ${m.purpose} | ${m.model} | ${m.inT} | ${m.cacheR ?? 0} | ${m.cacheW ?? 0} | ${m.outT} | ${m.ms} |`);
     }
     if (c.cards.length) {
       out.push("", "| t | Chat | Card | Words |", "|---|---|---|---|");
@@ -245,7 +288,7 @@ export function renderReport(r: ReportInput): string {
 }
 
 /** Tokens and steps of a case's first run against its repeats (LIVE_REPEAT), by the method each step used. Pure. */
-export function replayTotals(cases: CaseResult[]): { id: string; repeat: number; verdict: Verdict; tokens: number; calls: number; methods: Record<string, number>; models: Record<string, number> }[] {
+export function replayTotals(cases: CaseResult[]): { id: string; repeat: number; verdict: Verdict; tokens: number; calls: number; cacheR: number; cacheW: number; usd: number; methods: Record<string, number>; models: Record<string, number> }[] {
   const base = (id: string) => id.replace(/-r\d+$/, "");
   const withRepeats = new Set(cases.filter((c) => (c.repeat ?? 1) > 1).map((c) => base(c.id)));
   return cases.filter((c) => withRepeats.has(base(c.id))).map((c) => {
@@ -253,7 +296,9 @@ export function replayTotals(cases: CaseResult[]): { id: string; repeat: number;
     for (const st of c.steps) methods[st.method] = (methods[st.method] ?? 0) + 1;
     const models: Record<string, number> = {};
     for (const k of c.calls) models[k.model] = (models[k.model] ?? 0) + k.inT + k.outT;
-    return { id: c.id, repeat: c.repeat ?? 1, verdict: c.verdict, tokens: tokens(c), calls: c.calls.length, methods, models };
+    const cacheR = c.calls.reduce((a, k) => a + (k.cacheR ?? 0), 0);
+    const cacheW = c.calls.reduce((a, k) => a + (k.cacheW ?? 0), 0);
+    return { id: c.id, repeat: c.repeat ?? 1, verdict: c.verdict, tokens: tokens(c), calls: c.calls.length, cacheR, cacheW, usd: caseUsd(c).usd, methods, models };
   });
 }
 
@@ -272,6 +317,7 @@ export function reportJson(r: ReportInput): string {
     heldOut: heldOutTotals(r.cases),
     replay: replayTotals(r.cases),
     research: researchTotals(r.cases),
+    cost: costTotals(r.cases),
   };
   return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);
 }

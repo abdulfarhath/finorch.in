@@ -396,13 +396,13 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       caseChat ??= orderChat(allCards);
       // Only this case's own cards: an older run's your_turn / run_progress reminders are not this case's words or progress.
       const msgs = ownCards(allCards, ids, caseChat);
-      const usage = await q<{ created_at: Date; purpose: string; model: string; input_t: number; output_t: number; ms: number }>(
-        "select created_at, purpose, model, input_t, output_t, ms from ai_usage where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
+      const usage = await q<{ created_at: Date; purpose: string; model: string; input_t: number; output_t: number; ms: number; cache_read_t: number; cache_write_t: number }>(
+        "select created_at, purpose, model, input_t, output_t, ms, cache_read_t, cache_write_t from ai_usage where user_id=$1 and created_at >= $2 order by created_at", [userId, t0]);
       res.runIds = ids;
       res.runStatus = runs.at(-1)?.status ?? null;
       res.research = researchRow(runs.find((r) => r.research)?.research); // D-research1: the first learning run's note
       res.steps = steps.map((s): StepRow => ({ at: rel(s.created_at), stepId: s.step_id, ok: s.ok, method: s.method, failure: s.failure_class, ms: s.ms, aiTurns: s.ai_turns }));
-      res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms }));
+      res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms, cacheR: u.cache_read_t, cacheW: u.cache_write_t }));
       res.cards = msgs.map(toRow(rel));
       // Live run 10 (yt-play-l3): after FINORCH's code-written stop (bot wall, no playback) the site may still move the tab by
       // itself (a YouTube Mix skipping unavailable videos for 8 min): new tab addresses are then not FINORCH's progress.
