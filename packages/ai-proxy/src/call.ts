@@ -38,6 +38,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   "extraction-map": 6_000,
   // Part A (send-word): one control id and a short reason.
   "pick-control": 200,
+  // D-research1: one research_plan call (8 x 160 chars + 6 addresses) after a few web searches.
+  research: 1_500,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
@@ -55,6 +57,7 @@ const EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = { explore
 const QUALITY_EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = {
   brain: "high", plan: "high", check: "high", confirm: "medium", explorer: "medium", "route-skill": "medium",
   "recipe-writer": "high", legality: "high", "order-values": "medium", "order-propose": "medium", "order-site": "medium",
+  research: "medium", // D-research1: a few searches and a short plan; medium keeps it inside its short timeout
 };
 const QUALITY_MAX_TOKENS = 8_000;
 const QUALITY_MAX_TOKENS_LONG = 16_000;
@@ -139,7 +142,27 @@ interface CallReq<S extends z.ZodType> {
    * rendered prompt. Cache breakpoints: the first message's own, and the end of the last message.
    */
   conv?: { history: MessageParam[]; follow?: ContentBlockParam[] };
+  /**
+   * D-research1: Anthropic's server-side web search for this ONE request (the research prompt). The search tool goes after
+   * the prompt's own tool. The call makes one request only: no schema retry (it would send the search results back through
+   * the PII scan), no HTTP retry, and it gives up after `timeoutMs` (AiError "api"). Anthropic only: another provider is
+   * api_rejected. The result's `searched` lists the result pages the API returned (addresses only).
+   */
+  webSearch?: { maxUses: number; timeoutMs: number };
 }
+
+/** D-research1: the web search tool version (dynamic filtering; Claude 4.6 and later, so Opus 5.5). */
+export const WEB_SEARCH_TOOL_TYPE = "web_search_20260318" as const;
+/** What a web-search call saw: the result pages' addresses and the API's count of searches. Never page text. */
+export type Searched = { urls: string[]; requests: number };
+const searchedOf = (res: Message): Searched => {
+  const urls: string[] = [];
+  for (const b of res.content) {
+    if (b.type !== "web_search_tool_result" || !Array.isArray(b.content)) continue;
+    for (const r of b.content) if (typeof r.url === "string" && !urls.includes(r.url)) urls.push(r.url);
+  }
+  return { urls, requests: res.usage?.server_tool_use?.web_search_requests ?? 0 };
+};
 
 export type ConvMessage = MessageParam;
 export type ConvBlock = ContentBlockParam;
@@ -385,20 +408,28 @@ const logFailure = (purpose: AiPurpose, model: string, e: unknown, provider: AiP
   }));
 };
 
-/** One model request with a small bounded retry on 429 / 5xx (L10). */
-const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose, provider: AiProvider = "anthropic"): Promise<Message> => {
+/** D-research1: a request that may take at most `ms` (the transport too); the HTTP request itself is also given the timeout. */
+const timed = <T>(p: Promise<T>, ms: number | undefined): Promise<T> => {
+  if (!ms) return p;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+};
+
+/** One model request with a small bounded retry on 429 / 5xx (L10). `o`: D-research1's timeout and retry count. */
+const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose, provider: AiProvider = "anthropic", o: { timeoutMs?: number; retries?: number } = {}): Promise<Message> => {
   for (let i = 0; ; i++) {
     const t0 = Date.now();
     let res: Message;
     try {
       const t = transport();
-      res = t ? await t({ purpose, params }) : await client.messages.create(params);
+      res = await timed(t ? t({ purpose, params }) : client.messages.create(params, ...(o.timeoutMs ? [{ timeout: o.timeoutMs, maxRetries: 0 }] : [])), o.timeoutMs);
     } catch (e) {
       await logUsage(ctx, purpose, params.model, Date.now() - t0, null, provider);
       const status = statusOf(e);
       const noCredit = noCreditOf(e); // D-r15: never retried (no answer comes until the owner adds credit)
       const retry = !noCredit && (status === 429 || (status ?? 0) >= 500);
-      if (!retry || i >= HTTP_RETRIES) {
+      if (!retry || i >= (o.retries ?? HTTP_RETRIES)) {
         logFailure(purpose, params.model, e, provider);
         const rejected = status !== undefined && status < 500 && status !== 429;
         throw new AiError(noCredit ? "no_credit" : rejected ? "api_rejected" : "api", e instanceof Error ? e.message : "AI request failed", { cause: e });
@@ -438,7 +469,7 @@ const tellModelCall = (runId: string | undefined, phase: "start" | "end") => {
   }
 };
 
-export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string } }> {
+export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string }; searched?: Searched }> {
   tellModelCall(ctx.runId, "start");
   try {
     return await callInner(req, ctx);
@@ -447,7 +478,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   }
 }
 
-async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string } }> {
+async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string }; searched?: Searched }> {
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
@@ -456,6 +487,7 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
   // Anthropic id) means the large tier there. Anthropic: today's pick exactly. A bench transport is always Anthropic.
   const provider: AiProvider = transport() ? "anthropic" : await activeProvider(ctx);
   const target = provider === "anthropic" ? undefined : await providerTarget(ctx, provider);
+  if (req.webSearch && target) throw new AiError("api_rejected", "web search needs the Anthropic provider");
   let model = target ? target.models[req.model ? "large" : tierNow] : req.model ?? await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
   const imageBlocks: ContentBlockParam[] = (req.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
   const messages: MessageParam[] = req.conv?.history.length && req.conv.follow
@@ -475,7 +507,8 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
   let issues = "";
   const usage: CallUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-  for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
+  const sendOpts = req.webSearch ? { timeoutMs: req.webSearch.timeoutMs, retries: 0 } : {};
+  for (let turn = 1; turn <= (req.webSearch ? 1 : VALIDATION_TRIES); turn++) {
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
     await checkCaps(ctx, req.purpose, req.model !== undefined);
@@ -488,7 +521,9 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
     const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model), ...(req.effort ? { effort: req.effort } : {}) });
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
-      model, max_tokens, system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
+      model, max_tokens, system, tool_choice, messages: req.conv ? withTail(messages) : messages,
+      // D-research1: the prompt's own tool stays first (the bench names a request by tools[0]).
+      tools: req.webSearch ? [p.tool, { type: WEB_SEARCH_TOOL_TYPE, name: "web_search", max_uses: req.webSearch.maxUses }] : [p.tool],
       ...(effort ? { output_config: { effort } } : {}),
     };
     const { params, masked } = maskRequest(built);
@@ -499,19 +534,19 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
     client ??= transport() ? TRANSPORT_CLIENT : target ? providerClient(target) : await userClient(ctx);
     let res: Message;
     try {
-      res = await send(client, params, ctx, req.purpose, provider);
+      res = await send(client, params, ctx, req.purpose, provider, sendOpts);
     } catch (e) {
       if (effort && rejectsEffort(e)) {
         effortRejected.add(model); // this model / API does not take the option: send the same request without it
         delete params.output_config;
-        res = await send(client, params, ctx, req.purpose, provider);
+        res = await send(client, params, ctx, req.purpose, provider, sendOpts);
       } else {
         // Spare key (Anthropic only): once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
         const spare = !target && !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
         if (!spare) throw e;
         spareTried = true;
         client = spare;
-        res = await send(client, params, ctx, req.purpose, provider);
+        res = await send(client, params, ctx, req.purpose, provider, sendOpts);
       }
     }
     usage.input += res.usage.input_tokens ?? 0;
@@ -519,12 +554,12 @@ async function callInner<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Pr
     usage.cacheRead += res.usage.cache_read_input_tokens ?? 0;
     usage.cacheWrite += res.usage.cache_creation_input_tokens ?? 0;
     const text = res.content.filter((b) => b.type === "text").length;
-    if (text) console.warn(`ai-proxy: ignored ${text} text block(s) outside the tool call (${req.prompt})`); // L9
+    if (text && !req.webSearch) console.warn(`ai-proxy: ignored ${text} text block(s) outside the tool call (${req.prompt})`); // L9 (a search call narrates)
 
     const block = res.content.find((b): b is ToolUseBlock => b.type === "tool_use" && b.name === p.tool.name);
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
     if (parsed?.success) {
-      return { output: parsed.data, turns: turn, usage, model, tier: tierNow,
+      return { output: parsed.data, turns: turn, usage, model, tier: tierNow, ...(req.webSearch ? { searched: searchedOf(res) } : {}),
         ...(req.conv && block ? { conv: { messages: maskRequest({ messages: [...messages, { role: "assistant" as const, content: res.content }] }).params.messages as MessageParam[], toolUseId: block.id } } : {}) };
     }
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;

@@ -139,3 +139,52 @@ test("D-r15: the no-credit server line: at most once a minute, scrubbed (no key,
     for (const l of lines) assert.doesNotMatch(l, /sk-ant|Plans & Billing|messages/i);
   } finally { console.error = err; }
 });
+
+// ── D-research1: the one web-search request of the research prompt ─────────────────────────────────────────────────
+const zResearch = z.object({ found: z.enum(["yes", "no"]), steps: z.array(z.string()), sources: z.array(z.string()) });
+const researchReq = { purpose: "explore" as const, prompt: "research" as const, vars: { host: "web.example.test", task: "send {message} to {contact}" }, schema: zResearch, model: "claude-opus-5-5", webSearch: { maxUses: 4, timeoutMs: 200 } };
+const researchReply = (input: unknown, extra: unknown[] = []): Message => ({
+  id: "m", type: "message", role: "assistant", model: "x", stop_reason: "tool_use", stop_sequence: null,
+  content: [...extra, { type: "tool_use", id: "t", name: "research_plan", input }],
+  usage: { input_tokens: 1, output_tokens: 1, server_tool_use: { web_search_requests: 2, web_fetch_requests: 0 } },
+} as unknown as Message);
+
+test("D-research1: the web search tool goes after the prompt's own tool, tool choice auto, the results' addresses come back", async () => {
+  let seen: { tools?: { name: string; type?: string; max_uses?: number }[]; tool_choice?: { type: string } } = {};
+  setModelTransport(async ({ params }) => {
+    seen = params as never;
+    return researchReply({ found: "yes", steps: ["Open the chat"], sources: ["https://help.example.test/a"] }, [
+      { type: "text", text: "Searching." },
+      { type: "web_search_tool_result", tool_use_id: "s1", content: [{ type: "web_search_result", url: "https://help.example.test/a", title: "A", encrypted_content: "x", page_age: null }] },
+    ]);
+  });
+  const r = await call(researchReq, ctx(0));
+  assert.equal(seen.tools?.[0]?.name, "research_plan");
+  assert.deepEqual(seen.tools?.[1], { type: "web_search_20260318", name: "web_search", max_uses: 4 });
+  assert.equal(seen.tool_choice?.type, "auto");
+  assert.deepEqual(r.searched, { urls: ["https://help.example.test/a"], requests: 2 });
+  assert.deepEqual(r.output.steps, ["Open the chat"]);
+});
+
+test("D-research1: a web-search call is ONE request: no schema retry, no HTTP retry, a slow answer ends as api", async () => {
+  let n = 0;
+  setModelTransport(async () => { n++; return researchReply({ found: "maybe" }); });
+  await assert.rejects(call(researchReq, ctx(0)), { code: "invalid_output" });
+  assert.equal(n, 1, "no schema retry");
+  n = 0;
+  setModelTransport(async () => { n++; throw new APIError(529, { error: { type: "overloaded_error", message: "busy" } }, "busy", new Headers()); });
+  await assert.rejects(call(researchReq, ctx(0)), { code: "api" });
+  assert.equal(n, 1, "no HTTP retry");
+  setModelTransport(() => new Promise(() => undefined)); // never answers
+  const t0 = Date.now();
+  await assert.rejects(call(researchReq, ctx(0)), { code: "api" });
+  assert.ok(Date.now() - t0 < 2_000, "gave up at the timeout");
+});
+
+test("D-research1: a call without webSearch sends no search tool (today's request)", async () => {
+  let seen: { tools?: unknown[] } = {};
+  setModelTransport(async ({ params }) => { seen = params as never; return reply(); });
+  const r = await call(req("claude-opus-5-5"), ctx(0));
+  assert.equal(seen.tools?.length, 1);
+  assert.equal(r.searched, undefined);
+});
