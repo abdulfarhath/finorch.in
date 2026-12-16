@@ -98,11 +98,12 @@ scenario("order7:demoqa-order-email-is-typed-for-this-run-only", ROW, async (w) 
 });
 
 scenario("order7:bare-email-with-no-field-word-is-still-asked", ROW, async (w) => {
-  // D-rev10 unchanged: an email with no field word before it is masked and not kept; the run asks for it.
+  // D-order8 (amends this row of D-order7): an order's ONE email with no field word before it is this run's too (typed,
+  // never the profile). Two emails with no field word keep D-rev10: masked, not kept, the run asks.
   shippedStopList();
   w.browser.serve(HOST, () => ({ html: TEXT_BOX }));
   await allowHost(w);
-  await w.human.say(`on ${HOST} text box fill name Test User, ${ORDER_EMAIL}, both addresses Hyderabad, and submit`);
+  await w.human.say(`on ${HOST} text box fill name Test User, ${ORDER_EMAIL} or other.user@example.com, both addresses Hyderabad, and submit`);
   const run = (await lastRun(w))!;
   const asks = (await w.human.cards()).filter((c) => c.t === "missing_data").map((c) => JSON.stringify(c.data));
   assert.ok(asks.some((a) => a.includes("session.email")), `the run asks for the email: ${asks.join(" | ")}`);
