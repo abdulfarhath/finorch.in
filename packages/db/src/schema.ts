@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, numeric, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { AiProvider, ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
+import type { AiProvider, CreditKind, ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -920,8 +920,6 @@ export const subscriptions = pgTable("subscriptions", {
   provider: text("provider"),
   providerId: text("provider_id"),
 }, (t) => [uniqueIndex("subscriptions_one_active").on(t.userId).where(sql`${t.status} = 'active'`)]);
-
-export type CreditKind = "grant" | "topup" | "reserve" | "release" | "charge" | "refund" | "expire";
 
 /** Append-only (app role: SELECT + INSERT). Balance = sum(amount). Every engine write is idempotent on `idempotencyKey`. */
 export const creditLedger = pgTable("credit_ledger", {
