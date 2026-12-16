@@ -46,7 +46,7 @@ import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { holdTrip, noteProgress, releaseTrip, setTripHandler } from "../ws/act-guard";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { cleanLabel, fillFromOrder, orderEmailAlias, orderHidKind, reapplyOrderValues, type ValueRole } from "../order-values";
+import { cleanLabel, copyOrderValue, fillFromOrder, orderEmailAlias, orderHidKind, reapplyOrderValues, type ValueRole } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { isGatePage } from "../ai/shot";
@@ -97,7 +97,7 @@ import { failureClass, knownPageLook, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
 import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, resultLooksDone, textRows } from "./submit-answer";
-import { ORDER_VALUES_UNTYPED_NOTE, untypedOrderValues } from "./ask-order";
+import { ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
@@ -1087,6 +1087,23 @@ async function askOrderGiven(l: Live, asked: string): Promise<boolean> {
 }
 
 /**
+ * Live run 11 (msg-send-l1): an ASK for a name that only means "the message" takes the order's one untyped message value by a
+ * code copy (ask-order.ts orderMessageFor, order-values.ts copyOrderValue): this run only, value-blind, and the copy keeps the
+ * message role (never typed into a search box). true = copied; the explorer looks again with a note (no failed try).
+ */
+async function askOrderMessage(l: Live, asked: string): Promise<boolean> {
+  const tr = (await current(l))?.tr;
+  const from = orderMessageFor(tr?.valueRoles, tr?.steps ?? [], asked);
+  if (!from || !(await db(l, (t) => copyOrderValue(t, { userId: l.userId, runId: l.runId }, from, asked)))) return false;
+  console.log(`training: run ${l.runId} ASK ${asked} took the order's message ${from} (code copy)`); // names only
+  await db(l, (t) => updateTraining(t, l.runId, (x) => {
+    x.valueRoles = { ...(x.valueRoles ?? {}), [asked]: "message" };
+    x.lastError = ORDER_MESSAGE_COPIED_NOTE(asked, from);
+  }));
+  return true;
+}
+
+/**
  * D-fastA: the explorer chose an element index that is not a real, usable node of this table. The first time for this step:
  * a failed try with the note (the re-ask gets the full table, and the failed try brings a masked screenshot: shot-policy.ts).
  * A second bad index for the same step: the owner does the step (no third guess).
@@ -1225,6 +1242,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
       if (isSecretName(name)) return loginGate(l, intent); // D-stop: no refusal: the LOGIN gate opens and code fills the saved password
       if (name.startsWith("file.") && (await askAttached(l, name, intent))) return "again";
+      if (name.startsWith("session.") && (await askOrderMessage(l, name))) return "again";
       if (name.startsWith("session.") && (await askOrderGiven(l, name))) return "again";
       // Filled from the order: the explorer looks again and now sees the name as filled.
       const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it

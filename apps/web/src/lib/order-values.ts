@@ -443,3 +443,19 @@ export async function orderEmailAlias(tx: Tx, ctx: { userId: string; runId: stri
   await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name, value: v.value, source: "you", label: labelOfName(name) });
   return true;
 }
+
+/**
+ * Live run 11 (msg-send-l1, ask-order.ts orderMessageFor): the asked name takes the order's own value `from` by a code copy
+ * (vault to vault, this run only, never the profile, never shown to a model). Only a run value that is filled and valid is
+ * copied, and only into a name the run does not hold yet. Returns true when the name was filled.
+ */
+export async function copyOrderValue(tx: Tx, ctx: { userId: string; runId: string }, from: string, name: string): Promise<boolean> {
+  if (!isSessionValueName(name) || isSecretName(name) || isSecretName(from) || from === name) return false;
+  const rows = (await runValueRows(tx, ctx.runId, { userId: ctx.userId, builtIns: false })).filter((r) => r.scope === "run");
+  if (rows.some((r) => r.name === name && r.filled && r.valid)) return false;
+  if (!rows.some((r) => r.name === from && r.filled && r.valid)) return false;
+  const v = await readRunValueForTyping(tx, ctx.runId, from);
+  if (!v || v.scope !== "run" || !v.valid) return false;
+  await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name, value: v.value, source: "you", label: labelOfName(name) });
+  return true;
+}

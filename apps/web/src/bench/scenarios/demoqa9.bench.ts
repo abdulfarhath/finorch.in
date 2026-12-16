@@ -15,7 +15,7 @@ import { rules } from "@orchesh/db";
 import { lastRun } from "../harness/flows";
 import { intentReply } from "../harness/brain-policy";
 import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
-import { tagOf, type ModelRequest } from "../harness/model";
+import { sectionOf, tagOf, type ModelRequest } from "../harness/model";
 import { setQualityFirst } from "@/lib/policy";
 import { scenario, shippedStopList, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -305,4 +305,59 @@ scenario("demoqa11:a-later-act-after-the-submit-keeps-the-plan-open", liveRow(L1
   const run = (await lastRun(w))!;
   assert.notEqual(run.status, "done", "no done while the plan still has an act after the Submit");
   assert.ok(w.model.byTool("effect_check").some((r) => /The whole task is finished/.test(r.text)), "the explorer's DONE went to the final check");
+});
+
+// ── Live run 11 (msg-send-l1, the case's order word for word): the order's words to send were saved under the page's own name
+// (session.current_address, role message; "Used … from your order as Current address"). The live explorer then ASKed for a new
+// "session.message" for the Current Address box, was told once that the order gives session.current_address, and ASKed again:
+// the user got a "Message" card for words the order gave. The explorer here asks for session.message until it holds a value.
+const MSG_L1_LIVE = `Open https://${HOST}/text-box and use it like a messenger: the recipient goes in Full Name ('Asha Rao', email 'asha.rao@example.com') and the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' by pressing Submit.`;
+
+const asksMessage = (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: `https://${HOST}/text-box`, reason: "open the text box page", plan_step: 1 };
+  if (v.done.some((d) => /submit/i.test(d))) return { op: "DONE", reason: "the message is sent" };
+  const boxes = v.rows.filter((r) => r.role === "textbox");
+  const steps: [number, string, string, number][] = [[0, "session.full_name", "type the recipient", 2], [1, "session.email", "type the email", 3], [2, "session.message", "type the message", 4]];
+  for (const [i, value, reason, step] of steps) {
+    const b = boxes[i];
+    if (!b || b.state === "filled" || v.done.some((d) => d === reason)) continue;
+    if (value === "session.message" && !v.values.get(value)?.filled) return { op: "ASK", ask: { name: value, label: "Message" }, reason: "ask for the message" };
+    return { op: "TYPE", target_id: b.id, value, reason, plan_step: step };
+  }
+  const submit = v.rows.find((r) => r.role === "button" && /^submit$/i.test(r.label ?? ""));
+  return submit ? { op: "CLICK", target_id: submit.id, reason: "press submit", plan_step: 5 } : { op: "STUCK", reason: "no submit" };
+};
+
+scenario("r13:msg-send-l1-an-ask-for-the-message-takes-the-orders-message-value", {
+  invariants: { skip: ["I6"] },
+  before: () => setQualityFirst(true),
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }),
+      // The live router's task words (run 11's run card), the email as its tag.
+      show_card: () => ({ t: "teach", v: 1, data: { taskText: `Open https://${HOST}/text-box, fill Full Name 'Asha Rao', Email '[session.email]', Current Address 'hi Asha, meeting at 5', then press Submit.` } }),
+      order_propose: () => ({ values: [
+        { name: "session.full_name", label: "Full name", quote: "Asha Rao", role: "person" },
+        { name: "session.current_address", label: "Current address", quote: "hi Asha, meeting at 5", role: "message" },
+      ] }),
+      // Live: the small model gave nothing for the new name "session.message".
+      order_values: (req: ModelRequest) => ({ answers: [...new Set([...req.user.matchAll(/(session\.[a-z0-9_]+)/g)].map((m) => m[1]!))].map((name) => ({ name, quote: null, role: "other" })) }),
+      explore_act: (req: ModelRequest) => asksMessage(viewOf(req)),
+      effect_check: blindCheck,
+    },
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith("Open https://") ? intentReply(req, { intent: "new_order", order: msg }, { steps: ["Open the text box page", "Type Asha Rao in Full Name", "Type the email", "Type the message in Current Address", "Press Submit"] }) : null),
+  },
+}, async (w) => {
+  await setUp(w);
+  await w.human.say(MSG_L1_LIVE);
+  await w.idle();
+  const cards = await w.human.cards();
+  const said = cards.map((c) => `${c.t}: ${JSON.stringify(c.data).slice(0, 160)}`).join("\n");
+  assert.ok(!cards.some((c) => c.t === "missing_data"), `no "Message" card for words the order gave: ${said}`);
+  assert.ok(w.model.byTool("explore_act").some((r) => /session\.message now holds the order's words to send \(code copied session\.current_address/.test(r.text)), "the explorer is told by name");
+  assert.ok(!w.model.byTool("explore_act").some((r) => /meeting at 5/.test(sectionOf(r.text, "Last error (empty if none)"))), "the note names the values, never the words");
+  await endsDone(w);
+  const sent = w.browser.events.find((e) => e.kind === "submitted")!;
+  assert.equal(sent.data.name, "Asha Rao", "the recipient in Full Name");
+  assert.equal(sent.data.current, "hi Asha, meeting at 5", "the order's message in Current Address");
 });

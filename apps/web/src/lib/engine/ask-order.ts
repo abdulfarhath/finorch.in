@@ -26,3 +26,28 @@ export function untypedOrderValues(
 /** The note for the re-ask (kept under the 300-char lastError cut). */
 export const ORDER_VALUES_UNTYPED_NOTE = (asked: string, left: readonly { name: string; role: "person" | "message" }[]) =>
   `You asked for ${asked}, but the order already gives ${left.map((v) => `${v.name} (${v.role === "person" ? "the person" : "the words to send"})`).join(", ")}, not typed yet. If that box is for one of them, TYPE that name; ASK only for a value the order does not give.`.slice(0, 300);
+
+/**
+ * Live run 11 (msg-send-l1, "... the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' ..."):
+ * the order's words to send were saved under the page's own name (session.current_address, role message). The explorer then
+ * ASKed for a new "session.message" for that box, was told once that the order gives session.current_address (above), and
+ * ASKed again: the owner got a "Message" card for words the order already gave. An ASK for a name that only means "the
+ * message" (message / msg / text / note, nothing else in it) takes the order's ONE untyped message value: code copies it to
+ * the asked name (vault to vault, this run only), names and roles only. Two untyped message values, or none: not this rule.
+ */
+const MESSAGE_NAME = /^session\.(?:(?:chat|short|your|the)_)?(?:message|msg|text|note)(?:_(?:text|body))?$/;
+
+export function orderMessageFor(
+  roles: Readonly<Record<string, OrderRole>> | undefined,
+  steps: readonly { op?: string; value?: string }[],
+  asked: string,
+): string | undefined {
+  if (!MESSAGE_NAME.test(asked) || roles?.[asked]) return undefined;
+  const typed = new Set(steps.filter((s) => s.op === "TYPE" && s.value?.startsWith("session.")).map((s) => s.value));
+  const left = Object.entries(roles ?? {}).filter(([name, role]) => role === "message" && name !== asked && !typed.has(name));
+  return left.length === 1 ? left[0]![0] : undefined;
+}
+
+/** The explorer's note once the copy is made (names only, under the 300-char lastError cut). */
+export const ORDER_MESSAGE_COPIED_NOTE = (asked: string, from: string) =>
+  `${asked} now holds the order's words to send (code copied ${from}, the order's message). TYPE ${asked} in the box for the message; never ask for it.`.slice(0, 300);

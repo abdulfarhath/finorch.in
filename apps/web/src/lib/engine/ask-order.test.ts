@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ORDER_VALUES_UNTYPED_NOTE, untypedOrderValues } from "./ask-order";
+import { ORDER_MESSAGE_COPIED_NOTE, ORDER_VALUES_UNTYPED_NOTE, orderMessageFor, untypedOrderValues } from "./ask-order";
 
 const roles = { "session.contact": "person", "session.message": "message", "session.city": "other" } as const;
 
@@ -18,4 +18,21 @@ test("a value a step typed, an 'other' value and the asked name itself are not n
   assert.deepEqual(untypedOrderValues(roles, [{ op: "TYPE", value: "session.contact" }, { op: "TYPE", value: "session.message" }], "session.x"), []);
   assert.deepEqual(untypedOrderValues(roles, [], "session.contact"), [{ name: "session.message", role: "message" }]);
   assert.deepEqual(untypedOrderValues(undefined, [], "session.full_name"), []);
+});
+
+test("live run 11 msg-send-l1: an ASK for 'the message' takes the order's one untyped message value", () => {
+  const r = { "session.full_name": "person", "session.current_address": "message" } as const;
+  assert.equal(orderMessageFor(r, [], "session.message"), "session.current_address");
+  for (const n of ["session.msg", "session.text", "session.note", "session.message_text", "session.chat_message"]) assert.equal(orderMessageFor(r, [], n), "session.current_address", n);
+  const note = ORDER_MESSAGE_COPIED_NOTE("session.message", "session.current_address");
+  assert.ok(note.length <= 300 && !/asha|hi /i.test(note), "names only");
+});
+
+test("not 'the message': another name, a typed message, two message values, or the order's own name", () => {
+  const r = { "session.full_name": "person", "session.current_address": "message" } as const;
+  for (const n of ["session.search_text", "session.subject", "session.full_name", "session.message_subject", "session.notes_count"]) assert.equal(orderMessageFor(r, [], n), undefined, n);
+  assert.equal(orderMessageFor(r, [{ op: "TYPE", value: "session.current_address" }], "session.message"), undefined);
+  assert.equal(orderMessageFor({ ...r, "session.body": "message" }, [], "session.message"), undefined);
+  assert.equal(orderMessageFor({ "session.message": "message" }, [], "session.message"), undefined);
+  assert.equal(orderMessageFor(undefined, [], "session.message"), undefined);
 });
