@@ -79,7 +79,7 @@ test("live report: card words come from the template data; cells never break the
   assert.equal(cell("a | b\nc"), "a / b c");
   const c: CaseResult = { id: "x", level: 2, order: "o", outcome: "ok", verdict: "blocked", reason: "net::ERR_TUNNEL_CONNECTION_FAILED", ms: 1200, runIds: [], runStatus: null, steps: [{ at: 10, stepId: "s1", ok: true, method: "ai", failure: null, ms: 5, aiTurns: 1 }], calls: [{ at: 5, purpose: "chat", model: "m", inT: 3, outT: 4, ms: 9 }], cards: [], pressed: [], urls: [] };
   const md = renderReport({ date: "2026-12-10", appUrl: "http://localhost:1", extId: "e", keyPresent: false, freeMode: true, preflight: [{ host: "x.org", ok: false, detail: "403" }], plumbing: [{ what: "App up", ok: true, detail: "" }], cases: [c], ownerTodo: ["Add ANTHROPIC_API_KEY"] });
-  assert.match(md, /0 of 1 cases passed/);
+  assert.match(md, /0 of 1 tuned cases passed/);
   assert.match(md, /Anthropic key MISSING/);
   assert.match(md, /## What the owner must do\n\n- Add ANTHROPIC_API_KEY/);
   assert.match(md, /\| x \| 2 \| blocked \| - \| - \| 1 \| 7 \| - \| 1\.2 s \|/);
@@ -307,7 +307,7 @@ test("live report: config at the top, a row per case, totals and false-done per 
   const md = renderReport(input);
   assert.match(md, /## App config used[\s\S]*Quality mode \(QUALITY_FIRST\) \| ON[\s\S]*Model tier \(FINORCH_MODEL_TIER\) \| accurate[\s\S]*Stop before final submit \(demo user\) \| ON[\s\S]*\| page \| claude-opus-5-5 \|/);
   assert.ok(md.indexOf("App config used") < md.indexOf("## Cases"), "config at the top");
-  assert.match(md, /2 of 4 cases passed; 1 false done/);
+  assert.match(md, /2 of 4 tuned cases passed; 1 false done/);
   assert.match(md, /\| 1 clear \| 2 \| 1 \| 50 % \| 1 \| 0 \|/);
   assert.match(md, /\| 4 very weak \| 2 \| 1 \| 50 % \| 0 \| 1 \|/);
   assert.match(md, /\| b-l1 \| 1 \| false_done \| Played \/ it \| NO: video playing \| 1 \| 120 \| b-l1\.mp4 \| 1\.0 s \|/);
