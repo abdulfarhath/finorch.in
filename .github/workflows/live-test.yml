@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: "Case ids, comma separated (apps/simulator/src/live/cases.ts); also prefix* (yt-play-*) and level:N (1 clear .. 4 very weak). Empty = the safe default list."
+        description: "Case ids, comma separated (apps/simulator/src/live/cases.ts); also prefix* (yt-play-*), level:N (tuned cases of level N: 1 clear .. 4 very weak), heldout (the held-out fair-test sites, never tuned on) and heldout:N. Empty = the safe default list."
         required: false
         default: ""
       repeat:
