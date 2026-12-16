@@ -3,7 +3,7 @@
  *
  * Prompt `explorer` (large model, tool `act`, tool_choice auto per A-87 in call.ts), purpose `explore`, one ai_usage
  * row per request (run id + session id, written in the caller's tx). Cache order is the prompt's own: rules (system),
- * then goal + guide + value names + files + allowed sites (cached block), then done steps, last error, snapshot last.
+ * then goal + guide + site notes + value names + files + allowed sites (cached block), then done steps, last error, snapshot last.
  *
  * Size (D-102): the page goes as `toBudgetTable` (actionable elements, repeated runs cut, labels capped, hard ~7k-char
  * budget; same ids as the full snapshot the server validates with; an open dialog and the elements that are new since
@@ -17,7 +17,7 @@ import { PM_USERNAME_LABEL } from "../pwmgr/types";
 import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
 import { aiUsage, and, anyValueCheck, audit, onRunEnd, eq, isNotNull, rules, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
-import { isSecretName, zAiPurpose } from "@orchesh/shared";
+import { isSecretName, siteHints, zAiPurpose, type SiteNote } from "@orchesh/shared";
 import { createHash } from "node:crypto";
 import { diffSnapshots, startsWithTags, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
@@ -65,6 +65,8 @@ export interface ExplorerInput {
   note?: string;
   /** M5 D3: host the run works on: the user's approved rules for it (and the `me` rules) go into the guide. */
   site?: string;
+  /** D-sites: the host the run's tab is on now: only that site's note hints go to {{site_notes}}. */
+  tabHost?: string;
   /** CORE3-A2: the retry ladder's re-ask: the full table (a larger budget), not the trimmed one. */
   full?: boolean;
   /** Q1/Q5: `heal` = a replay step's repair (Opus in quality mode); default `page` (page reading). */
@@ -133,12 +135,14 @@ export async function sessionValueTags(tx: Tx, runId: string): Promise<{ exact: 
  * first in `guide` as "Rules the user taught you:" (lib/memory), before the hints and the guide.
  */
 export function explorerVars(
-  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap">,
-  got: { values: { name: string; label: string; filled: boolean }[]; files: { name: string; label: string }[]; sites: string[]; rules: Pick<MemoryRow, "text">[]; table?: string },
+  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap" | "tabHost">,
+  got: { values: { name: string; label: string; filled: boolean }[]; files: { name: string; label: string }[]; sites: string[]; rules: Pick<MemoryRow, "text">[]; table?: string; notes?: readonly SiteNote[] },
 ) {
   return {
     goal: input.goal.slice(0, 500),
     guide: (guideWithRules(input.guide, got.rules) ?? "").slice(0, 4000),
+    // D-sites: the product's own lines about the site the tab is on (its site note), never page text; no other site's notes.
+    site_notes: list(siteHints(input.tabHost, got.notes)).slice(0, 2000),
     // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
     value_names: valueNamesBlock(got.values),
     file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),
@@ -234,7 +238,7 @@ interface ConvState {
 interface Conv extends ConvState {
   /** Fingerprint of the value tags and names the history was masked with (a change drops the chat). */
   fp: string;
-  sent: { guide: string; value_names: string; file_names: string; allowed_sites: string };
+  sent: { guide: string; site_notes: string; value_names: string; file_names: string; allowed_sites: string };
   /** The state before this turn and the saved-step count at this turn: an answer whose step was not saved is dropped. */
   prev?: ConvState;
   turnDone: number;
@@ -308,6 +312,7 @@ export async function runAiStats(tx: Tx, runId: string) {
 }
 
 const H_GUIDE = "# Guide from the user (taught rules and guidance, may be empty)";
+const H_NOTES = "# Notes on the site the tab is on (written by FINORCH, may be empty)";
 const H_VALUES = "# Values you may name (name: label)";
 const H_FILES = "# Files you may name (name: label)";
 const H_SITES = "# Allowed sites";
@@ -391,6 +396,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   if (reuse && conv) {
     const upd: string[] = [];
     if (vars.guide !== conv.sent.guide) upd.push(`${H_GUIDE}\n<guide>\n${vars.guide}\n</guide>`);
+    if (vars.site_notes !== conv.sent.site_notes) upd.push(`${H_NOTES}\n${vars.site_notes}`);
     // The static tag note stays as the first message has it: an update names the values only.
     if (vars.value_names !== conv.sent.value_names) upd.push(`${H_VALUES}\n${vars.value_names.replace(`\n${SESSION_TAG_NOTE}`, "")}`);
     if (vars.file_names !== conv.sent.file_names) upd.push(`${H_FILES}\n${vars.file_names}`);
@@ -441,7 +447,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     mem.convs.set(goalKey, {
       messages: out.conv.messages, toolUseId: out.conv.toolUseId, lastSig: input.snap?.page_sig, lastRows: fullRows,
       doneCount: input.done.length, turnDone: input.done.length, fp, ...(prev ? { prev } : {}),
-      sent: { guide: vars.guide, value_names: vars.value_names, file_names: vars.file_names, allowed_sites: vars.allowed_sites },
+      sent: { guide: vars.guide, site_notes: vars.site_notes, value_names: vars.value_names, file_names: vars.file_names, allowed_sites: vars.allowed_sites },
     });
     while (mem.convs.size > MAX_GOALS_PER_RUN) mem.convs.delete(mem.convs.keys().next().value!);
   } else if (tier === "small") {

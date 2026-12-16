@@ -711,6 +711,7 @@ async function advance(l: Live): Promise<void> {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withExtract(withPlan(l.goal, cur.ls.plan), cur.ls.orderAction), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
+          ...(l.host ? { tabHost: l.host } : {}), // D-sites: only the notes of the site the tab is on reach the explorer
           ...(full ? { full: true } : {}),
           ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: dropped ? undefined : l.changedFrom, // live run 5: no false "nothing changed" after a drop

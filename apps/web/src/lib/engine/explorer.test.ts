@@ -59,6 +59,15 @@ test("M5 D3: approved rules for the run's site + me reach the explorer as the fi
   assert.equal(explorerVars({ goal: "g", done: [], snap: null }, { values: [], files: [], sites: [], rules: [] }).guide, "");
 });
 
+test("D-sites: only the notes of the site the tab is on reach the explorer ({{site_notes}}), and none when the tab is elsewhere", () => {
+  const notes = [{ id: "a", hosts: ["shop-a.test"], hints: ["Shop A lists sizes under the price."] }, { id: "b", hosts: ["shop-b.test"], hints: ["Shop B only."] }];
+  const got = { values: [], files: [], sites: [], rules: [], notes };
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "www.shop-a.test" }, got).site_notes, "Shop A lists sizes under the price.");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "other.test" }, got).site_notes, "(none)");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null }, got).site_notes, "(none)", "no tab host: no site's notes");
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null, tabHost: "web.whatsapp.com" }, { values: [], files: [], sites: [], rules: [] }).site_notes, "(none)", "the real notes hold no hint lines today");
+});
+
 /**
  * M9 H1 (run 01a2486c, "send finorch msg on whatsapp to chinnu"): the contact is "chinnuuuuuuu", the value "chinnu".
  * No exact match, so no tag; the AI saw no sign of its search and went stuck. A lower-cased word prefix (>= 3 chars)

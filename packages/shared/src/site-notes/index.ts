@@ -71,4 +71,5 @@ export const siteSearchRows = (): SiteSearch[] => SITE_NOTES.flatMap((n) => (n.s
 export const siteEditBlockPhrases = (host: string | null | undefined): string[] => siteNotesFor(host).flatMap((n) => [...(n.blockPhrases?.edit ?? [])]);
 
 /** The hint lines for the AI about the site `host` is on ([] off a noted site). Product-written text, never page text. */
-export const siteHints = (host: string | null | undefined): string[] => siteNotesFor(host).flatMap((n) => [...(n.hints ?? [])]);
+export const siteHints = (host: string | null | undefined, notes: readonly SiteNote[] = SITE_NOTES): string[] =>
+  siteNotesFor(host, notes).flatMap((n) => [...(n.hints ?? [])]);

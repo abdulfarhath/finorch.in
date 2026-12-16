@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.8.1
+version: 1.9.0
 model_class: small
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)
@@ -66,6 +66,9 @@ time the task replays with no AI.
 <guide>
 {{guide}}
 </guide>
+
+# Notes on the site the tab is on (written by FINORCH, may be empty)
+{{site_notes}}
 
 # Values you may name (name: label)
 {{value_names}}
