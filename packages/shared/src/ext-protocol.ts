@@ -270,6 +270,23 @@ export const zCheck = z.strictObject({
 export type Check = z.infer<typeof zCheck>;
 
 /**
+ * D-dialog1 (owner 16 Dec 2026, "Finorca presses OK"): a native box the site opened right after FINORCH's own act in
+ * the run tab. `by: "finorca"` = FINORCH pressed OK on it (alert, confirm, beforeunload); `by: "user"` = a prompt (it
+ * asks for typed text): left open for the user. `len` = the length of the box's message: the text itself never leaves
+ * the page (it may hold the user's values, R2/R3). Additive on `result` and `approved`: an older server ignores it.
+ */
+export const SITE_DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
+export type SiteDialogKind = (typeof SITE_DIALOG_KINDS)[number];
+export const zSiteDialog = z.strictObject({
+  kind: z.enum(SITE_DIALOG_KINDS),
+  by: z.enum(["finorca", "user"]),
+  len: z.int().min(0).max(100_000),
+});
+export type SiteDialog = z.infer<typeof zSiteDialog>;
+/** The boxes of one act (at most 4). A bad value parses to absent: a note must never cost the frame. */
+export const zSiteDialogs = z.array(zSiteDialog).min(1).max(4).optional().catch(undefined);
+
+/**
  * `manual_step.step` (kit: "one recorded user action: op, target (role+label), value name match or null; never the
  * typed value"). `snapshot` = the value-blind snapshot the action was recorded on (`text_hashes` empty), so
  * `target_id` and `page_sig` can be read against it.
@@ -389,6 +406,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
      * same = a real no. A bad value parses to absent (never costs the frame).
      */
     ver: zFactVer.optional().catch(undefined),
+    /** D-dialog1: the site's native boxes this act opened (kind, who answered, message length). With failure `dialog`: a prompt waits for the user (no snapshot). */
+    dialogs: zSiteDialogs,
   }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind }),
   z.object({
@@ -413,7 +432,11 @@ export const zClientFrame = z.discriminatedUnion("t", [
    * M12 J3: the answer to `approve_click`. ok: the element was clicked (a `continue` follows, as after the user's
    * button). Not ok: nothing was clicked (`page_changed`, `not_found`, `no_gate`, `refused`, ...): the server asks again.
    */
-  z.object({ t: z.literal("approved"), run_id: z.string(), seq: zSeq, ok: z.boolean(), failure: z.string().regex(/^[a-z_]{1,40}$/).optional() }),
+  z.object({
+    t: z.literal("approved"), run_id: z.string(), seq: zSeq, ok: z.boolean(), failure: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+    /** D-dialog1: a box the approved press opened and FINORCH pressed OK on (the user's Yes covers it). */
+    dialogs: zSiteDialogs,
+  }),
   /** M12 J4: the answer to `secret_fill`: the password field was filled (ok) or not (no value, no single field). */
   z.object({ t: z.literal("secret_filled"), run_id: z.string(), seq: zSeq, ok: z.boolean() }),
   z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction, press_id: zPressId.optional() }),
