@@ -1614,6 +1614,37 @@ export const BROWSER_TERMS = {
   usingMyChrome: "Your next task runs in your Chrome.",
 } as const;
 
+/**
+ * D-startcard1: the chat-start card "How should I do this?" (where a browser task runs: the user's own Chrome or the FINORCH live
+ * browser) and the one line said instead of it. Button labels stay within 40 characters (the text card's button limit).
+ */
+export const START_CARD_TERMS = {
+  question: "How should I do this?",
+  /** The two choices; `cost` is the quote ("~100 credits"), absent when credits are off. */
+  myChrome: (cost?: string) => (cost ? `Use my Chrome ${cost}` : "Use my Chrome"),
+  live: (cost?: string) => (cost ? `Use the live browser ${cost}` : "Use the live browser"),
+  /** A quote: one number when the estimate is sure, a range when it is not (never under the likely cost). */
+  quote: (low: number, high: number) => (high <= 0 ? "no credits" : low >= high ? `~${low.toLocaleString("en-US")} credits` : `~${low.toLocaleString("en-US")}-${high.toLocaleString("en-US")} credits`),
+  balance: (n: number) => `You have ${Math.max(0, Math.round(n)).toLocaleString("en-US")} credits.`,
+  remember: "Remember my choice",
+  /** Why one choice is picked first. */
+  noExtension: "Your Chrome is not connected to FINORCH, so the live browser is picked.",
+  lowBalance: (place: "local" | "server") => `You do not have enough credits for ${place === "server" ? "the live browser" : "your Chrome"}.`,
+  notEnough: "not enough credits",
+  /** The card after the press. */
+  picked: (place: "local" | "server") => (place === "server" ? "Running in the live browser." : "Running in your Chrome."),
+  remembered: "I will use this every time. Change it in Settings > Tasks.",
+  closed: "This choice is closed. Give the order again.",
+  /** The live region while the card waits. */
+  status: "Choose where this task runs.",
+  /** The one line said in place of the card. */
+  lineDefault: (place: "local" | "server") => (place === "server"
+    ? "This runs in the live browser. To change it, go to Settings > Tasks."
+    : "This runs in your Chrome. To change it, go to Settings > Tasks."),
+  lineNoLive: "The live browser is not set up here, so this runs in your Chrome.",
+  lineDsc: "This task needs your DSC token, so it runs in your Chrome.",
+} as const;
+
 /** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */
 export const LIST_TERMS = {
   /** The column-to-value map could not be made or did not pass the code's check. */
