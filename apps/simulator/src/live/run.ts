@@ -17,7 +17,7 @@ import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
-import { cardWords, endWordsPending, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, endWordsPending, botStopOf, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { liveTier, tierEnv, tierMismatch } from "./tier.ts";
@@ -443,7 +443,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   const tabCheck = end === "draft" ? c.send?.typed : c.check;
   res.tab = end === "error" ? null : await checkTab(c, app, res.answer, tabCheck).catch(() => null);
   const asked = questionCard(res.cards);
-  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed, waiting: res.runStatus === "waiting_human", askOk: c.askOk, fileGiven: !!c.file });
+  const v = judge({ end, why, runStatus: end === "run" ? res.runStatus : null, runOutcome, answer: res.answer, modelAnswered, expect: c.expect, chatOk: c.chatOk, hasCheck: !!c.check, tab: res.tab, level: c.level, asked, draft: draftFit, draftTyped: end === "draft" && !!c.send?.typed, waiting: res.runStatus === "waiting_human", askOk: c.askOk, fileGiven: !!c.file, botStop: botStopOf(res.cards) });
   res.verdict = v.verdict;
   res.reason = v.reason;
   const sx = site();

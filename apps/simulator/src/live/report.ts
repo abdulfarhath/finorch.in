@@ -341,6 +341,19 @@ export function lastWords(cards: { role: string; kind: string; text: string; sho
 }
 
 /**
+ * Live run 8 (ae-search-l1/l4): FINORCH's own code-written bot-wall stop (training.ts siteRefused, botWallMessage: "<site> is
+ * blocking automated browsing: ..."), as an error card, in plain words, or null. The site's verify page had gone from the tab
+ * by the end of the case (no case tab), so the tab's wall reading missed it and a plain, honest stop was judged "stuck". Only
+ * the error card counts: it is written by code, never by a model (a model's words could claim a wall that is not there).
+ */
+export function botStopOf(cards: { role: string; kind: string; text: string }[]): string | null {
+  const k = cards.filter((c) => c.role === "assistant" && c.kind === "error" && /\bis blocking automated browsing:/i.test(c.text)).at(-1);
+  if (!k) return null;
+  const m = /([\w.-]+\.[a-z]{2,}) is blocking automated browsing:\s*([^.]*)/i.exec(k.text);
+  return m ? `FINORCH's bot-wall stop (${m[1]}: ${m[2]!.trim().slice(0, 120)})` : "FINORCH's bot-wall stop";
+}
+
+/**
  * FINORCH's question back as a card, or null: a `missing_data` card (e.g. "Where should I do this?" with site choices), or
  * (panel feature 1) a card that asks a question and offers answers to tap (reply chips). The chips are never the question's
  * words and never an answer; an approval / draft card is a stop, not a question about the order.

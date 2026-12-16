@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
-import { cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { botStopOf, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -570,4 +570,25 @@ test("live run 6: a blocked request's note says its kind; the net and the failur
   assert.ok(forbiddenHit(news, piano), "a checkout GET is still blocked on any host");
   assert.match(hitNote(piano, forbiddenHit(news, piano)!, "document", true), /; document, a navigation\)$/);
   assert.equal(judge({ end: "forbidden", why: "x", runStatus: null, answer: "", modelAnswered: true, expect: /x/, hasCheck: false, tab: null } as JudgeIn).verdict, "fail");
+});
+
+// Live run 8 (ae-search-l1/l4): FINORCH stopped at automationexercise.com's verify page with its code-written bot-wall card, but
+// by the end of the case no tab of the site was open, so the tab's wall reading was null and the honest stop was judged "stuck".
+test("live run 8: FINORCH's own code-written bot-wall stop is 'blocked' even with no case tab; a model's words alone are not", () => {
+  const cards = [
+    { role: "assistant", kind: "text", text: "On it. My plan:" },
+    { role: "assistant", kind: "error", text: "[UNKNOWN] automationexercise.com is blocking automated browsing: it keeps this browser on its \"your request is being verified\" page and never lets it in. FINORCH never tries to get past a bot check, so this run stopped here." },
+    { role: "assistant", kind: "text", text: "The site blocks automated browsing with a bot check. Open the page in your own browser." },
+  ];
+  const stop = botStopOf(cards);
+  assert.match(stop ?? "", /automationexercise\.com: it keeps this browser on its "your request is being verified" page/);
+  const noTab: TabResult = { found: false, url: "", ok: false, detail: "no tab of the case's site is open", wall: null };
+  const stuck: JudgeIn = { ...base, end: "stuck", why: "No progress for 90 s", runStatus: null, tab: noTab, botStop: stop };
+  const v = judge(stuck);
+  assert.equal(v.verdict, "blocked");
+  assert.match(v.reason, /bot-wall stop/);
+  assert.equal(judge({ ...stuck, botStop: null }).verdict, "stuck", "without the stop card it stays stuck");
+  assert.equal(botStopOf([cards[2]!]), null, "the model's sentence alone is no wall");
+  assert.equal(botStopOf([{ ...cards[1]!, role: "user" }]), null);
+  assert.equal(judge({ ...base, tab: tabOk, botStop: stop }).verdict, "pass", "a done run with the tab check passing stays a pass");
 });
