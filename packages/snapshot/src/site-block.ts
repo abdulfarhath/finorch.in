@@ -53,6 +53,15 @@ export function botWallMessage(site: string, wall: BotWall): string {
   return `${site} is blocking automated browsing: ${said}. FINORCH never tries to get past a bot check, so this run stopped here.`;
 }
 
+/**
+ * Live run 8 (ae-contact-l1/l4): the case just before (ae-search) stopped at the site's bot check; the next run's start page
+ * then never loaded in the run tab, and the run said "A safety rule stopped me". When the same site walled this browser a short
+ * while ago (training.ts recentWall), its page that does not load is said plainly as the same refusal: both facts, no guess.
+ */
+export function botWallAgainMessage(site: string): string {
+  return `${site} is blocking automated browsing: it showed this browser a bot check a short while ago, and now its page does not load in the run tab. FINORCH never tries to get past a bot check, so this run stopped here.`;
+}
+
 // Live run 7 (ae-search-l1, automationexercise.com from the CI machine): the site answered with an anti-bot interstitial, "Please
 // wait while your request is being verified..." and nothing else, for the whole ~40 s load wait; the run then said "I can't read
 // this page yet. Open or reload it in the site tab", as if the page were slow. Such a page may pass by itself in a few seconds

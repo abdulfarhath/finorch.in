@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS, SEND_TERMS, NEVER_STUCK_TERMS, CHOICE_TERMS, factVersion
 } from "@orchesh/shared";
-import { botWallMessage, botWallOf, diffSnapshots, verifyingPageOf, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { botWallAgainMessage, botWallMessage, botWallOf, diffSnapshots, verifyingPageOf, editBlockMessage, editBlockOf, findLoginControl, findSendControl, scanGates, siteErrorPageOf, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
@@ -101,6 +101,7 @@ import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, lookAgainWords, passwordLabel, pressedLoginCard, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
+import { noteWall, recentWall } from "./recent-walls";
 import { PM_USERNAME_NAME, hasPmSource, loginPassword, noteLoginTyped, type PmRunner } from "../pwmgr/source";
 import { planOf, planWaitOf, progressFrame, type ProgressStep } from "./progress-frame";
 import { handSeenOf, handSent, messageLeftInBox, refreshSeen } from "./hand-send";
@@ -1808,6 +1809,9 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }
       if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
+      // Live run 8 (ae-contact after ae-search): the site walled this browser a short while ago; its page that now does not load
+      // is the same refusal, said plainly (no "safety rule" setup wait).
+      if (recentWall(host)) return siteRefused(l, { kind: "bot_wall", why: "again", message: botWallAgainMessage(host) });
       return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press done.`, "OPEN_FAILED");
     }
     return;
@@ -3674,6 +3678,7 @@ function handOffRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
  */
 async function siteRefused(l: Live, r: SiteRefusal): Promise<void> {
   console.log(`training: run ${l.runId} ${r.kind} (${r.why}) on ${l.host ?? "the site"}: stopped`);
+  if (r.kind === "bot_wall") noteWall(l.host); // live run 8: the next run's start page there that does not load is this refusal
   await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.refused = r.kind; }));
   return pauseWith(l, r.message, "UNKNOWN");
 }
