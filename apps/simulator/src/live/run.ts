@@ -368,7 +368,10 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
       res.steps = steps.map((s): StepRow => ({ at: rel(s.created_at), stepId: s.step_id, ok: s.ok, method: s.method, failure: s.failure_class, ms: s.ms, aiTurns: s.ai_turns }));
       res.calls = usage.map((u): CallRow => ({ at: rel(u.created_at), purpose: u.purpose, model: u.model, inT: u.input_t, outT: u.output_t, ms: u.ms }));
       res.cards = msgs.map(toRow(rel));
-      const now = JSON.stringify([runs, steps.length, gates, msgs.length, usage.length, current.urls.length]);
+      // Live run 10 (yt-play-l3): after FINORCH's code-written stop (bot wall, no playback) the site may still move the tab by
+      // itself (a YouTube Mix skipping unavailable videos for 8 min): new tab addresses are then not FINORCH's progress.
+      const tabMoves = botStopOf(res.cards) ? -1 : current.urls.length;
+      const now = JSON.stringify([runs, steps.length, gates, msgs.length, usage.length, tabMoves]);
       if (now !== sig) {
         sig = now; lastMove = Date.now(); say(`  ${((Date.now() - ms0) / 1000).toFixed(0)}s run ${res.runStatus ?? "-"} steps ${steps.length} gates [${gates.map((g) => g.kind).join(",")}] cards ${msgs.length} calls ${usage.length}`);
         await stepShots(c, ++shot, app, appUrl);

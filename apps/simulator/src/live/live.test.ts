@@ -593,6 +593,26 @@ test("live run 8: FINORCH's own code-written bot-wall stop is 'blocked' even wit
   assert.equal(judge({ ...base, tab: tabOk, botStop: stop }).verdict, "pass", "a done run with the tab check passing stays a pass");
 });
 
+// Live run 10 (yt-play-l2, novice-youtube-typo, yt-play-l3): FINORCH's code-written "does not play videos in this browser" stop was
+// judged "stuck" (and a timeout while the Mix moved the tab on by itself). D-r11 (owner default): it is "blocked", like the bot check.
+test("live run 10: FINORCH's code-written no-playback stop is 'blocked' (D-r11); a model's words alone are not", () => {
+  const cards = [
+    { role: "assistant", kind: "text", text: "On it. My plan:" },
+    { role: "assistant", kind: "error", text: "[UNKNOWN] www.youtube.com does not play videos in this browser: each video it opened says it is unavailable. FINORCH cannot make the site play it, so this run stopped here. Open the video in your own browser." },
+    { role: "assistant", kind: "text", text: "YouTube does not play videos in this browser, so I stopped. You can open the video in your own browser." },
+  ];
+  const stop = botStopOf(cards);
+  assert.match(stop ?? "", /no-playback stop \(www\.youtube\.com: does not play videos in this browser\)/);
+  const tab: TabResult = { found: true, url: "https://www.youtube.com/results?search_query=Jai+Ho", ok: false, detail: "url /results does not match", wall: null };
+  for (const end of ["stuck", "timeout"] as const) {
+    const v = judge({ ...base, end, why: "No progress for 90 s", runStatus: null, tab, botStop: stop });
+    assert.equal(v.verdict, "blocked", end);
+    assert.match(v.reason, /no-playback stop/);
+  }
+  assert.equal(botStopOf([cards[2]!]), null, "the model's sentence alone is no stop");
+  assert.equal(judge({ ...base, end: "stuck", why: "x", runStatus: null, tab, botStop: botStopOf([cards[2]!]) }).verdict, "stuck");
+});
+
 // Live run 8 (ae-contact-l2): the dummy upload's name held "test", a word of values the cases type ("Test User"); R2 hides an
 // attached file whose name holds a value of the user, so the run asked for the file the harness had attached.
 test("live run 8: the dummy upload's name shares no word with any value a case's order gives", async () => {

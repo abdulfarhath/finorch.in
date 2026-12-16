@@ -347,11 +347,18 @@ export function lastWords(cards: { role: string; kind: string; text: string; sho
  * the error card counts: it is written by code, never by a model (a model's words could claim a wall that is not there).
  */
 export function botStopOf(cards: { role: string; kind: string; text: string }[]): string | null {
-  const k = cards.filter((c) => c.role === "assistant" && c.kind === "error" && /\bis blocking automated browsing:/i.test(c.text)).at(-1);
+  const k = cards.filter((c) => c.role === "assistant" && c.kind === "error" && (/\bis blocking automated browsing:/i.test(c.text) || NO_PLAYBACK.test(c.text))).at(-1);
   if (!k) return null;
+  // D-r11 (owner default, 16 Dec 2026; undo = drop this branch): FINORCH's code-written "does not play videos in this browser"
+  // stop counts as "blocked" like the bot check: the site refuses playback in the test browser (each video says "unavailable").
+  const p = new RegExp(`([\\w.-]+\\.[a-z]{2,}) ${NO_PLAYBACK.source}`, "i").exec(k.text);
+  if (p || NO_PLAYBACK.test(k.text)) return `FINORCH's no-playback stop (${p?.[1] ?? "the site"}: does not play videos in this browser)`;
   const m = /([\w.-]+\.[a-z]{2,}) is blocking automated browsing:\s*([^.]*)/i.exec(k.text);
   return m ? `FINORCH's bot-wall stop (${m[1]}: ${m[2]!.trim().slice(0, 120)})` : "FINORCH's bot-wall stop";
 }
+
+/** The code-written words of FINORCH's no-playback stop (packages/snapshot site-block.ts playbackRefusedMessage). */
+const NO_PLAYBACK = /does not play videos in this browser:/i;
 
 /**
  * FINORCH's question back as a card, or null: a `missing_data` card (e.g. "Where should I do this?" with site choices), or
