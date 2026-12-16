@@ -1,0 +1,28 @@
+/**
+ * Live run 9 (msg-send-l3, "demoqa text box send hi to asha rao asha.rao@example.com"): the order gave the person
+ * (session.contact, role person) and the words to send (session.message, role message), both saved on the run before the
+ * first step. On the Text Box page the explorer ASKed the owner for a new value "session.full_name" before it had typed
+ * either, and the small order-values model did not map "asha rao" to that new name: the run waited on a "Full Name" card
+ * for a value the order already gave. Once per asked name, such an ASK goes back to the explorer with the names of the
+ * order's person / message values that no step has typed yet (names and roles only, never a value). The model decides
+ * whether the box is for one of them (a recipient's name box takes the person; a box for the user's OWN name does not);
+ * code never types a value for it. A second ASK for the same name goes to the owner as before.
+ */
+export type OrderRole = "person" | "message" | "other";
+
+/** The order's person / message value names that no TYPE step of this run has used yet (the asked name left out). */
+export function untypedOrderValues(
+  roles: Readonly<Record<string, OrderRole>> | undefined,
+  steps: readonly { op?: string; value?: string }[],
+  asked: string,
+): { name: string; role: "person" | "message" }[] {
+  const typed = new Set(steps.filter((s) => s.op === "TYPE" && s.value?.startsWith("session.")).map((s) => s.value));
+  return Object.entries(roles ?? {})
+    .filter((e): e is [string, "person" | "message"] => (e[1] === "person" || e[1] === "message") && e[0] !== asked && !typed.has(e[0]))
+    .map(([name, role]) => ({ name, role }))
+    .slice(0, 4);
+}
+
+/** The note for the re-ask (kept under the 300-char lastError cut). */
+export const ORDER_VALUES_UNTYPED_NOTE = (asked: string, left: readonly { name: string; role: "person" | "message" }[]) =>
+  `You asked for ${asked}, but the order already gives ${left.map((v) => `${v.name} (${v.role === "person" ? "the person" : "the words to send"})`).join(", ")}, not typed yet. If that box is for one of them, TYPE that name; ASK only for a value the order does not give.`.slice(0, 300);

@@ -190,3 +190,66 @@ scenario("demoqa9:refused-email-is-no-answer-and-never-ends-done", row(L1, liveL
   assert.equal(outputBox(w).trim(), "", "no output box");
   assert.ok(!w.model.byTool("explore_act").some((r) => /Your last step pressed Submit and it WORKED/.test(r.text)), "the explorer is never told it worked");
 });
+
+// msg-send-l3: the live order word for word. The chat read the person (session.contact) and the words (session.message) from it;
+// the live explorer then ASKed for a new "session.full_name" before typing anything, and the small model did not map "asha rao"
+// to that new name (null), so the run waited on a "Full Name" card. The explorer here does the same, and types the order's own
+// names only once code tells it they exist and are untyped.
+const MSG_L3 = "demoqa text box send hi to asha rao asha.rao@example.com";
+
+const asksFirst = (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: `https://${HOST}/text-box`, reason: "open the text box page", plan_step: 1 };
+  if (v.done.some((d) => /submit/i.test(d))) return { op: "DONE", reason: "the message is sent" };
+  const told = /the order already gives/.test(v.lastError) || v.done.length > 0;
+  const box = (re: RegExp) => v.rows.find((r) => r.role === "textbox" && re.test(r.label ?? ""));
+  const name = box(/^full name$/i);
+  if (!told && name && !v.values.get("session.full_name")?.filled) return { op: "ASK", ask: { name: "session.full_name", label: "Full Name" }, reason: "ask for the full name" };
+  const plan: [RegExp | undefined, string, string, number][] = [
+    [/^full name$/i, "session.contact", "type the recipient", 2], [undefined, "session.email", "type the recipient email", 2], [/^current address$/i, "session.message", "type the message", 3],
+  ];
+  const boxes = v.rows.filter((r) => r.role === "textbox");
+  for (const [re, value, reason, step] of plan) {
+    const b = re ? box(re) : boxes[1];
+    if (b && b.state !== "filled" && !v.done.some((d) => d === reason)) return { op: "TYPE", target_id: b.id, value, reason, plan_step: step };
+  }
+  const submit = v.rows.find((r) => r.role === "button" && /^submit$/i.test(r.label ?? ""));
+  return submit ? { op: "CLICK", target_id: submit.id, reason: "press submit", plan_step: 4 } : { op: "STUCK", reason: "no submit" };
+};
+
+scenario("demoqa9:msg-send-l3-an-ask-for-a-name-the-order-gives-goes-back-once-and-the-run-sends", {
+  invariants: { skip: ["I6"] },
+  before: () => setQualityFirst(true),
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }),
+      order_propose: () => ({ values: [
+        { name: "session.contact", label: "Contact", quote: "asha rao", role: "person" },
+        { name: "session.message", label: "Message", quote: "hi", role: "message" },
+      ] }),
+      // Live: the small model gave nothing for the new name "session.full_name".
+      order_values: (req: ModelRequest) => ({ answers: [...new Set([...req.user.matchAll(/(session\.[a-z0-9_]+)/g)].map((m) => m[1]!))].map((name) => ({ name, quote: null, role: "other" })) }),
+      explore_act: (req: ModelRequest) => asksFirst(viewOf(req)),
+      effect_check: blindCheck,
+    },
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith("demoqa text box send") ? intentReply(req, { intent: "new_order", order: msg }, { steps: ["Open the text box page", "Type Asha Rao and her email", "Type the message", "Send it"] }) : null),
+  },
+}, async (w) => {
+  await setUp(w);
+  await w.human.say(MSG_L3);
+  await w.idle();
+  const run = (await lastRun(w))!;
+  const cards = await w.human.cards();
+  const said = cards.map((c) => `${c.t}: ${JSON.stringify(c.data).slice(0, 160)}`).join("\n");
+  assert.ok(!cards.some((c) => c.t === "missing_data" && JSON.stringify(c.data).includes("session.full_name")), `no "I need the full name" card: ${said}`);
+  assert.equal(w.model.byTool("explore_act").filter((r) => /You asked for session\.full_name, but the order already gives session\.contact \(the person\)/.test(r.text)).length >= 1, true, "the explorer is told the order's names");
+  const sent = w.browser.events.filter((e) => e.kind === "submitted");
+  if (sent.length) {
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.data.name, "asha rao", "the recipient in Full Name");
+    assert.equal(sent[0]!.data.current, "hi", "the message in Current Address");
+    assert.equal(run.status, "done", `the run ends done: ${said}`);
+  } else {
+    assert.equal(run.status, "waiting_human", `stopped at the draft card: ${said}`);
+    assert.ok(cards.some((c) => c.t === "your_turn" || c.t === "ready_to_submit"), `a draft card: ${said}`);
+  }
+});

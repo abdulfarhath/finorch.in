@@ -97,6 +97,7 @@ import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
 import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, textRows } from "./submit-answer";
+import { ORDER_VALUES_UNTYPED_NOTE, untypedOrderValues } from "./ask-order";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
@@ -177,6 +178,8 @@ interface Live {
   noPlayAt?: number;
   /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
   fileNudged?: boolean;
+  /** Live run 9 (msg-send-l3): asked names already sent back once because the order's person / message were untyped (ask-order.ts). */
+  orderNudged?: Set<string>;
   /** Live run 7 (yt-play): the explorer was sent back once from a playlist / Mix link (PLAYLIST_NOTE). */
   playlistNudged?: boolean;
   /** Live run 7 (yt-play): a DONE was refused once because no heading held the played item (the next DONE goes to the final check). */
@@ -1052,6 +1055,22 @@ async function askAttached(l: Live, slot: string, intent: string): Promise<boole
 }
 
 /**
+ * Live run 9 (msg-send-l3): an ASK for a new value while the order's person / message values are still untyped goes back
+ * to the explorer once per asked name, with those names (ask-order.ts). true = sent back (a failed try is counted).
+ */
+async function askOrderGiven(l: Live, asked: string): Promise<boolean> {
+  const nudged = (l.orderNudged ??= new Set());
+  if (nudged.has(asked)) return false;
+  const tr = (await current(l))?.tr;
+  if (tr?.valueRoles?.[asked]) return false; // the order's own value: askFor fills it or asks for it as before
+  const left = untypedOrderValues(tr?.valueRoles, tr?.steps ?? [], asked);
+  if (!left.length) return false;
+  nudged.add(asked);
+  await failTry(l, ORDER_VALUES_UNTYPED_NOTE(asked, left));
+  return true;
+}
+
+/**
  * D-fastA: the explorer chose an element index that is not a real, usable node of this table. The first time for this step:
  * a failed try with the note (the re-ask gets the full table, and the failed try brings a masked screenshot: shot-policy.ts).
  * A second bad index for the same step: the owner does the step (no third guess).
@@ -1190,6 +1209,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
       if (isSecretName(name)) return loginGate(l, intent); // D-stop: no refusal: the LOGIN gate opens and code fills the saved password
       if (name.startsWith("file.") && (await askAttached(l, name, intent))) return "again";
+      if (name.startsWith("session.") && (await askOrderGiven(l, name))) return "again";
       // Filled from the order: the explorer looks again and now sees the name as filled.
       const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it
       // D-choices R2: a fixed choice of the page is asked as a choice (one button per option the page shows).
