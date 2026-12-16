@@ -1643,6 +1643,17 @@ export const START_CARD_TERMS = {
     : "This runs in your Chrome. To change it, go to Settings > Tasks."),
   lineNoLive: "The live browser is not set up here, so this runs in your Chrome.",
   lineDsc: "This task needs your DSC token, so it runs in your Chrome.",
+  /**
+   * D-startcard3: short typed answers while the card waits (checked whole, any letter case, after "use" / "the" / "in" and a
+   * closing "please" or full stop are taken off). The card's own button labels count too. Anything else goes to the brain.
+   */
+  typed: {
+    local: ["my chrome", "chrome", "my own chrome", "my browser"],
+    server: ["live browser", "live", "cloud", "cloud browser", "finorch browser"],
+    stop: ["stop", "cancel", "stop it", "cancel it", "never mind", "nevermind"],
+  },
+  /** The one line after a typed stop or cancel while the card waits (the start it held is dropped). */
+  dropped: "Stopped. Nothing started.",
 } as const;
 
 /** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */

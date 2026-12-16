@@ -112,9 +112,9 @@ export function dropPlace(tx: Tx, userId: string, chatId: string): Promise<void>
 
 /**
  * Where a chat's browser task runs. Asks (posts the card, holds `start`) or tells (one line, or nothing) and returns the place.
- * `start` is what the press needs to start the task again (the caller's own start input).
+ * `start` is what the press needs to start the task again (the caller's own start input). D-startcard3: a short typed answer
+ * while the card waits ("my chrome", "live", "stop") is read as the card's answer before the brain (chat/actions.ts typedPlaceAnswer).
  */
-// shortcut: only a press on the card chooses; words typed while it waits ("use my Chrome") go to the brain as usual and a new order posts a new card — upgrade: read a typed choice as the card's answer in the controller
 export async function placeStart(
   tx: Tx, user: { id: string }, chatId: string, o: { subagentId?: string | null; order: string; start: unknown },
 ): Promise<{ where: RunWhere } | { held: { status: string } }> {

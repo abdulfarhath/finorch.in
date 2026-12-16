@@ -1,7 +1,7 @@
 /** D-startcard1: the chat-start card's decision (pure): inputs -> card / line / choices. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, quoteText, type PlaceQuote, type StartFacts } from "./start-card.ts";
+import { choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, quoteText, typedPlace, type PlaceQuote, type StartFacts } from "./start-card.ts";
 import { START_CARD_TERMS } from "./terms.ts";
 
 const q = (likely: number, hold: number, o: Partial<PlaceQuote> = {}): PlaceQuote => ({ low: likely, likely, high: likely, basis: "plan", hold, ...o });
@@ -125,4 +125,30 @@ test("order words that name the DSC token", () => {
   assert.equal(orderNeedsDsc("sign it with my digital signature"), true);
   assert.equal(orderNeedsDsc("message chinnu saying hi on whatsapp"), false);
   assert.equal(orderNeedsDsc("discuss the plan"), false);
+});
+
+// D-startcard3: a short typed answer while the card waits
+test("typed answer: a short reply that plainly picks a place, in any letter case, acts like the press", () => {
+  for (const t of ["my chrome", "My Chrome", "use chrome", "USE MY CHROME", "Use my Chrome.", "chrome", "in my chrome please", "use my browser"]) {
+    assert.equal(typedPlace(t), "local", t);
+  }
+  for (const t of ["live browser", "Live", "LIVE", "cloud", "use the live browser", "Use the live browser!", "the cloud", "use cloud", "run in the live browser"]) {
+    assert.equal(typedPlace(t), "server", t);
+  }
+});
+
+test("typed answer: the card's own button labels count, costs included", () => {
+  const buttons = [{ label: "Use my Chrome ~100 credits", where: "local" as const }, { label: "Use the live browser ~74-164 credits", where: "server" as const }];
+  assert.equal(typedPlace("use my chrome ~100 credits", buttons), "local");
+  assert.equal(typedPlace("Use the live browser ~74-164 credits", buttons), "server");
+  assert.equal(typedPlace(START_CARD_TERMS.myChrome()), "local");
+  assert.equal(typedPlace(START_CARD_TERMS.live()), "server");
+});
+
+test("typed answer: stop and cancel drop the held start; anything else goes to the brain", () => {
+  for (const t of ["stop", "Cancel", "STOP.", "cancel it", "never mind"]) assert.equal(typedPlace(t), "stop", t);
+  for (const t of ["", "  ", "message chinnu saying hi on whatsapp", "use my chrome and send it to amma too", "why chrome?", "is the live browser safe",
+    "don't use chrome", "chrome or live?", "stop the other task", "x".repeat(80)]) {
+    assert.equal(typedPlace(t), null, t);
+  }
 });

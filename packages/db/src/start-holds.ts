@@ -45,6 +45,14 @@ export async function holdWaitsSince(tx: Tx, o: { userId: string; chatId: string
   return !!r;
 }
 
+/** D-startcard3: the open hold of `chatId` (its card's message id), or null: a typed answer reads it as the card's answer. */
+export async function openHoldOf(tx: Tx, o: { userId: string; chatId: string; now?: Date }): Promise<{ messageId: string } | null> {
+  const [r] = await tx.select({ messageId: startHolds.messageId }).from(startHolds)
+    .where(and(eq(startHolds.userId, o.userId), eq(startHolds.chatId, o.chatId), isNull(startHolds.takenAt), gt(startHolds.expiresAt, o.now ?? new Date())))
+    .limit(1);
+  return r ?? null;
+}
+
 /** A new chat (or a stop before the start) closes the chat: its hold goes; a later press says closed. */
 export async function dropHoldOf(tx: Tx, o: { userId: string; chatId: string }): Promise<void> {
   await tx.delete(startHolds).where(and(eq(startHolds.userId, o.userId), eq(startHolds.chatId, o.chatId)));

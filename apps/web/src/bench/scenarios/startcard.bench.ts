@@ -52,7 +52,7 @@ const grantOnly = (w: World, credits: number) => q(w,
 
 const holdRows = (w: World) => q<{ message_id: string; taken: boolean }>(w, `select message_id, taken_at is not null as taken from start_holds where user_id = '${w.user.id}'`);
 
-type WhereCard = { messageId: string; markdown: string; labels: string[]; where: { pick: string; off?: string[]; picked?: string; remembered?: true } };
+type WhereCard = { messageId: string; markdown: string; labels: string[]; where: { pick: string; off?: string[]; picked?: string; remembered?: true; closed?: true } };
 /** The open chat's start card (the newest one), with its message id for a real press. */
 async function startCard(w: World): Promise<WhereCard | undefined> {
   const msgs = await w.chatMessages(w.human.chatId!);
@@ -159,6 +159,10 @@ scenario("startcard:too-few-credits-for-the-live-browser-offers-my-chrome-and-ne
   const refused = await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
   assert.ok(refused.error, "the place without its hold cannot be pressed");
   assert.equal(await lastRun(w), undefined);
+  const typed = await w.human.say("live browser"); // D-startcard3: nor typed
+  assert.equal(typed.error, START_CARD_TERMS.lowBalance("server"), "the typed choice is refused with the card's own reason");
+  assert.equal(await lastRun(w), undefined);
+  assert.ok(!(await texts(w)).includes("\"live browser\""), "a refused typed choice writes nothing (the box gets its words back)");
   await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
   const run = (await lastRun(w))!;
   assert.deepEqual(await runWhere(w, run.id), { where: "local", reserved: holds.local });
@@ -225,3 +229,58 @@ scenario("startcard:a-start-refused-at-the-press-keeps-the-hold-for-another-pres
   assert.equal(p.error, undefined, "a second press starts it");
   assert.equal((await runWhere(w, (await lastRun(w))!.id)).where, "local");
 })));
+
+/** The card `id` as it is now (picked / closed). */
+async function cardNow(w: World, id: string): Promise<WhereCard["where"] | undefined> {
+  const m = (await w.chatMessages(w.human.chatId!)).find((x) => x.id === id);
+  return (m?.card.data as { where?: WhereCard["where"] } | undefined)?.where;
+}
+
+scenario("startcard:a-typed-answer-picks-the-place-like-the-press", {}, (w) => liveOn(async () => {
+  await chromeConnected(w);
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  const r = await w.human.say("Use Chrome");
+  assert.equal(r.error, undefined);
+  const run = (await lastRun(w))!;
+  assert.ok(run, "the typed answer starts the task, as the press does");
+  assert.equal((await runWhere(w, run.id)).where, "local");
+  assert.equal((await cardNow(w, card.messageId))?.picked, "local", "the card says where it runs");
+  assert.deepEqual(await holdRows(w), [{ message_id: card.messageId, taken: true }]);
+  assert.ok((await texts(w)).includes("Use Chrome"), "the typed words stay as the user's message");
+  await approveSend(w);
+  assert.equal((await lastRun(w))!.status, "done");
+
+  await w.human.newChat();
+  await w.human.say(ORDER);
+  const card2 = (await startCard(w))!;
+  await w.human.say("LIVE");
+  const run2 = (await lastRun(w))!;
+  assert.notEqual(run2.id, run.id);
+  assert.equal((await runWhere(w, run2.id)).where, "server", "any letter case");
+  assert.equal((await cardNow(w, card2.messageId))?.picked, "server");
+}));
+
+scenario("startcard:a-typed-stop-drops-the-held-start-in-one-line", {}, (w) => liveOn(async () => {
+  await chromeConnected(w);
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  const r = await w.human.say("Cancel");
+  assert.equal(r.status, START_CARD_TERMS.dropped, "one line says the start is dropped");
+  assert.ok((await texts(w)).includes(START_CARD_TERMS.dropped));
+  assert.deepEqual(await holdRows(w), [], "the held start is gone");
+  assert.equal((await cardNow(w, card.messageId))?.closed, true, "the card is closed");
+  assert.equal(await lastRun(w), undefined, "nothing starts");
+  const p = await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
+  assert.equal(p.error, START_CARD_TERMS.closed, "a later press says the choice is closed");
+  assert.equal(await lastRun(w), undefined);
+}));
+
+scenario("startcard:other-words-while-the-card-waits-go-to-the-brain", {}, (w) => liveOn(async () => {
+  await chromeConnected(w);
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  await w.human.say("what does the live browser cost?");
+  assert.equal((await cardNow(w, card.messageId))?.picked, undefined, "a longer message is never read as the card's answer");
+  assert.ok(!(await w.allRuns()).some((x) => x.where === "server"), "nothing started in the live browser");
+}));

@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import * as schema from "./schema.ts";
 import type { Tx } from "./client.ts";
-import { START_HOLD_MS, dropHoldOf, holdStartAt, holdWaitsSince, setHoldPlan, takeHeldStartAt } from "./start-holds.ts";
+import { START_HOLD_MS, dropHoldOf, holdStartAt, holdWaitsSince, openHoldOf, setHoldPlan, takeHeldStartAt } from "./start-holds.ts";
 
 const mig = (f: string) => readFileSync(resolve(import.meta.dirname, "../migrations", f), "utf8");
 const A = "0190a000-0000-7000-8000-0000000000a1";
@@ -147,4 +147,15 @@ test("the plan goes on the hold this order posted only; 'waits since' sees only 
   await dropHoldOf(f.tx, { userId: A, chatId: CHAT });
   assert.equal(f.rows.length, 0);
   assert.equal(await takeHeldStartAt(f.tx, { userId: A, chatId: CHAT, messageId: M2, now: after(11) }), null, "a press after the drop: closed");
+});
+
+// typed-answer-reads-the-open-hold (D-startcard3)
+test("the open hold names its card (for a typed answer); a taken, lapsed or other user's hold is not open", async () => {
+  const f = fakeDb();
+  await holdStartAt(f.tx, { userId: A, chatId: CHAT, messageId: M1, start: START, now: t0 });
+  assert.deepEqual(await openHoldOf(f.tx, { userId: A, chatId: CHAT, now: after(1) }), { messageId: M1 });
+  assert.equal(await openHoldOf(f.tx, { userId: B, chatId: CHAT, now: after(1) }), null);
+  assert.equal(await openHoldOf(f.tx, { userId: A, chatId: CHAT, now: after(START_HOLD_MS + 1) }), null, "lapsed");
+  await takeHeldStartAt(f.tx, { userId: A, chatId: CHAT, messageId: M1, now: after(2) });
+  assert.equal(await openHoldOf(f.tx, { userId: A, chatId: CHAT, now: after(3) }), null, "taken");
 });

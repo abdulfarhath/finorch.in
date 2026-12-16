@@ -16,11 +16,11 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  putRunValue, saveRunFeedback, openFeedbackAsk, saveFeedbackNote, setFeedbackAsk, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, runValueRows, sql, type Tx,
+  putRunValue, saveRunFeedback, openFeedbackAsk, saveFeedbackNote, setFeedbackAsk, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, openHoldOf, runValueRows, sql, type Tx,
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CHOICE_TERMS, START_CARD_TERMS, cleanChips,
+  SKILL_MSG_TERMS, CHOICE_TERMS, START_CARD_TERMS, cleanChips, typedPlace,
 } from "@orchesh/shared";
 import { zTemplateAction, type TemplateAction } from "@/components/templates/actions";
 import { gateCardOf, setGateCard, settleGateCards } from "@/lib/cards/gate-card-state";
@@ -171,6 +171,9 @@ async function orderWords(input: unknown, chip: boolean): Promise<ChatResult> {
   // Panel feature 2: typed words right after a 👎 question are its note (kept, answered, never passed on as an order).
   const noted = chip ? null : await feedbackNote({ sessionId, chatId }, text, msgId);
   if (noted) return paths({ chatId: noted });
+  // D-startcard3: a short typed answer to the chat-start card acts like its press (a chip's words never: they are the brain's offer).
+  const placed = chip ? null : await typedPlaceAnswer({ sessionId, chatId }, text, msgId);
+  if (placed) return paths(placed);
   return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${msgId}`, text, ...(chip ? { chip: true as const } : {}) }), { agentId, msgId });
 }
 
@@ -1439,6 +1442,79 @@ async function startPlaced(tx: Tx, user: { id: string }, chatId: string, held: P
   return out;
 }
 
+/**
+ * D-startcard1: the chat-start card's answer, pressed or typed (D-startcard3). The card row is locked (a double press waits, then
+ * finds it picked); the place must be one the card drew on (never one it drew off for credits); the held start is taken once
+ * and started there. A start that is refused (credits, a slot) throws: the caller's transaction rolls back, the take with it,
+ * so the hold (start_holds) stays and the card stays open for another press.
+ */
+async function pickPlace(tx: Tx, user: { id: string }, c: string, messageId: string, a: { where: "local" | "server"; remember?: true }): Promise<ChatResult> {
+  const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, messageId), eq(messages.chatId, c))).for("update").limit(1);
+  const d = (m?.card as { data?: WhereCardData } | undefined)?.data;
+  const part = d?.where;
+  if (!part || part.picked || part.closed) return { error: START_CARD_TERMS.closed };
+  if (part.off?.includes(a.where) || !d?.buttons?.some((b) => b.action?.type === "where_pick" && b.action.where === a.where)) return { error: "Invalid action." };
+  const taken = await takePlace(tx, user.id, c, messageId);
+  if (!taken) {
+    await tx.execute(sql`update messages set card = jsonb_set(card, '{data,where,closed}', 'true'::jsonb) where id = ${messageId}`);
+    return { error: START_CARD_TERMS.closed };
+  }
+  const out = await tx.transaction(async (sp) => {
+    if (a.remember) await setDefaultWhere(sp, user.id, a.where);
+    await sp.execute(sql`update messages set card = jsonb_set(card, '{data,where}', (card->'data'->'where') || ${JSON.stringify({ picked: a.where, ...(a.remember ? { remembered: true } : {}) })}::jsonb) where id = ${messageId}`);
+    await auditAs(sp, who(user), "run.where_pick", messageId, `${a.where}${a.remember ? " · remembered" : ""}`);
+    return startPlaced(sp, user, c, taken.start as PlaceHeld, a.where, taken.plan);
+  });
+  return { ...out, ...(out.start ? {} : out.error ? {} : { status: a.remember ? START_CARD_TERMS.remembered : START_CARD_TERMS.picked(a.where) }) };
+}
+
+type WhereCardData = { where?: { off?: string[]; picked?: string; closed?: boolean }; buttons?: { label?: string; action?: { type?: string; where?: string } }[] };
+
+/** Thrown inside the typed answer's transaction to roll back its writes (the user's words) when the pick is refused. */
+class TypedPickRefused extends Error {
+  constructor(readonly result: ChatResult) { super("typed pick refused"); }
+}
+
+/**
+ * D-startcard3 (SHORTCUTS 414 closed): typed words while the chat-start card waits. A short answer that plainly picks a place
+ * ("my chrome", "use chrome", "live browser", "live", "cloud", the card's own labels; any letter case: shared typedPlace) is the
+ * card's answer: the words are kept as the user's message and pickPlace runs, as the press does (same checks; "Remember my
+ * choice" is a tick on the card only). "stop" / "cancel" drop the held start and say so in one line. Anything else: null (the
+ * words go to the brain as before). A refused pick writes nothing (the order box gets its words back with the reason).
+ */
+async function typedPlaceAnswer(w: Where, text: string, msgId: string): Promise<ChatResult | null> {
+  try {
+    return await withRequestUser(async (tx, user) => {
+      const c = await chatFor(tx, user, w);
+      const hold = await openHoldOf(tx, { userId: user.id, chatId: c });
+      if (!hold) return null;
+      const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, hold.messageId), eq(messages.chatId, c))).limit(1);
+      const d = (m?.card as { data?: WhereCardData } | undefined)?.data;
+      if (!d?.where || d.where.picked || d.where.closed) return null;
+      const buttons = (d.buttons ?? []).flatMap((b) => (b.action?.type === "where_pick" && (b.action.where === "local" || b.action.where === "server") && b.label ? [{ label: b.label, where: b.action.where as "local" | "server" }] : []));
+      const said = typedPlace(text, buttons);
+      if (!said) return null;
+      if (!(await claimEvent(tx, c, `w:${msgId}`))) return { chatId: c }; // a resubmit of the same words: done already
+      await appendCard(tx, user.id, "user", textCard(text), { chatId: c, id: msgId });
+      if (said === "stop") {
+        await dropPlace(tx, user.id, c);
+        await tx.execute(sql`update messages set card = jsonb_set(card, '{data,where,closed}', 'true'::jsonb) where id = ${hold.messageId}`);
+        await appendCard(tx, user.id, "assistant", textCard(START_CARD_TERMS.dropped), { chatId: c, by: "code" });
+        await auditAs(tx, who(user), "run.where_drop", hold.messageId, "typed");
+        return { chatId: c, status: START_CARD_TERMS.dropped };
+      }
+      if (d.where.off?.includes(said)) throw new TypedPickRefused({ error: START_CARD_TERMS.lowBalance(said) });
+      const r = await pickPlace(tx, user, c, hold.messageId, { where: said });
+      if (r.error) throw new TypedPickRefused({ error: r.error });
+      return { ...r, chatId: c };
+    });
+  } catch (e) {
+    if (e instanceof TypedPickRefused) return e.result;
+    if (e instanceof ChatNotFound) return null; // controlChat says so in the usual way
+    throw e;
+  }
+}
+
 type TrainInput = {
   taskText: string;
   /**
@@ -2499,32 +2575,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       case "where_pick": {
-        // D-startcard1: the chat-start card's answer. The card row is locked (a double press waits, then finds it picked); the place
-        // must be one the card drew on (never one it drew off for credits); the held start is taken once and started there.
+        // D-startcard1: the chat-start card's answer (D-startcard3: a typed answer takes the same path, pickPlace).
         if (!where.messageId) return { error: "Invalid action." };
         const messageId = where.messageId;
-        const r = await inChat(async (tx, user, c): Promise<ChatResult> => {
-          const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, messageId), eq(messages.chatId, c))).for("update").limit(1);
-          const d = (m?.card as { data?: { where?: { off?: string[]; picked?: string; closed?: boolean }; buttons?: { action?: { type?: string; where?: string } }[] } } | undefined)?.data;
-          const part = d?.where;
-          if (!part || part.picked || part.closed) return { error: START_CARD_TERMS.closed };
-          if (part.off?.includes(a.where) || !d?.buttons?.some((b) => b.action?.type === "where_pick" && b.action.where === a.where)) return { error: "Invalid action." };
-          const taken = await takePlace(tx, user.id, c, messageId);
-          if (!taken) {
-            await tx.execute(sql`update messages set card = jsonb_set(card, '{data,where,closed}', 'true'::jsonb) where id = ${messageId}`);
-            return { error: START_CARD_TERMS.closed };
-          }
-          // A start that is refused (credits, a slot) throws: this transaction rolls back, the take with it, so the hold (in
-          // start_holds) stays and the card stays open for another press.
-          const out = await tx.transaction(async (sp) => {
-            if (a.remember) await setDefaultWhere(sp, user.id, a.where);
-            await sp.execute(sql`update messages set card = jsonb_set(card, '{data,where}', (card->'data'->'where') || ${JSON.stringify({ picked: a.where, ...(a.remember ? { remembered: true } : {}) })}::jsonb) where id = ${messageId}`);
-            await auditAs(sp, who(user), "run.where_pick", messageId, `${a.where}${a.remember ? " · remembered" : ""}`);
-            return startPlaced(sp, user, c, taken.start as PlaceHeld, a.where, taken.plan);
-          });
-          return { ...out, ...(out.start ? {} : out.error ? {} : { status: a.remember ? START_CARD_TERMS.remembered : START_CARD_TERMS.picked(a.where) }) };
-        });
-        return paths(r);
+        return paths(await inChat((tx, user, c) => pickPlace(tx, user, c, messageId, { where: a.where, ...(a.remember ? { remember: true } : {}) })));
       }
 
       case "skill_pick": {

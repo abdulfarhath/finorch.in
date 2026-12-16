@@ -101,3 +101,26 @@ export function lineText(line: StartLine, where: RunWhere): string {
 export function orderNeedsDsc(order: string): boolean {
   return /\bdsc\b|\bdigital(?:ly)?\s+sign(?:ature|ed|ing)?\b|\bclass\s*3\s+(?:token|certificate)\b/i.test(order);
 }
+
+/** D-startcard3: what a short typed answer says while the card waits: a place, stop, or nothing (the words go to the brain). */
+export type TypedPlace = RunWhere | "stop";
+
+const plainWords = (t: string): string =>
+  t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim().replace(/[\s.!]+$/, "").replace(/,? please$/, "").trim();
+
+/**
+ * The typed answer to the card, or null. Checked whole (a longer message is never read as a choice): the card's own button labels
+ * (`buttons`, the labels as drawn, costs included), then the words of START_CARD_TERMS.typed after a leading "use" / "the" / "in"
+ * / "run in" is taken off. Any letter case; a closing full stop, "!" or "please" is ignored.
+ */
+export function typedPlace(text: string, buttons: readonly { label: string; where: RunWhere }[] = []): TypedPlace | null {
+  const t = plainWords(text);
+  if (!t || t.length > 60) return null;
+  const label = buttons.find((b) => plainWords(b.label) === t);
+  if (label) return label.where;
+  if ((START_CARD_TERMS.typed.stop as readonly string[]).includes(t)) return "stop";
+  const core = t.replace(/^(?:(?:run|do it|do this)\s+)?(?:(?:use|in|on|with)\s+)?(?:the\s+)?/, "").trim();
+  if ((START_CARD_TERMS.typed.local as readonly string[]).includes(core)) return "local";
+  if ((START_CARD_TERMS.typed.server as readonly string[]).includes(core)) return "server";
+  return null;
+}
