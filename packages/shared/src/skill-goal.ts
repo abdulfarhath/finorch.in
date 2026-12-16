@@ -67,7 +67,7 @@ export const zSkillGoal = z.strictObject({
 });
 export type SkillGoal = z.infer<typeof zSkillGoal>;
 
-/** The words a user may say for a host: its labels without www / web / m / the public suffix ("whatsapp", "youtube"). */
+/** The words a user may say for a host: its labels without www / web / m / the public suffix ("chatapp" of web.chatapp.example). */
 export function hostWords(host: string): string[] {
   const l = host.toLowerCase().replace(/^www\./, "").split(".").filter(Boolean);
   const cut = l.length >= 3 && l[l.length - 1]!.length === 2 && l[l.length - 2]!.length <= 3 ? 2 : 1; // gov.in, co.uk
@@ -79,7 +79,7 @@ const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /**
  * A goal checked against the recipe it sits beside (null = fine; else why). Code's own backstop for the site-free rule:
  * - a param must be a value name the recipe takes (a step's `value`, or a `{slot}` of its params as `session.slot`);
- * - no line names one of the recipe's hosts (its words: "whatsapp" of web.whatsapp.com);
+ * - no line names one of the recipe's hosts (its words: "chatapp" of web.chatapp.example);
  * - no line holds one of the recipe's own labels of two words or more ("add to basket"), as whole words.
  */
 export function goalLeak(goal: Pick<SkillGoal, "params" | "outline">, recipe: Pick<Recipe, "domains" | "steps" | "params">): string | null {

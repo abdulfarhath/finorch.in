@@ -68,7 +68,7 @@ test("D-research1 hint order: in the explorer and the planner prompts the user's
   const guide = guideWithHints("taught rule", ["use the left search box"])!;
   assert.ok(guide.indexOf("use the left search box") < guide.indexOf("taught rule"), "hints first in the guide");
   const ex = loadPrompt("explorer");
-  const exText = render(ex, { goal: "g", guide, web_notes: notes, value_names: "(none)", file_names: "(none)", allowed_sites: "(none)", done_steps: "(none)", last_error: "", snapshot: "s" }).user.map((b) => b.text).join("\n");
+  const exText = render(ex, { goal: "g", guide, site_notes: "", web_notes: notes, value_names: "(none)", file_names: "(none)", allowed_sites: "(none)", done_steps: "(none)", last_error: "", snapshot: "s" }).user.map((b) => b.text).join("\n");
   assert.ok(exText.indexOf("<guide>") < exText.indexOf("<web_notes>"), "explorer: guide before web notes");
   // The block labels itself (information only, the live page and the guide win): the explorer's cached rules get no new
   // line, so a run without notes costs the same tokens as before (core3-b2 cost rows).

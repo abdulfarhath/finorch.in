@@ -7,6 +7,6 @@ import type { SiteNote } from "./types.ts";
  */
 export const wikimedia: SiteNote = {
   id: "wikimedia",
-  hosts: ["wikipedia.org", "wiktionary.org", "wikimedia.org", "wikidata.org", "wikibooks.org", "wikiquote.org", "wikisource.org", "wikiversity.org", "wikivoyage.org", "wikinews.org", "mediawiki.org"],
+  hosts: ["wikipedia.org", "wiktionary.org", "wikimedia.org", "wikidata.org", "wikibooks.org", "wikiquote.org", "wikisource.org", "wikiversity.org", "wikinews.org", "mediawiki.org"],
   blockPhrases: { edit: ["This block affects editing on all Wikimedia wikis.", "Your IP address is in a range that has been blocked on all Wikimedia Foundation wikis."] },
 };
