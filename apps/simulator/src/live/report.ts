@@ -357,6 +357,16 @@ export function botStopOf(cards: { role: string; kind: string; text: string }[])
   return m ? `FINORCH's bot-wall stop (${m[1]}: ${m[2]!.trim().slice(0, 120)})` : "FINORCH's bot-wall stop";
 }
 
+/**
+ * D-r15 (live run 14): FINORCH's code-written stop for an AI account with no credit left (packages/shared AI_CREDIT_TERMS: the
+ * chat line, the run's SETUP card, the router's error card). Such a case is "blocked" (a fault outside FINORCH, like a missing
+ * key), so a run doc shows the real cause instead of many fails. Only FINORCH's own cards count, never the user's words.
+ */
+export function noCreditStop(cards: { role: string; kind: string; text: string }[]): boolean {
+  return cards.some((c) => c.role === "assistant" && /\bThe AI account has no credit left\b/.test(c.text));
+}
+export const NO_CREDIT_REASON = "AI account has no credit";
+
 /** The code-written words of FINORCH's no-playback stop (packages/snapshot site-block.ts playbackRefusedMessage). */
 const NO_PLAYBACK = /does not play videos in this browser:/i;
 

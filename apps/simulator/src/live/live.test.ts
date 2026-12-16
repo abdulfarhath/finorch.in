@@ -7,7 +7,7 @@ import path from "node:path";
 import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
-import { botStopOf, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
+import { botStopOf, noCreditStop, NO_CREDIT_REASON, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
 import { STORED_FILE_SQL, unpackedExtensionId } from "./stack.ts";
 import { findCaseTab, hostMatches, judge, pageCall, readOnly, runTabCheck, siteTab, wallReason, type JudgeIn, type Tab, type TabResult } from "./tab.ts";
 import { CaseFilm, ffmpegArgs, fillPlan, hasFfmpeg } from "./video.ts";
@@ -623,4 +623,14 @@ test("live run 8: the dummy upload's name shares no word with any value a case's
   const hits = values.filter((v) => words(v).some((w) => own.has(w)));
   assert.deepEqual(hits, [], `values that would hide the dummy file: ${hits.join(" | ")}`);
   assert.ok(CASES.some((c) => c.file?.name === UPLOAD_FILE), "the upload cases still attach it");
+});
+
+// D-r15 (live run 14): the AI account had no credit; every case failed with "[UNKNOWN] The AI service refused the request".
+test("D-r15: FINORCH's code-written no-credit stop marks a case 'blocked' (AI account has no credit); the user's words do not", () => {
+  const line = "The AI account has no credit left, so I cannot work right now. Add credit to the Anthropic account that holds this app's key, then try again.";
+  assert.equal(noCreditStop([{ role: "assistant", kind: "text", text: line }]), true);
+  assert.equal(noCreditStop([{ role: "assistant", kind: "your_turn", text: `[OTHER] Waiting for you: fix this, then press done. ${line}` }]), true);
+  assert.equal(noCreditStop([{ role: "user", kind: "text", text: line }]), false, "the user's own words are no stop");
+  assert.equal(noCreditStop([{ role: "assistant", kind: "error", text: "[UNKNOWN] The AI service refused the request. Try again later." }]), false);
+  assert.equal(NO_CREDIT_REASON, "AI account has no credit");
 });

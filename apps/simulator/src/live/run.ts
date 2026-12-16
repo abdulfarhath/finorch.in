@@ -17,7 +17,7 @@ import { Panel, toolbarClick } from "../e2e/lib.ts";
 import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
-import { cardWords, endWordsPending, botStopOf, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
+import { cardWords, endWordsPending, botStopOf, noCreditStop, NO_CREDIT_REASON, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
 import { findCaseTab, judge, readOnly, runTabCheck, siteTab, type CaseEnd, type DraftFit, type TabCheck, type TabResult } from "./tab.ts";
 import { CaseFilm, type FilmResult } from "./video.ts";
 import { liveTier, tierEnv, tierMismatch } from "./tier.ts";
@@ -565,6 +565,11 @@ async function main(): Promise<void> {
         if (!keyPresent && r.verdict !== "pass" && r.cards.some((x) => x.text.includes("[KEY_FAILED]"))) {
           r.verdict = "blocked";
           r.reason = `[no Anthropic key: the plumbing reached the first model call] ${r.reason}`;
+        }
+        // D-r15: the AI account ran out of credit: not a FINORCH fault; the doc names the real cause.
+        if (r.verdict !== "pass" && noCreditStop(r.cards)) {
+          r.verdict = "blocked";
+          r.reason = `[${NO_CREDIT_REASON}] ${r.reason}`;
         }
         if (down.length && r.verdict !== "pass") { r.reason = `[plumbing probe; site blocked: ${down.join(", ")}] ${r.reason}`; r.verdict = "blocked" as Verdict; }
         report.cases.push(r);
