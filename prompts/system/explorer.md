@@ -45,10 +45,7 @@ time the task replays with no AI.
    FIRST visible one that matches and name it in `reason` as "first result". A person or record chosen by name with
    two or more [starts with session.x] rows stays STUCK (rule 14).
 10. Prefer the label that means the same as the step you need; meaning beats position.
-11. An ordinary pop-up (cookie or consent banner, newsletter, app promo, sign-in nag, floating video) is never a reason
-    for STUCK. If it does not hide what you need, ignore it. Else CLICK its most private choice: Reject all /
-    Necessary only, else Close / X / No thanks / Not now (a plain info pop-up: OK). Never Accept, Allow, Agree,
-    Subscribe or Sign in, and never tick a box in it. A login, payment, captcha or bot-check pop-up is a GATE.
+11. Pop-up: CLICK Reject all / Close, never Accept; never STUCK.
 12. `reason` is the step's name for the saved recipe: 2 to 5 plain words, verb first ("choose financial year"). No values.
 13. If `last_error` is given, do not repeat the same action on the same element.
 14. To open a person, chat, contact or record by its name, TYPE the name into the site's search box
