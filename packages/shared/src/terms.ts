@@ -1106,13 +1106,13 @@ export const STOP_FINAL_TERMS = {
 /** D-cloudrun6: Settings › Tasks: where tasks run, and staying signed in on the live browser (per site, default off). */
 export const TASK_SETTINGS_TERMS = {
   whereHeading: "Where tasks run",
-  whereHelp: "Your own Chrome uses the FINORCH extension and the sign-ins you already have. The FINORCH live browser runs on our server; you watch it on the task page and can take over at any time.",
+  whereHelp: "Your own Chrome uses the FINORCH extension and the logins you already have. The FINORCH live browser runs on our server; you watch it on the task page and can take over at any time.",
   ask: "Ask me every time",
   myChrome: "My Chrome",
   live: "FINORCH live browser",
-  keepHeading: "Stay signed in on the live browser",
-  keepHelp: "Off for every site unless you add it here. For a site you add, FINORCH keeps that site's sign-in after a live task, locked with your vault key, so the next live task starts signed in. Remove the site to forget it.",
-  keepNone: "No site. Every live task starts signed out.",
+  keepHeading: "Stay logged in on the live browser",
+  keepHelp: "Off for every site unless you add it here. For a site you add, FINORCH keeps that site's login after a live task, locked with your vault key, so the next live task starts logged in. Remove the site to forget it.",
+  keepNone: "No site. Every live task starts logged out.",
   keepAdd: "Add site",
   keepSite: "Site",
   keepRemove: "Remove",
