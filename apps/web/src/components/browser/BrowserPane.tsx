@@ -9,8 +9,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Hand, Undo2 } from "lucide-react";
 import { BROWSER_TERMS as B } from "@orchesh/shared";
+import { setWhere } from "@/lib/browser/where";
 
 type Mode = "checking" | "local" | "server";
+/** Why a per-run browser stopped (runs.browser_end) and what the pane says. */
+const END_WORDS: Record<string, string> = { not_started: B.endNotStarted, idle_no_viewer: B.endIdle, wall_clock: B.endWallClock, host_lost: B.endLost, dsc_handback: B.endDsc };
 type Msg = { t: "hello"; w: number; h: number; takeover: boolean; until?: number } | { t: "takeover"; on: boolean; until?: number } | { t: "frame"; seq: number; data: string; w: number; h: number } | { t: "end"; why: string };
 
 const MODS = (e: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
@@ -18,7 +21,9 @@ const BUTTON = ["left", "middle", "right"] as const;
 
 export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; live: boolean; lastShot: string | null; onMode?: (m: Mode) => void }) {
   const [mode, setMode] = useState<Mode>("checking");
-  const [state, setState] = useState<"connecting" | "live" | "ended" | "lost">("connecting");
+  const [state, setState] = useState<"starting" | "connecting" | "live" | "ended" | "lost">("connecting");
+  const [end, setEnd] = useState<string | null>(null);
+  const [usingMine, setUsingMine] = useState(false);
   const [mine, setMine] = useState(false);
   const [until, setUntil] = useState<number | null>(null); // when the host gives the run back to the agent (the longest hold)
   const [now, setNow] = useState(() => Date.now());
@@ -54,9 +59,11 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
     const connect = async () => {
       if (off) return;
       setState("connecting");
-      const t = await fetch(`/api/browser/token?run=${runId}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { token?: string } | null;
+      const t = await fetch(`/api/browser/token?run=${runId}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { token?: string; state?: string; end?: string } | null;
       if (off) return;
-      if (!t?.token) { setState("ended"); return; }
+      // D-cloudrun3: a per-run browser comes up in up to 90 s; ask again without counting it as a failed try.
+      if (t?.state === "starting") { setState("starting"); timer = setTimeout(() => void connect(), 3000); return; }
+      if (!t?.token) { setEnd(t?.end ?? null); setState("ended"); return; }
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/browser/stream?token=${encodeURIComponent(t.token)}`);
       sock.current = ws;
       ws.onmessage = (ev) => {
@@ -117,7 +124,7 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
     <section className="bpane" aria-label={B.live}>
       <div className="bpane__bar">
         <span className="bpane__status" role="status" aria-live="polite">
-          {state === "connecting" ? B.connecting : state === "lost" ? B.lost : state === "ended" ? B.ended : mine ? `${B.youHaveIt}${until ? ` · ${Math.max(1, Math.ceil((until - now) / 60_000))} ${B.minLeft}` : ""}` : B.agentHasIt}
+          {state === "starting" ? B.starting : state === "ended" && end && END_WORDS[end] ? END_WORDS[end] : state === "connecting" ? B.connecting : state === "lost" ? B.lost : state === "ended" ? B.ended : mine ? `${B.youHaveIt}${until ? ` · ${Math.max(1, Math.ceil((until - now) / 60_000))} ${B.minLeft}` : ""}` : B.agentHasIt}
         </span>
         {live && state !== "ended" && (
           <button type="button" className={`btn btn--sm tpl-btn ${mine ? "btn--primary" : "btn--ghost"}`} disabled={state !== "live"} onClick={() => void toggle()}>
@@ -127,6 +134,11 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
         )}
       </div>
       {err && <p className="bpane__err" role="alert">{err}</p>}
+      {state === "ended" && (end === "not_started" || end === "dsc_handback") && (
+        usingMine
+          ? <p className="bpane__bar" role="status">{B.usingMyChrome}</p>
+          : <button type="button" className="btn btn--sm btn--primary" onClick={() => { setWhere("local"); setUsingMine(true); }}>{B.useMyChrome}</button>
+      )}
       <canvas
         ref={canvas}
         className={`bpane__canvas${input ? " is-mine" : ""}`}

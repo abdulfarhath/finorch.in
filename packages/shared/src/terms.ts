@@ -1534,6 +1534,16 @@ export const BROWSER_TERMS = {
   unavailable: "The browser is not available right now.",
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
+  /** D-cloudrun3: a per-run browser is coming up (up to 90 s). */
+  starting: "Starting the FINORCH browser…",
+  /** Why the live browser of this task stopped (runs.browser_end). */
+  endNotStarted: "The FINORCH browser did not start, so this task stopped. Nothing was done on any site. You can run it in your own Chrome.",
+  endIdle: "No one was watching while the task waited for you, so I paused it and closed the browser. Resume it to go on from the last saved step.",
+  endWallClock: "The task used the browser for its longest time, so I paused it. Resume it to go on from the last saved step.",
+  endLost: "The FINORCH browser stopped. The task is paused at its last saved step. Resume it to go on.",
+  endDsc: "Signing with your DSC needs your own computer. Continue this task in your Chrome.",
+  useMyChrome: "Use my Chrome",
+  usingMyChrome: "Your next task runs in your Chrome.",
 } as const;
 
 /** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */

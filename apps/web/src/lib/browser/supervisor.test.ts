@@ -4,13 +4,14 @@ import { test } from "node:test";
 import type { BrowserEnd } from "@orchesh/db";
 import type { Launcher } from "./launcher";
 import { HostLink, type LinkSocket } from "./link";
-import { END_GRACE_MS, NOT_STARTED_MS, Supervisor, type SupervisorDeps } from "./supervisor";
+import { END_GRACE_MS, IDLE_NO_VIEWER_MS, NOT_STARTED_MS, Supervisor, type SupervisorDeps, WALL_CLOCK_MS, decide } from "./supervisor";
 
 const RUN = "44444444-4444-4444-8444-444444444444";
 const s = { run_id: RUN, mode: "training" };
 
 function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boolean } = {}) {
   const log: string[] = [];
+  const clock = { now: 1_000_000, status: "running" as string | null, resumable: null as { userId: string; start: Record<string, unknown> } | null };
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const launcher: Launcher = {
     kind: o.kind ?? "ecs",
@@ -31,6 +32,8 @@ function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boo
     endTask: async (_u, t, why: BrowserEnd) => (log.push(`end:${t}:${why}`), true),
     failRun: async (_u, r, code) => void log.push(`fail:${r}:${code}`),
     pauseRun: async (_u, r, why) => void log.push(`pause:${r}:${why}`),
+    runStatus: async () => clock.status,
+    resumable: async () => clock.resumable,
     setTimer: (fn, ms) => {
       const t = { fn, ms, live: true };
       timers.push(t);
@@ -44,7 +47,7 @@ function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boo
     }
     await new Promise((r) => setImmediate(r));
   };
-  return { sup: new Supervisor(d), log, timers, fire };
+  return { sup: new Supervisor(d, () => clock.now), log, timers, fire, clock };
 }
 
 function link(taskId = "task-1") {
@@ -141,4 +144,82 @@ test("supervisor: the browser lost mid-run pauses the run at its last saved step
   await tick();
   await tick();
   assert.deepEqual(log.slice(-3), ["stop:ref-1:host_lost", "end:task-1:host_lost", `pause:${RUN}:host_lost`]);
+});
+
+// live-stop-rules
+test("stop rules (pure): run over, then the 45 min wall clock, then 5 min unwatched while it waits for the user", () => {
+  const base = { now: 0, startedAt: 0, status: "running" as string | null, watched: false, waitingSince: undefined as number | undefined, maxMs: WALL_CLOCK_MS, idleMs: IDLE_NO_VIEWER_MS };
+  assert.equal(WALL_CLOCK_MS, 45 * 60_000);
+  assert.equal(IDLE_NO_VIEWER_MS, 5 * 60_000);
+  assert.deepEqual(decide({ ...base, status: "done" }), { stop: "ended", pause: false });
+  assert.deepEqual(decide({ ...base, status: null }), { stop: "ended", pause: false }, "a run that is gone");
+  assert.deepEqual(decide({ ...base, now: WALL_CLOCK_MS }), { stop: "wall_clock", pause: true });
+  assert.deepEqual(decide({ ...base, now: WALL_CLOCK_MS, watched: true }), { stop: "wall_clock", pause: true }, "the wall clock holds even while watched");
+  assert.deepEqual(decide({ ...base, now: 10 }), { waitingSince: undefined }, "an agent at work is never idle");
+  assert.deepEqual(decide({ ...base, now: 10, status: "waiting_human" }), { waitingSince: 10 }, "waiting starts the idle clock");
+  assert.deepEqual(decide({ ...base, now: 10 + IDLE_NO_VIEWER_MS - 1, status: "waiting_human", waitingSince: 10 }), { waitingSince: 10 });
+  assert.deepEqual(decide({ ...base, now: 10 + IDLE_NO_VIEWER_MS, status: "waiting_human", waitingSince: 10 }), { stop: "idle_no_viewer", pause: true });
+  assert.deepEqual(decide({ ...base, now: 10 + IDLE_NO_VIEWER_MS, status: "waiting_human", waitingSince: 10, watched: true }), { waitingSince: undefined }, "a viewer resets it");
+  assert.deepEqual(decide({ ...base, now: IDLE_NO_VIEWER_MS, status: "paused", waitingSince: 0 }), { stop: "idle_no_viewer", pause: false }, "already paused: not paused again");
+});
+
+test("supervisor tick: unwatched while waiting for 5 min pauses the run, then stops its browser; a resume starts a new task", async () => {
+  const { sup, log, clock } = rig();
+  await sup.launch("user-a", s, { t: "start", run_id: RUN, mode: "training" });
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p;
+  clock.status = "waiting_human";
+  await sup.tick();
+  clock.now += IDLE_NO_VIEWER_MS - 1;
+  await sup.tick();
+  assert.ok(!log.some((l) => l.startsWith("pause:")));
+  const v = h.l.openViewer();
+  clock.now += 10;
+  await sup.tick();
+  v.close();
+  await sup.tick();
+  clock.now += IDLE_NO_VIEWER_MS;
+  await sup.tick();
+  assert.deepEqual(log.slice(-1), [`pause:${RUN}:idle_no_viewer`]);
+  assert.deepEqual(h.sent.at(-1), { t: "end", why: "idle_no_viewer" });
+  h.bye();
+  await tick();
+  assert.equal(sup.runs.size, 0);
+  assert.deepEqual(log.slice(-2), ["stop:ref-1:idle_no_viewer", "end:task-1:idle_no_viewer"]);
+  // Resume: only a run whose last browser a rule stopped gets a new one, with the same start message.
+  assert.equal(await sup.resumed(RUN), null);
+  clock.resumable = { userId: "user-a", start: { t: "start", run_id: RUN, mode: "training" } };
+  assert.deepEqual(await sup.resumed(RUN), { ok: true });
+  assert.equal(log.filter((l) => l.startsWith("launch:")).length, 2);
+  assert.equal(await sup.resumed(RUN), null, "never two browsers for one run");
+});
+
+test("supervisor tick: the wall clock pauses and stops even while watched; a run that ended stops its browser", async () => {
+  const { sup, log, clock } = rig();
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p;
+  h.l.openViewer();
+  clock.now += WALL_CLOCK_MS;
+  await sup.tick();
+  assert.deepEqual(log.slice(-1), [`pause:${RUN}:wall_clock`]);
+  assert.deepEqual(h.sent.at(-1), { t: "end", why: "wall_clock" });
+
+  const b = rig();
+  await b.sup.launch("user-a", s, {});
+  const h2 = link();
+  const p2 = b.sup.onLink(h2.l);
+  await tick();
+  h2.reply(1);
+  await p2;
+  b.clock.status = "done";
+  await b.sup.tick();
+  assert.deepEqual(h2.sent.at(-1), { t: "end", why: "ended" });
+  assert.ok(!b.log.some((l) => l.startsWith("pause:")));
 });

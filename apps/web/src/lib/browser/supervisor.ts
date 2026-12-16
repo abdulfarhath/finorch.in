@@ -15,6 +15,33 @@ export const NOT_STARTED_MS = 90_000;
 /** After `end`, the host has this long to say bye before its task is stopped from outside (the 30 s stop rule). */
 export const END_GRACE_MS = 20_000;
 
+/** No one watching while the run waits for the user this long: pause at the last saved step and stop the browser. */
+export const IDLE_NO_VIEWER_MS = 5 * 60_000;
+/** The hard wall clock of one live-browser task (BROWSER_RUN_MAX_MIN, default 45): pause and stop. */
+export const WALL_CLOCK_MS = 45 * 60_000;
+/** How often the rules are checked. */
+export const TICK_MS = 10_000;
+
+/** The statuses in which the run waits for the user (nothing moves until they act). */
+const WAITING = new Set(["waiting_human", "paused", "ready_to_submit", "needs_repair"]);
+const FINAL = new Set(["done", "failed", "stopped"]);
+
+export type Verdict = { stop: BrowserEnd; pause: boolean } | { waitingSince: number | undefined };
+
+/**
+ * The stop rules of a live browser that is up (pure). In order: the run is over or gone (stop within 30 s); the hard wall
+ * clock (pause, stop); no viewer for 5 minutes while the run waits for the user (pause, stop). A run that is already paused is
+ * not paused again.
+ */
+export function decide(o: { now: number; startedAt: number; status: string | null; watched: boolean; waitingSince: number | undefined; maxMs: number; idleMs: number }): Verdict {
+  if (o.status === null || FINAL.has(o.status)) return { stop: "ended", pause: false };
+  const pause = o.status !== "paused";
+  if (o.now - o.startedAt >= o.maxMs) return { stop: "wall_clock", pause };
+  if (!WAITING.has(o.status) || o.watched) return { waitingSince: undefined };
+  const since = o.waitingSince ?? o.now;
+  return o.now - since >= o.idleMs ? { stop: "idle_no_viewer", pause } : { waitingSince: since };
+}
+
 export const notSetUp = (): LiveResult => ({ ok: false, error: "The FINORCH browser is not set up on this server.", offerExtension: true });
 
 export interface SupervisorDeps {
@@ -29,6 +56,15 @@ export interface SupervisorDeps {
   failRun: (userId: string, runId: string, code: "browser_not_started") => Promise<void>;
   /** The browser went away mid-run: the run is paused at its last saved step (resume starts a new browser). */
   pauseRun: (userId: string, runId: string, why: BrowserEnd) => Promise<void>;
+  /** The run's status now (null: gone). */
+  runStatus: (userId: string, runId: string) => Promise<string | null>;
+  /**
+   * A run moved back to running / waiting: was its last live browser stopped by a rule (idle, wall clock, lost)? Then the
+   * owner and the start message to give a new task (it replays from the last saved step). Null otherwise.
+   */
+  resumable: (runId: string) => Promise<{ userId: string; start: Record<string, unknown> } | null>;
+  maxMs?: number;
+  idleMs?: number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   log?: (msg: string) => void;
 }
@@ -44,6 +80,8 @@ interface Entry {
   started: boolean;
   /** Set once the task is being stopped (why). */
   ending?: BrowserEnd;
+  /** Since when the run has waited for the user with no one watching. */
+  waitingSince?: number;
   timers: { cancel(): void }[];
 }
 
@@ -95,6 +133,13 @@ export class Supervisor {
     for (const t of e.timers.splice(0)) t.cancel();
   }
 
+  /** Where the run's browser is: coming up, up, or none here. */
+  stateOf(runId: string): "starting" | "live" | null {
+    const e = this.runs.get(runId);
+    if (!e || e.ending) return null;
+    return e.started ? "live" : "starting";
+  }
+
   /** The link of a run (for the viewer relay and takeover), when its browser is up. */
   linkOf(runId: string): HostLink | undefined {
     const e = this.runs.get(runId);
@@ -111,6 +156,34 @@ export class Supervisor {
       e.link.send({ t: "end", why });
       e.timers.push(this.timer(() => void this.finish(e, true), END_GRACE_MS));
     } else await this.finish(e, true);
+  }
+
+  /** The stop rules, for every browser that is up (called every TICK_MS). */
+  async tick(): Promise<void> {
+    for (const e of [...this.runs.values()]) {
+      if (!e.started || e.ending) continue;
+      const status = await this.d.runStatus(e.userId, e.runId).catch(() => undefined);
+      if (status === undefined || e.ending) continue;
+      const v = decide({
+        now: this.now(), startedAt: e.startedAt, status, watched: (e.link?.viewerCount ?? 0) > 0, waitingSince: e.waitingSince,
+        maxMs: this.d.maxMs ?? WALL_CLOCK_MS, idleMs: this.d.idleMs ?? IDLE_NO_VIEWER_MS,
+      });
+      if ("waitingSince" in v) {
+        e.waitingSince = v.waitingSince;
+        continue;
+      }
+      // Pause first (the run keeps its last saved step; resume starts a new browser), then stop the browser.
+      if (v.pause) await this.d.pauseRun(e.userId, e.runId, v.stop).catch(() => undefined);
+      await this.stop(e.runId, v.stop);
+    }
+  }
+
+  /** A paused live run was resumed: a new task replays it from its last saved step (never while one is up). */
+  async resumed(runId: string): Promise<LiveResult | null> {
+    if (this.runs.has(runId)) return null;
+    const r = await this.d.resumable(runId).catch(() => null);
+    if (!r) return null;
+    return this.launch(r.userId, { run_id: runId, mode: String(r.start.mode ?? "run") }, r.start);
   }
 
   private async notStarted(e: Entry): Promise<void> {

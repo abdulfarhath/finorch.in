@@ -11,15 +11,18 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import {
-  afterCommit, and, claimStartTicket, createBrowserTask, endBrowserTask, eq, extensionPairCodes, isNull, onRunEnd, revokeRunDevices, runs,
-  setTaskRef, transition, withUser,
+  afterCommit, and, browserTasks, claimStartTicket, createBrowserTask, endBrowserTask, eq, extensionPairCodes, isNull, isTerminal, lastBrowserTask, onRunEnd,
+  ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
 } from "@orchesh/db";
 import { startRefusal } from "./guards";
 import { hostConfig, httpHostClient } from "./host-client";
 import { dialUrlOf, launcherFromEnv } from "./launcher";
 import { handleHostUpgrade } from "./link";
 import { serverRuns } from "./registry";
-import { Supervisor, type SupervisorDeps } from "./supervisor";
+import { Supervisor, type SupervisorDeps, TICK_MS, WALL_CLOCK_MS } from "./supervisor";
+
+/** A stop rule ended the last browser of the run (not the run's own end): resume starts a new one. */
+const RESUMABLE_ENDS = new Set(["idle_no_viewer", "wall_clock", "host_lost"]);
 
 /** What the app hands the worker (ids, mode, page, title, palette: never a value, R2). */
 export interface LiveStart { run_id: string; mode: string; start_url?: string; title?: string; who?: string }
@@ -120,12 +123,35 @@ export const appSupervisorDeps = (): SupervisorDeps => ({
     const run = await withUser(await appDbOf(), userId, (tx) => controlRun(tx, { userId, actor: `system:${why}` }, runId, "pause"));
     runStatusChanged(run.id, run.status);
   },
+  runStatus: async (userId, runId) => withUser(await appDbOf(), userId, async (tx) => (await tx.select({ s: runs.status }).from(runs).where(eq(runs.id, runId)))[0]?.s ?? null),
+  resumable: async (runId) => {
+    const jobs = (await import("../db")).dbFor("JOBS_DATABASE_URL");
+    const [r] = await jobs.select({ userId: runs.userId, where: runs.where, status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+    if (!r || r.where !== "server" || isTerminal(r.status)) return null;
+    const t = await withUser(await appDbOf(), r.userId, (tx) => lastBrowserTask(tx, runId));
+    return t && t.status === "ended" && RESUMABLE_ENDS.has(t.endReason ?? "") ? { userId: r.userId, start: t.start as Record<string, unknown> } : null;
+  },
+  maxMs: (Number(process.env.BROWSER_RUN_MAX_MIN) > 0 ? Number(process.env.BROWSER_RUN_MAX_MIN) * 60_000 : WALL_CLOCK_MS),
   log: (m) => console.warn(m),
 });
 
 const gs = globalThis as unknown as { finorchSupervisor?: Supervisor };
 /** One supervisor per process (dev reloads share it). */
-export const supervisor = (): Supervisor => (gs.finorchSupervisor ??= new Supervisor(appSupervisorDeps()));
+export function supervisor(): Supervisor {
+  if (gs.finorchSupervisor) return gs.finorchSupervisor;
+  const sup = (gs.finorchSupervisor = new Supervisor(appSupervisorDeps()));
+  // A new process holds no link: a task left open by the last one is over (its host saw the link drop and exited).
+  // shortcut: one web process owns every link; a second process would end the first one's tasks here — upgrade: a process id on browser_tasks, reap only its own, and relay links across processes.
+  void import("../db").then(({ dbFor }) => dbFor("JOBS_DATABASE_URL").update(browserTasks)
+    .set({ status: "ended", endReason: "host_lost", endedAt: new Date() }).where(ne(browserTasks.status, "ended"))).catch(() => undefined);
+  // The stop rules (idle with no viewer, wall clock, run over) every TICK_MS.
+  setInterval(() => void sup.tick().catch(() => undefined), TICK_MS).unref();
+  // A paused live run resumed by the user: a new browser replays it from the last saved step.
+  void import("../runs").then(({ onRunStatus }) => onRunStatus((runId, status) => {
+    if (status === "running" || status === "waiting_human") void sup.resumed(runId).catch(() => undefined);
+  }));
+  return sup;
+}
 
 /** server.ts: the host's dial-home upgrade (only when this server starts per-run browsers). */
 export function hostLinkUpgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -173,3 +199,6 @@ if (!g.finorchLiveEndHook) {
     if (!afterCommit(go)) setTimeout(go, 0).unref();
   });
 }
+
+// Per-run browsers: the supervisor (its stop rules and its resume listener) runs from boot.
+if (liveMode() === "per_run") supervisor();
