@@ -41,11 +41,11 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS, NEVER_STUCK_TERMS,
 } from "@orchesh/shared";
-import { secretNameFor, usernameNameFor } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, secretNameFor, usernameNameFor } from "@orchesh/shared";
 import type { FailureRule, SkillRules } from "@orchesh/shared";
 import type { RunValueRow } from "@orchesh/db";
 import { RuleStopError, endByRule, ruleStopFor } from "./rule-stop";
-import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
+import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode, type SetupOpts } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { CHECK_POLL_MS, checkFailedMessage, checkVerdict, missingWords } from "./check-rules";
 import { finalCheck } from "./final-check";
@@ -493,7 +493,7 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
  * Values never appear in `reason`. CORE2-5 (A1): a changed page (PAGE_CHANGED) is not a pause: the run goes to
  * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
-async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN" = "UNKNOWN", o: { runCap?: boolean } = {}) {
+async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN" = "UNKNOWN", o: SetupOpts = {}) {
   if (waitKind(code) === "setup") return setupWait(st, reason, extra, code, o);
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
@@ -514,7 +514,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
  * CORE2-5 phase 2 (SPEC-5 A1): token cap and site rule are not a pause: the run waits for the user (waiting_human,
  * gate SETUP) and its chat says what to fix; continue on the card goes on (the step is tried again).
  */
-async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: PauseCode, o: { runCap?: boolean }) {
+async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: PauseCode, o: SetupOpts) {
   const status = await tx(st, async (t) => {
     if (extra) await extra(t);
     // D-core2-5g: the marker says the cause (a fix in Settings ends only its own cause); no recipe step has it, so
@@ -1365,6 +1365,10 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
     return pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
       rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
   }
+  if (cap === "no_credit") { // D-r15: the AI account has no credit: the run waits for it (not a repair, not a hand-off)
+    return pauseRun(st, AI_CREDIT_TERMS.run, (t) =>
+      rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "KEY_FAILED", { credit: true });
+  }
   // Prepare mode only looks (no AI repair was asked, nothing is saved): the owner does this step; no repair flag.
   if (readOnly) {
     return handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" } });
@@ -1496,6 +1500,12 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
     // D-rev23: no usable API key: the same SETUP wait as training (KEY_FAILED), so adding a key lets the run go on.
     await pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
       rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
+    return true;
+  }
+  if (cap === "no_credit") {
+    // D-r15: the AI account has no credit left: the same SETUP wait (cause ~setup:credit); adding credit + done goes on.
+    await pauseRun(st, AI_CREDIT_TERMS.run, (t) =>
+      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "KEY_FAILED", { credit: true });
     return true;
   }
   // L2 (M1): only now, after every pause / halt / gate / missing-data / AI-cap exit: a miss of the element itself counts.

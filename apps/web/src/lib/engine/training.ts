@@ -90,7 +90,7 @@ import {
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { waitingWhat } from "@/components/templates/waiting";
-import { setupLines, setupStep, waitKind } from "./wait-kind";
+import { setupLines, setupStep, waitKind, type SetupOpts } from "./wait-kind";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, knownPageLook, snapFailStep } from "./snap-fail";
@@ -122,7 +122,7 @@ import { pickSendControl } from "./send-pick";
 import { approveTargetOf, isChoiceControl } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
-import { zRecipe, type ExtractionMap } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, zRecipe, type ExtractionMap } from "@orchesh/shared";
 import { bindHash, chatOfRun, loadVerifiedSkill, notePmValue, runValueTags } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
@@ -731,6 +731,7 @@ async function advance(l: Live): Promise<void> {
         return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: res.code === "cap_run" });
       }
       if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED");
+      if (res.code === "no_credit") return creditStop(l); // D-r15: not a failed try; the run waits for credit
       if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
       await failTry(l, `The AI answer could not be used (${res.code}).`);
       continue;
@@ -1190,6 +1191,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
           l.doneAct = undefined;
         }
         const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc, dropStands(l, cur.tr), answered), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+        if (fin.reason === "no_credit") { await creditStop(l); return "done"; } // D-r15: the check could not run; not a refused DONE
         if (fin.happened !== "yes") {
           // Live runs 5 and 6 (gh-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
           // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
@@ -1521,6 +1523,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
       return pauseWith(l, e.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: e.code === "cap_run" }).then(() => "done" as const);
     }
     if (e?.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED").then(() => "done" as const);
+    if (e?.code === "no_credit") return creditStop(l).then(() => "done" as const); // D-r15
     await failTry(l, `"${intent}": no table or list could be read on this page (${r.why}).`);
     return "again";
   }
@@ -3806,7 +3809,16 @@ async function siteRefused(l: Live, r: SiteRefusal): Promise<void> {
   return pauseWith(l, r.message, "UNKNOWN");
 }
 
-async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN", o: { runCap?: boolean } = {}) {
+/**
+ * D-r15 (live run 14): the AI account has no credit left. Not a failed try and not a site error: the run waits at a SETUP gate
+ * (cause `~setup:credit`, the chat's reason AI_CREDIT_TERMS.stopFact) until the owner adds credit and presses done.
+ */
+function creditStop(l: Live): Promise<void> {
+  console.log(`training: run ${l.runId} stopped: the AI account has no credit left`);
+  return pauseWith(l, AI_CREDIT_TERMS.run, "KEY_FAILED", { credit: true });
+}
+
+async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN", o: SetupOpts = {}) {
   await db(l, async (t) => {
     if (waitKind(code) === "setup") {
       // CORE2-5 phase 2 (SPEC-5 A1): token cap / no key, a site rule, a page FINORCH could not open: the run waits

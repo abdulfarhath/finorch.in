@@ -277,6 +277,7 @@ export const result = withFacts(
 export const ErrorCode = z.enum([
   "KEY_FAILED", "LIMIT_REACHED", "PAGE_CHANGED", "PORTAL_DOWN", "RULE_STOP",
   "SIGNATURE_INVALID", "CONNECTION_EXPIRED", "TIMEOUT", "UNKNOWN",
+  "NO_CREDIT", // D-r15: the AI account that holds the key has no credit left
 ]);
 export const error = withFacts(
   z.strictObject({

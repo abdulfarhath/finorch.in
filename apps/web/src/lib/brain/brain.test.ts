@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AiError, scanPii } from "@orchesh/ai-proxy";
 import { loadPrompt, render } from "@orchesh/ai-proxy";
+import { CONTROL_TERMS } from "@orchesh/shared";
 import { controllerText } from "../controller/brain-context";
 import { INTENT_NAMES, type IntentName } from "../controller/intent";
 import { deriveState } from "../controller/state";
@@ -264,6 +265,16 @@ test("model error on a first order: it still starts with the user's own words (t
   assert.equal(await turn("msg hi to chinnu on whatsapp", no.d, { controller: "x", allowed: ["question"] }), null);
   const sec = deps(null, new AiError("api", "down"), { first: true });
   assert.equal(await turn(`otp is ${OTP}`, sec.d), null);
+});
+
+test("D-r15: no credit on a first order: nothing starts (the router would fail the same way); the plain no-credit line is the reply", async () => {
+  const { d, log } = deps(null, new AiError("no_credit", "credit balance is too low"), { first: true });
+  let code: string | undefined;
+  assert.equal(await turn("msg hi to chinnu on whatsapp", { ...d, onThinkFail: (c) => { code = c; } }), null);
+  assert.equal(code, "no_credit");
+  assert.deepEqual(log.hands, []);
+  assert.match(CONTROL_TERMS.thinkFailed.no_credit!, /no credit left/);
+  assert.doesNotMatch(CONTROL_TERMS.thinkFailed.no_credit!, /\[|later/i, "no code tag, no 'try again later'");
 });
 
 test("model error with no open run and not a first order: null too (no canned idle line in the brain)", async () => {

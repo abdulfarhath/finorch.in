@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answerChips, calmText, classifyProblem, problemOf, stepView, triedOf } from "./calm.ts";
-import { NEVER_STUCK_TERMS as N } from "./terms.ts";
+import { AI_CREDIT_TERMS, NEVER_STUCK_TERMS as N } from "./terms.ts";
+
+/** The SETUP card's lines (apps/web wait-kind.ts setupLines): the lead, then the reason. */
+const setupWords = (reason: string) => ["Waiting for you: fix this, then press done.", reason];
 
 // ── problem kinds → card content ────────────────────────────────────────────────────────────────────────────────
 
@@ -71,6 +74,21 @@ test("key, limit and site rule (setup waits): Settings first, then try again", (
   const rule = problemOf({ lines: ["your site rule for mail.example.com is stop, so FINORCH does not open it."] });
   assert.equal(rule.kind, "rule");
   assert.deepEqual(rule.next, ["rules", "retry", "stop"]);
+});
+
+// D-r15 (live run 14): the AI account had no credit; the chat showed "[UNKNOWN] The AI service refused the request. Try again later."
+test("D-r15: no credit: its own calm title and hint; never fix key or try again (waiting does not help)", () => {
+  const wait = problemOf({ lines: setupWords(AI_CREDIT_TERMS.run), stepNo: 0 });
+  assert.equal(wait.kind, "credit");
+  assert.equal(wait.title, "The AI account has no credit left");
+  assert.match(wait.hint!, /Add credit to the Anthropic account/);
+  assert.deepEqual(wait.next, ["done", "stop"], "done = I added credit: the run looks again");
+  const card = problemOf({ where: "error", code: "NO_CREDIT", lines: [AI_CREDIT_TERMS.chat], hasRun: false, canRetry: false });
+  assert.equal(card.kind, "credit");
+  assert.match(card.hint!, /Add credit/, "the one thing that helps is said on the error card too");
+  assert.deepEqual(card.next, []);
+  assert.equal(classifyProblem("Your credit balance is too low", "KEY_FAILED"), "credit", "the words beat the KEY_FAILED code");
+  for (const w of Object.values(AI_CREDIT_TERMS)) assert.doesNotMatch(w, /\[[A-Z_]+\]|later/, "no code tag, no 'try again later'");
 });
 
 test("error cards: the code decides; one main button (fix key, else resume, else try again)", () => {

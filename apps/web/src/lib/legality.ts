@@ -12,7 +12,7 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { AiError, call, scanPii, scrubPageText } from "@orchesh/ai-proxy";
 import { isNull, rules, sql, type Tx } from "@orchesh/db";
-import { zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
 import type { CheckSiteForm } from "../app/(app)/settings/rules/schema";
 import { heldStart } from "./held-start";
 import { auditAs } from "./audit";
@@ -370,6 +370,7 @@ const AI_ERROR: Record<AiError["code"], string> = {
   invalid_output: "The AI answer did not match the rule format. No rule was proposed. Try again.",
   api: "The AI service did not answer. Try again in a moment.",
   api_rejected: "The AI service rejected the request. No rule was proposed. Try again later or check the model in Settings.",
+  no_credit: AI_CREDIT_TERMS.chat, // D-r15
 };
 
 type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict } | { ok: false; error: string };

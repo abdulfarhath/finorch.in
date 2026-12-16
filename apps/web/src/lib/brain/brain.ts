@@ -119,17 +119,21 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   const vars = { ...brainVars({ ...facts, gave }, message, isValue), controller: view.controller };
 
   let thought: { out: BrainOut; tok: number } | null = null;
+  let noCredit = false;
   try {
     thought = await deps.think(vars, view.allowed);
   } catch (e) {
     if (!(e instanceof AiError)) throw e;
+    noCredit = e.code === "no_credit";
     deps.onThinkFail?.(e.code);
   }
   // D-rev10 (review bug 5): a reply that asks for a password / OTP / PIN / code in the chat is dropped with its tools.
   if (thought && outAsksForSecret(thought.out)) thought = null;
   if (!thought) {
     // No answer from the model: a first order still starts with the user's own words (today's path), so the user is not stuck.
-    if (first && !secret && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars, tools: [], chips: [] };
+    // D-r15 (live run 14): not when the AI account has no credit: every later call fails the same way (the router's two
+    // calls showed "[UNKNOWN] ... Try again later"); the one plain no-credit line is the answer (CONTROL_TERMS.thinkFailed).
+    if (first && !secret && !noCredit && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars, tools: [], chips: [] };
     return null;
   }
   const { out, tok } = thought;

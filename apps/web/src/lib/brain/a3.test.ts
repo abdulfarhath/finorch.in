@@ -70,6 +70,10 @@ test("live run 8: a SETUP wait for a page that did not load says so, never 'a sa
   assert.match(open, /No safety rule stopped it/);
   assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:key" } })!, /AI key/);
   assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:cap" } })!, /use limit/);
+  // D-r15: no credit: its own true line, never "I do not know why", never the key line.
+  const credit = stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:credit" } })!;
+  assert.match(credit, /no credit left/);
+  assert.doesNotMatch(credit, /AI key does not work|do not know/);
   assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:rule" } })!, /gate waits/, "a site rule stays the rule line");
   assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP" } })!, /gate waits/, "no marker: as before");
 });

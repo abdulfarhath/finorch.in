@@ -8,7 +8,7 @@
  */
 import { AiError, type AiErrorCode } from "@orchesh/ai-proxy";
 import { agents, and, eq, isNotNull, isNull, skills, sql, subagents, aiUsage, type Tx } from "@orchesh/db";
-import { zAiPurpose } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, zAiPurpose } from "@orchesh/shared";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import type * as S from "@/components/templates/schemas";
 import { showCard } from "./cards/show-card";
@@ -57,6 +57,8 @@ function aiErrorCard(code: AiErrorCode): TemplateCardValue {
     invalid_output: ["UNKNOWN", "FINORCH could not place this order. Try other words.", true],
     api: ["TIMEOUT", "The AI service did not answer. Try again in a moment.", true],
     api_rejected: ["UNKNOWN", "The AI service refused the request. Try again later.", true],
+    // D-r15 (live run 14): not "refused, try again later": waiting does not help, the owner adds credit.
+    no_credit: ["NO_CREDIT", AI_CREDIT_TERMS.chat, false],
   };
   const [c, msg, retry] = m[code];
   return errorCard(c, msg, { canRetry: retry });

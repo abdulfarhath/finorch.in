@@ -2,7 +2,7 @@
 // could not open wait for the user (waiting_human + gate SETUP); page changed needs repair; the rest stay paused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixedBy, limitFixes, setupStep, setupLines, waitKind } from "./wait-kind.ts";
+import { fixedBy, isSetupStep, limitFixes, setupStep, setupLines, waitKind } from "./wait-kind.ts";
 
 test("A1: token cap, no key, site rule and could not open are a SETUP wait (waiting_human), not paused", () => {
   for (const c of ["LIMIT_REACHED", "KEY_FAILED", "RULE_STOP", "OPEN_FAILED"] as const) assert.equal(waitKind(c), "setup", c);
@@ -33,6 +33,14 @@ test("D-core2-5g: each A1 cause marks its SETUP gate; a plain pause has no marke
   assert.equal(setupStep("UNKNOWN"), null);
   assert.equal(setupStep("PAGE_CHANGED"), null);
   for (const c of ["KEY_FAILED", "LIMIT_REACHED", "RULE_STOP", "OPEN_FAILED"] as const) assert.ok(!setupStep(c)!.startsWith("~hold:"), "never a browser hold");
+});
+
+test("D-r15: no credit is its own SETUP cause (~setup:credit): a key test in Settings does not end it, done does", () => {
+  assert.equal(setupStep("KEY_FAILED", { credit: true }), "~setup:credit");
+  assert.equal(waitKind("KEY_FAILED"), "setup", "a wait for the user, not a site error or a plain pause");
+  assert.equal(isSetupStep("~setup:credit"), true);
+  assert.equal(fixedBy("key", "SETUP", "~setup:credit"), false);
+  assert.equal(fixedBy("limit", "SETUP", "~setup:credit"), false);
 });
 
 test("D-core2-5g: a key fixes only a key wait; a raised limit fixes only a monthly-limit wait", () => {

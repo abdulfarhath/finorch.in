@@ -1320,6 +1320,17 @@ export const EXTRACT_TERMS = {
   startedLate: "The first pages could not be read again after the connection dropped; this file starts later.",
 } as const;
 
+/**
+ * D-r15 (live run 14): the AI account that holds this app's key has no credit left (call.ts `no_credit`). Plain and calm:
+ * no code tag, no "try again later" (waiting does not help; the owner adds credit). `run` ends with the run card's own
+ * button word; `stopFact` is the chat's reason line for a run that waits on it.
+ */
+export const AI_CREDIT_TERMS = {
+  chat: "The AI account has no credit left, so I cannot work right now. Add credit to the Anthropic account that holds this app's key, then try again.",
+  run: "The AI account has no credit left, so I cannot work right now. Add credit to the Anthropic account that holds this app's key, then press done.",
+  stopFact: "Why it stopped: the AI account has no credit left. The user adds credit to the Anthropic account that holds this app's key, then presses done. Trying again before that does not help.",
+} as const;
+
 export const CONTROL_TERMS = {
   /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
   whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
@@ -1337,6 +1348,7 @@ export const CONTROL_TERMS = {
     no_key: "I have no AI key to use. Add one in Settings.",
     api: "The AI service did not answer. Say it again in a moment.",
     api_rejected: "The AI service refused my request. Check your key in Settings.",
+    no_credit: AI_CREDIT_TERMS.chat,
     invalid_output: "The AI service gave me an answer I could not use. Say it again.",
     pii_blocked: "I did not send that to the AI: it looks like personal data.",
     other: "I could not think about that just now. Say it again in a moment.",
@@ -1819,6 +1831,7 @@ export const CALM_TERMS = {
     blocked: (site: string) => `I could not open ${site}`,
     bot_check: (site: string) => `${site} wants a human check`,
     key: "Your API key did not work",
+    credit: "The AI account has no credit left",
     limit: "Monthly token limit reached",
     timeout: "The page did not answer",
     no_extension: "The extension did not answer",
@@ -1837,6 +1850,7 @@ export const CALM_TERMS = {
     bot_check: (site: string) => `Do the check in the ${site} tab, then press done.`,
     fix: "Fix it, then press done.",
     key: "Fix the key in Settings, then press done.",
+    credit: "Add credit to the Anthropic account that holds this app's key, then press done.",
     limit: "Raise the limit in Settings, then press done.",
     rule: "Change the site rule, then press done.",
     no_extension: "Check that the extension is on, then press done.",

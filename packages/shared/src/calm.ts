@@ -17,7 +17,7 @@ import { CALM_TERMS as C } from "./terms.ts";
 // ── problem card ────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ProblemKind =
-  | "stuck" | "no_change" | "blocked" | "bot_check" | "key" | "limit" | "timeout" | "no_extension"
+  | "stuck" | "no_change" | "blocked" | "bot_check" | "key" | "credit" | "limit" | "timeout" | "no_extension"
   | "page_changed" | "site_down" | "rule" | "integrity" | "connection" | "unknown";
 
 /**
@@ -63,12 +63,14 @@ export type ProblemInput = {
 };
 
 const CODE_KIND: Record<string, ProblemKind> = {
-  KEY_FAILED: "key", LIMIT_REACHED: "limit", RULE_STOP: "rule", SIGNATURE_INVALID: "integrity",
+  KEY_FAILED: "key", NO_CREDIT: "credit", LIMIT_REACHED: "limit", RULE_STOP: "rule", SIGNATURE_INVALID: "integrity",
   CONNECTION_EXPIRED: "connection", PORTAL_DOWN: "site_down", TIMEOUT: "timeout", PAGE_CHANGED: "page_changed",
 };
 
 /** The kind of a problem, from the error code first, then from the card's own words. */
 export function classifyProblem(text: string, code?: string): ProblemKind {
+  // D-r15: a run that waits because the AI account has no credit (its SETUP wait has code KEY_FAILED): never "fix key".
+  if (/\bno credit left\b|\bcredit balance\b/i.test(text)) return "credit";
   const byCode = code ? CODE_KIND[code] : undefined;
   if (byCode && byCode !== "page_changed" && byCode !== "timeout") return byCode;
   const t = text.toLowerCase();
@@ -138,6 +140,7 @@ function titleOf(kind: ProblemKind, text: string, i: ProblemInput): string {
 
 function hintOf(kind: ProblemKind, i: ProblemInput): string | null {
   const site = (i.site || "site").replace(/^the /, "");
+  if (kind === "credit") return C.hint.credit; // D-r15: the one thing that helps, also on an error card
   if (i.where === "error") return null;
   switch (kind) {
     case "key": return C.hint.key;
@@ -157,6 +160,8 @@ function nextOf(kind: ProblemKind, i: ProblemInput): ProblemNext[] {
   const stop: ProblemNext[] = run && !i.stopped ? ["stop"] : [];
   if (i.where === "error") {
     // The error card's own rules (M4 W2): the key fix, else resume a paused run, else try again; one main button.
+    // D-r15: no credit: nothing in FINORCH fixes it, so no key fix and no retry button (waiting does not help).
+    if (kind === "credit") return [...(run && i.paused ? ["resume" as const] : []), ...stop];
     const main: ProblemNext[] = kind === "key" || i.code === "KEY_FAILED" ? ["fix_key"]
       : run && i.paused ? ["resume"]
       : run && i.canRetry ? ["retry"] : [];
@@ -171,6 +176,7 @@ function nextOf(kind: ProblemKind, i: ProblemInput): ProblemNext[] {
   const step = (i.stepNo ?? 0) > 0;
   switch (kind) {
     case "key": return ["fix_key", "retry", ...stop];
+    case "credit": return ["done", ...stop]; // D-r15: done = "I added credit": the run looks again
     case "limit": return ["settings", "retry", ...stop];
     case "rule": return ["rules", "retry", ...stop];
     case "bot_check": return ["done", "self", ...stop];

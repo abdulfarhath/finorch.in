@@ -25,12 +25,16 @@ export function setupLines(reason: string): string[] {
   return ["Waiting for you: fix this, then press done.", ...out].slice(0, 6);
 }
 
+/** `runCap`: the run's own token cap (not the monthly limit). `credit` (D-r15): the AI account has no credit left. */
+export type SetupOpts = { runCap?: boolean; credit?: boolean };
+
 /**
  * D-core2-5g: the cause of a SETUP wait, kept in its gate's step id (no recipe step has it, like `~hold:`; a marker is
  * read as "no step" by the replay's continue). null: not a SETUP wait.
  */
-export function setupStep(code: PauseCode, o: { runCap?: boolean } = {}): string | null {
-  if (code === "KEY_FAILED") return "~setup:key";
+export function setupStep(code: PauseCode, o: SetupOpts = {}): string | null {
+  // D-r15: the AI account has no credit (the key itself works): its own cause, so a key test in Settings does not end it.
+  if (code === "KEY_FAILED") return o.credit ? "~setup:credit" : "~setup:key";
   if (code === "LIMIT_REACHED") return o.runCap ? "~setup:cap" : "~setup:limit";
   if (code === "RULE_STOP") return "~setup:rule";
   if (code === "OPEN_FAILED") return "~setup:open";
