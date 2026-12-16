@@ -47,6 +47,17 @@ test("0048 (D-cloudrun10): redial tokens are owned, secured, go with their task,
   assert.ok(journal.entries.some((e) => e.tag === "0048_browser_redial"));
 });
 
+test("0049 (D-cloudrun11): a task's owner process and its heartbeat; open tasks indexed by heartbeat", () => {
+  const sql = mig("0049_browser_task_owner.sql");
+  assert.match(sql, /ALTER TABLE "browser_tasks" ADD COLUMN "owner" text;/);
+  assert.match(sql, /ALTER TABLE "browser_tasks" ADD COLUMN "owner_seen_at" timestamp with time zone;/);
+  assert.match(sql, /CHECK \("owner" IS NULL OR char_length\("owner"\) BETWEEN 1 AND 64\)/);
+  assert.match(sql, /CREATE INDEX "browser_tasks_owner_idx" ON "browser_tasks" \("owner_seen_at"\) WHERE "status" <> 'ended'/);
+  assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
+  const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
+  assert.ok(journal.entries.some((e) => e.tag === "0049_browser_task_owner"));
+});
+
 // shortcut: the single-use rules are checked on a pg-proxy fake that applies the WHERE of each UPDATE, not on a real Postgres — upgrade: run against a throwaway migrated database as the app role
 type Row = Record<string, unknown>;
 function fakeDb() {

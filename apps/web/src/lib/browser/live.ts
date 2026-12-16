@@ -12,8 +12,9 @@ import { blobStoreFromEnv, keyProviderFromEnv } from "@orchesh/vault";
 import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import {
-  afterCommit, and, browserTasks, claimRedialToken, claimStartTicket, createBrowserTask, dropOtherRedialTokens, endBrowserTask, eq, extensionPairCodes,
-  isNull, isTerminal, issueRedialToken, lastBrowserTask, onRunEnd, meterBrowserTask, ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
+  afterCommit, and, claimRedialToken, claimStartTicket, createBrowserTask, dropOtherRedialTokens, endBrowserTask, endOwnedTasks, eq, extensionPairCodes,
+  heartbeatTasks, isNull, isTerminal, issueRedialToken, lastBrowserTask, onRunEnd, meterBrowserTask, openTaskOfRun, reapStaleTasks, revokeRunDevices, runs,
+  setTaskRef, taskOwnerOf, transition, withUser,
 } from "@orchesh/db";
 import { startRefusal } from "./guards";
 import { hostConfig, httpHostClient } from "./host-client";
@@ -23,7 +24,9 @@ import { onBrowserMinutes } from "./metering";
 import { sealedStateStore, type StateStore } from "./storage-state";
 import { taskSettingsOf } from "./task-settings";
 import { serverRuns } from "./registry";
-import { Supervisor, type SupervisorDeps, TICK_MS, WALL_CLOCK_MS } from "./supervisor";
+import { pgBus } from "./relay";
+import { HEARTBEAT_MS, OWNER_STALE_MS, Supervisor, type SupervisorDeps, TICK_MS, WALL_CLOCK_MS } from "./supervisor";
+import { randomUUID } from "node:crypto";
 
 /** A stop rule ended the last browser of the run (not the run's own end): resume starts a new one. */
 const RESUMABLE_ENDS = new Set(["idle_no_viewer", "wall_clock", "host_lost"]);
@@ -105,6 +108,16 @@ const appDeps = (): LiveDeps => ({
 // ── per run (D-cloudrun3) ────────────────────────────────────────────────────
 
 const appDbOf = async () => (await import("../db")).appDb();
+const jobsDbOf = async () => (await import("../db")).dbFor("JOBS_DATABASE_URL");
+
+/**
+ * D-cloudrun11: this web process's id on browser_tasks.owner. FINORCH_PROCESS_ID when set (a stable name per container: at
+ * boot it ends its own old tasks that cannot come back), else a random id for this boot (it owns nothing at boot).
+ */
+export function processIdFrom(env: Record<string, string | undefined> = process.env): string {
+  const v = env.FINORCH_PROCESS_ID;
+  return v && /^[A-Za-z0-9._-]{1,64}$/.test(v) ? v : randomUUID();
+}
 
 /** "Stay signed in" storage: the vault key seals, the blob store keeps (S3 in production). Null when the vault is not set up. */
 export function stateStore(): StateStore | null {
@@ -116,10 +129,11 @@ export function stateStore(): StateStore | null {
 }
 
 /** The supervisor's database and run moves, as this app does them (RLS: each under the run's own user). */
-export const appSupervisorDeps = (): SupervisorDeps => ({
+export const appSupervisorDeps = (pid = processIdFrom()): SupervisorDeps => ({
+  processId: pid,
   launcher: () => launcherFromEnv(),
   dialUrl: () => dialUrlOf(),
-  createTask: async (userId, runId, launcher, start) => withUser(await appDbOf(), userId, (tx) => createBrowserTask(tx, { userId, runId, launcher, start })),
+  createTask: async (userId, runId, launcher, start) => withUser(await appDbOf(), userId, (tx) => createBrowserTask(tx, { userId, runId, launcher, start, owner: pid })),
   setRef: async (userId, taskId, ref) => withUser(await appDbOf(), userId, (tx) => setTaskRef(tx, taskId, ref)),
   markServer: (runId, userId) => serverRuns.mark(runId, userId, true),
   pairCode: createRunPairCode,
@@ -153,6 +167,13 @@ export const appSupervisorDeps = (): SupervisorDeps => ({
   saveState: async (userId, site, cookies) => void (await stateStore()?.save(userId, site, cookies)),
   issueRedial: async (userId, taskId, ttlMs) => withUser(await appDbOf(), userId, (tx) => issueRedialToken(tx, { userId, taskId, ttlMs })),
   dropOtherRedials: async (userId, taskId, keepId) => withUser(await appDbOf(), userId, (tx) => dropOtherRedialTokens(tx, { taskId, keepId })),
+  // D-cloudrun11: the other web processes (LISTEN/NOTIFY on the jobs pool; one held connection, only once something is relayed).
+  bus: pgBus(async () => (await jobsDbOf()).$client, (m) => console.warn(m)),
+  taskOwner: async (taskId) => taskOwnerOf(await jobsDbOf(), taskId),
+  openTask: async (runId) => openTaskOfRun(await jobsDbOf(), runId),
+  heartbeat: async (taskIds) => heartbeatTasks(await jobsDbOf(), { owner: pid, taskIds }),
+  reapStale: async () => reapStaleTasks(await jobsDbOf(), { staleMs: OWNER_STALE_MS }),
+  endOwnedAtBoot: async () => endOwnedTasks(await jobsDbOf(), { owner: pid }),
   maxMs: (Number(process.env.BROWSER_RUN_MAX_MIN) > 0 ? Number(process.env.BROWSER_RUN_MAX_MIN) * 60_000 : WALL_CLOCK_MS),
   log: (m) => console.warn(m),
 });
@@ -162,10 +183,12 @@ const gs = globalThis as unknown as { finorchSupervisor?: Supervisor };
 export function supervisor(): Supervisor {
   if (gs.finorchSupervisor) return gs.finorchSupervisor;
   const sup = (gs.finorchSupervisor = new Supervisor(appSupervisorDeps()));
-  // A new process holds no link: a task left open by the last one is over (its host saw the link drop and exited).
-  // shortcut: one web process owns every link; a second process would end the first one's tasks here — upgrade: a process id on browser_tasks, reap only its own, and relay links across processes.
-  void import("../db").then(({ dbFor }) => dbFor("JOBS_DATABASE_URL").update(browserTasks)
-    .set({ status: "ended", endReason: "host_lost", endedAt: new Date() }).where(ne(browserTasks.status, "ended"))).catch(() => undefined);
+  // D-cloudrun11: at boot this process ends only its own old tasks that cannot come back (a stable FINORCH_PROCESS_ID; a random
+  // id owns none). Another process's tasks are left alone: their owner beats for them, or the stale reap ends them (once) and
+  // pauses their runs. A host whose process went away dials again and the process it reaches adopts the task.
+  void sup.boot().catch(() => undefined);
+  setInterval(() => void sup.beat().catch(() => undefined), HEARTBEAT_MS).unref();
+  setInterval(() => void sup.reap().catch(() => undefined), TICK_MS).unref();
   // The stop rules (idle with no viewer, wall clock, run over) every TICK_MS.
   setInterval(() => void sup.tick().catch(() => undefined), TICK_MS).unref();
   // A paused live run resumed by the user: a new browser replays it from the last saved step.
@@ -184,9 +207,10 @@ export function hostLinkUpgrade(wss: WebSocketServer, req: IncomingMessage, sock
   }
   void handleHostUpgrade(wss, req, socket, head, {
     // The ticket is claimed with the jobs role: the host is no user. The claimed row names the user and the run.
-    claim: async (ticket) => claimStartTicket((await import("../db")).dbFor("JOBS_DATABASE_URL"), { ticket }),
+    // D-cloudrun11: the process that takes the link owns the task (it may not be the one that launched it).
+    claim: async (ticket) => claimStartTicket(await jobsDbOf(), { ticket, owner: supervisor().pid }),
     // D-cloudrun10: a host whose link dropped dials again with its redial token (single use, the task must still be live).
-    redial: async (token) => claimRedialToken((await import("../db")).dbFor("JOBS_DATABASE_URL"), { token }),
+    redial: async (token) => claimRedialToken(await jobsDbOf(), { token, owner: supervisor().pid }),
     onLink: (link, again) => void (again ? supervisor().onRelink(link) : supervisor().onLink(link)).catch(() => link.close(1011, "start failed")),
   });
 }
@@ -206,7 +230,7 @@ export async function endLive(runId: string): Promise<void> {
   const ids = await withUser((await import("../db")).appDb(), r.userId, (tx) => revokeRunDevices(tx, runId));
   for (const id of ids) deviceRevoked(id);
   const mode = liveMode();
-  if (mode === "per_run") await supervisor().stop(runId, "ended");
+  if (mode === "per_run") await supervisor().stopAnywhere(runId, "ended"); // D-cloudrun11: the owner may be another process
   if (mode === "shared") {
     const cfg = hostConfig();
     if (cfg) await httpHostClient(cfg).end({ userId: r.userId, runId }).catch(() => undefined);
@@ -220,7 +244,7 @@ export async function endLive(runId: string): Promise<void> {
  */
 export async function handToMyChrome(userId: string, runId: string): Promise<void> {
   const mode = liveMode();
-  if (mode === "per_run") await supervisor().stop(runId, "dsc_handback");
+  if (mode === "per_run") await supervisor().stopAnywhere(runId, "dsc_handback");
   else if (mode === "shared") {
     const cfg = hostConfig();
     if (cfg) await httpHostClient(cfg).end({ userId, runId }).catch(() => undefined);

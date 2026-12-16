@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   const mode = liveMode();
   if (!run.success || mode === "off" || !(await serverRuns.isServer(run.data, user.id))) return Response.json({ where: "local" }, { status: 404 });
   if (mode === "per_run") {
-    const state = supervisor().stateOf(run.data);
+    const state = await supervisor().liveState(run.data); // D-cloudrun11: across web processes (the task row)
     if (state === "starting") return Response.json({ where: "server", state }, { headers: noStore });
     if (state === null) {
       const end = await withRequestUser(async (tx) => (await tx.select({ e: runs.browserEnd }).from(runs).where(eq(runs.id, run.data)))[0]?.e ?? null);

@@ -43,6 +43,7 @@ export {
 } from "./password-sources.ts";
 export {
   START_TICKET_TTL_MS, VIEWER_TOKEN_TTL_MS, claimRedialToken, claimStartTicket, claimViewerToken, createBrowserTask, createViewerToken,
-  dropOtherRedialTokens, endBrowserTask, issueRedialToken, lastBrowserTask, meterBrowserTask, openBrowserTask, revokeRunDevices, runHasLiveBrowser, runWhereOf, setRunWhere, setTaskRef, type ClaimedTask,
+  dropOtherRedialTokens, endBrowserTask, endOwnedTasks, heartbeatTasks, issueRedialToken, lastBrowserTask, openTaskOfRun, reapStaleTasks, taskOwnerOf,
+  type EndedTask, meterBrowserTask, openBrowserTask, revokeRunDevices, runHasLiveBrowser, runWhereOf, setRunWhere, setTaskRef, type ClaimedTask,
 } from "./browser-runs.ts";
 export { START_HOLD_MS, dropHoldOf, holdStartAt, holdWaitsSince, openHoldOf, setHoldPlan, takeHeldStartAt } from "./start-holds.ts";

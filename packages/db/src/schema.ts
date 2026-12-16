@@ -851,7 +851,13 @@ export const browserTasks = pgTable("browser_tasks", {
   endReason: text("end_reason").$type<BrowserEnd>(),
   browserMs: bigint("browser_ms", { mode: "number" }).notNull().default(0),
   streamBytes: bigint("stream_bytes", { mode: "number" }).notNull().default(0),
-}, (t) => [uniqueIndex("browser_tasks_one_open_per_run").on(t.runId).where(sql`${t.status} <> 'ended'`)]);
+  /** D-cloudrun11 (0049): the web process that holds the task's host link, and its last heartbeat. */
+  owner: text("owner"),
+  ownerSeenAt: ts("owner_seen_at"),
+}, (t) => [
+  uniqueIndex("browser_tasks_one_open_per_run").on(t.runId).where(sql`${t.status} <> 'ended'`),
+  index("browser_tasks_owner_idx").on(t.ownerSeenAt).where(sql`${t.status} <> 'ended'`),
+]);
 
 /** D-cloudrun1 (0044, G5): a 60 s single-use viewer token of one run, sha256 only (the token is never stored). */
 export const browserViewerTokens = pgTable("browser_viewer_tokens", {

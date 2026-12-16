@@ -17,9 +17,9 @@ export async function POST(req: Request) {
   if (!user) return Response.json({ error: "not signed in" }, { status: 401 });
   if (!b.success || mode === "off" || (mode === "shared" && !cfg) || !(await serverRuns.isServer(b.data.runId, user.id))) return Response.json({ error: "not a server-browser run" }, { status: 404 });
   const runId = b.data.runId;
-  // Per-run browser (D-cloudrun3): over the run's link; the shared host: its control port.
+  // Per-run browser (D-cloudrun3): over the run's link (D-cloudrun11: relayed when another web process holds it); the shared host: its control port.
   const hostTakeover = mode === "per_run"
-    ? async (on: boolean) => (await supervisor().linkOf(runId)?.request({ t: "takeover", on }))?.ok === true
+    ? async (on: boolean) => (await (await supervisor().port(runId))?.request({ t: "takeover", on }))?.ok === true
     : (on: boolean) => httpHostClient(cfg!).takeover({ userId: user.id, runId, on });
   const who = { userId: user.id, actor: "user" };
   const r = await takeOver(

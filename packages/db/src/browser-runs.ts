@@ -6,10 +6,11 @@
  * - extension_sessions.run_id (G6): the live browser's device is bound to its run and revoked when the task stops.
  * - runs.browser_ms / stream_bytes (G9): the host's meter, added as deltas (a repeated or late report adds nothing).
  * - browser_redial_tokens (0048, D-cloudrun10): the redial token a host dials again with after a drop (single use, rotated).
+ * - browser_tasks.owner / owner_seen_at (0049, D-cloudrun11): the web process holding the task's link and its heartbeat.
  * Tokens and tickets are random 32 bytes (base64url); only their sha256 is stored, never the token itself.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./client.ts";
 import { type BrowserEnd, type RunWhere, browserRedialTokens, browserTasks, browserViewerTokens, extensionSessions, runs } from "./schema.ts";
 
@@ -68,27 +69,36 @@ export async function claimViewerToken(tx: Tx, o: { token: string; userId: strin
 }
 
 /** A new container task of a run with its start ticket (returned once; the host gets it in the RunTask overrides). */
-export async function createBrowserTask(tx: Tx, o: { userId: string; runId: string; launcher: "local" | "ecs"; start: Record<string, unknown>; now?: Date; ttlMs?: number }): Promise<{ taskId: string; ticket: string }> {
+export async function createBrowserTask(tx: Tx, o: { userId: string; runId: string; launcher: "local" | "ecs"; start: Record<string, unknown>; owner?: string; now?: Date; ttlMs?: number }): Promise<{ taskId: string; ticket: string }> {
   const ticket = newBrowserSecret();
   const [row] = await tx.insert(browserTasks).values({
-    userId: o.userId, runId: o.runId, launcher: o.launcher, start: o.start,
+    userId: o.userId, runId: o.runId, launcher: o.launcher, start: o.start, ...(o.owner ? { owner: o.owner, ownerSeenAt: o.now ?? new Date() } : {}),
     ticketHash: sha256(ticket), ticketExpiresAt: new Date((o.now ?? new Date()).getTime() + (o.ttlMs ?? START_TICKET_TTL_MS)),
   }).returning({ id: browserTasks.id });
   return { taskId: row!.id, ticket };
 }
 
-export interface ClaimedTask { taskId: string; userId: string; runId: string; start: Record<string, unknown> }
+export interface ClaimedTask {
+  taskId: string; userId: string; runId: string; start: Record<string, unknown>;
+  /** D-cloudrun11: what a process that did not launch the task needs to adopt it (stop it from outside, its wall clock). */
+  launcher?: "local" | "ecs"; taskRef?: string | null; createdAt?: Date;
+}
+
+const claimed = {
+  taskId: browserTasks.id, userId: browserTasks.userId, runId: browserTasks.runId, start: browserTasks.start,
+  launcher: browserTasks.launcher, taskRef: browserTasks.taskRef, createdAt: browserTasks.createdAt,
+};
 
 /**
  * The host dialled home: spend its start ticket. ONE update matches only a `starting` task whose ticket is unused and not
  * expired, and moves it to `live`. Runs on the jobs pool: the owner is not known before the ticket is read (like pairing).
  */
-export async function claimStartTicket(db: Db | Tx, o: { ticket: string; now?: Date }): Promise<ClaimedTask | null> {
+export async function claimStartTicket(db: Db | Tx, o: { ticket: string; owner?: string; now?: Date }): Promise<ClaimedTask | null> {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(o.ticket)) return null;
   const now = o.now ?? new Date();
-  const [r] = await db.update(browserTasks).set({ ticketUsedAt: now, helloAt: now, status: "live" })
+  const [r] = await db.update(browserTasks).set({ ticketUsedAt: now, helloAt: now, status: "live", ...(o.owner ? { owner: o.owner, ownerSeenAt: now } : {}) })
     .where(and(eq(browserTasks.ticketHash, sha256(o.ticket)), isNull(browserTasks.ticketUsedAt), gt(browserTasks.ticketExpiresAt, now), eq(browserTasks.status, "starting")))
-    .returning({ taskId: browserTasks.id, userId: browserTasks.userId, runId: browserTasks.runId, start: browserTasks.start });
+    .returning(claimed);
   return r ?? null;
 }
 
@@ -116,7 +126,7 @@ export async function dropOtherRedialTokens(tx: Tx, o: { taskId: string; keepId:
  * that is still `live`; then every other token of the task goes (after a redial no older token works). Runs on the jobs pool
  * (the host is no user), as the start ticket's claim. Returns the task, or null.
  */
-export async function claimRedialToken(db: Db | Tx, o: { token: string; now?: Date }): Promise<ClaimedTask | null> {
+export async function claimRedialToken(db: Db | Tx, o: { token: string; owner?: string; now?: Date }): Promise<ClaimedTask | null> {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(o.token)) return null;
   const now = o.now ?? new Date();
   const hash = sha256(o.token);
@@ -126,9 +136,68 @@ export async function claimRedialToken(db: Db | Tx, o: { token: string; now?: Da
     .returning({ taskId: browserRedialTokens.taskId });
   if (!r) return null;
   await db.delete(browserRedialTokens).where(and(eq(browserRedialTokens.taskId, r.taskId), ne(browserRedialTokens.tokenHash, hash)));
-  const [t] = await db.select({ taskId: browserTasks.id, userId: browserTasks.userId, runId: browserTasks.runId, start: browserTasks.start })
-    .from(browserTasks).where(eq(browserTasks.id, r.taskId)).limit(1);
+  // D-cloudrun11: the process the host dialled again holds the task now.
+  const [t] = o.owner
+    ? await db.update(browserTasks).set({ owner: o.owner, ownerSeenAt: now }).where(and(eq(browserTasks.id, r.taskId), eq(browserTasks.status, "live"))).returning(claimed)
+    : await db.select(claimed).from(browserTasks).where(eq(browserTasks.id, r.taskId)).limit(1);
   return t ?? null;
+}
+
+// ── D-cloudrun11: which web process holds a task (more than one web process) ─────────────────────────────────────────
+
+/** The heartbeat of a process for the tasks it holds now: the ids still its own come back (a missing one was taken over). */
+export async function heartbeatTasks(db: Db | Tx, o: { owner: string; taskIds: string[]; now?: Date }): Promise<string[]> {
+  if (!o.taskIds.length) return [];
+  const r = await db.update(browserTasks).set({ ownerSeenAt: o.now ?? new Date() })
+    .where(and(inArray(browserTasks.id, o.taskIds), eq(browserTasks.owner, o.owner), ne(browserTasks.status, "ended")))
+    .returning({ id: browserTasks.id });
+  return r.map((x) => x.id);
+}
+
+/** A task's owner and status now (jobs pool), or null. */
+export async function taskOwnerOf(db: Db | Tx, taskId: string): Promise<{ owner: string | null; status: string } | null> {
+  const [r] = await db.select({ owner: browserTasks.owner, status: browserTasks.status }).from(browserTasks).where(eq(browserTasks.id, taskId)).limit(1);
+  return r ?? null;
+}
+
+/** The run's open task with its owner (jobs pool: any process may ask on behalf of a request it checked), or null. */
+export async function openTaskOfRun(db: Db | Tx, runId: string): Promise<{ taskId: string; userId: string; status: string; owner: string | null } | null> {
+  const [r] = await db.select({ taskId: browserTasks.id, userId: browserTasks.userId, status: browserTasks.status, owner: browserTasks.owner })
+    .from(browserTasks).where(and(eq(browserTasks.runId, runId), ne(browserTasks.status, "ended"))).limit(1);
+  return r ?? null;
+}
+
+export interface EndedTask { taskId: string; userId: string; runId: string; reason: BrowserEnd; launcher: "local" | "ecs"; taskRef: string | null }
+
+/** Ends the matched open tasks (one UPDATE: a task is ended by one process only): `not_started` if it never came up, else `host_lost`. */
+async function endTasksWhere(db: Db | Tx, where: ReturnType<typeof and>, now: Date): Promise<EndedTask[]> {
+  const rows = await db.update(browserTasks)
+    .set({ status: "ended", endedAt: now, endReason: sql`case when ${browserTasks.status} = 'starting' then 'not_started' else 'host_lost' end` })
+    .where(and(ne(browserTasks.status, "ended"), where))
+    .returning({ taskId: browserTasks.id, userId: browserTasks.userId, runId: browserTasks.runId, reason: browserTasks.endReason, launcher: browserTasks.launcher, taskRef: browserTasks.taskRef });
+  for (const r of rows) await db.update(runs).set({ browserEnd: r.reason }).where(eq(runs.id, r.runId));
+  return rows.map((r) => ({ ...r, reason: r.reason ?? "host_lost" }));
+}
+
+/**
+ * Tasks whose owner stopped beating `staleMs` ago (it died, and no host redialled another process): ended here, once. A task
+ * with no owner (made before 0049) counts from its creation.
+ */
+export function reapStaleTasks(db: Db | Tx, o: { staleMs: number; now?: Date }): Promise<EndedTask[]> {
+  const now = o.now ?? new Date();
+  const cutoff = new Date(now.getTime() - o.staleMs);
+  return endTasksWhere(db, and(lt(sql`coalesce(${browserTasks.ownerSeenAt}, ${browserTasks.createdAt})`, cutoff)), now);
+}
+
+/**
+ * At boot: the open tasks this process id owned before (a stable FINORCH_PROCESS_ID), whose host cannot come back: still
+ * starting, or holding no unexpired redial token. A task that may still redial is left to its grace (and the stale reap).
+ */
+export function endOwnedTasks(db: Db | Tx, o: { owner: string; now?: Date }): Promise<EndedTask[]> {
+  const now = o.now ?? new Date();
+  const redial = db.select({ id: browserRedialTokens.id }).from(browserRedialTokens)
+    .where(and(eq(browserRedialTokens.taskId, browserTasks.id), isNull(browserRedialTokens.usedAt), gt(browserRedialTokens.expiresAt, now)));
+  return endTasksWhere(db, and(eq(browserTasks.owner, o.owner), or(eq(browserTasks.status, "starting"), notExists(redial))), now);
 }
 
 export async function setTaskRef(tx: Tx, taskId: string, ref: string): Promise<void> {

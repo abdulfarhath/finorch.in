@@ -51,8 +51,8 @@ export async function handleStreamUpgrade(
     run?: (runId: string, userId: string) => Promise<boolean> | boolean;
     claim?: (token: string, userId: string) => Promise<{ runId: string } | null>;
     mode?: () => LiveMode;
-    /** Per-run browsers: the run's dial-home link opens a viewer channel (supervisor.ts). */
-    viewerOf?: (runId: string) => LinkViewer | null;
+    /** Per-run browsers: the run's dial-home link opens a viewer channel (supervisor.ts; relayed when another process holds it). */
+    viewerOf?: (runId: string) => LinkViewer | null | Promise<LinkViewer | null>;
   } = {},
 ): Promise<void> {
   const mode = (deps.mode ?? liveMode)();
@@ -74,7 +74,7 @@ export async function handleStreamUpgrade(
   const { userId, runId } = verdict;
   if (mode === "per_run") {
     // D-cloudrun3: the viewer goes over the run's own link; the browser has no port to dial.
-    const v = (deps.viewerOf ?? ((id: string) => supervisor().linkOf(id)?.openViewer() ?? null))(runId);
+    const v = await (deps.viewerOf ?? (async (id: string) => (await supervisor().port(id))?.openViewer() ?? null))(runId);
     if (!v) return refuse(503);
     wss.handleUpgrade(req, socket, head, (browser) => {
       v.onMessage((m) => browser.readyState === browser.OPEN && browser.send(JSON.stringify(m)));
