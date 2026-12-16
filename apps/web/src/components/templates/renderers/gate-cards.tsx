@@ -54,7 +54,8 @@ function ApprovalCard({ data, approval: a, onAction }: RendererProps<TextData> &
 function UserStepCard({ data, approval: a, onAction }: RendererProps<TextData> & { approval: ApprovalPart }) {
   const id = useId();
   const [sent, setSent] = useState<string | null>(null);
-  const take = data.buttons?.find((b) => b.action.type === "gate_take_control");
+  // D-cloudrun7: a DSC card in the live browser offers the user's own Chrome in place of Take control.
+  const take = data.buttons?.find((b) => b.action.type === "gate_take_control" || b.action.type === "gate_use_my_chrome");
   const back = data.buttons?.find((b) => b.action.type === "gate_hand_back");
   const no = data.buttons?.find((b) => b.action.type === "reject_click");
   const press = (key: string, action: NonNullable<typeof take>["action"]) => { setSent(`${a.state}:${key}`); onAction(action); };
@@ -69,7 +70,7 @@ function UserStepCard({ data, approval: a, onAction }: RendererProps<TextData> &
       {line && <p className="note" role="status">{line}</p>}
       {a.state === "open" && (take || no) && (
         <div className="btns tpl-acts">
-          {take && <Btn primary disabled={busy} onClick={() => press("take", take.action)}>{GATE_CARD_TERMS.takeControl}</Btn>}
+          {take && <Btn primary disabled={busy} onClick={() => press("take", take.action)}>{take.action.type === "gate_use_my_chrome" ? GATE_CARD_TERMS.useMyChrome : GATE_CARD_TERMS.takeControl}</Btn>}
           {no && <Btn disabled={busy} onClick={() => press("no", no.action)}>{GATE_CARD_TERMS.notNow}</Btn>}
         </div>
       )}

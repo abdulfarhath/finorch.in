@@ -207,6 +207,28 @@ export async function endLive(runId: string): Promise<void> {
   }
 }
 
+/**
+ * D-cloudrun7: a DSC step met in the live browser goes on in the user's own Chrome (their token is there). The run is already
+ * paused by the caller; here its live browser stops (browser_end dsc_handback), its run-bound device is revoked, and the run is
+ * marked local, so the user's extension can resume it from the last saved step.
+ */
+export async function handToMyChrome(userId: string, runId: string): Promise<void> {
+  const mode = liveMode();
+  if (mode === "per_run") await supervisor().stop(runId, "dsc_handback");
+  else if (mode === "shared") {
+    const cfg = hostConfig();
+    if (cfg) await httpHostClient(cfg).end({ userId, runId }).catch(() => undefined);
+  }
+  const { deviceRevoked } = await import("../device");
+  const ids = await withUser(await appDbOf(), userId, async (tx) => {
+    const revoked = await revokeRunDevices(tx, runId);
+    await tx.update(runs).set({ browserEnd: "dsc_handback" }).where(eq(runs.id, runId));
+    return revoked;
+  });
+  for (const id of ids) deviceRevoked(id);
+  await serverRuns.mark(runId, userId, false);
+}
+
 // Every final move of a run goes through packages/db transition(), which calls onRunEnd INSIDE its transaction: the work
 // runs after the commit (a rolled-back end ends nothing). Outside a withUser transaction: on the next tick.
 const g = globalThis as unknown as { finorchLiveEndHook?: true };

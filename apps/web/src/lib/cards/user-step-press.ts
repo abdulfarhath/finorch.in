@@ -17,7 +17,8 @@ import { isUserStepKind, type UserStepKind } from "../engine/gate-cards";
 export type UserStepPress =
   | { type: "gate_take_control"; gateId: string; pageSig: string }
   | { type: "gate_hand_back"; gateId: string; pageSig: string }
-  | { type: "reject_click"; gateId: string };
+  | { type: "reject_click"; gateId: string }
+  | { type: "gate_use_my_chrome"; gateId: string };
 
 export type UserStepFactsNow = {
   /** The run's open gate row now (closed_at null), or null. */
@@ -37,6 +38,8 @@ export function userStepVerdict(card: ApprovalPart | undefined, press: UserStepP
   // The gate the card names must be the run's open gate, of the card's kind.
   if (!now.gate || now.gate.id !== card.gateId || now.gate.kind !== card.kind) return { ok: false, why: "old" };
   if (press.type === "reject_click") return card.state === "open" ? { ok: true } : { ok: false, why: "old" };
+  // D-cloudrun7: only a DSC card made in the live browser offers the user's Chrome, while it is open (the page needs no read: nothing is pressed).
+  if (press.type === "gate_use_my_chrome") return card.live && card.kind === "DSC" && card.state === "open" ? { ok: true } : { ok: false, why: "old" };
   if (press.pageSig !== card.pageSig) return { ok: false, why: "changed" };
   if (press.type === "gate_hand_back") return card.state === "pressed" ? { ok: true } : { ok: false, why: "old" };
   if (card.state !== "open") return { ok: false, why: "old" };

@@ -151,6 +151,9 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("gate_take_control"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/) }),
   // ... and its [Hand back]: the run is the agent's again; it reads the tab first and ticks the step only when the page shows it done.
   z.strictObject({ type: z.literal("gate_hand_back"), ...runId, gateId: Id, pageSig: z.string().regex(/^[0-9a-f]{16}$/) }),
+  // D-cloudrun7: a DSC card met in the FINORCH live browser: [Continue in my Chrome] pauses the run, stops the live browser and moves the
+  // run to the user's own Chrome (their DSC token is there). Never a click on Sign.
+  z.strictObject({ type: z.literal("gate_use_my_chrome"), ...runId, gateId: Id }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
   // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" for a connector "send" tool (code-built buttons) ──

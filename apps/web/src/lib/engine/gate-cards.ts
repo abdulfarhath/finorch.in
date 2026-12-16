@@ -35,6 +35,10 @@ export const GATE_CARD_TERMS = {
   /** The user-step card's primary button (PAYMENT / DSC / EVC): the tab is the user's until Hand back. */
   takeControl: "Take control",
   handBack: "Hand back",
+  /** D-cloudrun7: a DSC step met in the FINORCH live browser. */
+  dscLive: "Your DSC token is on your own computer, so this step goes on in your Chrome.",
+  useMyChrome: "Continue in my Chrome",
+  dscLiveMoved: "Paused and moved to your Chrome. Open the task there and press Resume. FINORCH never signs.",
   /** A typed word, a chip or a reaction at a user-step card: only its own buttons act. */
   pressUserStep: "Press Take control on the card. Typed words never act on it.",
   draftEmpty: "The message is empty. Write it on the card, then press Send.",
@@ -79,6 +83,8 @@ export type ApprovalInput = {
   stepNo?: number;
   /** PAYMENT / DSC / EVC: what the page itself shows (kept interface text only, `userStepFacts`): amount, payee, document. */
   facts?: UserStepFacts;
+  /** D-cloudrun7: the run is in the FINORCH live browser (a DSC card then offers the user's own Chrome). */
+  live?: boolean;
 };
 
 /**
@@ -96,9 +102,11 @@ export function approvalCard(i: ApprovalInput): TemplateCardValue {
       f.payee ? `To: ${clip(f.payee, 60)}` : undefined,
       f.document ? `Document: ${clip(f.document, 60)}` : undefined,
     ].filter((x): x is string => !!x).slice(0, 2);
+    const live = i.live === true && i.kind === "DSC";
     const approval: ApprovalPart = {
       runId: i.runId, gateId: i.gateId, pageSig: i.pageSig, kind: i.kind, head: clip(head, 100),
-      facts: [`Site: ${clip(site, 60)}`, ...shown, GATE_CARD_TERMS.userStep], state: "open",
+      facts: [`Site: ${clip(site, 60)}`, ...shown, live ? GATE_CARD_TERMS.dscLive : GATE_CARD_TERMS.userStep].slice(0, 4), state: "open",
+      ...(live ? { live: true as const } : {}),
     };
     return { t: "text", v: 1, data: { markdown: clip(head, 1200), approval, buttons: userStepButtons(approval, "open")! } };
   }
@@ -173,6 +181,7 @@ export function stateLine(card: { approval?: ApprovalPart; draft?: DraftPart }, 
   const a = card.approval;
   if (a && isUserStepKind(a.kind)) {
     const u = USER_ACT[a.kind];
+    if (a.live && state === "pressed") return GATE_CARD_TERMS.dscLiveMoved;
     switch (state) {
       case "pressed": return `The tab is yours. ${u.verb} there, then press ${GATE_CARD_TERMS.handBack}. FINORCH does nothing in the tab until then.`;
       case "handed": return "Handed back. I am reading the page to check it.";
@@ -219,8 +228,17 @@ export function draftNames(steps: readonly StepLike[], roles?: Readonly<Record<s
  * the user for THIS gate on THIS page) and [Not now]; pressed (the user has the tab): [Hand back] (the agent reads the tab again and
  * checks the step on the page before it ticks it). Any other state: none. There is never an approve_click: FINORCH never pays or signs.
  */
-export function userStepButtons(a: Pick<ApprovalPart, "runId" | "gateId" | "pageSig" | "kind">, state: GateCardState): { label: string; action: TemplateAction }[] | undefined {
+export function userStepButtons(a: Pick<ApprovalPart, "runId" | "gateId" | "pageSig" | "kind" | "live">, state: GateCardState): { label: string; action: TemplateAction }[] | undefined {
   if (!isUserStepKind(a.kind)) return undefined;
+  // D-cloudrun7: a DSC step in the live browser: Take control there would not help (the token is on the user's computer).
+  if (a.live && a.kind === "DSC") {
+    return state === "open"
+      ? [
+        { label: GATE_CARD_TERMS.useMyChrome, action: { type: "gate_use_my_chrome", runId: a.runId, gateId: a.gateId } },
+        { label: GATE_CARD_TERMS.notNow, action: { type: "reject_click", runId: a.runId, gateId: a.gateId } },
+      ]
+      : undefined;
+  }
   if (state === "open") {
     return [
       { label: GATE_CARD_TERMS.takeControl, action: { type: "gate_take_control", runId: a.runId, gateId: a.gateId, pageSig: a.pageSig } },

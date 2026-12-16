@@ -223,3 +223,29 @@ test("press rules: Hand back only after Take control on this card; Not now only 
   assert.deepEqual(userStepVerdict(card("open"), { type: "reject_click", gateId: "g1" }, { gate, pageSig: SIG }), { ok: true });
   assert.deepEqual(userStepVerdict(card("declined"), { type: "reject_click", gateId: "g1" }, { gate, pageSig: SIG }), { ok: false, why: "old" });
 });
+
+// dsc-live-handback
+test("D-cloudrun7: a DSC card met in the live browser offers the user's own Chrome, never a sign button; other kinds are unchanged", () => {
+  const ids = { runId: "r1", gateId: "g1", pageSig: "0123456789abcdef" };
+  const c = approvalCard({ ...ids, kind: "DSC", site: "filing.example", live: true, facts: { document: "Form 1" } });
+  const a = (c.data as { approval: ApprovalPart }).approval;
+  assert.equal(a.live, true);
+  assert.ok(a.facts.includes(GATE_CARD_TERMS.dscLive));
+  assert.ok(parseTemplate(c), "the card is a valid template");
+  const acts = (c.data as { buttons: { label: string; action: { type: string } }[] }).buttons.map((b) => [b.label, b.action.type]);
+  assert.deepEqual(acts, [[GATE_CARD_TERMS.useMyChrome, "gate_use_my_chrome"], [GATE_CARD_TERMS.notNow, "reject_click"]]);
+  assert.equal(userStepButtons(a, "pressed"), undefined, "once moved, nothing more to press here");
+  assert.equal(stateLine({ approval: { ...a, state: "pressed" } }, "pressed"), GATE_CARD_TERMS.dscLiveMoved);
+  // PAYMENT in the live browser keeps Take control (the user pays in the live view); DSC outside it is unchanged.
+  const pay = approvalCard({ ...ids, kind: "PAYMENT", site: "shop.example", live: true });
+  assert.equal((pay.data as { approval: ApprovalPart }).approval.live, undefined);
+  assert.equal((pay.data as { buttons: { action: { type: string } }[] }).buttons[0]!.action.type, "gate_take_control");
+  const own = approvalCard({ ...ids, kind: "DSC", site: "filing.example" });
+  assert.equal((own.data as { buttons: { action: { type: string } }[] }).buttons[0]!.action.type, "gate_take_control");
+  // The press rule: only an open live DSC card takes it.
+  const gate = { gate: { id: "g1", kind: "DSC" }, pageSig: undefined };
+  const press: UserStepPress = { type: "gate_use_my_chrome", gateId: "g1" };
+  assert.deepEqual(userStepVerdict(a, press, gate), { ok: true }, "no page read is needed: nothing is pressed on the page");
+  assert.deepEqual(userStepVerdict({ ...a, state: "pressed" }, press, gate), { ok: false, why: "old" });
+  assert.deepEqual(userStepVerdict((own.data as { approval: ApprovalPart }).approval, press, gate), { ok: false, why: "old" }, "not on a card made in the user's Chrome");
+});

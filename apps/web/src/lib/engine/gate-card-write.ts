@@ -8,7 +8,7 @@
  *
  * Runs inside the caller's tx (RLS). Values are read only to show them on the user's own card; never logged, never in the markdown.
  */
-import type { Tx } from "@orchesh/db";
+import { runWhereOf, type Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import type { DraftPart } from "../../components/templates/gate-card-schemas";
 import { gateCardOf, settleGateCards } from "../cards/gate-card-state";
@@ -76,10 +76,13 @@ export type UserStepCardArgs = {
  */
 export async function writeUserStepCard(t: Tx, a: UserStepCardArgs): Promise<boolean> {
   const have = (await gateCardOf(t, a.runId, a.gateId))?.approval;
-  if (have && have.kind === a.kind && have.pageSig === a.pageSig && (have.state === "open" || have.state === "pressed" || have.state === "handed")) return false;
+  // D-cloudrun7: where the run is decides the DSC card (the live browser offers the user's Chrome); a run moved to the user's Chrome
+  // gets its own card there, even on the same page.
+  const live = (await runWhereOf(t, a.runId)) === "server";
+  if (have && have.kind === a.kind && have.pageSig === a.pageSig && !have.live === !(live && a.kind === "DSC") && (have.state === "open" || have.state === "pressed" || have.state === "handed")) return false;
   // A card that was handed back and whose step the page still asks for: "Not done yet" (the check failed); any other: cancelled.
   await settleGateCards(t, a.runId, "failed", { from: ["handed"] });
   await settleGateCards(t, a.runId, "cancelled");
-  await a.write(approvalCard({ runId: a.runId, gateId: a.gateId, pageSig: a.pageSig, kind: a.kind, site: a.site, ...(a.facts ? { facts: a.facts } : {}) }));
+  await a.write(approvalCard({ runId: a.runId, gateId: a.gateId, pageSig: a.pageSig, kind: a.kind, site: a.site, ...(a.facts ? { facts: a.facts } : {}), ...(live ? { live } : {}) }));
   return true;
 }

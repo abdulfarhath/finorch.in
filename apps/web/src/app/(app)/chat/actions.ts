@@ -1987,6 +1987,26 @@ async function userStepHandBack(a: Extract<TemplateAction, { type: "gate_hand_ba
   return r.error ? r : { ...r, status: "Handed back. I am reading the page to check it." };
 }
 
+/**
+ * D-cloudrun7: [Continue in my Chrome] on a DSC card met in the FINORCH live browser. The run pauses (through the controller), the
+ * live browser stops, and the run moves to the user's own Chrome, where their DSC token is; the card says so in place. Nothing is
+ * pressed on the page: signing stays the user's own act.
+ */
+async function userStepUseMyChrome(a: Extract<TemplateAction, { type: "gate_use_my_chrome" }>, where: Where): Promise<ChatResult> {
+  const pre = await userStepPress(a.runId, { type: a.type, gateId: a.gateId }, where.messageId);
+  if (!pre) return { error: CONTROL_TERMS.oldQuestion };
+  if (pre.error) return { error: pre.error };
+  if (!(await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "pressed", { from: ["open"] })))) return { error: CONTROL_TERMS.oldQuestion };
+  const r = await runButton(a.runId, where, { intent: "pause" }, { id: `chrome:${a.gateId}` });
+  if (r.error) {
+    await withRequestUser((tx) => setGateCard(tx, a.runId, a.gateId, "open", { from: ["pressed"] }));
+    return r;
+  }
+  const { handToMyChrome } = await import("@/lib/browser/live");
+  await withRequestUser(async (_tx, user) => handToMyChrome(user.id, a.runId));
+  return { ...r, status: GATE_CARD_TERMS.dscLiveMoved };
+}
+
 /** [Not now] on a PAYMENT / DSC / EVC card: the card says so in place; the gate stays open (the step is still the user's). Nothing is pressed. */
 async function userStepNotNow(a: Extract<TemplateAction, { type: "reject_click" }>, where: Where): Promise<ChatResult | undefined> {
   const pre = await userStepPress(a.runId, { type: "reject_click", gateId: a.gateId }, where.messageId);
@@ -2370,6 +2390,8 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         return userStepTakeControl(a, where);
       case "gate_hand_back":
         return userStepHandBack(a, where);
+      case "gate_use_my_chrome":
+        return userStepUseMyChrome(a, where);
       case "reject_click": {
         // Owner 15 Dec: "Not now" on a PAYMENT / DSC / EVC card (the step stays the user's; nothing closes, nothing is pressed).
         const own = await userStepNotNow(a, where);
