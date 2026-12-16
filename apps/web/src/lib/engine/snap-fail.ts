@@ -62,3 +62,20 @@ export function lostLook(fails: number): { do: "retry"; fails: number; ms: numbe
   if (n >= LOST_LOOKS_MAX) return { do: "give_up", fails: 0 };
   return { do: "retry", fails: n, ms: Math.min(LOST_MAX_MS, LOST_FIRST_MS * 2 ** (n - 1)) };
 }
+
+/** Live run 10 (weather-hyderabad): looks again at a page the run already read before it goes on with that page. */
+export const KNOWN_LOOK_RETRIES = 2;
+
+/**
+ * Live run 10 (weather-hyderabad): a look failed (`snapshot_failed`: the tab kept loading, as weather.com's ads reload it;
+ * `no_page`, ...) while the run holds the page it read just before (a step's own snapshot). The reply used to be dropped and
+ * nothing asked again: the run sat on "running" with no word. Now: look again (3 s, 6 s), then go on with the page it holds
+ * (the explorer reads it; an act on a page that moved meanwhile is refused as stale by the extension and looked at again).
+ * A held tab (the user's turn, a gate) is not a failed look: the caller leaves it to the owner's answer as before.
+ */
+export function knownPageLook(failure: string | undefined, fails: number): { do: "retry"; fails: number; ms: number } | { do: "go_on"; fails: 0 } | { do: "held"; fails: number } {
+  if (failureClass(failure) === "held") return { do: "held", fails };
+  const n = fails + 1;
+  if (n > KNOWN_LOOK_RETRIES) return { do: "go_on", fails: 0 };
+  return { do: "retry", fails: n, ms: RETRY_MS * 2 ** (n - 1) };
+}

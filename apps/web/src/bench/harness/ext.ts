@@ -35,7 +35,7 @@ import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "..
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
   "gate", "human_step", "paused", "invalid_act", "open_bad_url", "open_not_allowed", "no_page", "stale_target", "no_match", "no_effect", "not_typed",
-  "tab_gone", "file_unavailable",
+  "tab_gone", "file_unavailable", "snapshot_failed",
 ] as const;
 
 export type ExtStartMsg = {
@@ -166,6 +166,13 @@ export class FakeExtension {
   dropOnDo?: RegExp;
   /** Never-stuck fault: a `do` whose op matches is never answered (the socket stays open). */
   muteDo?: RegExp;
+  /**
+   * Live run 10 (weather-hyderabad) bench hook: the next looks (`do` WAIT) that this returns true for answer `snapshot_failed`
+   * (background.ts snapshotTab: the tab still loading after its 15 s wait, as weather.com's ads keep it), with no snapshot.
+   */
+  failLook?: (look: { shot: boolean; n: number }) => boolean;
+  /** Looks answered `snapshot_failed` by `failLook`. */
+  failedLooks = 0;
   /** Never-stuck fault: an extension build that ignores `state_changed` phase (the pre-fix worker): its paused copy stays. */
   ignorePhase = false;
   /**
@@ -561,6 +568,10 @@ export class FakeExtension {
     } else if (!tab) {
       return this.send({ t: "result", ok: false, failure: "no_page" });
     } else if (act.op === "WAIT") {
+      if (this.failLook?.({ shot: !!this.shotReq, n: this.failedLooks })) {
+        this.failedLooks++;
+        return this.send({ t: "result", ok: false, failure: "snapshot_failed", ms: clampMs(Date.now() - t0) });
+      }
       // L2: the bench's slow page (WaOptions.slowMs) learns how long it was waited for; it never really sleeps.
       const wake = (tab.window as unknown as { __wake?: (ms: number) => void }).__wake;
       const ms = typeof raw.wait_ms === "number" ? raw.wait_ms : 0;

@@ -93,7 +93,7 @@ import { waitingWhat } from "@/components/templates/waiting";
 import { setupLines, setupStep, waitKind } from "./wait-kind";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
-import { failureClass, snapFailStep } from "./snap-fail";
+import { failureClass, knownPageLook, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
 import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, textRows } from "./submit-answer";
@@ -232,6 +232,10 @@ interface Live {
   noPage?: boolean;
   /** Failed snapshot WAITs before the first snapshot (the start page did not load: down, or the site blocks the browser). */
   snapFails?: number;
+  /** Live run 10 (weather): failed looks in a row while the run holds the page it read before (knownPageLook). */
+  knownLookFails?: number;
+  /** The extra fields of the last look asked (a screenshot request), so a failed look is asked again the same way. */
+  lookExtra?: Record<string, unknown>;
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
@@ -383,6 +387,7 @@ function sendProgress(l: Live, cur: { tr: TrainingLoopState; ls: RunLoopState; s
 
 /** `do` WAIT 0: the extension answers with result + a fresh snapshot (no act runs). */
 function askSnapshot(l: Live, waitMs = 0, extra: Record<string, unknown> = {}) {
+  l.lookExtra = extra; // live run 10: a look that fails is asked again as it was (a screenshot look stays one)
   if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs, ...extra })) l.sent.push("wait");
 }
 
@@ -1868,6 +1873,24 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       // is the same refusal, said plainly (no "safety rule" setup wait).
       if (recentWall(host)) return siteRefused(l, { kind: "bot_wall", why: "again", message: botWallAgainMessage(host) });
       return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press done.`, "OPEN_FAILED");
+    }
+    // Live run 10 (weather-hyderabad): a look failed while the run holds the page it read just before (the screenshot look after a
+    // step; weather.com's ads kept the tab loading past the extension's 15 s wait). The reply was dropped here and nothing asked
+    // again: the run sat on "running" with no word. Now it looks again twice, then goes on with the page it holds.
+    if (!msg.ok) {
+      const next = knownPageLook(msg.failure, l.knownLookFails ?? 0);
+      if (next.do === "held") return; // the user's turn or a gate: the owner's answer (resume, continue) looks again
+      l.knownLookFails = next.fails;
+      // Codes only (a known exec failure code or "unknown"), never page text or a value.
+      console.log(`training: run ${l.runId} look ${zExecFailure.safeParse(msg.failure).data ?? "unknown"} on a page it holds -> ${next.do}${next.do === "retry" ? ` ${next.fails}` : ""}`);
+      if (next.do === "retry") {
+        const extra = l.lookExtra ?? {};
+        setTimeout(() => void enqueue(l, "look again", async () => askSnapshot(l, 0, extra)), next.ms);
+        return;
+      }
+      l.shotLook = false;
+      l.shotTries = 2; // no screenshot look for this explorer call: the page it holds is read from its table
+      await advance(l);
     }
     return;
   }
@@ -4075,6 +4098,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     return;
   }
   l.refusedSnaps = 0;
+  l.knownLookFails = 0;
   l.snap = p.data.snapshot;
   l.lastActOp = undefined;
   l.epoch = p.data.epoch;

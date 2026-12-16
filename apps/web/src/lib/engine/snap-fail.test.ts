@@ -3,7 +3,7 @@
 // run tab" while the page was fine. Only a real no-page reply counts now; a held tab or a gate is looked at again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failureClass, LOST_LOOKS_MAX, lostLook, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
+import { failureClass, KNOWN_LOOK_RETRIES, knownPageLook, LOST_LOOKS_MAX, lostLook, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
 
 const RUNNING = { status: "running", phase: "explore" } as const;
 
@@ -62,4 +62,16 @@ test("D-rev23: replay lost looks back off, then give up into the could-not-open 
   const total = waits.reduce((a, b) => a + b, 0);
   assert.ok(total >= 120_000 && total <= 10 * 60_000, `a slow page gets minutes, not 15 s: ${total} ms`);
   assert.deepEqual(lostLook(0), { do: "retry", fails: 1, ms: 5_000 }, "after a good look the count starts again");
+});
+
+// Live run 10 (weather-hyderabad): the look after a step answered snapshot_failed (the tab kept loading); the run held the
+// page it had read and dropped the reply: "running" with no word for 90 s. A failed look on a known page is asked again
+// twice, then the run goes on with that page; a held tab stays the owner's.
+test("live run 10: a failed look on a page the run holds: two looks again (3 s, 6 s), then go on; held is not a failure", () => {
+  assert.equal(KNOWN_LOOK_RETRIES, 2);
+  assert.deepEqual(knownPageLook("snapshot_failed", 0), { do: "retry", fails: 1, ms: 3000 });
+  assert.deepEqual(knownPageLook("no_page", 1), { do: "retry", fails: 2, ms: 6000 });
+  assert.deepEqual(knownPageLook("snapshot_failed", 2), { do: "go_on", fails: 0 });
+  assert.deepEqual(knownPageLook(undefined, 2), { do: "go_on", fails: 0 });
+  for (const f of ["human_step", "paused", "taken_over", "gate"]) assert.deepEqual(knownPageLook(f, 1), { do: "held", fails: 1 });
 });

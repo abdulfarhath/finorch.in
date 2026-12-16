@@ -1212,7 +1212,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     // X13: the act (an OPEN, a click on "sign in") sent the tab to a host outside the allow-list.
     const away = await awayHost(tabId ?? (await rememberedTab()));
     if (away !== undefined) return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
-    send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
+    // Live run 10 (weather): with its time, so the server log shows a look that failed (it showed nothing before).
+    send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed", ms: clampMs(performance.now() - t0) });
     return;
   }
   const check = expectCheck(before, x?.epoch, act.success ? act.data : undefined, snap);
