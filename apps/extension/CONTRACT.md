@@ -473,3 +473,21 @@ Connectivity). The extension reads it for the app page; the server never talks t
 - **R2/R3**: the answer is a CSV (UTF-8 BOM, CRLF, formula guard) in the reply to the user's own app page, which uploads
   it to `POST /api/sessions/:id/files` as `file.tally_<kind>`. The AI and the chat learn only the file name, the row
   count and the column names (`tallySummaryLine`).
+
+## 13. Live browser link (D-cloudrun2, D-cloudrun3)
+
+Per-run mode only (`BROWSER_LAUNCHER=local|ecs` on the app, `HOST_MODE=one_run` on the host). Shapes: `packages/shared/src/host-link.ts`.
+
+- **Dial**: the host opens `wss://<app>/api/browser/host` (plain `ws` only to loopback) with `Authorization: Bearer <start ticket>`.
+  A ticket in the query string is refused. The app claims the ticket (60 s, single use, hash in `browser_tasks`) before the
+  upgrade, else 401. The host's first frame is `{t:"hello", v:1, run_id}` within 10 s, for the ticket's run, else close 4401.
+  Frames are JSON, at most 4 MiB. A lost link is not redialled: the host ends and the app pauses the run.
+- **Down (app to host)**: `start {id, start, pairCode?}` (begin the run; the host pairs its worker with the run-bound code),
+  `takeover {id, on}`, `state_in {cookies}` (saved sign-ins for the kept sites, before `start`), `state_out {id, sites}`
+  (ask for those sites' cookies before stopping), `view_open {vid}`, `view_in {vid, m}`, `view_close {vid}`, `end {why}`.
+- **Up (host to app)**: `hello`, `reply {id, ok, error?, data?}` (answers a down message with an `id`),
+  `view_out {vid, m}`, `meter {browser_ms, stream_bytes}` (running totals, every 15 s and at the end), `bye {why}`.
+- **Viewer** (page to host, relayed by the app as `view_in`): the messages of `apps/browser-host/src/viewer.ts`, plus `{k:"vis", on}` sent on
+  open and on every visibility change; hidden stops frames. Agent working: at most 2 fps, quality 40. User holds control:
+  full rate, quality from 60 up to 80.
+- **End reasons** (`runs.browser_end`): `ended`, `idle_no_viewer`, `wall_clock`, `not_started`, `dsc_handback`, `host_lost`.

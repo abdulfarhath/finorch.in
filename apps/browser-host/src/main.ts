@@ -35,6 +35,7 @@ async function oneRunMain(): Promise<void> {
   delete process.env.START_TICKET; // a child (Chrome) never gets it; chrome-launch.ts chromeEnv passes a minimal env anyway
   // As root (the container's first process): become the ordinary user before anything is made or run. One run per container
   // needs no root launcher (no other user's Chrome is here to keep apart), so nothing stays root.
+  // shortcut: in one-run mode Chrome runs under the host's own uid (no root launcher, no uid of its own) — upgrade: start Chrome under a second unprivileged uid so a renderer escape cannot read the host process (its link to the app).
   if (process.getuid?.() === 0) dropPrivileges(whole("HOST_UID", 1000), whole("HOST_GID", 1000));
   const one = new OneRun({
     dialUrl: need("DIAL_URL"),

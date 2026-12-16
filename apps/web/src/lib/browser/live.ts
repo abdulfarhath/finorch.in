@@ -79,6 +79,7 @@ export async function startLiveWith(d: LiveDeps, userId: string, s: LiveStart): 
   if (!host) return { ok: false, error: "The FINORCH browser is not set up on this server.", offerExtension: true };
   try {
     // Every run pairs anew with a code bound to it (G6): the host unpairs the user's Chrome first (host.ts startRun).
+    // shortcut: the shared (dev) host sends no meter, so its runs keep browser_ms / stream_bytes at 0 and the credits hook is not called — upgrade: retire the shared host once per-run tasks are proven.
     const r = await host.start({ userId, start: startMessage(s), pairCode: await d.pairCode(userId, s.run_id) });
     if (r.ok) await d.mark(s.run_id, userId, true);
     return r.ok ? { ok: true } : { ok: false, error: r.error ?? "The FINORCH browser could not start this task.", offerExtension: true };
