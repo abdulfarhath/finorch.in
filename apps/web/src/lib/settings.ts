@@ -1,5 +1,5 @@
 /** Settings form schemas. Shared by the client forms (field errors) and the server actions (trust boundary). */
-import { checkBaseUrl, needsBaseUrl, needsModels, zAiProvider, zModelId } from "@orchesh/shared";
+import { checkBaseUrl, needsBaseUrl, needsModels, STOP_ABOVE_MAX, STOP_ABOVE_MIN, zAiProvider, zModelId } from "@orchesh/shared";
 import { z } from "zod";
 
 const keyChars = (min: number) => z.string().trim()
@@ -44,6 +44,15 @@ export type ApiKeyForm = z.output<typeof zApiKeyForm>;
 
 /** D-provider1: the provider every AI call uses. */
 export const zActiveProvider = zAiProvider;
+
+/** Credits plan: "stop a task above N credits" (users.settings.creditStopAbove). */
+export const zCreditStopForm = z.object({
+  creditStopAbove: z.coerce
+    .number("Enter a number.")
+    .int("Enter a whole number.")
+    .min(STOP_ABOVE_MIN, `Use at least ${STOP_ABOVE_MIN} credits.`)
+    .max(STOP_ABOVE_MAX, `Use at most ${STOP_ABOVE_MAX.toLocaleString("en-US")} credits.`),
+});
 
 export const zLimitsForm = z.object({
   monthlyTokenLimit: z.coerce

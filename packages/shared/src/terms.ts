@@ -88,7 +88,7 @@ export const SHELL_TERMS = {
    */
   settings: {
     sections: {
-      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser", api: "API",
+      profile: "profile", memory: "memory", sites: "sites", usage: "usage", credits: "credits", files: "files", security: "security", browser: "this browser", api: "API",
     },
     listLabel: "settings sections",
     name: "name",
@@ -1346,6 +1346,37 @@ export const RUN_CREDITS_TERMS = {
     `This task needs ${more} more credits to go on, and you have ${Math.max(0, have)}. Stop the task, or press done once you have more credits.`,
   /** The brain's one line for that wait. */
   stopFact: "Why it stopped: the task used most of the credits set aside for it. The user presses done to set more aside, or stops the task.",
+} as const;
+
+/** Credits plan: Settings > Credits (balance, plan, history, the stop-above setting). No payments yet (D6). */
+export const CREDITS_PAGE_TERMS = {
+  pageTitle: "Credits",
+  balanceHeading: "credits",
+  balanceLabel: "credits you can use",
+  heldLine: (n: string) => `${n} more are set aside for tasks that are running.`,
+  planLine: (name: string, credits: string) => `${name} plan: ${credits} credits each month.`,
+  resetLine: "Plan credits come each month. Unused plan credits carry over for up to 2 months.",
+  offNote: "Credits are not counted yet: no task is charged. This page shows what each task would use once they are.",
+  ownKeyNote: "Tasks that use your own AI key cost no AI credits.",
+  buy: "buy credits",
+  buyNote: "Payments are not set up yet. You cannot buy credits for now.",
+  historyHeading: "history",
+  historyEmpty: "No credits used or added yet.",
+  cols: { when: "when", what: "what", amount: "credits" },
+  kinds: {
+    grant: "plan credits", topup: "credits bought", reserve: "set aside for a task", release: "returned from a task",
+    charge: "used by a task", refund: "refund", expire: "expired",
+  },
+  taskLink: "task",
+  historyNote: (shown: number) => `The newest ${shown} lines. This list cannot be changed.`,
+  stopHeading: "stop a task above",
+  stopLabel: "credits",
+  stopHint: "A task stops and asks you before it uses more than this. You can then let it go on.",
+  saved: "Saved.",
+  save: "save",
+  saving: "saving…",
+  failed: "Something went wrong. Try again.",
+  checkField: "Check the field below.",
 } as const;
 
 export const CONTROL_TERMS = {

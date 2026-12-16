@@ -3,7 +3,7 @@
  * each section its own route under /settings (so a deep link such as /settings/memory works), profile at /settings.
  * Replaces loop 9.8's one long page with anchors; the old anchors map to the sections (`OLD_ANCHORS`).
  */
-export const SECTIONS = ["profile", "memory", "sites", "usage", "files", "security", "browser", "api"] as const;
+export const SECTIONS = ["profile", "memory", "sites", "usage", "credits", "files", "security", "browser", "api"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** loop 9.8's anchors on the one settings page -> the section that holds that content now. */
