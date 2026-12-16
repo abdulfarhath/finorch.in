@@ -39,6 +39,7 @@ const zResearch = z.object({
 });
 
 type Cached = { at: number; note: ResearchNote };
+// shortcut: one in-memory cache per server process (lost on restart, not shared between instances) — upgrade: a value-free table keyed by host + template if research cost matters (SHORTCUTS 400)
 const cg = globalThis as unknown as { finorchResearchCache?: Map<string, Cached> };
 const cache = (cg.finorchResearchCache ??= new Map());
 /** Tests: forget every cached answer. */
@@ -112,6 +113,7 @@ export async function askWeb(tx: Tx, ctx: ResearchCtx, q: { host: string; templa
   let seen: string[] = [];
   let searches = 0;
   try {
+    // shortcut: the row is an explore ai_usage row with its tokens; the per-search fee is not priced — upgrade: a research purpose and searches priced in ai_usage (SHORTCUTS 401)
     const r = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "research", vars: { host: q.host, task: q.template }, schema: zResearch, model: MODEL_IDS.opus,
         webSearch: { maxUses: RESEARCH_MAX_SEARCHES, timeoutMs: researchTimeoutMs() } },
