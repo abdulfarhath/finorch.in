@@ -361,3 +361,14 @@ scenario("r13:msg-send-l1-an-ask-for-the-message-takes-the-orders-message-value"
   assert.equal(sent.data.name, "Asha Rao", "the recipient in Full Name");
   assert.equal(sent.data.current, "hi Asha, meeting at 5", "the order's message in Current Address");
 });
+
+// Live run 12 (msg-send-l3, build 7ba7363): the plan's last look read "read result below form"; with a refusing check the user was
+// handed it. Reading the result itself is a look at the Submit's answer (submit-answer.ts READ_RESULT).
+scenario("r13:msg-send-l3-plan-ends-with-read-the-result-ends-done", liveRow(MSG_L1, liveLike({ "full name": "session.full_name", email: "session.email", "current address": "session.current_address" }, "done"),
+  ["Open the text box page", "Type Asha Rao in Full Name", "Type the email", "Type the message in Current Address", "Press Submit", "Read the result below the form"]), async (w) => {
+  await setUp(w, false, 600);
+  await w.human.say(MSG_L1);
+  await w.idle();
+  await endsDone(w);
+  assert.match(outputBox(w), /Current Address :hi Asha, meeting at 5/);
+});

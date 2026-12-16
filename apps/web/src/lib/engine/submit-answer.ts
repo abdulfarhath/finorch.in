@@ -54,8 +54,15 @@ const LOOK_FIRST = /^(?:check|verify|confirm|see|look|view|ensure|make sure|wait
 const RESULT_WORD = /\b(?:result|results|output|response|submission|submitted|confirmation|success|successful|answer|shown|shows|appears?|below|sent|went through)\b/i;
 const OTHER_ACT = /\b(?:open|go|click|press|type|fill|enter|select|choose|search|upload|download|read|copy|note|tell|report|send|save|add|delete|remove|navigate|visit|tick|box|checkbox)\b/i;
 
+/**
+ * Live run 12 (msg-send-l3, build 7ba7363): the user was handed "read result below form". "Read" is an act of its own ("Read the
+ * order number"), so it counts as a look only when what it reads is the result itself, with nothing but where it shows.
+ */
+const READ_RESULT = /^read (?:the )?(?:result|results|output|response|answer)(?: (?:below|under|beneath|of|on|in|the|form|page|submit|button|submission|shown|that|appears?))*\.?$/i;
+
 export const looksAtResult = (item: string): boolean => {
   const s = item.replace(/\s+/g, " ").trim();
+  if (READ_RESULT.test(s)) return true;
   return LOOK_FIRST.test(s) && RESULT_WORD.test(s) && !OTHER_ACT.test(s.replace(LOOK_FIRST, ""));
 };
 

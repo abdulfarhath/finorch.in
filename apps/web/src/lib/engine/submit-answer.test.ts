@@ -62,3 +62,8 @@ test("live run 11: the plan's own look at a same-page answer is ticked by code's
   assert.equal(resultLooksDone([...plan, "Open the Check Box page"], 3), 4, "an act after the look stays open");
   assert.equal(resultLooksDone(undefined, 0), 0);
 });
+
+test("live run 12 msg-send-l3: reading the result itself is a look; reading something in it is not", () => {
+  for (const s of ["Read result below form", "Read the result below the form.", "Read the output", "read the response shown below the Submit button"]) assert.equal(looksAtResult(s), true, s);
+  for (const s of ["Read the order number in the result", "Read the result and tell me the order number", "Read the confirmation number", "Read the results table rows"]) assert.equal(looksAtResult(s), false, s);
+});
