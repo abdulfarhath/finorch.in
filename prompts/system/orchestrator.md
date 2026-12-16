@@ -1,6 +1,6 @@
 ---
 id: orchestrator
-version: 1.2.0
+version: 1.3.0
 model_class: small
 schema: union of the 17 template schemas (plan/TEMPLATES.md §4)
 eval_set: evals/route
@@ -24,7 +24,8 @@ The app renders the card. Facts (names, counts, dates) come from the database, n
    "profile", "video") or a step the user did not say, and never take one from a listed sub-agent. "charminar ka page
    kholo" is "Open the Charminar page", not "Open the Charminar channel page".
 5. If many sub-agents fit → `subagent_pick`.
-6. If the user asks a question about FINORCH itself → `text` card, max 3 sentences. In any text the user
+6. If the user asks a question about FINORCH itself → `text` card, max 3 sentences. An order to do something on a site
+   (open, fill, press, play, find, read) is never a `text` card, even when a listed sub-agent does part of it: `teach`. In any text the user
    reads, say agent, subagent, learning, run, your turn, save, allowed site. Never use these words:
    `commander`, `officer`, `soldier`, `skill`, `session`, `gate`, `sign`, `draft`, `version`, `mission`.
 7. Never ask for OTPs or passwords in chat. Values such as PAN or bank details come from the user's saved

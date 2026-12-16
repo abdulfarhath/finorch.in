@@ -69,6 +69,7 @@ import { orderHost, ROUTE_ACTIONS, sameTaskFor, type RouteAction, type RouteExtr
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { errorCard, route } from "@/lib/orchestrator";
+import { learnFromOrder, talkedInsteadOfWork } from "@/lib/route-pick";
 import { optionOf, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
 import { brainOn, brainTurn, modelThink, replyWithTools } from "@/lib/brain/brain";
@@ -960,9 +961,13 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
     await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}), ...countOf(pick) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
   }
-  const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
-  if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
+  const routed = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
   const linked = extractHosts(text);
+  // Live run 12 (httpbin-submit-l1): the router's model only talked about a saved skill; an order to do work starts learning.
+  const reply = "card" in routed && talkedInsteadOfWork(routed.card, text, { action: pick.action, hosts: linked })
+    ? { ...learnFromOrder(text, agentId ?? chatAgent), by: routed.by, tok: routed.tok }
+    : routed;
+  if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
   const fromSkill = ("run" in reply ? await savedSkillHosts(tx, reply.run.subagentId) : []).filter((h) => !linked.includes(h));
   const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))].slice(0, MAX_HOSTS);
   // loop 9.5 (D-136): no saved subagent = learning starts now, no teach card. startTraining checks the site first

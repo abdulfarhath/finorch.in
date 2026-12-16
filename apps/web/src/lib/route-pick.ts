@@ -105,3 +105,25 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
   }
   return { card: c as TemplateCardValue };
 }
+
+/** Order actions of route_skill that ask for work on a site (`other` may be a question about FINORCH). */
+const WORK_ACTIONS = new Set(["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "extract"]);
+
+/**
+ * Live run 12 (httpbin-submit-l1): the order "Open https://httpbin.org/forms/post, fill ... then press 'Submit order'" came
+ * after a saved "Pizza order entry" skill (fills the form, no Submit). route_skill picked no skill, and the orchestrator's
+ * model answered with a `text` card that only talked about the saved skill; no run started. A `text` card is for a question
+ * about FINORCH itself (orchestrator rule 6); an order to do work never ends in talk. Code decides from what it read of the
+ * order, never from the card's words: it names a site address ("how many stars has github.com/x/y?" is work too), or it is
+ * not a question (no closing "?") and route_skill read a work action. Then it is a learning start with the user's own words.
+ */
+export function talkedInsteadOfWork(card: { t: string }, order: string, o: { action?: string | null; hosts: readonly string[] }): boolean {
+  if (card.t !== "text") return false;
+  const words = order.trim();
+  if (!words) return false;
+  if (o.hosts.length > 0) return true;
+  return !/\?\s*$/.test(words) && !!o.action && WORK_ACTIONS.has(o.action);
+}
+
+/** The learning start that replaces such a card: the user's own order words (the site is read from them at the start). */
+export const learnFromOrder = (order: string, agentId?: string | null): RoutePick => learnStart(order, agentId);

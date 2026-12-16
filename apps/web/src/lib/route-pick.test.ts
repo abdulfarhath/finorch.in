@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiPick, keywordPick, REMOVED_KINDS, siteInOwnWords, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
+import { aiPick, keywordPick, learnFromOrder, REMOVED_KINDS, siteInOwnWords, talkedInsteadOfWork, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
 
 const A1 = "11111111-1111-4111-8111-111111111111";
 const S1 = "33333333-3333-4333-8333-333333333333";
@@ -113,4 +113,21 @@ test("live run 10 wiki-open-l4: a site the router adds is kept only when the use
   assert.equal(siteInOwnWords("https://www.youtube.com/", own), false);
   assert.equal(siteInOwnWords("https://en.wikipedia.org/", "open the page in english"), false, "a language prefix or suffix is no site name");
   assert.equal(siteInOwnWords(undefined, own), false);
+});
+
+test("live run 12 httpbin-submit-l1: a router text card for an order to do work is a learning start, never the answer", () => {
+  const text = { t: "text" };
+  const order = "Open https://httpbin.org/forms/post, fill Customer name 'Test User', pick size Medium and topping Bacon, then press 'Submit order'.";
+  assert.equal(talkedInsteadOfWork(text, order, { action: "fill_form", hosts: ["httpbin.org"] }), true);
+  assert.equal(talkedInsteadOfWork(text, order, { action: undefined, hosts: ["httpbin.org"] }), true, "the route_skill call failed: the named site decides");
+  assert.equal(talkedInsteadOfWork(text, "how many stars has github.com/facebook/react?", { action: "extract", hosts: ["github.com"] }), true);
+  assert.equal(talkedInsteadOfWork(text, "play vande mataram on youtube", { action: "play", hosts: [] }), true);
+  // A question about FINORCH itself keeps its text card.
+  assert.equal(talkedInsteadOfWork(text, "what can you do?", { action: "other", hosts: [] }), false);
+  assert.equal(talkedInsteadOfWork(text, "how do I save a subagent", { action: "other", hosts: [] }), false);
+  assert.equal(talkedInsteadOfWork(text, "can you play songs?", { action: "play", hosts: [] }), false);
+  // Other cards pass as they are (an error card says why nothing started).
+  assert.equal(talkedInsteadOfWork({ t: "error" }, order, { action: "fill_form", hosts: ["httpbin.org"] }), false);
+  const l = learnFromOrder(order, A1);
+  assert.ok("learn" in l && l.learn.taskText.startsWith("Open https://httpbin.org/forms/post") && l.learn.agentId === A1 && !l.learn.startUrl);
 });
