@@ -25,8 +25,14 @@ export function setupLines(reason: string): string[] {
   return ["Waiting for you: fix this, then press done.", ...out].slice(0, 6);
 }
 
-/** `runCap`: the run's own token cap (not the monthly limit). `credit` (D-r15): the AI account has no credit left. */
-export type SetupOpts = { runCap?: boolean; credit?: boolean };
+/**
+ * `runCap`: the run's own token cap (not the monthly limit). `credit` (D-r15): the AI account has no credit left.
+ * `credits` (credits plan): the run used 90% of the FINORCH credits set aside for it (done sets more aside).
+ */
+export type SetupOpts = { runCap?: boolean; credit?: boolean; credits?: boolean };
+
+/** Credits plan: the cause marker of the 90% ask. Done on it sets more credits aside (apps/web lib/credits/meter.ts). */
+export const CREDITS_SETUP_STEP = "~setup:credits";
 
 /**
  * D-core2-5g: the cause of a SETUP wait, kept in its gate's step id (no recipe step has it, like `~hold:`; a marker is
@@ -35,7 +41,7 @@ export type SetupOpts = { runCap?: boolean; credit?: boolean };
 export function setupStep(code: PauseCode, o: SetupOpts = {}): string | null {
   // D-r15: the AI account has no credit (the key itself works): its own cause, so a key test in Settings does not end it.
   if (code === "KEY_FAILED") return o.credit ? "~setup:credit" : "~setup:key";
-  if (code === "LIMIT_REACHED") return o.runCap ? "~setup:cap" : "~setup:limit";
+  if (code === "LIMIT_REACHED") return o.credits ? CREDITS_SETUP_STEP : o.runCap ? "~setup:cap" : "~setup:limit";
   if (code === "RULE_STOP") return "~setup:rule";
   if (code === "OPEN_FAILED") return "~setup:open";
   return null;

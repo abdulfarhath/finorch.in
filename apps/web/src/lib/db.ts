@@ -1,4 +1,5 @@
 import { createDb, type Db } from "@orchesh/db";
+import "./credits/register"; // credits plan: the run meter + credit check (no-ops while FINORCH_CREDITS is off)
 
 type DbEnv = "APP_DATABASE_URL" | "JOBS_DATABASE_URL";
 

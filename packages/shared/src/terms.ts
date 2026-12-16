@@ -1331,6 +1331,23 @@ export const AI_CREDIT_TERMS = {
   stopFact: "Why it stopped: the AI account has no credit left. The user adds credit to the Anthropic account that holds this app's key, then presses done. Trying again before that does not help.",
 } as const;
 
+/**
+ * Credits (credits plan, D-credits): FINORCH's own credits (not the AI account's credit above). Plain words, numbers only.
+ */
+export const RUN_CREDITS_TERMS = {
+  /** A run that cannot start: its hold is more than the balance (the start error, code NO_CREDITS). */
+  noStart: (need: number, have: number) =>
+    `This task needs about ${need} credits set aside, and you have ${Math.max(0, have)}. It did not start. See Settings > Credits.`,
+  /** At 90% of the hold: the run waits (SETUP, cause ~setup:credits); done sets more aside and goes on. */
+  ask: (used: number, held: number, more: number) =>
+    `This task has used ${used} of the ${held} credits set aside for it. It needs about ${more} more credits. Go on? Press done to set ${more} more aside, or stop the task.`,
+  /** Done at that wait, but the balance does not cover the next part. */
+  noMore: (more: number, have: number) =>
+    `This task needs ${more} more credits to go on, and you have ${Math.max(0, have)}. Stop the task, or press done once you have more credits.`,
+  /** The brain's one line for that wait. */
+  stopFact: "Why it stopped: the task used most of the credits set aside for it. The user presses done to set more aside, or stops the task.",
+} as const;
+
 export const CONTROL_TERMS = {
   /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
   whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
@@ -1349,6 +1366,7 @@ export const CONTROL_TERMS = {
     api: "The AI service did not answer. Say it again in a moment.",
     api_rejected: "The AI service refused my request. Check your key in Settings.",
     no_credit: AI_CREDIT_TERMS.chat,
+    cap_credits: "This task used most of the credits set aside for it. Press done on its card to set more aside, or stop it.",
     invalid_output: "The AI service gave me an answer I could not use. Say it again.",
     pii_blocked: "I did not send that to the AI: it looks like personal data.",
     other: "I could not think about that just now. Say it again in a moment.",

@@ -80,8 +80,10 @@ const VALIDATION_TRIES = 2;
  * `api` = no answer (network, timeout, 429, 5xx); `api_rejected` = the API refused the request (other 4xx);
  * `no_credit` (D-r15) = the AI account has no credit left (HTTP 402, or 400 invalid_request_error "credit balance ..."):
  * never retried, and trying again later does not help until the owner adds credit.
+ * `cap_credits` (credits plan) = a metered run used 90% of the FINORCH credits set aside for it: the run waits and asks
+ * (the message is the ask in plain words).
  */
-export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "cap_brain" | "no_key" | "invalid_output" | "api" | "api_rejected" | "no_credit";
+export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "cap_brain" | "no_key" | "invalid_output" | "api" | "api_rejected" | "no_credit" | "cap_credits";
 
 export class AiError extends Error {
   constructor(readonly code: AiErrorCode, message: string, options?: ErrorOptions) {
@@ -209,6 +211,19 @@ export const brainDayCapFromEnv = (raw: string | undefined = process.env.BRAIN_D
 const sumColumns = { inputT: true, outputT: true, cacheReadT: true, cacheWriteT: true } as const;
 const sumWithPurpose = { ...sumColumns, purpose: true } as const;
 
+/**
+ * Credits plan: the run's credit check, set by the app (apps/web lib/credits/meter.ts) and read at each capped call of a
+ * run. `ask` = the run used 90% of its hold: the call is refused with cap_credits and these words. `replacesRunCap` = the
+ * hold is this run's cap (a platform-key run, D1): the token run cap is not applied. Unset = no credits (today's caps).
+ */
+export type CreditVerdict = { ask?: string; replacesRunCap?: boolean };
+export type CreditCheck = (tx: Tx, runId: string) => Promise<CreditVerdict>;
+const cg = globalThis as unknown as { orcheshCreditCheck?: CreditCheck | null };
+/** Set (the app, once) or clear (null) the run credit check. */
+export function setCreditCheck(fn: CreditCheck | null): void {
+  cg.orcheshCreditCheck = fn;
+}
+
 /** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
 // shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
 const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose, quality = false) => {
@@ -227,7 +242,9 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
       throw new AiError("cap_brain", `brain daily budget reached (${used}/${cap})`);
     }
   }
-  if (runId && !brain) {
+  const credit = runId && !brain && cg.orcheshCreditCheck ? await cg.orcheshCreditCheck(tx, runId) : {};
+  if (credit.ask) throw new AiError("cap_credits", credit.ask);
+  if (runId && !brain && !credit.replacesRunCap) {
     const cap = runTokenCap ?? (quality ? QUALITY_RUN_TOKEN_CAP : RUN_TOKEN_CAP);
     const rows = await tx.query.aiUsage.findMany({ columns: sumWithPurpose, where: (t, { eq }) => eq(t.runId, runId) });
     const used = runCapUsed(rows);
@@ -364,6 +381,7 @@ const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: num
   if (ctx.runId && n > 0) await ctx.tx.execute(sql`update runs set tokens_total = tokens_total + ${n} where id = ${ctx.runId}`);
   const row: UsageRow = {
     id: uuidv7(),
+    createdAt: new Date(), // P7: a row kept after a rollback keeps the time of its request (credits, history)
     userId: ctx.userId,
     runId: ctx.runId ?? null,
     purpose,

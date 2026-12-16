@@ -7,7 +7,7 @@
  * (`typedValues`, I4) before anything else sees the message. The prompt holds names, labels and step intents only.
  */
 import { findPii, maskPii, scanPii } from "@orchesh/ai-proxy";
-import { AI_CREDIT_TERMS, PHONE_APP_WORDS } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, RUN_CREDITS_TERMS, PHONE_APP_WORDS } from "@orchesh/shared";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
 import { plain } from "../live-panel";
 
@@ -430,6 +430,7 @@ export function stopFact(r: BrainRun): string | null {
   // The setup cause is a code marker on the gate: each one in its own true words.
   if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:open") return "Why it stopped: the site's page did not load in the run tab (the site may be down, or it refuses this browser). No safety rule stopped it. The user can reload the tab or open the page, then press done.";
   if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:credit") return AI_CREDIT_TERMS.stopFact; // D-r15
+  if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:credits") return RUN_CREDITS_TERMS.stopFact; // credits plan: the 90% ask
   if (w?.kind === "gate" && w.gate === "SETUP" && (w.step === "~setup:key")) return "Why it stopped: the AI key does not work. The user fixes it in Settings, then presses done.";
   if (w?.kind === "gate" && w.gate === "SETUP" && (w.step === "~setup:limit" || w.step === "~setup:cap")) return "Why it stopped: the AI use limit is reached. The user can raise it in Settings, then press done.";
   if (w?.kind === "gate") return "Why it stopped: a safety rule or gate waits for the user.";

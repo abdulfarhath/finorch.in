@@ -25,7 +25,7 @@ export const zApiKeyCreate = z.strictObject({
 
 export const API_ERROR_CODES = [
   "unauthorized", "forbidden_scope", "not_found", "bad_request", "conflict", "idempotency_key_reused", "idempotency_in_flight",
-  "rate_limited", "workflows_not_available", "browser_unavailable", "internal",
+  "rate_limited", "workflows_not_available", "browser_unavailable", "internal", "no_credits",
 ] as const;
 export const zApiError = z.object({
   error: z.object({

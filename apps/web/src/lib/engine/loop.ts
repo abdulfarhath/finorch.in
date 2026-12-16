@@ -1362,6 +1362,10 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
     return pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
       rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { runCap: cap === "cap_run" });
   }
+  if (cap === "cap_credits") { // credits plan: 90% of the hold is used: the run waits and asks (done sets more aside)
+    return pauseRun(st, r.aiError!.message, (t) =>
+      rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { credits: true });
+  }
   if (cap === "no_key") {
     return pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
       rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
@@ -1495,6 +1499,11 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
     // Not a hand-off (method ai): after the user resumes, the step is resolved again.
     await pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
       rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { runCap: cap === "cap_run" });
+    return true;
+  }
+  if (cap === "cap_credits") { // credits plan: the 90% ask (not a hand-off; after done the step is resolved again)
+    await pauseRun(st, (st.aiError as AiError | undefined)?.message ?? "", (t) =>
+      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { credits: true });
     return true;
   }
   if (cap === "no_key") {

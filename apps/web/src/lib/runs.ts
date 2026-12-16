@@ -1,7 +1,7 @@
 /** Route helpers for runs: pause / resume / stop from the web app and the extension (CONTRACT.md). */
 import { z } from "zod";
 import { endCover } from "./engine/cover";
-import { resumePoint, RunError, transition, withUser, type Tx } from "@orchesh/db";
+import { resumePoint, NoCreditsError, RunError, transition, withUser, type Tx } from "@orchesh/db";
 import { zRunStatus, type RunStatus } from "@orchesh/shared";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
@@ -44,6 +44,8 @@ export function runStatusChanged(runId: string, status: RunStatus) {
 
 /** Expected refusals → JSON error response; anything else is rethrown (500, or Next's login redirect). */
 export function runErrorResponse(e: unknown, headers?: HeadersInit): Response {
+  // Credits plan: a start refused for credits is its own answer (402 + code NO_CREDITS), with the same plain words.
+  if (e instanceof NoCreditsError) return Response.json({ error: e.message, code: e.errorCode }, { status: 402, headers });
   if (e instanceof RunError) return Response.json({ error: e.message }, { status: e.code === "not_found" ? 404 : 409, headers });
   throw e;
 }

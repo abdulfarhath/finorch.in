@@ -12,7 +12,7 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { AiError, call, scanPii, scrubPageText } from "@orchesh/ai-proxy";
 import { isNull, rules, sql, type Tx } from "@orchesh/db";
-import { AI_CREDIT_TERMS, zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, RUN_CREDITS_TERMS, zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
 import type { CheckSiteForm } from "../app/(app)/settings/rules/schema";
 import { heldStart } from "./held-start";
 import { auditAs } from "./audit";
@@ -371,6 +371,7 @@ const AI_ERROR: Record<AiError["code"], string> = {
   api: "The AI service did not answer. Try again in a moment.",
   api_rejected: "The AI service rejected the request. No rule was proposed. Try again later or check the model in Settings.",
   no_credit: AI_CREDIT_TERMS.chat, // D-r15
+  cap_credits: RUN_CREDITS_TERMS.stopFact.replace("Why it stopped: the task", "The task"),
 };
 
 type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict } | { ok: false; error: string };

@@ -7,7 +7,7 @@ export type ApiScope = "runs:read" | "runs:write" | "skills:read" | "workflows:r
 
 export type ApiErrorCode =
   | "unauthorized" | "forbidden_scope" | "not_found" | "bad_request" | "conflict" | "idempotency_key_reused"
-  | "idempotency_in_flight" | "rate_limited" | "workflows_not_available" | "browser_unavailable" | "internal";
+  | "idempotency_in_flight" | "rate_limited" | "workflows_not_available" | "browser_unavailable" | "internal" | "no_credits";
 
 export type RunStatus = "queued" | "running" | "needs_owner" | "paused" | "done" | "failed" | "canceled";
 

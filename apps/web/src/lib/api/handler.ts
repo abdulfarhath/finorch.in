@@ -18,6 +18,7 @@ type Code = ApiErrorBody["error"]["code"];
 const STATUS: Record<Code, number> = {
   unauthorized: 401, forbidden_scope: 403, not_found: 404, bad_request: 400, conflict: 409, idempotency_key_reused: 422,
   idempotency_in_flight: 409, rate_limited: 429, workflows_not_available: 501, browser_unavailable: 503, internal: 500,
+  no_credits: 402, // credits plan: the run's hold is more than the balance (only while FINORCH_CREDITS is on)
 };
 
 /** An expected refusal: becomes `{error: {code, message}}` with its status. */

@@ -742,6 +742,7 @@ async function advance(l: Live): Promise<void> {
       if (res.code === "cap_run" || res.code === "cap_month") {
         return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: res.code === "cap_run" });
       }
+      if (res.code === "cap_credits") return pauseWith(l, res.message, "LIMIT_REACHED", { credits: true }); // credits plan: the 90% ask
       if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED");
       if (res.code === "no_credit") return creditStop(l); // D-r15: not a failed try; the run waits for credit
       if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
@@ -1552,6 +1553,7 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
     if (e && (e.code === "cap_run" || e.code === "cap_month")) {
       return pauseWith(l, e.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: e.code === "cap_run" }).then(() => "done" as const);
     }
+    if (e?.code === "cap_credits") return pauseWith(l, e.message, "LIMIT_REACHED", { credits: true }).then(() => "done" as const); // credits plan
     if (e?.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED").then(() => "done" as const);
     if (e?.code === "no_credit") return creditStop(l).then(() => "done" as const); // D-r15
     await failTry(l, `"${intent}": no table or list could be read on this page (${r.why}).`);

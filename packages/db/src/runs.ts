@@ -48,6 +48,37 @@ export class RunError extends Error {
 }
 
 /**
+ * Credits plan: a run was refused for credits (its hold is more than the balance, or a go-on at 90% that the balance does
+ * not cover). A RunError("conflict") so every caller shows its plain words; `errorCode` NO_CREDITS lets an API answer it
+ * apart (HTTP 402).
+ */
+export class NoCreditsError extends RunError {
+  readonly errorCode = "NO_CREDITS" as const;
+  constructor(message: string, readonly need: number, readonly have: number) {
+    super("conflict", message);
+  }
+}
+
+type RunRow = typeof runs.$inferSelect;
+/**
+ * Credits plan: the app's meter (apps/web lib/credits/meter.ts), set once. Every hook runs in the caller's transaction.
+ *   created     after a run row is inserted (createRun): reserve its hold; throw (NoCreditsError) to refuse the start.
+ *   ended       after a METERED run (credits_mode set) reached its final status (transition): charge, release, refund.
+ *               Run in a savepoint: a failure never stops the run's own move (the meter settles it later).
+ *   gateClosing before closeGate closes a METERED run's open gate: a go-on at the 90% ask sets more aside; throw to keep
+ *               it open.
+ * Unset (tests, scripts): nothing is metered.
+ */
+export interface RunMeter {
+  created(tx: Tx, run: RunRow): Promise<void>;
+  ended(tx: Tx, run: RunRow): Promise<void>;
+  gateClosing(tx: Tx, run: RunRow, gate: { kind: string; stepId: string | null }): Promise<void>;
+}
+const mg = globalThis as unknown as { orcheshRunMeter?: RunMeter | null };
+/** Set (the app, once at load) or clear (null) the run meter. */
+export const setRunMeter = (m: RunMeter | null) => { mg.orcheshRunMeter = m; };
+
+/**
  * Start of the pause reason (run.pause audit detail) when the run cannot go on without a skill fix (A-76): the run
  * page shows the way out (Stop, or teach the sub-agent again). Resume only checks the page again.
  */
@@ -118,6 +149,8 @@ export async function createRun(
     userId: r.userId, sessionId: r.sessionId, chatId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
     ...(r.loopState ? { loopState: r.loopState } : {}),
   }).returning();
+  // Credits plan: the hold is taken in the same transaction as the run row; a refusal (NoCreditsError) rolls both back.
+  await mg.orcheshRunMeter?.created(tx, run!);
   return run!;
 }
 
@@ -164,6 +197,12 @@ export async function transition(tx: Tx, runId: string, to: RunStatus) {
     startedAt: to === S.running && !run.startedAt ? now : undefined,
     endedAt: isTerminal(to) ? now : undefined,
   }).where(eq(runs.id, runId)).returning();
+  if (isTerminal(to) && mg.orcheshRunMeter && row!.creditsMode) {
+    const meter = mg.orcheshRunMeter;
+    // Credits plan: charge + release in the same transaction as the final status, in a savepoint so a metering failure
+    // never undoes the move (the meter settles a run it missed later: it is idempotent).
+    await tx.transaction((sp) => meter.ended(sp, row!)).catch((e: unknown) => console.error("credits: run not settled now:", e instanceof Error ? e.name : typeof e));
+  }
   if (isTerminal(to)) for (const fn of endHooks) { try { fn(runId); } catch { /* a hook never blocks the run */ } }
   return row!;
 }
@@ -245,6 +284,12 @@ export async function closeGate(tx: Tx, runId: string) {
   // M8 F6: the words never send the user to the side panel.
   if ((run.loopState as { training?: { phase?: string } } | null)?.training?.phase === "stuck")
     throw new RunError("conflict", "Do the step in the site tab, then press “done” on its card in the chat.");
+  if (mg.orcheshRunMeter && run.creditsMode) {
+    // Credits plan: done on the 90% ask sets more credits aside first (a NoCreditsError keeps the gate open).
+    const [open] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt)));
+    if (open) await mg.orcheshRunMeter.gateClosing(tx, run, open);
+  }
   await closeOpenGates(tx, runId, new Date());
   // CORE2-5 phase 2: continue on a needs_repair step (done by hand) goes on like a gate.
   return run.status === S.waiting_human || run.status === S.needs_repair ? transition(tx, runId, S.running) : run;

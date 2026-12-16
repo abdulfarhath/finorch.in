@@ -11,7 +11,7 @@ import {
   agents, and, desc, eq, inArray, isNull, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { withoutAiSavesFile } from "./file-slot-name";
-import { AI_CREDIT_TERMS, type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, RUN_CREDITS_TERMS, type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
@@ -56,6 +56,7 @@ const AI_MESSAGE: Record<AiError["code"], string> = {
   api: "The AI request failed. Try again.",
   api_rejected: "The AI service rejected the recipe request. Try again later.",
   no_credit: AI_CREDIT_TERMS.chat, // D-r15
+  cap_credits: RUN_CREDITS_TERMS.stopFact.replace("Why it stopped: the task", "The task"),
 };
 
 /** A `drafting` row older than this is taken as a crashed call and may be retried. */

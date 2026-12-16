@@ -11,7 +11,7 @@
  * files through the same routes, in the same run shape (`kind: "workflow"`, its blocks as steps).
  */
 import {
-  and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, inArray, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, RunError,
+  and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, inArray, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, NoCreditsError, RunError,
   runs, runSteps, setChatAgentSkill, SkillIntegrityError, skills, subagents, WorkflowIntegrityError, workflowRuns, workflowVersions, type Tx,
 } from "@orchesh/db";
 import { isSessionValueName, zRunMode, zWorkflowDefinition, type RunStatus } from "@orchesh/shared";
@@ -203,6 +203,7 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   try {
     created = await createRun(tx, { userId: a.userId, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId });
   } catch (e) {
+    if (e instanceof NoCreditsError) throw new ApiError("no_credits", e.message);
     if (e instanceof RunError) throw new ApiError(e.code === "not_found" ? "not_found" : "conflict", e.message);
     throw e;
   }
