@@ -427,6 +427,16 @@ export interface UserSettings {
   loginSource?: "vault" | "password_manager";
   /** D-provider1 (0042): the provider whose key every AI call uses. Absent = "anthropic" (the default, recommended). */
   aiProvider?: AiProvider;
+  /**
+   * D-cloudrun6: Settings > Tasks "Where tasks run". Absent = "ask" (ask me every time, the default); "local" = my Chrome
+   * (the extension); "server" = the FINORCH live browser. Replaces the browser's localStorage key `finorch.where`.
+   */
+  defaultWhere?: "ask" | "local" | "server";
+  /**
+   * D-cloudrun6: "Stay signed in on the live browser", per site (clean host names). Absent or empty = OFF for every site:
+   * nothing of a site's sign-in is kept after a live run. Only a listed site's cookies are kept, sealed with the vault key.
+   */
+  keepSignedIn?: string[];
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */
@@ -480,6 +490,8 @@ export const extensionSessions = pgTable("extension_sessions", {
   lastSeen: ts("last_seen"),
   status: text("status").$type<"active" | "revoked" | "expired">().notNull().default("active"),
   tokenHash: text("token_hash").notNull().unique(), // sha256 hex of the opaque device token; the token itself is never stored
+  /** D-cloudrun1 (0044, G6): the live browser's device is bound to ONE run (token route refuses others); revoked at its end. Null = the user's own extension. */
+  runId: uuid("run_id").references((): AnyPgColumn => runs.id, { onDelete: "cascade" }),
 });
 
 /** One-time pairing codes (Settings → Devices → Pair). Only the sha256 of the code is stored. */
@@ -488,6 +500,8 @@ export const extensionPairCodes = pgTable("extension_pair_codes", {
   codeHash: text("code_hash").notNull().unique(),
   expiresAt: ts("expires_at").notNull(),
   usedAt: ts("used_at"),
+  /** D-cloudrun1 (0044, G6): a code made for one live-browser run; the device it pairs is bound to that run. */
+  runId: uuid("run_id").references((): AnyPgColumn => runs.id, { onDelete: "cascade" }),
 });
 
 // ── Auth (better-auth tables; read and written only by better-auth on the jobs role) ──
@@ -788,12 +802,57 @@ export const runs = pgTable("runs", {
   govSubmitOwed: boolean("gov_submit_owed").notNull().default(false),
   /** D-integ-api (0041): when the owner's own Submit (or the Pay / DSC / EVC that files it) of this run was confirmed. */
   ownerSubmitAt: ts("owner_submit_at"),
+  /** D-cloudrun1 (0044, G4): where the run's browser is: "local" = the user's own Chrome (extension), "server" = the FINORCH live browser. */
+  where: text("where").$type<RunWhere>().notNull().default("local"),
+  /** D-cloudrun5 (0044, G9): live-browser time of this run, summed over its container tasks (ms). The credits module prices it. */
+  browserMs: bigint("browser_ms", { mode: "number" }).notNull().default(0),
+  /** D-cloudrun5 (0044, G9): viewer stream bytes of this run, summed over its tasks. */
+  streamBytes: bigint("stream_bytes", { mode: "number" }).notNull().default(0),
+  /** D-cloudrun4 (0044): why the run's last live browser stopped; null = local run or still live. */
+  browserEnd: text("browser_end").$type<BrowserEnd>(),
 }, (t) => [
   index("runs_chat_id_idx").on(t.chatId),
+  check("runs_where", sql`${t.where} in ('local', 'server')`),
   // CORE2-5 (R-5, RN-4; 0020 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
   // pause, parked side task) does not hold the slot; a run with no chat holds none. createRun checks the same rule.
   uniqueIndex("runs_one_active_per_chat").on(t.chatId).where(sql`${t.chatId} is not null and ${t.status} not in ('done', 'failed', 'stopped', 'paused')`),
 ]);
+
+export type RunWhere = "local" | "server";
+/** Why a run's live browser stopped (runs.browser_end, browser_tasks.end_reason). `not_started` = no hello in 90 s (refunded by credits). */
+export const BROWSER_ENDS = ["ended", "idle_no_viewer", "wall_clock", "not_started", "dsc_handback", "host_lost"] as const;
+export type BrowserEnd = (typeof BROWSER_ENDS)[number];
+
+/**
+ * D-cloudrun1 (0044): one row per live-browser container task of a run (a resume is a new task). The 60 s single-use
+ * start ticket is stored as its sha256 only. `start`: the start fields the app gives the worker (ids, mode, url; no value).
+ * At most one task of a run is not `ended`. RLS owner_only; the dial-home claim runs on the jobs pool (owner not known yet).
+ */
+export const browserTasks = pgTable("browser_tasks", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  ticketHash: text("ticket_hash").notNull().unique(),
+  ticketExpiresAt: ts("ticket_expires_at").notNull(),
+  ticketUsedAt: ts("ticket_used_at"),
+  launcher: text("launcher").$type<"local" | "ecs">().notNull(),
+  taskRef: text("task_ref"),
+  start: jsonb("start").$type<Record<string, unknown>>().notNull(),
+  status: text("status").$type<"starting" | "live" | "stopping" | "ended">().notNull().default("starting"),
+  helloAt: ts("hello_at"),
+  endedAt: ts("ended_at"),
+  endReason: text("end_reason").$type<BrowserEnd>(),
+  browserMs: bigint("browser_ms", { mode: "number" }).notNull().default(0),
+  streamBytes: bigint("stream_bytes", { mode: "number" }).notNull().default(0),
+}, (t) => [uniqueIndex("browser_tasks_one_open_per_run").on(t.runId).where(sql`${t.status} <> 'ended'`)]);
+
+/** D-cloudrun1 (0044, G5): a 60 s single-use viewer token of one run, sha256 only (the token is never stored). */
+export const browserViewerTokens = pgTable("browser_viewer_tokens", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+});
 
 export const runSteps = pgTable("run_steps", {
   ...owned(),

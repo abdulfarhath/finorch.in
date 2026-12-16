@@ -27,19 +27,12 @@ export interface RunStarter {
   start(userId: string, s: RunStart): Promise<boolean>;
 }
 
-/** The FINORCH browser on the server, when it is set up and already paired for this user. Never pairs by itself. */
+/** The FINORCH browser on the server, when it is set up (lib/browser/live.ts: a device bound to this run pairs for it, G6). */
 const hostStarter: RunStarter = {
   async start(userId, s) {
-    const { hostConfig, httpHostClient } = await import("../browser/host-client");
-    const cfg = hostConfig();
-    if (!cfg) return false;
-    try {
-      const r = await httpHostClient(cfg).start({ userId, start: { t: "start", ...s } });
-      if (r.ok) (await import("../browser/registry")).serverRuns.set(s.run_id, userId);
-      return r.ok;
-    } catch {
-      return false;
-    }
+    const { liveMode, startLive } = await import("../browser/live");
+    if (liveMode() === "off") return false;
+    return (await startLive(userId, s).catch(() => ({ ok: false }))).ok;
   },
 };
 

@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   const b = zBody.safeParse(await req.json().catch(() => null));
   const cfg = hostConfig();
   if (!user) return Response.json({ error: "not signed in" }, { status: 401 });
-  if (!b.success || !cfg || !serverRuns.get(b.data.runId, user.id)) return Response.json({ error: "not a server-browser run" }, { status: 404 });
+  if (!b.success || !cfg || !(await serverRuns.isServer(b.data.runId, user.id))) return Response.json({ error: "not a server-browser run" }, { status: 404 });
   const host = httpHostClient(cfg);
   const who = { userId: user.id, actor: "user" };
   const r = await takeOver(

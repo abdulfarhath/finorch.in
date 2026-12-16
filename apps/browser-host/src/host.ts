@@ -122,6 +122,9 @@ export class BrowserHost {
     s.touch();
     if (typeof start.run_id === "string") this.takeovers.delete(takeoverKey(userId, start.run_id)); // a run always starts with input refused
     if (pairCode) {
+      // D-cloudrun1 (G6): the code is bound to THIS run, so the device of an earlier run is dropped first (unpair; the app has
+      // revoked it at that run's end) and this run gets its own.
+      await s.worker.panel({ t: "unpair" }).catch(() => undefined);
       const r = (await s.worker.app({ t: "pair", code: pairCode })) as { ok?: boolean; error?: string } | undefined;
       if (!r?.ok) return { ok: false, error: r?.error ?? "pair_failed" };
     }

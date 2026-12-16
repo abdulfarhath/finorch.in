@@ -56,7 +56,9 @@ test("RLS: message_feedback is owned (user_id NOT NULL), secured with owner_only
   const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
   const e = journal.entries.find((x) => x.tag === "0043_message_feedback");
   assert.ok(e);
-  assert.equal(e.idx, journal.entries.length - 1);
+  // 0043 comes right after 0042 in the journal (later migrations follow it; 0044 browser_per_run is next).
+  assert.equal(e.idx, journal.entries.find((x) => x.tag === "0042_ai_providers")!.idx + 1);
+  assert.deepEqual(journal.entries.map((x) => x.idx), journal.entries.map((_, i) => i), "journal idx has no gap");
 });
 
 // shortcut: RLS is proved from the migration text and a fake that applies owner_only, not on a real Postgres — upgrade: run this test against a throwaway migrated database as the app role

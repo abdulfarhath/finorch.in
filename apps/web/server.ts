@@ -20,6 +20,7 @@ import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler 
 import "./src/lib/controller/panel.ts"; // D-core2-2d: side panel presses go through the controller
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 import "./src/lib/workflows/listener.ts"; // #5: a skill run that ends resumes its workflow run
+import "./src/lib/browser/live.ts"; // D-cloudrun1: a run that ends in the live browser revokes its device and stops its browser
 import { startWebhookWorker } from "./src/lib/api/webhooks.ts";
 import { dbFor } from "./src/lib/db.ts";
 

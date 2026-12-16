@@ -14,6 +14,7 @@ import { devAuthBypass, devBypassUser } from "../dev-auth";
 import { type HostClient, hostConfig, httpHostClient } from "./host-client";
 import { serverRuns } from "./registry";
 import { mayStream, watchRunEnd } from "./stream-rules";
+import { viewerTokens } from "./viewer-token";
 
 /** The signed-in user of a raw upgrade request (cookie), or null. */
 export async function userOfRequest(req: IncomingMessage): Promise<string | null> {
@@ -42,7 +43,12 @@ export async function handleStreamUpgrade(
   socket: Duplex,
   head: Buffer,
   host?: HostClient,
-  deps: { userOf?: (req: IncomingMessage) => Promise<string | null>; appOrigin?: string | null; run?: (runId: string, userId: string) => boolean } = {},
+  deps: {
+    userOf?: (req: IncomingMessage) => Promise<string | null>;
+    appOrigin?: string | null;
+    run?: (runId: string, userId: string) => Promise<boolean> | boolean;
+    claim?: (token: string, userId: string) => Promise<{ runId: string } | null>;
+  } = {},
 ): Promise<void> {
   const cfg = hostConfig();
   const refuse = (code: number): void => {
@@ -53,11 +59,11 @@ export async function handleStreamUpgrade(
   if (!originOk(req.headers.origin, deps.appOrigin !== undefined ? deps.appOrigin : appOrigin())) return refuse(403);
   const client = host ?? httpHostClient(cfg);
   const u = new URL(req.url ?? "/", "http://x");
-  const verdict = mayStream({
+  const verdict = await mayStream({
     token: u.searchParams.get("token"),
     userId: await (deps.userOf ?? userOfRequest)(req).catch(() => null),
-    secret: cfg.secret,
-    run: deps.run ?? ((runId, userId) => !!serverRuns.get(runId, userId)),
+    claim: deps.claim ?? viewerTokens.claim,
+    run: deps.run ?? serverRuns.isServer,
   });
   if (!verdict.ok) return refuse(403);
   const { userId, runId } = verdict;
@@ -78,7 +84,6 @@ export async function handleStreamUpgrade(
       getStatus: () => withUser(appDb(), userId, async (tx) => (await tx.select({ s: runs.status }).from(runs).where(eq(runs.id, runId)))[0]?.s ?? null),
       isDone: (s) => isTerminal(s as Parameters<typeof isTerminal>[0]),
       onEnd: () => {
-        serverRuns.delete(runId);
         void client.end({ userId, runId }).catch(() => undefined);
         browser.close(1000, "run ended");
       },
