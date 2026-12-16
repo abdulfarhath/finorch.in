@@ -55,7 +55,7 @@ export const brainToolFor = (allowed: readonly IntentName[]): CodeTool => ({
         type: "array",
         maxItems: STEPS_MAX,
         items: { type: "string", maxLength: STEP_MAX },
-        description: "Only when you give a plan: one short step each, verb first (\"Open WhatsApp\"). The user's steps start with \"You\". No values.",
+        description: "Only when you give a plan: one short step each, verb first (\"Open the chat app\"). The user's steps start with \"You\". No values.",
       },
       tools: {
         type: "array",

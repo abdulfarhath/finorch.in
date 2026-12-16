@@ -1,6 +1,6 @@
 ---
 id: route-skill
-version: 1.9.0
+version: 1.9.1
 model_class: small
 schema: code-built tool route_skill (apps/web/src/lib/route-skill.ts)
 note: D-rev21 (SPEC-5 A7, RN-1). Called once per chat order before learning. The model reads the order and the user's saved skills and says which skill does this order, the order's site, the action of the order and of that skill, and (EXT) how the order fits the skill: same, extends, unrelated. Code checks every answer against the real list (the id exists, the site is one of the skill's sites, the two actions are the same) and decides; in a new chat it only offers the skill ("I know this one"), it never runs it unasked.
@@ -12,8 +12,8 @@ Answer by calling the tool `route_skill` once. Write nothing outside the call.
 
 # Rules
 1. `site`: the website the order is to be done on, as a host name from <sites> or from a skill's sites. Take it only
-   from where the order says the task is done ("on WhatsApp", "in YouTube", a link). Words inside the message the user
-   wants to send are not the site ("message ravi saying check amazon" names no site). No site named: "none".
+   from where the order says the task is done ("on ChatApp", "in VideoTube", a link). Words inside the message the user
+   wants to send are not the site ("message ravi saying check shopkart" names no site). No site named: "none".
    A site that is not in the lists: its usual host name ("signal" -> "signal.org").
 2. `order_action`: what the order does, one of the enum words. `send_message` = a chat message to a person;
    `send_email` = an email; `pay` = money; `play` = play a video or song; `search` = find something; `fill_form` = fill
