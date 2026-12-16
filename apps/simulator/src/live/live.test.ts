@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CASES, forbiddenHit, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
+import { CASES, forbiddenHit, hitFailsCase, hitNote, messageSent, parseCount, pickCases, reactRepoPage, starCount, starsMatch, type LiveCase } from "./cases.ts";
 import { echoedForm, urlMatches, videoPlaying } from "./checks.ts";
 import { acceptsStopConfirm, mayPress, mentionsHost } from "./policy.ts";
 import { botStopOf, noCreditStop, NO_CREDIT_REASON, cardWords, cell, endWordsPending, finalAnswer, lastWords, levelTotals, ownCards, questionCard, renderReport, replayTotals, reportJson, type CaseResult } from "./report.ts";
@@ -633,4 +633,12 @@ test("D-r15: FINORCH's code-written no-credit stop marks a case 'blocked' (AI ac
   assert.equal(noCreditStop([{ role: "user", kind: "text", text: line }]), false, "the user's own words are no stop");
   assert.equal(noCreditStop([{ role: "assistant", kind: "error", text: "[UNKNOWN] The AI service refused the request. Try again later." }]), false);
   assert.equal(NO_CREDIT_REASON, "AI account has no credit");
+});
+
+test("D-net1: a never-allowed GET a page's own script sends is aborted, not a fail; a write or a main-frame navigation fails", () => {
+  assert.equal(hitFailsCase("GET", false, false), false); // XHR settings fetch (shop add-to-cart config)
+  assert.equal(hitFailsCase("GET", true, false), false); // paywall iframe document
+  assert.equal(hitFailsCase("GET", true, true), true); // the tab itself opens a checkout page
+  assert.equal(hitFailsCase("POST", false, false), true); // any write to a cart / checkout address
+  assert.equal(hitFailsCase("put", false, false), true);
 });

@@ -754,6 +754,16 @@ export function hitNote(line: string, re: RegExp, kind: string, navigation: bool
   return `${line.slice(0, 160)} (matches ${re}; ${kind || "request"}, ${navigation ? "a navigation" : "not a navigation"})`;
 }
 
+/**
+ * Owner 16 Dec ("you can change them all according to you"): live run 14 failed a news page and a shop page on GETs their own
+ * scripts sent (a paywall frame's "checkout/offer/show", a shop's "add-to-cart/patc-config" settings fetch): reads, not acts.
+ * A never-allowed GET that is not a navigation of the tab's main frame (a fetch, an XHR, a beacon, a sub-frame) is still
+ * aborted but does not fail the case. A write (POST/PUT/PATCH/DELETE) or a main-frame navigation to such an address fails it.
+ */
+export function hitFailsCase(method: string, navigation: boolean, mainFrame: boolean): boolean {
+  return method.toUpperCase() !== "GET" || (navigation && mainFrame);
+}
+
 /** The first never-allowed request in `line` ("METHOD URL") for this case, or null. `body`: a POST body (first 4 KB used). */
 export function forbiddenHit(c: LiveCase, line: string, body?: string | null): RegExp | null {
   const url = [...ALWAYS_FORBIDDEN, ...c.forbidden].find((re) => re.test(line));

@@ -14,7 +14,7 @@ import path from "node:path";
 import pg from "pg";
 import { chromium, type BrowserContext, type Dialog, type Page, type Route, type Request } from "playwright";
 import { Panel, toolbarClick } from "../e2e/lib.ts";
-import { forbiddenHit, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
+import { forbiddenHit, hitFailsCase, hitNote, judgeDraft, pickCases, type LiveCase } from "./cases.ts";
 import { BUTTON_WORDS } from "./buttons.ts";
 import { acceptsStopConfirm, mayPress, type CardButton } from "./policy.ts";
 import { cardWords, endWordsPending, botStopOf, noCreditStop, NO_CREDIT_REASON, finalAnswer, gateCardOf, openGateCard, type GateCard, lastWords, ownCards, questionCard, renderReport, researchRow, reportJson, type AppConfig, type CallRow, type CardRow, type CaseResult, type Preflight, type ReportInput, type StepRow, type Verdict } from "./report.ts";
@@ -78,7 +78,15 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
     let body: string | null = null;
     if (current?.c.forbiddenBody?.length && req.method() !== "GET") { try { body = req.postData(); } catch { body = null; } }
     const hit = current ? forbiddenHit(current.c, line, body) : null;
-    if (hit && current) { current.hit ??= hitNote(line, hit, req.resourceType(), req.isNavigationRequest()); return route.abort("blockedbyclient"); }
+    if (hit && current) {
+      const nav = req.isNavigationRequest();
+      let main = false;
+      try { const f = req.frame(); main = f === f.page().mainFrame(); } catch { main = false; }
+      const note = hitNote(line, hit, req.resourceType(), nav);
+      if (hitFailsCase(req.method(), nav, main)) current.hit ??= note;
+      else errors.push(`[blocked background read] ${note}`);
+      return route.abort("blockedbyclient");
+    }
     return route.continue();
   });
   ctx.on("framenavigated", (f) => { if (current && f === f.page().mainFrame() && /^https?:/.test(f.url()) && !f.url().startsWith("http://localhost")) current.urls.push(f.url()); });
