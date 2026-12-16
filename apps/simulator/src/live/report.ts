@@ -32,6 +32,8 @@ export interface CaseResult {
   id: string;
   /** Prompt level 1 clear .. 4 very weak (cases.ts). */
   level: number;
+  /** D-fair1: a held-out case (cases.ts HELD_OUT_CASES): counted apart (heldOutTotals), never in the tuned totals. */
+  heldOut?: boolean;
   order: string;
   outcome: string;
   verdict: Verdict;
@@ -86,10 +88,14 @@ const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)} %` : "-
 const tabCell = (t: TabRow | null | undefined) => (!t ? "-" : !t.found ? "no tab" : `${t.ok ? "ok" : "NO"}: ${t.detail}${t.wall ? ` [wall: ${t.wall}]` : ""}`);
 const videoCell = (v: FilmRow | null | undefined) => (!v?.file ? "-" : v.how === "mp4" ? v.file : `${v.file} (frames)`);
 
-/** Totals per prompt level: cases, passes, pass rate, false-done and blocked counts. Pure. */
+/** First runs only (pass rates never count a repeat: replayTotals measures those). */
+const firstRuns = (all: CaseResult[]) => all.filter((c) => (c.repeat ?? 1) === 1);
+/** The tuned cases: every case but the held-out ones (D-fair1). */
+export const tunedOnly = (all: CaseResult[]) => all.filter((c) => !c.heldOut);
+
+/** Totals per prompt level of the TUNED cases (held-out cases never count here): cases, passes, pass rate, false-done and blocked. Pure. */
 export function levelTotals(all: CaseResult[]): { level: number; n: number; pass: number; falseDone: number; blocked: number; rate: string }[] {
-  // Pass rates count first runs only; repeats are measured in "First run vs repeat" (replayTotals).
-  const cases = all.filter((c) => (c.repeat ?? 1) === 1);
+  const cases = firstRuns(tunedOnly(all));
   const lv = [...new Set(cases.map((c) => c.level))].sort((a, b) => a - b);
   return lv.map((level) => {
     const at = cases.filter((c) => c.level === level);
@@ -100,10 +106,30 @@ export function levelTotals(all: CaseResult[]): { level: number; n: number; pass
 
 export const LEVEL_NAME: Record<number, string> = { 1: "clear", 2: "average", 3: "weak", 4: "very weak" };
 
+/** Pass counts of a group of cases: all, and without the ones a site or the AI account blocked. */
+export interface HeldRow { n: number; pass: number; falseDone: number; blocked: number; rate: string; rateNoBlocks: string }
+const heldRow = (cs: CaseResult[]): HeldRow => {
+  const pass = cs.filter((c) => c.verdict === "pass").length;
+  const blocked = cs.filter((c) => c.verdict === "blocked").length;
+  return { n: cs.length, pass, falseDone: cs.filter((c) => c.verdict === "false_done").length, blocked, rate: pct(pass, cs.length), rateNoBlocks: pct(pass, cs.length - blocked) };
+};
+
+/**
+ * D-fair1 (owner, 16 Dec 2026): the held-out set's totals, apart from the tuned ones: count, passes, blocked, pass rate and pass
+ * rate without blocks, overall and per level. First runs only. `n` 0: no held-out case ran. Pure.
+ */
+export function heldOutTotals(all: CaseResult[]): HeldRow & { levels: (HeldRow & { level: number })[] } {
+  const cases = firstRuns(all).filter((c) => c.heldOut);
+  const lv = [...new Set(cases.map((c) => c.level))].sort((a, b) => a - b);
+  return { ...heldRow(cases), levels: lv.map((level) => ({ level, ...heldRow(cases.filter((c) => c.level === level)) })) };
+}
+
 export function renderReport(r: ReportInput): string {
   const out: string[] = [];
-  const passed = r.cases.filter((c) => c.verdict === "pass").length;
-  const falseDone = r.cases.filter((c) => c.verdict === "false_done").length;
+  const tuned = tunedOnly(r.cases);
+  const passed = tuned.filter((c) => c.verdict === "pass").length;
+  const falseDone = tuned.filter((c) => c.verdict === "false_done").length;
+  const held = heldOutTotals(r.cases);
   out.push(`# Live real-site test, ${r.date}`, "");
   out.push(`Harness: \`scripts/live/run.sh\` (code in \`apps/simulator/src/live/\`). App ${r.appUrl}, extension id \`${r.extId}\`, free mode ${r.freeMode === null ? "unknown" : r.freeMode ? "ON" : "OFF"}, Anthropic key ${r.keyPresent ? "present" : "MISSING"}.`, "");
   out.push("## App config used", "");
@@ -121,7 +147,10 @@ export function renderReport(r: ReportInput): string {
     for (const [role, m] of Object.entries(cfg.models)) out.push(`| ${role} | ${m === "small" ? "small (the app's default pick: ai_models row / MODEL_SMALL)" : m} |`);
     out.push("");
   }
-  out.push(`**Result: ${passed} of ${r.cases.length} cases passed; ${falseDone} false done (FINORCH said done, the tab did not show it).**`, "");
+  out.push(`**Result: ${passed} of ${tuned.length} tuned cases passed; ${falseDone} false done (FINORCH said done, the tab did not show it).**`, "");
+  out.push(held.n
+    ? `**Held-out sites (fair test): ${held.pass} of ${held.n} passed (${held.rate}; ${held.rateNoBlocks} without the ${held.blocked} blocked).**`
+    : "**Held-out sites (fair test): not run in this run** (pick them with `heldout` or `heldout:N`).", "");
   if (r.ownerTodo.length) {
     out.push("## What the owner must do", "");
     for (const t of r.ownerTodo) out.push(`- ${t}`);
@@ -129,6 +158,13 @@ export function renderReport(r: ReportInput): string {
   }
   out.push("## Totals per prompt level", "", "| Level | Cases | Passed | Pass rate | False done | Blocked |", "|---|---|---|---|---|---|");
   for (const l of levelTotals(r.cases)) out.push(`| ${l.level} ${LEVEL_NAME[l.level] ?? ""} | ${l.n} | ${l.pass} | ${l.rate} | ${l.falseDone} | ${l.blocked} |`);
+  out.push("", "## Held-out sites (fair test)", "", "Sites no fix is ever tuned on (D-fair1). Counted apart: never in the totals above.", "");
+  if (!held.n) out.push("Not run in this run.");
+  else {
+    out.push("| Level | Cases | Passed | Pass rate | Blocked | Pass rate without blocks | False done |", "|---|---|---|---|---|---|---|");
+    for (const l of held.levels) out.push(`| ${l.level} ${LEVEL_NAME[l.level] ?? ""} | ${l.n} | ${l.pass} | ${l.rate} | ${l.blocked} | ${l.rateNoBlocks} | ${l.falseDone} |`);
+    out.push(`| All | ${held.n} | ${held.pass} | ${held.rate} | ${held.blocked} | ${held.rateNoBlocks} | ${held.falseDone} |`);
+  }
   const rep = replayTotals(r.cases);
   if (rep.length) {
     out.push("", "## First run vs repeat (LIVE_REPEAT)", "", "The same order sent again after the first run. A saved skill replays by code; model calls left are checks and repairs.", "", "| Case | Run | Verdict | Model calls | Tokens | Steps by method | Tokens by model |", "|---|---|---|---|---|---|---|");
@@ -141,9 +177,9 @@ export function renderReport(r: ReportInput): string {
   for (const p of r.preflight) out.push(`| ${p.host} | ${p.ok ? "yes" : "NO"} | ${cell(p.detail, 200)} |`);
   out.push("", "## Cases", "", "| Case | Level | Verdict | FINORCH words | Tab check | Model calls | Tokens | Video | Time |", "|---|---|---|---|---|---|---|---|---|");
   for (const c of r.cases)
-    out.push(`| ${c.id} | ${c.level} | ${c.verdict} | ${cell(c.answer ?? "", 120) || "-"} | ${cell(tabCell(c.tab), 140)} | ${c.calls.length} | ${tokens(c)} | ${cell(videoCell(c.video), 60)} | ${s(c.ms)} |`);
+    out.push(`| ${c.id} | ${c.level}${c.heldOut ? " held out" : ""} | ${c.verdict} | ${cell(c.answer ?? "", 120) || "-"} | ${cell(tabCell(c.tab), 140)} | ${c.calls.length} | ${tokens(c)} | ${cell(videoCell(c.video), 60)} | ${s(c.ms)} |`);
   for (const c of r.cases) {
-    out.push("", `### ${c.id}: ${c.verdict}`, "", `Level ${c.level} (${LEVEL_NAME[c.level] ?? "?"}). Order: "${cell(c.order, 300)}"`, "", `Allowed outcome: ${c.outcome}`, "");
+    out.push("", `### ${c.id}: ${c.verdict}`, "", `Level ${c.level} (${LEVEL_NAME[c.level] ?? "?"})${c.heldOut ? ", held-out site" : ""}. Order: "${cell(c.order, 300)}"`, "", `Allowed outcome: ${c.outcome}`, "");
     out.push(`Reason: ${c.reason}`, "");
     out.push(`Runs: ${c.runIds.join(", ") || "none"}; last status ${c.runStatus ?? "-"}; time ${s(c.ms)}.`);
     if (c.tab) out.push("", `Tab check: ${tabCell(c.tab)}${c.tab.url ? ` (\`${cell(c.tab.url, 120)}\`)` : ""}`);
@@ -184,14 +220,19 @@ export function replayTotals(cases: CaseResult[]): { id: string; repeat: number;
   });
 }
 
-/** report.json: the report input plus the per-level totals and the false-done count (RegExps as strings). */
+/**
+ * report.json: the report input plus the per-level totals and the false-done count (RegExps as strings). The totals are the
+ * TUNED cases' (the release gate reads `levels`); the held-out set has its own `heldOut` totals (D-fair1).
+ */
 export function reportJson(r: ReportInput): string {
+  const tuned = tunedOnly(r.cases);
   const summary = {
-    cases: r.cases.length,
-    passed: r.cases.filter((c) => c.verdict === "pass").length,
-    falseDone: r.cases.filter((c) => c.verdict === "false_done").length,
-    blocked: r.cases.filter((c) => c.verdict === "blocked").length,
+    cases: tuned.length,
+    passed: tuned.filter((c) => c.verdict === "pass").length,
+    falseDone: tuned.filter((c) => c.verdict === "false_done").length,
+    blocked: tuned.filter((c) => c.verdict === "blocked").length,
     levels: levelTotals(r.cases),
+    heldOut: heldOutTotals(r.cases),
     replay: replayTotals(r.cases),
   };
   return JSON.stringify({ summary, ...r }, (_k, v) => (v instanceof RegExp ? String(v) : v), 1);

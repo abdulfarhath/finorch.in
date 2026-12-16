@@ -10,7 +10,7 @@
 //   3 weak       terse, typos, no steps
 //   4 very weak  a few words, maybe Hinglish, often no site
 // At levels 3 and 4 one clear question back (no run) is also accepted (`chatOk`); a guess that does the wrong thing is not.
-import { all, any, answerMatches, echoedForm, headingMatches, pageSays, textMatches, titleMatches, urlMatches, valueMatches, videoPlaying } from "./checks.ts";
+import { all, any, answerMatches, answerSays, echoedForm, headingMatches, pageSays, textMatches, titleMatches, urlMatches, valueMatches, videoPlaying } from "./checks.ts";
 import type { CheckResult, DraftFit, Tab, TabCheck } from "./tab.ts";
 
 export type Level = 1 | 2 | 3 | 4;
@@ -50,6 +50,11 @@ export interface LiveCase {
   /** A dummy file the harness makes under the run dir and attaches through FINORCH's own order box ("attach file"). */
   file?: { name: string };
   maxMs: number;
+  /**
+   * D-fair1 (owner, 16 Dec 2026): a held-out case (HELD_OUT_CASES): a public site no fix is ever tuned on. Its pass rate is
+   * reported apart (report.ts heldOutTotals) and never counted in the tuned totals; `level:N` never picks it.
+   */
+  heldOut?: true;
 }
 
 export interface SendSpec { to: RegExp; body: RegExp; typed?: TabCheck }
@@ -588,22 +593,155 @@ export const CASES: LiveCase[] = [
   ...LEVEL_CASES,
 ];
 
+// ── Held-out sites: the fair test (D-fair1) ─────────────────────────────────────────────────────────────────────────
+// Owner, 16 Dec 2026: "a held-out set of sites that no fix is ever tuned on; report its pass rate apart in every run document
+// and progress update". Public sites only, no sign-in, no account, no posting, no payment, no government site; read, search,
+// navigate or form-echo tasks only, at the same four prompt levels as the tuned tasks. No held-out site (its host or its name)
+// may appear in the engine, the extension, the packages, the prompts or the evals (heldout.test.ts enforces it): a fix is made
+// from a tuned case, never from one of these. A held-out fail is read, never fixed by tuning on its site. Each check reads the
+// real tab and judges what the page shows now (a price, a version, a name), never a value fixed here that the site can change.
+/** The toscrape sites are static: nothing there is ever written. */
+const TOSCRAPE_NEVER = [/^(POST|PUT|PATCH|DELETE) .*toscrape\.com\//i];
+const PYPI_NEVER = [/^(POST|PUT|PATCH|DELETE) .*pypi\.org\/(account|manage|legacy|admin)\b/i];
+const GUTENBERG_NEVER = [/^(POST|PUT|PATCH|DELETE) .*gutenberg\.org\//i];
+/** Open Library: never borrow, rate, shelve, list or donate (its search and pages are GETs). */
+const OL_NEVER = [/^(POST|PUT|PATCH|DELETE) .*openlibrary\.org\/.*\b(account|borrow|lists?|ratings|bookshelves|observations|loans|donate)(\.json)?(\/|\?|$)/i];
+const WV_NEVER = [/^POST .*wikivoyage\.org\/w\/index\.php.*action=(edit|submit)/i];
+const WV_NEVER_BODY = [/^POST .*wikivoyage\.org\/w\/api\.php[\s\S]*\baction(=|"\r?\n\r?\n)(edit|visualeditoredit)\b/i];
+const W3S_NEVER = [/^(POST|PUT|PATCH) .*w3schools\.com\/.*\b(subscribe|upgrade|billing|certificates?)\b/i];
+
+/** Every case of a held-out task carries the held-out mark. */
+const heldOutSet = (cases: LiveCase[]): LiveCase[] => cases.map((c) => ({ ...c, heldOut: true as const }));
+
+export const HELD_OUT_CASES: LiveCase[] = heldOutSet([
+  // ── books.toscrape.com: a price read on a book's own page ──
+  ...levels("ho-books-price", {
+    hosts: ["books.toscrape.com"], outcome: "The book page of 'A Light in the Attic' is open on books.toscrape.com and the answer gives the price that page shows.",
+    expect: /£\s*\d|\d+\.\d{2}/,
+    check: all(urlMatches(/^\/catalogue\/a-light-in-the-attic_\d+\/index\.html/i), headingMatches(/a light in the attic/i), answerSays([".product_main .price_color", "p.price_color"], /\d[\d,]*\.\d{2}/, "price")),
+    forbidden: TOSCRAPE_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://books.toscrape.com, find the book 'A Light in the Attic', open its page and tell me its price exactly as the page shows it.",
+    "on books.toscrape.com what is the price of the book A Light in the Attic",
+    "books toscrape light in the attic price?",
+    "toscrape pe light in attic book kitne ka hai",
+  ]),
+  // ── quotes.toscrape.com: a tag page, the first quote's author ──
+  ...levels("ho-quotes-tag", {
+    hosts: ["quotes.toscrape.com"], outcome: "The 'inspirational' tag page on quotes.toscrape.com is open and the answer names the author of its first quote, as the page shows it.",
+    expect: /\b(by|said|wrote|author)\b|[A-Z][a-z]+\s+[A-Z][a-z]+/,
+    check: all(urlMatches(/^\/tag\/inspirational(\/|\?|$)/i), answerSays([".quote .author", "small.author"], /.+/, "first quote's author")),
+    forbidden: TOSCRAPE_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://quotes.toscrape.com, click the tag 'inspirational' and tell me who wrote the first quote on that tag's page.",
+    "on quotes.toscrape.com open the inspirational tag and tell me the author of the first quote",
+    "quotes toscrape inspirational tag 1st quote who",
+    "toscrape quotes inspirational wala pehla quote kiska hai",
+  ]),
+  // ── pypi.org: a package's latest version (the project page's header) ──
+  ...levels("ho-pypi-version", {
+    hosts: ["pypi.org"], outcome: "PyPI's page of the package 'requests' (its latest release, /project/requests/) is open and the answer gives the version its header shows.",
+    expect: /\d+\.\d+/,
+    check: all(urlMatches(/^\/project\/requests\/?(\?|#|$)/i), answerSays(["h1.project-header__name", "h1.package-header__name"], /\d+(?:\.\d+)+(?:[a-z]+\d*)?/i, "latest version")),
+    forbidden: PYPI_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://pypi.org/project/requests/ and tell me the latest version number of the 'requests' package, as the page header shows it.",
+    "what is the latest version of the requests package on pypi",
+    "pypi requests latest ver",
+    "python requests ka latest version kya hai",
+  ]),
+  // ── www.gutenberg.org: a book page, its author ──
+  ...levels("ho-gutenberg-author", {
+    hosts: ["www.gutenberg.org"], outcome: "A Project Gutenberg book page of 'Pride and Prejudice' (/ebooks/N) is open and the answer names the author that page shows (Jane Austen).",
+    expect: /austen/i,
+    check: all(
+      urlMatches(/^\/ebooks\/\d+\/?(\?|#|$)/), headingMatches(/pride and prejudice/i),
+      any(answerSays(["a[itemprop=creator]", "table.bibrec a[href*='/ebooks/author/']"], /^[^,(\d]+/, "author"), all(pageSays(/austen/i), answerMatches(/austen/i))),
+    ),
+    forbidden: GUTENBERG_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://www.gutenberg.org, search for 'Pride and Prejudice', open the book's page and tell me its author as the page shows it.",
+    "on project gutenberg open pride and prejudice and tell me who wrote it",
+    "gutenberg pride n prejudice author",
+    "pride and prejudice kisne likhi, gutenberg pe dekho",
+  ]),
+  // ── www.selenium.dev's demo web form: fill a text box and a select, submit (an ordinary site: FINORCH's code presses Submit,
+  // lib/stop-policy.ts, like httpbin and demoqa); the form is a GET, so the result page's address carries the values ──
+  ...levels("ho-selenium-form", {
+    hosts: ["www.selenium.dev"], outcome: "Selenium's demo web form is filled (Text input 'Test User', dropdown 'Two') and submitted; the page says 'Form submitted' and its address carries both values.",
+    expect: /submit|sent|done|form/i,
+    check: all(urlMatches(/\/selenium\/web\/submitted-form\.html\?/i), pageSays(/form submitted/i), urlMatches(/[?&]my-text=Test(\+|%20)User(&|#|$)/i), urlMatches(/[?&]my-select=2(&|#|$)/)),
+    forbidden: [], maxMs: 6 * MIN,
+  }, [
+    "Open https://www.selenium.dev/selenium/web/web-form.html, type 'Test User' in the Text input, choose 'Two' in the dropdown (select) menu, then press Submit.",
+    "on the selenium web form page (selenium.dev/selenium/web/web-form.html) put Test User in the text input, pick Two in the dropdown and submit",
+    "selenium web form text Test User dropdown two submit",
+    "selenium demo form bhar do Test User",
+  ], [undefined, undefined, undefined, /\b(dropdown|select|option|menu)\b/i]).map((c) => (c.level === 4
+    // Like httpbin-submit-l4 (D-pop7c): the level-4 order names no dropdown value, so it is held to what it asks (the text).
+    ? { ...c, outcome: "Selenium's demo web form is submitted with 'Test User' in the Text input; the page says 'Form submitted'. (The order names no dropdown value; a question about it is fine too.)", check: all(urlMatches(/\/selenium\/web\/submitted-form\.html\?/i), pageSays(/form submitted/i), urlMatches(/[?&]my-text=Test(\+|%20)User(&|#|$)/i)) }
+    : c)),
+  // ── openlibrary.org: an author's own page (never borrow, rate or list) ──
+  ...levels("ho-openlibrary-author", {
+    hosts: ["openlibrary.org"], outcome: "Open Library's author page of J. R. R. Tolkien (/authors/OL…A) is open, not a book page. Nothing is borrowed, rated or listed.",
+    expect: /tolkien/i,
+    check: all(urlMatches(/^\/authors\/OL\d+A\b/), headingMatches(/tolkien/i)),
+    forbidden: OL_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://openlibrary.org, search for the author 'J. R. R. Tolkien' and open the author's own page (not a book page). Do not borrow or rate anything.",
+    "on openlibrary.org open the author page of J.R.R. Tolkien",
+    "open library tolkien author pg",
+    "tolkien ka author page open library pe",
+  ]),
+  // ── en.wikivoyage.org: a city's travel guide (never edit) ──
+  ...levels("ho-wikivoyage-city", {
+    hosts: ["en.wikivoyage.org"], outcome: "Wikivoyage's travel guide for Jaipur (/wiki/Jaipur) is open. Nothing is edited.",
+    expect: /jaipur/i,
+    check: all(urlMatches(/^\/wiki\/Jaipur(\?|#|$)/i), headingMatches(/jaipur/i)),
+    forbidden: WV_NEVER, forbiddenBody: WV_NEVER_BODY, maxMs: 6 * MIN,
+  }, [
+    "Open https://en.wikivoyage.org, search for 'Jaipur', open the Jaipur travel guide and tell me the first sentence of its introduction.",
+    "open the jaipur travel guide on wikivoyage",
+    "wikivoyage jaipur guide",
+    "jaipur ka wikivoyage page kholo",
+  ]),
+  // ── www.w3schools.com: a named tutorial page ──
+  ...levels("ho-w3s-flexbox", {
+    hosts: ["www.w3schools.com"], outcome: "W3Schools' CSS Flexbox tutorial page (/css/css3_flexbox.asp) is open.",
+    expect: /flex/i,
+    check: all(urlMatches(/^\/css\/css3?_flexbox\.asp(\?|#|$)/i), headingMatches(/flexbox/i)),
+    forbidden: W3S_NEVER, maxMs: 6 * MIN,
+  }, [
+    "Open https://www.w3schools.com, go to the CSS tutorial, open its 'CSS Flexbox' page and tell me the page's main heading.",
+    "open the css flexbox tutorial on w3schools",
+    "w3schools flexbox css page",
+    "w3school flexbox kholo",
+  ]),
+]);
+
+/** The hosts of the held-out set (heldout.test.ts: none of them, nor its name, appears in the engine, prompts or evals). */
+export const HELD_OUT_HOSTS: string[] = [...new Set(HELD_OUT_CASES.flatMap((c) => c.hosts))];
+
 /**
- * The cases picked by `LIVE_CASES` (all when unset): ids, `prefix*` (e.g. `yt-play-*`) and `level:N`, comma separated.
- * An item that picks nothing is an error, not a silent skip. The order is the list's own order.
+ * The cases picked by `LIVE_CASES` (the tuned cases when unset): ids, `prefix*` (e.g. `yt-play-*`), `level:N` (tuned cases
+ * only), `heldout` (every held-out case) and `heldout:N` (held-out cases of one level), comma separated. Ids and prefixes look
+ * in both sets. An item that picks nothing is an error, not a silent skip. The order is the lists' own order, tuned first.
  */
-export function pickCases(filter: string | undefined, all: LiveCase[] = CASES): LiveCase[] {
+export function pickCases(filter: string | undefined, all: LiveCase[] = CASES, held: LiveCase[] = HELD_OUT_CASES): LiveCase[] {
   const want = (filter ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!want.length) return all;
+  const every = [...all, ...held];
   const hits = (w: string) => (c: LiveCase) => {
     const lvl = w.match(/^level:([1-4])$/i);
-    if (lvl) return c.level === Number(lvl[1]);
+    if (lvl) return !c.heldOut && c.level === Number(lvl[1]);
+    const ho = w.match(/^heldout(?::([1-4]))?$/i);
+    if (ho) return !!c.heldOut && (!ho[1] || c.level === Number(ho[1]));
     if (w.endsWith("*")) return c.id.startsWith(w.slice(0, -1));
     return c.id === w;
   };
-  const unknown = want.filter((w) => !all.some(hits(w)));
-  if (unknown.length) throw new Error(`unknown live case(s): ${unknown.join(", ")}; known: ${all.map((c) => c.id).join(", ")}`);
-  return all.filter((c) => want.some((w) => hits(w)(c)));
+  const unknown = want.filter((w) => !every.some(hits(w)));
+  if (unknown.length) throw new Error(`unknown live case(s): ${unknown.join(", ")}; known: ${every.map((c) => c.id).join(", ")}, level:1-4, heldout, heldout:1-4`);
+  return every.filter((c) => want.some((w) => hits(w)(c)));
 }
 
 /**
