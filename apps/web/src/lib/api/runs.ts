@@ -14,7 +14,8 @@ import {
   and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, inArray, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, NoCreditsError, RunError,
   runs, runSteps, setChatAgentSkill, SkillIntegrityError, skills, subagents, WorkflowIntegrityError, workflowRuns, workflowVersions, type Tx,
 } from "@orchesh/db";
-import { isSessionValueName, zRunMode, zWorkflowDefinition, type RunStatus } from "@orchesh/shared";
+import { isSessionValueName, zRunMode, zWorkflowDefinition, type RunStatus, type RunWhere } from "@orchesh/shared";
+import { placeNoCard } from "../browser/start-place";
 import { auditAs } from "../audit";
 import { agentPalette } from "../cards/enrich";
 import { downloadNameOf } from "../evidence-download";
@@ -181,14 +182,15 @@ async function workflowSteps(tx: Tx, id: string) {
 }
 
 /** Where an API run is started after commit. Default: the FINORCH browser (lib/api/launch.ts); the bench swaps it. */
-export type Launcher = (userId: string, start: ExtStart) => Promise<{ ok: boolean }>;
+/** `where`: the run's place (runs.where): only a run placed in the live browser is started there (D-startcard4). */
+export type Launcher = (userId: string, start: ExtStart, o: { where: RunWhere }) => Promise<{ ok: boolean }>;
 
 /**
  * Starts a run of a saved skill with named values. Returns the run and the extension start message (no values in
  * it: a title, the start page, an agent palette).
  */
 // shortcut: the same steps as chat/actions.ts startSubagentRun, not one shared function — upgrade: move startSubagentRun to a lib module (SHORTCUTS 323)
-export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; keyPrefix: string; body: ApiRunStart }): Promise<{ run: ApiRun; start: ExtStart | null }> {
+export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; keyPrefix: string; body: ApiRunStart }): Promise<{ run: ApiRun; start: ExtStart | null; where?: RunWhere }> {
   if (a.body.workflow_id) return { run: await startApiWorkflowRun(tx, { ...a, workflowId: a.body.workflow_id }), start: null };
   const subagentId = a.body.skill_id!;
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
@@ -201,8 +203,10 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   const session = await defaultWorkSession(tx, { userId: a.userId });
   let created;
   try {
-    // shortcut: an API run does not ask where it runs (no one at the chat): it runs in the user's own Chrome (runs.where default), not the Settings > Tasks default — upgrade: use defaultWhere (server when the live browser is set up) with the same hold check as the start card
-    created = await createRun(tx, { userId: a.userId, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId });
+    // D-startcard4 (SHORTCUTS 417 closed): no one can answer the card, so the Settings > Tasks place when it is one (the live
+    // browser only when it is set up and its hold fits), else the user's own Chrome; the hold at start prices that place.
+    const where = await placeNoCard(tx, a.userId, { subagentId, order: s.name });
+    created = await createRun(tx, { userId: a.userId, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, where });
   } catch (e) {
     if (e instanceof NoCreditsError) throw new ApiError("no_credits", e.message);
     if (e instanceof RunError) throw new ApiError(e.code === "not_found" ? "not_found" : "conflict", e.message);
@@ -223,7 +227,7 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   await setChatAgentSkill(tx, chatId, { subagentId });
   const who = await agentPalette(tx, s.agentId);
   const start: ExtStart = { run_id: created.id, mode, title: s.name.slice(0, 80), ...(who ? { who } : {}), ...(startUrl ? { start_url: startUrl } : {}) };
-  return { run: await apiRun(tx, created.id, "waiting"), start };
+  return { run: await apiRun(tx, created.id, "waiting"), start, where: created.where };
 }
 
 const WORKFLOW_ERRORS = { not_found: "not_found", bad_value: "bad_request", conflict: "conflict", integrity: "conflict" } as const;

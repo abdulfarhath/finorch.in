@@ -1,7 +1,7 @@
 /** D-startcard1: the chat-start card's decision (pure): inputs -> card / line / choices. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, quoteText, typedPlace, type PlaceQuote, type StartFacts } from "./start-card.ts";
+import { choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, placeWithoutAsking, quoteText, typedPlace, type PlaceQuote, type StartFacts } from "./start-card.ts";
 import { START_CARD_TERMS } from "./terms.ts";
 
 const q = (likely: number, hold: number, o: Partial<PlaceQuote> = {}): PlaceQuote => ({ low: likely, likely, high: likely, basis: "plan", hold, ...o });
@@ -151,4 +151,18 @@ test("typed answer: stop and cancel drop the held start; anything else goes to t
     "don't use chrome", "chrome or live?", "stop the other task", "x".repeat(80)]) {
     assert.equal(typedPlace(t), null, t);
   }
+});
+
+// D-startcard4: no one to answer the card (an API run, a list's first row)
+test("no card possible: the saved place (the live browser only when set up and it fits); ask or none = my Chrome", () => {
+  assert.equal(placeWithoutAsking(f({})), "local", "none saved");
+  assert.equal(placeWithoutAsking(f({ chosen: true })), "local", "ask saved");
+  assert.equal(placeWithoutAsking(f({ extension: false })), "local", "ask, Chrome not connected: still my Chrome (no card)");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "local" })), "local");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server" })), "server");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server", live: false })), "local", "the live browser not set up");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server", dsc: true })), "local", "a DSC task");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server", credits: credits(160) })), "local", "the live browser's hold does not fit, my Chrome's does");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server", credits: credits(500) })), "server");
+  assert.equal(placeWithoutAsking(f({ defaultWhere: "server", credits: credits(10) })), "server", "neither fits: the meter refuses at the saved place");
 });

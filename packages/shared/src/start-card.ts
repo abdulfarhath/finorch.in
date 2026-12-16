@@ -71,6 +71,16 @@ export function decideStart(f: StartFacts): StartDecision {
   return f.extension ? card(f, "local", null) : card(f, "server", "no_extension");
 }
 
+/**
+ * D-startcard4: where a start goes when nobody can answer the card (an API run, a list's first row run). The saved "Where tasks
+ * run" choice when it is a place (the live browser only when it is set up, its hold fits and the task has no DSC step; else the
+ * user's Chrome when that fits); "ask" or none = the user's Chrome. Neither place fits: the saved place, and the meter refuses.
+ */
+export function placeWithoutAsking(f: StartFacts): RunWhere {
+  const d = decideStart({ ...f, defaultWhere: f.defaultWhere === "ask" ? "local" : f.defaultWhere });
+  return d.kind === "card" ? d.pick : d.where;
+}
+
 /** The quote's words: one number when the past runs agree, a range when unsure (never under the likely cost). */
 export function quoteText(q: Pick<PlaceQuote, "low" | "likely" | "high" | "basis">): string {
   const sure = q.basis === "history" && q.high <= Math.ceil(q.likely * 1.25);

@@ -84,7 +84,7 @@ export const zApiRun = z.object({
   mode: z.string().describe("replay, prepare (a government portal with automation off: the owner types and submits), training, or workflow."),
   created_at: z.string(),
   ended_at: z.string().nullable(),
-  browser: z.enum(["server", "owner", "waiting"]).describe("server = the FINORCH browser runs it; owner = the owner's own Chrome runs it; waiting = no browser has taken it yet (a start answers waiting: read the run to see where it went)."),
+  browser: z.enum(["server", "owner", "waiting"]).describe("server = the FINORCH browser runs it; owner = the owner's own Chrome runs it; waiting = no browser has taken it yet (a start answers waiting: read the run to see where it went). Where an API run goes is the owner's Settings > Tasks \"Where tasks run\": the FINORCH browser when that is chosen and set up (and the owner's credits cover it), else the owner's own Chrome (\"Ask me every time\" counts as the owner's Chrome: an API caller cannot answer the question)."),
 }).meta({ id: "Run" });
 export type ApiRun = z.infer<typeof zApiRun>;
 

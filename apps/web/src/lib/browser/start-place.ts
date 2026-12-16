@@ -11,7 +11,7 @@ import {
   uuidv7, type Tx,
 } from "@orchesh/db";
 import {
-  choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, START_CARD_TERMS,
+  choiceLabel, cardNote, decideStart, lineText, orderNeedsDsc, placeWithoutAsking, START_CARD_TERMS,
   type RunWhere, type StartDecision, type StartFacts,
 } from "@orchesh/shared";
 import type { TemplateCardValue } from "@/components/templates/parse";
@@ -62,6 +62,11 @@ export async function startFacts(tx: Tx, userId: string, o: { subagentId?: strin
     credits = { balance: (await balance(tx, userId, now)).total, local: await quote("local"), server: await quote("server") };
   }
   return { defaultWhere: s.defaultWhere, chosen: s.chosen, extension: await extensionConnected(tx, userId, now), live, dsc, credits };
+}
+
+/** D-startcard4: where a start goes when nobody can answer the card (an API run, a list's first row run): no card, no line. */
+export async function placeNoCard(tx: Tx, userId: string, o: { subagentId?: string | null; order: string }): Promise<RunWhere> {
+  return placeWithoutAsking(await startFacts(tx, userId, o));
 }
 
 /** The card: the question, why one place is first and the balance, one button per place (the first one drawn is `pick`). */

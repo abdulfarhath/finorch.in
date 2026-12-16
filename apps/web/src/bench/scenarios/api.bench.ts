@@ -447,6 +447,40 @@ scenario("idempotent-start", { world: NO_ROTATE }, async (w) => {
   assert.equal(c2.headers.get("idempotent-replayed"), "true");
 });
 
+// D-startcard4 (SHORTCUTS 417): an API run goes where Settings > Tasks says (no one can answer the start card).
+scenario("api-run-goes-where-the-owner-chose", { world: NO_ROTATE }, async (w) => {
+  const sk = await waSkill(w); // learned in the owner's Chrome (no live browser set up yet)
+  const k = await key(w);
+  const told: string[] = [];
+  setApiLauncher(async (_userId, _start, o) => { told.push(o.where); return { ok: false }; }); // the run waits: only the place is read
+  const setWhere = (v: string | null) => w.db.owner.execute(v === null
+    ? sql`update users set settings = settings - 'defaultWhere' where id = ${w.user.id}`
+    : sql`update users set settings = settings || ${JSON.stringify({ defaultWhere: v })}::jsonb where id = ${w.user.id}`);
+  const start = async () => {
+    const r = await call(startRunRoute, k, { path: "/v1/runs", body: { skill_id: sk.id } });
+    assert.equal(r.status, 201, r.text);
+    await w.idle();
+    const [row] = await w.db.owner.select({ where: runs.where }).from(runs).where(eq(runs.id, r.json.id as string));
+    return { where: row!.where, told: told.at(-1), browser: r.json.browser };
+  };
+  const was = process.env.BROWSER_LAUNCHER;
+  process.env.BROWSER_LAUNCHER = "local"; // the live browser counts as set up (only read: the launcher above starts nothing)
+  try {
+    assert.deepEqual(await start(), { where: "local", told: "local", browser: "waiting" }, "nothing chosen: the owner's own Chrome");
+    await setWhere("ask");
+    assert.equal((await start()).where, "local", "\"Ask me every time\": an API caller cannot answer, so the owner's Chrome");
+    await setWhere("server");
+    assert.deepEqual(await start(), { where: "server", told: "server", browser: "waiting" }, "the live browser, as chosen (a start answers waiting)");
+    await setWhere("local");
+    assert.equal((await start()).where, "local", "my Chrome, as chosen");
+  } finally {
+    if (was === undefined) delete process.env.BROWSER_LAUNCHER; else process.env.BROWSER_LAUNCHER = was;
+  }
+  await setWhere("server");
+  assert.equal((await start()).where, "local", "the live browser not set up here: the owner's Chrome");
+  setApiLauncher(null);
+});
+
 scenario("rate-limit-per-key", {}, async (w) => {
   const k1 = await key(w, ["skills:read"]);
   const k2 = await key(w, ["skills:read"]);

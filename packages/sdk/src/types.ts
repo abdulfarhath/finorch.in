@@ -42,7 +42,10 @@ export interface Run {
   mode: string;
   created_at: string;
   ended_at: string | null;
-  /** server = the FINORCH browser; owner = the owner's own Chrome; waiting = no browser has taken it yet. */
+  /**
+   * server = the FINORCH browser; owner = the owner's own Chrome; waiting = no browser has taken it yet. An API run goes where the
+   * owner's Settings > Tasks "Where tasks run" says: the FINORCH browser when chosen and set up, else the owner's own Chrome.
+   */
   browser: "server" | "owner" | "waiting";
 }
 

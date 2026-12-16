@@ -30,9 +30,9 @@ export const startRunRoute = apiRoute<ApiRunStart>({
   },
   scope: (b) => (b.workflow_id ? "workflows:run" : "runs:write"),
   handler: async ({ tx, caller, body, after }) => {
-    const { run, start } = await startApiRun(tx, { userId: caller.userId, keyId: caller.keyId, keyPrefix: caller.prefix, body });
+    const { run, start, where } = await startApiRun(tx, { userId: caller.userId, keyId: caller.keyId, keyPrefix: caller.prefix, body });
     // A workflow run's skill blocks start their own runs (lib/workflows/executors.ts): nothing to launch here.
-    if (start) after(async () => { await apiLauncher()(caller.userId, start); });
+    if (start) after(async () => { await apiLauncher()(caller.userId, start, { where: where ?? "local" }); });
     return { status: 201, body: run };
   },
 });
