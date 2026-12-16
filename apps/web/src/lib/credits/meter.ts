@@ -41,7 +41,15 @@ async function ownKey(tx: Tx, userId: string): Promise<boolean> {
 }
 
 // shortcut: a run's live-browser use is not read yet (runs.where / browser_ms / stream_bytes come with the cloud-browser branch); every run is metered as the user's own Chrome — upgrade: read runs.where, browser_ms, stream_bytes after that merge
-const browserUseOf = (_run: { id: string }): BrowserUse => ({ live: false, ms: 0, streamBytes: 0 });
+/**
+ * The run's live-browser use (D-cloudrun1/5 columns): a run that ran in the FINORCH live browser (`where` = server, or any
+ * metered browser time) pays the start and its minutes; a run in the user's own Chrome pays no browser credits.
+ */
+async function browserUseOf(tx: Tx, runId: string): Promise<BrowserUse> {
+  const [r] = await tx.select({ where: runs.where, ms: runs.browserMs, bytes: runs.streamBytes }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const ms = Number(r?.ms ?? 0);
+  return { live: r?.where === "server" || ms > 0, ms, streamBytes: Number(r?.bytes ?? 0) };
+}
 
 const usageOf = (tx: Tx, runId: string) =>
   tx.select({ model: aiUsage.model, inputT: aiUsage.inputT, outputT: aiUsage.outputT, cacheReadT: aiUsage.cacheReadT, cacheWriteT: aiUsage.cacheWriteT, createdAt: aiUsage.createdAt })
@@ -51,7 +59,7 @@ const usageOf = (tx: Tx, runId: string) =>
 async function usedBy(tx: Tx, run: { id: string; creditsMode: "byok" | "platform" }, now: Date, book?: readonly PriceRow[]) {
   const prices = book ?? await loadPriceBook(tx);
   const usage = await usageOf(tx, run.id);
-  return { use: runUse({ mode: run.creditsMode, usage, browser: browserUseOf(run), book: prices, at: now }), usage };
+  return { use: runUse({ mode: run.creditsMode, usage, browser: await browserUseOf(tx, run.id), book: prices, at: now }), usage };
 }
 
 /** Start: the hold. No-op when the flag is off (the run is not metered: credits_mode stays null). */
@@ -60,7 +68,8 @@ async function reserveAtStart(tx: Tx, run: { id: string; userId: string; skillId
   await settleMissed(tx, run.userId, now); // a hold a missed settle kept is released before the balance is read
   const mode = creditsMode({ platformKeyOn: platformKeyOn(), ownKey: await ownKey(tx, run.userId) });
   const book = await loadPriceBook(tx);
-  const est = await estimateCredits(tx, { skillId: run.skillId, where: "local", aiBilled: mode === "platform", now }, book);
+  const [placed] = await tx.select({ where: runs.where }).from(runs).where(eq(runs.id, run.id)).limit(1);
+  const est = await estimateCredits(tx, { skillId: run.skillId, where: placed?.where === "server" ? "server" : "local", aiBilled: mode === "platform", now }, book);
   const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, run.userId)).limit(1);
   const hold = reserveFor(est.likely, stopAboveOf(u?.settings.creditStopAbove));
   const { total } = await balance(tx, run.userId, now);

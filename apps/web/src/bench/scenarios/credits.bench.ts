@@ -13,7 +13,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { transition, withUser } from "@orchesh/db";
-import { fallbackRates, RUN_CREDITS_TERMS, runUse } from "@orchesh/shared";
+import { browserCredits, fallbackRates, RUN_CREDITS_TERMS, runUse } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { loadPriceBook } from "@/lib/credits/estimate";
 import { settleRun } from "@/lib/credits/meter";
@@ -163,6 +163,21 @@ scenario("credits:failed-learning-run-gets-half-its-ai-back", {}, (w) => metered
     ["reserve", -end.credits_reserved], ["release", end.credits_reserved], ["charge", -used], ["refund", Math.floor(used / 2)],
   ], "D5 agent failed a new task: AI charged, half of it refunded (no browser minutes on the user's own Chrome)");
   assert.equal(end.credits_charged, used - Math.floor(used / 2), "credits_charged = the net");
+}));
+
+scenario("credits:live-browser-run-pays-the-start-and-its-minutes", {}, (w) => metered(async () => {
+  await w.human.say(ORDER);
+  const run = (await lastRun(w))!;
+  // The run is in the FINORCH live browser and the host has reported 2 min 5 s (the D-cloudrun5 meter columns).
+  await q(w, `update runs set "where" = 'server', browser_ms = 125000, stream_bytes = 1000000 where id = '${run.id}'`);
+  await approveSend(w);
+  const end = await runRow(w, run.id);
+  assert.equal(end.status, "done");
+  const book = await withUser(appDb(), w.user.id, (tx) => loadPriceBook(tx));
+  const browser = browserCredits({ live: true, ms: 125000, streamBytes: 1000000 }, book, new Date());
+  assert.equal(browser, 8, "5 to start + 3 started minutes (stream data is free)");
+  assert.equal(end.credits_charged, Math.min((await aiUsed(w, run.id)) + browser, end.credits_reserved),
+    "a live-browser run is charged its AI and its browser time, never above the hold");
 }));
 
 scenario("credits:flag-off-meters-nothing", {}, async (w) => {

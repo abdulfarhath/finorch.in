@@ -3,9 +3,9 @@
  * every 15 s and once more at the end); the supervisor adds only the growth to runs.browser_ms / runs.stream_bytes
  * (packages/db meterBrowserTask) and then tells the credits module here, with the growth only.
  *
- * TODO(credits): the credits module (branch feat/credits, apps/web/src/lib/credits) prices live-browser minutes (5 to start,
- * 1 a minute: plan-cloud-credits D-defaults). It registers itself with setBrowserMinutesHook at boot; until it does, nothing is
- * charged and the meters are still kept on the run.
+ * The credits module (apps/web/src/lib/credits/meter.ts `browserUseOf`) reads runs.where / browser_ms / stream_bytes when it
+ * checks the hold and when it settles the run, so no hook is needed for charging; the hook stays for a caller that wants the
+ * growth as it happens.
  */
 export type BrowserMinutesHook = (runId: string, ms: number, bytes: number) => void | Promise<void>;
 
