@@ -32,7 +32,10 @@ test("bearer: only an Authorization header, never a query string", () => {
   assert.equal(bearerOf({ url: "/api/browser/host", headers: {} }), null);
 });
 
-test("host link: requests get their own reply; viewers get only their own frames; a dropped link answers every open request", async () => {
+test("host link: requests get their own reply; viewers get only their own frames; a dropped link answers every open request", async (t) => {
+  // The link's request timer is unref'd (it must not hold the app open), so the test holds the loop open while it waits.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
   const s = fakeSocket();
   const link = new HostLink(task, s, 50);
   const a = link.request({ t: "takeover", on: true });
