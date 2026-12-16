@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { Message } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
-import { call, QUALITY_RUN_TOKEN_CAP, requestTuning, setModelTransport } from "./call.ts";
+import { APIError } from "@anthropic-ai/sdk";
+import { AiError, call, isNoCredit, logNoCredit, NO_CREDIT_LOG_MS, QUALITY_RUN_TOKEN_CAP, requestTuning, setModelTransport } from "./call.ts";
 
 afterEach(() => setModelTransport(null));
 
@@ -14,6 +15,7 @@ const fakeTx = (used: number) => {
       aiUsage: { findMany: async () => rows },
       aiModels: { findFirst: async () => ({ modelId: "small-x" }) },
       users: { findFirst: async () => ({ settings: { monthlyTokenLimit: 1e12 } }) },
+      apiKeys: { findFirst: async () => undefined }, // no spare key
     },
     execute: async () => undefined,
     insert: () => ({ values: async () => undefined }),
@@ -77,4 +79,63 @@ test("M2: a quality call is not stopped by the 30k default run cap; the default 
   await call(req("claude-opus-5-5"), ctx(100_000)); // above 30k: fine in quality mode
   await assert.rejects(call(req("claude-opus-5-5"), ctx(QUALITY_RUN_TOKEN_CAP)), { code: "cap_run" });
   await assert.rejects(call(req(), ctx(31_000)), { code: "cap_run" });
+});
+
+// D-r15 (live run 14): "Your credit balance is too low to access the Anthropic API" came back as HTTP 400 and was shown as
+// "[UNKNOWN] The AI service refused the request. Try again later." It is its own code, never retried.
+const CREDIT_MSG = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
+const creditError = () => APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: CREDIT_MSG } }, CREDIT_MSG, new Headers());
+
+test("D-r15: isNoCredit: 400 invalid_request_error naming the credit balance (any case), or 402; nothing else", () => {
+  assert.equal(isNoCredit(400, "invalid_request_error", CREDIT_MSG), true);
+  assert.equal(isNoCredit(400, "invalid_request_error", "your CREDIT BALANCE is too low"), true);
+  assert.equal(isNoCredit(400, null, "400 credit balance is too low"), true, "an adapter error with no type");
+  assert.equal(isNoCredit(402, null, "Payment Required"), true);
+  assert.equal(isNoCredit(400, "invalid_request_error", "output_config effort is not supported"), false);
+  assert.equal(isNoCredit(400, "authentication_error", CREDIT_MSG), false, "another type is not this case");
+  assert.equal(isNoCredit(401, "authentication_error", "invalid x-api-key"), false);
+  assert.equal(isNoCredit(429, "rate_limit_error", CREDIT_MSG), false);
+  assert.equal(isNoCredit(undefined, null, CREDIT_MSG), false, "no answer is not no credit");
+});
+
+test("D-r15: call() maps the credit answer to no_credit after ONE request (no HTTP retry, no schema retry, no effort retry)", async () => {
+  let n = 0;
+  setModelTransport(async () => { n++; throw creditError(); });
+  const err = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(call(req("claude-opus-5-5"), ctx(0)), (e: AiError) => e instanceof AiError && e.code === "no_credit");
+    assert.equal(n, 1);
+    n = 0;
+    await assert.rejects(call(req(), ctx(0)), { code: "no_credit" }); // the small path too
+    assert.equal(n, 1);
+  } finally { console.error = err; }
+});
+
+test("D-r15: a 402 is no_credit too; another 400 stays api_rejected", async () => {
+  const err = console.error;
+  console.error = () => {};
+  try {
+    setModelTransport(async () => { throw APIError.generate(402, { type: "error", error: { type: "billing_error", message: "Payment Required" } }, "Payment Required", new Headers()); });
+    await assert.rejects(call(req(), ctx(0)), { code: "no_credit" });
+    setModelTransport(async () => { throw APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "messages: bad" } }, "messages: bad", new Headers()); });
+    await assert.rejects(call(req(), ctx(0)), { code: "api_rejected" });
+  } finally { console.error = err; }
+});
+
+test("D-r15: the no-credit server line: at most once a minute, scrubbed (no key, no request body, no API message)", () => {
+  const lines: string[] = [];
+  const err = console.error;
+  console.error = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+  try {
+    const t0 = 1e15; // far from any earlier line of this process
+    assert.equal(logNoCredit("chat", "claude-opus-5-5", 400, "anthropic", t0), true);
+    assert.equal(logNoCredit("route", "claude-opus-5-5", 400, "anthropic", t0 + 1_000), false);
+    assert.equal(logNoCredit("route", "claude-opus-5-5", 400, "anthropic", t0 + NO_CREDIT_LOG_MS - 1), false);
+    assert.equal(logNoCredit("explore", "claude-opus-5-5", 400, "anthropic", t0 + NO_CREDIT_LOG_MS), true);
+    assert.equal(lines.length, 2);
+    assert.match(lines[1]!, /no_credit/);
+    assert.match(lines[1]!, /"notLogged":2/);
+    for (const l of lines) assert.doesNotMatch(l, /sk-ant|Plans & Billing|messages/i);
+  } finally { console.error = err; }
 });

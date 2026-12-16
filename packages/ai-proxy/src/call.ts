@@ -73,8 +73,12 @@ const HTTP_RETRIES = 2;
 /** One retry when the tool input fails its schema. */
 const VALIDATION_TRIES = 2;
 
-/** `api` = no answer (network, timeout, 429, 5xx); `api_rejected` = the API refused the request (other 4xx). */
-export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "cap_brain" | "no_key" | "invalid_output" | "api" | "api_rejected";
+/**
+ * `api` = no answer (network, timeout, 429, 5xx); `api_rejected` = the API refused the request (other 4xx);
+ * `no_credit` (D-r15) = the AI account has no credit left (HTTP 402, or 400 invalid_request_error "credit balance ..."):
+ * never retried, and trying again later does not help until the owner adds credit.
+ */
+export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "cap_brain" | "no_key" | "invalid_output" | "api" | "api_rejected" | "no_credit";
 
 export class AiError extends Error {
   constructor(readonly code: AiErrorCode, message: string, options?: ErrorOptions) {
@@ -294,6 +298,28 @@ const TRANSPORT_CLIENT = {} as Anthropic;
 const statusOf = (e: unknown): number | undefined =>
   e instanceof APIError || e instanceof ProviderError ? e.status ?? undefined : undefined;
 
+/** The API's own error type and message of a failed request (structure only; never the request). */
+const errorBody = (e: unknown): { type: string | null; message: string } => {
+  const body = e instanceof APIError ? (e.error as { error?: { type?: unknown; message?: unknown }; type?: unknown; message?: unknown } | undefined) : undefined;
+  const inner = body?.error && typeof body.error === "object" ? body.error : body;
+  const type = typeof inner?.type === "string" ? inner.type : null;
+  const message = typeof inner?.message === "string" ? inner.message : e instanceof Error ? e.message : "";
+  return { type, message };
+};
+
+/**
+ * D-r15 (live run 14): the AI account has no credit left. Anthropic answers HTTP 400 invalid_request_error "Your credit
+ * balance is too low to access the Anthropic API ..."; a 402 (Payment Required, e.g. OpenRouter) means the same. Pure.
+ */
+export function isNoCredit(status: number | undefined, type: string | null, message: string): boolean {
+  if (status === 402) return true;
+  return status === 400 && (type === null || type === "invalid_request_error") && /credit balance/i.test(message);
+}
+const noCreditOf = (e: unknown) => {
+  const { type, message } = errorBody(e);
+  return isNoCredit(statusOf(e), type, message);
+};
+
 /** HTTP 400 that names the effort option (a model without it). */
 const rejectsEffort = (e: unknown) => {
   const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
@@ -302,7 +328,7 @@ const rejectsEffort = (e: unknown) => {
 
 /** The main key failed for a key reason: bad key, no permission, or no credit (spare key fallback, F-14). */
 const isKeyFailure = (e: unknown) => {
-  const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
+  const c = e instanceof AiError && (e.code === "api_rejected" || e.code === "no_credit") ? e.cause : undefined;
   if (!(c instanceof APIError || c instanceof ProviderError)) return false;
   return c.status === 401 || c.status === 402 || c.status === 403 || (c.status === 400 && /credit balance|billing/i.test(c.message));
 };
@@ -330,8 +356,25 @@ const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: num
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** D-r15: the no-credit line is written at most once per this many ms (every call fails the same way until credit is added). */
+export const NO_CREDIT_LOG_MS = 60_000;
+const ng = globalThis as unknown as { orcheshNoCreditLog?: { at: number; skipped: number } };
+/**
+ * D-r15: one scrubbed line for a no-credit answer, at most once a minute per process: purpose, provider, model, status and
+ * how many were not logged since the last line. Never the key, headers, request body or the API's message. `now` for tests.
+ */
+export function logNoCredit(purpose: AiPurpose, model: string, status: number | undefined, provider: AiProvider = "anthropic", now = Date.now()): boolean {
+  const s = (ng.orcheshNoCreditLog ??= { at: -Infinity, skipped: 0 });
+  if (now - s.at < NO_CREDIT_LOG_MS) { s.skipped++; return false; }
+  console.error(`ai-proxy: no_credit: the AI account has no credit left (${JSON.stringify({ purpose, provider, model, status: status ?? null, notLogged: s.skipped })}); add credit to the account that holds the key`);
+  s.at = now;
+  s.skipped = 0;
+  return true;
+}
+
 /** One server log line per failed request: structure only, never the key, headers or request body (R2/R3). */
 const logFailure = (purpose: AiPurpose, model: string, e: unknown, provider: AiProvider = "anthropic") => {
+  if (noCreditOf(e)) return void logNoCredit(purpose, model, statusOf(e), provider);
   const api = e instanceof APIError ? e : undefined;
   const body = api?.error as { error?: { type?: string; message?: string } } | undefined;
   console.error(`ai-proxy: ${purpose} failed`, JSON.stringify({
@@ -353,11 +396,12 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
     } catch (e) {
       await logUsage(ctx, purpose, params.model, Date.now() - t0, null, provider);
       const status = statusOf(e);
-      const retry = status === 429 || (status ?? 0) >= 500;
+      const noCredit = noCreditOf(e); // D-r15: never retried (no answer comes until the owner adds credit)
+      const retry = !noCredit && (status === 429 || (status ?? 0) >= 500);
       if (!retry || i >= HTTP_RETRIES) {
         logFailure(purpose, params.model, e, provider);
         const rejected = status !== undefined && status < 500 && status !== 429;
-        throw new AiError(rejected ? "api_rejected" : "api", e instanceof Error ? e.message : "AI request failed", { cause: e });
+        throw new AiError(noCredit ? "no_credit" : rejected ? "api_rejected" : "api", e instanceof Error ? e.message : "AI request failed", { cause: e });
       }
       const after = Number((e as { headers?: Headers }).headers?.get("retry-after")) * 1000;
       await sleep(Math.min(after > 0 ? after : 1000 * 2 ** i, 10_000));
