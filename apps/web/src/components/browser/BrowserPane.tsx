@@ -69,7 +69,10 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
       ws.onmessage = (ev) => {
         let m: Msg;
         try { m = JSON.parse(String(ev.data)) as Msg; } catch { return; }
-        if (m.t === "hello") { size.current = { w: m.w, h: m.h }; setMine(m.takeover); setUntil(m.takeover && m.until ? m.until : null); setState("live"); tries = 0; }
+        if (m.t === "hello") {
+          size.current = { w: m.w, h: m.h }; setMine(m.takeover); setUntil(m.takeover && m.until ? m.until : null); setState("live"); tries = 0;
+          ws.send(JSON.stringify({ k: "vis", on: document.visibilityState === "visible" })); // D-cloudrun5: no frames while the page is hidden
+        }
         else if (m.t === "takeover") { setMine(m.on); setUntil(m.on && m.until ? m.until : null); }
         else if (m.t === "end") { off = true; setState("ended"); setMine(false); setUntil(null); }
         else if (m.t === "frame") {
@@ -90,8 +93,11 @@ export function BrowserPane({ runId, live, lastShot, onMode }: { runId: string; 
         timer = setTimeout(() => void connect(), Math.min(10_000, 1000 * tries));
       };
     };
+    // D-cloudrun5 (G9): frames only while this page is visible; a hidden tab is also not someone watching (the 5 min idle rule).
+    const vis = () => { if (sock.current?.readyState === WebSocket.OPEN) sock.current.send(JSON.stringify({ k: "vis", on: document.visibilityState === "visible" })); };
+    document.addEventListener("visibilitychange", vis);
     void connect();
-    return () => { off = true; clearTimeout(timer); sock.current?.close(); sock.current = null; };
+    return () => { off = true; clearTimeout(timer); document.removeEventListener("visibilitychange", vis); sock.current?.close(); sock.current = null; };
   }, [mode, runId]);
 
   const send = useCallback((m: object) => { if (sock.current?.readyState === WebSocket.OPEN) sock.current.send(JSON.stringify(m)); }, []);

@@ -12,12 +12,13 @@ import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import {
   afterCommit, and, browserTasks, claimStartTicket, createBrowserTask, endBrowserTask, eq, extensionPairCodes, isNull, isTerminal, lastBrowserTask, onRunEnd,
-  ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
+  meterBrowserTask, ne, revokeRunDevices, runs, setTaskRef, transition, withUser,
 } from "@orchesh/db";
 import { startRefusal } from "./guards";
 import { hostConfig, httpHostClient } from "./host-client";
 import { dialUrlOf, launcherFromEnv } from "./launcher";
 import { handleHostUpgrade } from "./link";
+import { onBrowserMinutes } from "./metering";
 import { serverRuns } from "./registry";
 import { Supervisor, type SupervisorDeps, TICK_MS, WALL_CLOCK_MS } from "./supervisor";
 
@@ -131,6 +132,8 @@ export const appSupervisorDeps = (): SupervisorDeps => ({
     const t = await withUser(await appDbOf(), r.userId, (tx) => lastBrowserTask(tx, runId));
     return t && t.status === "ended" && RESUMABLE_ENDS.has(t.endReason ?? "") ? { userId: r.userId, start: t.start as Record<string, unknown> } : null;
   },
+  meter: async (userId, taskId, browserMs, streamBytes) => withUser(await appDbOf(), userId, (tx) => meterBrowserTask(tx, { taskId, browserMs, streamBytes })),
+  onBrowserMinutes,
   maxMs: (Number(process.env.BROWSER_RUN_MAX_MIN) > 0 ? Number(process.env.BROWSER_RUN_MAX_MIN) * 60_000 : WALL_CLOCK_MS),
   log: (m) => console.warn(m),
 });

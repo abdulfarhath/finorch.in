@@ -35,7 +35,7 @@ export interface LinkSocket {
 export class HostLink {
   private nextId = 1;
   private readonly pending = new Map<number, { res: (r: { ok: boolean; error?: string; data?: unknown }) => void; timer: NodeJS.Timeout }>();
-  private readonly viewers = new Map<string, { msg: Set<(m: Record<string, unknown>) => void>; close: Set<() => void> }>();
+  private readonly viewers = new Map<string, { msg: Set<(m: Record<string, unknown>) => void>; close: Set<() => void>; visible: boolean }>();
   private readonly upFns = new Set<(m: HostUp) => void>();
   private readonly closeFns = new Set<() => void>();
   closed = false;
@@ -51,6 +51,13 @@ export class HostLink {
 
   get viewerCount(): number {
     return this.viewers.size;
+  }
+
+  /** Viewers whose run page is visible (Page Visibility API, `{k:"vis"}`): only they count as someone watching. */
+  get watchers(): number {
+    let n = 0;
+    for (const v of this.viewers.values()) if (v.visible) n++;
+    return n;
   }
 
   send(m: HostDown): void {
@@ -85,7 +92,7 @@ export class HostLink {
   /** Open a viewer channel (the app's stream relay checked the user, the token and the run first). */
   openViewer(): LinkViewer {
     const vid = randomUUID();
-    const ch = { msg: new Set<(m: Record<string, unknown>) => void>(), close: new Set<() => void>() };
+    const ch = { msg: new Set<(m: Record<string, unknown>) => void>(), close: new Set<() => void>(), visible: true };
     this.viewers.set(vid, ch);
     this.send({ t: "view_open", vid });
     return {
@@ -96,7 +103,10 @@ export class HostLink {
         } catch {
           return;
         }
-        if (this.viewers.has(vid)) this.send({ t: "view_in", vid, m });
+        if (!this.viewers.has(vid)) return;
+        const v = m as { k?: unknown; on?: unknown };
+        if (v && v.k === "vis" && typeof v.on === "boolean") ch.visible = v.on;
+        this.send({ t: "view_in", vid, m });
       },
       close: () => {
         if (!this.viewers.delete(vid)) return;

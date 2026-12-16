@@ -11,6 +11,7 @@ const s = { run_id: RUN, mode: "training" };
 
 function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boolean } = {}) {
   const log: string[] = [];
+  const metered = new Map<string, { ms: number; bytes: number }>();
   const clock = { now: 1_000_000, status: "running" as string | null, resumable: null as { userId: string; start: Record<string, unknown> } | null };
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const launcher: Launcher = {
@@ -33,6 +34,13 @@ function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boo
     failRun: async (_u, r, code) => void log.push(`fail:${r}:${code}`),
     pauseRun: async (_u, r, why) => void log.push(`pause:${r}:${why}`),
     runStatus: async () => clock.status,
+    meter: async (_u, t, ms, bytes) => {
+      const was = metered.get(t) ?? { ms: 0, bytes: 0 };
+      const d = { runId: RUN, dMs: Math.max(0, ms - was.ms), dBytes: Math.max(0, bytes - was.bytes) };
+      metered.set(t, { ms: was.ms + d.dMs, bytes: was.bytes + d.dBytes });
+      return d;
+    },
+    onBrowserMinutes: async (r, ms, bytes) => void log.push(`credits:${r}:${ms}:${bytes}`),
     resumable: async () => clock.resumable,
     setTimer: (fn, ms) => {
       const t = { fn, ms, live: true };
@@ -61,11 +69,12 @@ function link(taskId = "task-1") {
   };
   const l = new HostLink({ taskId, userId: "user-a", runId: RUN, start: { t: "start", run_id: RUN } }, ws);
   const reply = (id: number, ok = true) => fns.message.forEach((f) => f(JSON.stringify({ t: "reply", id, ok })));
+  const meter = (ms: number, bytes: number) => fns.message.forEach((f) => f(JSON.stringify({ t: "meter", browser_ms: ms, stream_bytes: bytes })));
   const bye = () => {
     fns.message.forEach((f) => f(JSON.stringify({ t: "bye", why: "ended" })));
     fns.close.forEach((f) => f());
   };
-  return { l, sent, reply, bye };
+  return { l, sent, reply, bye, meter };
 }
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -222,4 +231,44 @@ test("supervisor tick: the wall clock pauses and stops even while watched; a run
   await b.sup.tick();
   assert.deepEqual(h2.sent.at(-1), { t: "end", why: "ended" });
   assert.ok(!b.log.some((l) => l.startsWith("pause:")));
+});
+
+// live-meter
+test("supervisor meter: each report adds only its growth to the run, the credits hook gets the growth; the last one is kept before the task closes", async () => {
+  const { sup, log } = rig();
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p;
+  h.meter(15_000, 1000);
+  h.meter(15_000, 1000); // a repeat adds nothing
+  h.meter(30_000, 1500);
+  await sup.stop(RUN, "ended");
+  h.meter(31_000, 1500); // the last meter, sent before bye
+  h.bye();
+  await tick();
+  await tick();
+  assert.deepEqual(log.filter((l) => l.startsWith("credits:")), [`credits:${RUN}:15000:1000`, `credits:${RUN}:15000:500`, `credits:${RUN}:1000:0`]);
+  assert.ok(log.indexOf(`credits:${RUN}:1000:0`) < log.indexOf("end:task-1:ended"), "the last meter is kept before the task is closed");
+});
+
+test("supervisor: a viewer on a hidden page is not someone watching", async () => {
+  const { sup, log, clock } = rig();
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  h.reply(1);
+  await p;
+  const v = h.l.openViewer();
+  v.send(JSON.stringify({ k: "vis", on: false }));
+  assert.equal(h.l.viewerCount, 1);
+  assert.equal(h.l.watchers, 0);
+  clock.status = "waiting_human";
+  await sup.tick();
+  clock.now += IDLE_NO_VIEWER_MS;
+  await sup.tick();
+  assert.deepEqual(log.slice(-1), [`pause:${RUN}:idle_no_viewer`]);
 });

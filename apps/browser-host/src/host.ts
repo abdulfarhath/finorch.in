@@ -168,6 +168,7 @@ export class BrowserHost {
     } else {
       this.takeovers.delete(key);
       this.clearHold(key);
+      for (const v of s.viewers.get(runId) ?? []) v.notify({ t: "takeover", on: false }); // back to the agent's 2 fps at quality 40
       this.refreshViewers(s, runId);
       await s.worker.panel({ t: "resume" }).catch(() => undefined);
     }

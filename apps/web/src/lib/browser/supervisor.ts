@@ -63,6 +63,10 @@ export interface SupervisorDeps {
    * owner and the start message to give a new task (it replays from the last saved step). Null otherwise.
    */
   resumable: (runId: string) => Promise<{ userId: string; start: Record<string, unknown> } | null>;
+  /** G9: add the host's cumulative meter to the task and the run; the growth added comes back. */
+  meter: (userId: string, taskId: string, browserMs: number, streamBytes: number) => Promise<{ runId: string; dMs: number; dBytes: number } | null>;
+  /** The credits module's hook (metering.ts onBrowserMinutes), with the growth only. */
+  onBrowserMinutes: (runId: string, ms: number, bytes: number) => Promise<void>;
   maxMs?: number;
   idleMs?: number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
@@ -82,6 +86,8 @@ interface Entry {
   ending?: BrowserEnd;
   /** Since when the run has waited for the user with no one watching. */
   waitingSince?: number;
+  /** Meter reports are kept in order (each adds only the growth since the one before). */
+  metering?: Promise<void>;
   timers: { cancel(): void }[];
 }
 
@@ -126,6 +132,9 @@ export class Supervisor {
     const e = this.runs.get(link.runId);
     if (!e || e.taskId !== link.task.taskId || e.ending || e.link) return link.close(4409, "not expected");
     e.link = link;
+    link.onUp((m) => {
+      if (m.t === "meter") void this.metered(e, m.browser_ms, m.stream_bytes);
+    });
     link.onClose(() => void this.linkClosed(e));
     const r = await link.request({ t: "start", start: link.task.start, pairCode: await this.d.pairCode(e.userId, e.runId) });
     if (!r.ok) return void this.stop(e.runId, "not_started");
@@ -158,6 +167,15 @@ export class Supervisor {
     } else await this.finish(e, true);
   }
 
+  /** One meter report: kept on the task and the run, and the growth goes to the credits hook (in order, one at a time). */
+  private metered(e: Entry, ms: number, bytes: number): Promise<void> {
+    e.metering = (e.metering ?? Promise.resolve()).then(async () => {
+      const d = await this.d.meter(e.userId, e.taskId, ms, bytes).catch(() => null);
+      if (d && (d.dMs > 0 || d.dBytes > 0)) await this.d.onBrowserMinutes(d.runId, d.dMs, d.dBytes).catch(() => undefined);
+    });
+    return e.metering;
+  }
+
   /** The stop rules, for every browser that is up (called every TICK_MS). */
   async tick(): Promise<void> {
     for (const e of [...this.runs.values()]) {
@@ -165,7 +183,7 @@ export class Supervisor {
       const status = await this.d.runStatus(e.userId, e.runId).catch(() => undefined);
       if (status === undefined || e.ending) continue;
       const v = decide({
-        now: this.now(), startedAt: e.startedAt, status, watched: (e.link?.viewerCount ?? 0) > 0, waitingSince: e.waitingSince,
+        now: this.now(), startedAt: e.startedAt, status, watched: (e.link?.watchers ?? 0) > 0, waitingSince: e.waitingSince,
         maxMs: this.d.maxMs ?? WALL_CLOCK_MS, idleMs: this.d.idleMs ?? IDLE_NO_VIEWER_MS,
       });
       if ("waitingSince" in v) {
@@ -204,6 +222,7 @@ export class Supervisor {
   private async finish(e: Entry, stopTask: boolean): Promise<void> {
     if (this.runs.get(e.runId) !== e) return;
     this.runs.delete(e.runId);
+    await e.metering?.catch(() => undefined); // the last meter (sent before bye) is kept before the task is closed
     for (const t of e.timers.splice(0)) t.cancel();
     if (e.link && !e.link.closed) e.link.close(1000, "end");
     if (stopTask && e.ref) await e.launcher.stop(e.ref, e.ending ?? "ended").catch(() => undefined);
