@@ -22,7 +22,7 @@ const WAIT: Record<string, (s: string) => string> = {
 /**
  * M9 H5 (owner, 6 Dec: the panel said "Step 3 of about 10" while the run waited for a value): what a waiting run
  * waits for, from the same words as the hand-off card: "a value" (the order box answers it), the gate's action
- * ("press Send on WhatsApp", "sign in to WhatsApp"), "check the fields" (field review), else "a step". Never a value.
+ * ("press Send on <site>", "sign in to <site>"), "check the fields" (field review), else "a step". Never a value.
  */
 export function waitingWhat(p: { ask?: boolean; gate?: string | null; site?: string | null; review?: boolean }): string {
   if (p.ask) return "a value";

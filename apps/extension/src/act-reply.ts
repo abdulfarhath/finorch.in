@@ -1,5 +1,5 @@
 /**
- * Live run 12 (wiki-open-l3 "wiki charminar"): the explorer typed the search with Enter on Wikipedia's Main Page. The trusted
+ * Live run 12 (article-open-l3 "wiki charminar"): the explorer typed the search with Enter on an encyclopedia site's Main Page. The trusted
  * Enter submitted the form and the page navigated to the article BEFORE the content script's reply got out: Chrome closed the
  * message channel, `chrome.tabs.sendMessage` threw, and the worker answered `no_page` ("the act did not run"). The server
  * counted a failed try and saved no step, so every DONE on the open article was refused ("no step was done yet") and, at the

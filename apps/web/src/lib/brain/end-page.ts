@@ -1,8 +1,8 @@
 /**
- * Live run 7 (wiki-open-l2): the run opened the right Wikipedia article, but the brain's done line was "The task ended.
- * Check your Wikipedia tab for the article.": it had no name for the page. The run loop notes the page its tab shows
+ * Live run 7 (article-open-l2): the run opened the right encyclopedia article, but the brain's done line was "The task ended.
+ * Check your encyclopedia tab for the article.": it had no name for the page. The run loop notes the page its tab shows
  * when the run ends (its host and its main heading, both public page facts, never a value the user typed), and the
- * brain's done sentence names it ("I opened the Charminar article on Wikipedia").
+ * brain's done sentence names it ("I opened the Charminar article on an encyclopedia site").
  *
  * In memory, same process (the done event runs through `later()` in the process that ended the run, as `liveSnap` in
  * load.ts). Not kept in the DB: page text in a run row stays the step names only. A restart forgets it (the sentence then
@@ -11,13 +11,13 @@
 import type { Snapshot } from "@orchesh/snapshot";
 
 /**
- * `query`: D-pop7e (live run 7, ae-search-l4 "tshirt dhundo": "I searched for the product, and the results are in the
+ * `query`: D-pop7e (live run 7, shop-search-l4 "tshirt dhundo": "I searched for the product, and the results are in the
  * site tab."): the values of the end address's query ("/products?search=tshirt" -> "tshirt"). Never sent to the brain:
  * code names one in the user's line only when it is the order's own words (context.ts endPageLine).
  */
 export type EndPage = {
   host: string; heading?: string; query?: string[];
-  /** Live run 9 (demoqa): the run's last step pressed Submit and this page answered it below the form (code's count, no page text). */
+  /** Live run 9 (form site): the run's last step pressed Submit and this page answered it below the form (code's count, no page text). */
   answered?: true;
 };
 
@@ -54,7 +54,7 @@ export function endPageOf(snap: Pick<Snapshot, "url_path" | "els"> | undefined, 
   const heads = (snap?.els ?? []).filter((e) => e.role === "heading" && !!e.label?.trim() && !/\[session\.[a-z0-9_]+\]/.test(e.label));
   let last = "";
   try {
-    // Live run 10 (nodejs.org /docs/latest/api/url.html): a page file's extension is no word of its heading ("URL").
+    // Live run 10 (a reference site's url.html page): a page file's extension is no word of its heading ("URL").
     last = words(decodeURIComponent((snap?.url_path ?? "").split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) ?? "").replace(/\.(?:html?|php|aspx?)$/i, "").replace(/_/g, " "));
   } catch { /* a bad %-escape: no address match */ }
   const byPath = last ? heads.find((e) => words(e.label!) === last) : undefined;

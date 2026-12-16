@@ -177,7 +177,7 @@ export function pageMatches(page: RecipePage, host: string | undefined, snap: Sn
   return page.landmarks.filter((l) => hasLandmark(snap, l)).length >= Math.ceil(n / 2);
 }
 
-/** Ids of the recipe pages the snapshot is (a page can fit two: WhatsApp's list stays beside an open chat). */
+/** Ids of the recipe pages the snapshot is (a page can fit two: a chat app's list stays beside an open chat). */
 export function pagesOf(pages: Readonly<Record<string, RecipePage>>, host: string | undefined, snap: Snapshot): Set<string> {
   return new Set(Object.entries(pages).filter(([, p]) => pageMatches(p, host, snap)).map(([id]) => id));
 }

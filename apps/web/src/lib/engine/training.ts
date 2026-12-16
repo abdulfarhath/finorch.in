@@ -122,7 +122,7 @@ import { pickSendControl } from "./send-pick";
 import { approveTargetOf, isChoiceControl } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
-import { AI_CREDIT_TERMS, zRecipe, type ExtractionMap } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, siteEditBlockPhrases, zRecipe, type ExtractionMap } from "@orchesh/shared";
 import { bindHash, chatOfRun, loadVerifiedSkill, notePmValue, runValueTags } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
@@ -174,10 +174,10 @@ interface Live {
   badIndexAt?: number;
   /** D-fastA: the next explorer call is the one re-ask after a bad index: the full table (and, as a failed try, a screenshot). */
   indexReask?: boolean;
-  /** Live run 8 (yt-play-l2): the step count when a page first said its video does not play (NO_PLAY_NOTE given). */
+  /** Live run 8 (video-play-l2): the step count when a page first said its video does not play (NO_PLAY_NOTE given). */
   noPlayAt?: number;
   /**
-   * Live run 10 (yt-play-l3): fresh looks (new snapshots) that said so with no new step since `noPlayAt`, and the last one counted.
+   * Live run 10 (video-play-l3): fresh looks (new snapshots) that said so with no new step since `noPlayAt`, and the last one counted.
    * The server has no query string (url_path is value-blind), so a Mix moving on by itself shows as new looks of /watch.
    */
   noPlayLooks?: number;
@@ -186,11 +186,11 @@ interface Live {
   fileNudged?: boolean;
   /** Live run 9 (msg-send-l3): asked names already sent back once because the order's person / message were untyped (ask-order.ts). */
   orderNudged?: Set<string>;
-  /** Live run 7 (yt-play): the explorer was sent back once from a playlist / Mix link (PLAYLIST_NOTE). */
+  /** Live run 7 (video-play): the explorer was sent back once from a playlist / Mix link (PLAYLIST_NOTE). */
   playlistNudged?: boolean;
-  /** Live run 7 (yt-play): a DONE was refused once because no heading held the played item (the next DONE goes to the final check). */
+  /** Live run 7 (video-play): a DONE was refused once because no heading held the played item (the next DONE goes to the final check). */
   playChecked?: boolean;
-  /** Live run 7 (gh-file): the saved-step count at code's own DONE look after the plan was all ticked (once per count). */
+  /** Live run 7 (repo-file): the saved-step count at code's own DONE look after the plan was all ticked (once per count). */
   probedAt?: number;
   /** Live run 7: code's own DONE act (planDoneProbe) while it is decided: its refusals are no failed try. */
   probeAct?: ExploreAct;
@@ -205,13 +205,13 @@ interface Live {
   /** The page before the last act that ran, while `snap` is the page right after it (what that act changed). */
   changedFrom?: Snapshot;
   /**
-   * Live run 5 (ti-drag): the last act was a DRAG the browser saw change the page. The items' own text is value-blind (two
+   * Live run 5 (drag-drop): the last act was a DRAG the browser saw change the page. The items' own text is value-blind (two
    * `<para len=1> draggable` rows before and after a swap), so the table said "nothing on the page changed" and the explorer
    * kept trying to "confirm boxes swapped" until the user was asked. The next explorer call gets the code fact instead.
    */
   dropped?: boolean;
   /**
-   * Live run 6 (ti-drag-l1/l2/l3): told nothing, the explorer tried to "read first box label" (the plan's own "check that the
+   * Live run 6 (drag-drop-l1/l2/l3): told nothing, the explorer tried to "read first box label" (the plan's own "check that the
    * boxes swapped" item) 3 times until the user was asked, though the tab already showed B | A. The drop fact stays, with no
    * "nothing changed" line, on every explorer call until a new step is saved or another act works: the saved step count.
    */
@@ -266,7 +266,7 @@ interface Live {
   ownAct?: boolean;
   /** CORE3-B5 (8): HTTP status of the tab's main document in the newest snapshot (absent: the extension did not send one). */
   status?: number;
-  /** Live run 5: the newest snapshot is of a raw JSON / text document (httpbin's /post): loaded, with no controls. */
+  /** Live run 5: the newest snapshot is of a raw JSON / text document (a form echo service's answer): loaded, with no controls. */
   rawDoc?: boolean;
   /** Live run 6: refused snapshot frames in a row (guard.ts snapRefusedNext). */
   refusedSnaps?: number;
@@ -448,17 +448,17 @@ async function advance(l: Live): Promise<void> {
     if (status === S.paused || status === S.ready_to_submit) return;
     const snap = l.snap;
     if (!snap && !l.noPage) return askSnapshot(l);
-    // Run 4 (live YouTube: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
+    // Run 4 (live, a video site: "Sign in to confirm you’re not a bot"): the site refuses automated browsing. Plain words and a stop, no
     // explorer call (it would press "Sign in" or hand the user "the next step"); never a try at the check. A page whose own gate
     // scan shows a gate (a CAPTCHA box) is that gate's, the user's, as always.
     const refusal = snap ? botWallRefusal(l, snap) : undefined;
     if (refusal) return siteRefused(l, refusal);
-    // Live run 8 (yt-play-l2): the asked song's plain result said "Video unavailable", and so did every video YouTube moved on to;
+    // Live run 8 (video-play-l2): the asked song's plain result said "Video unavailable", and so did every video the site moved on to;
     // the run searched and clicked again for 8 minutes. The first such page: a note (try another plain result once). A page that
     // still or again says so after a later step: the site does not play videos to this browser, said plainly, and a stop.
     if (snap && playbackRefusedOf(snap)) {
       const n = tr.steps.length;
-      // Live run 10 (yt-play-l3): a YouTube Mix moves on to the next (unavailable) video by itself, with no step of the run;
+      // Live run 10 (video-play-l3): a video site's mix moves on to the next (unavailable) video by itself, with no step of the run;
       // another video's page that says so is the second one too, so the run stops there instead of waiting on the site.
       if (l.noPlayAt !== undefined && n === l.noPlayAt && l.noPlaySeen !== snap) { l.noPlaySeen = snap; l.noPlayLooks = (l.noPlayLooks ?? 0) + 1; }
       if (l.noPlayAt !== undefined && (n > l.noPlayAt || (l.noPlayLooks ?? 0) >= NO_PLAY_LOOKS)) {
@@ -479,7 +479,7 @@ async function advance(l: Live): Promise<void> {
     // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
     if (snap && !tr.reset) {
       // Lean tab: a tab that is already on the start page (same host and path) and loaded (the page shows its controls, the
-      // document answered) is NOT reloaded: the reload cost ~34 s on WhatsApp Web and rebuilt a heavy app for nothing.
+      // document answered) is NOT reloaded: the reload cost ~34 s on a chat web app and rebuilt a heavy app for nothing.
       // A tab on another page of the site, or still loading, is reloaded as before.
       const onStart = tabIsOnStartPage({ startUrl: tr.startUrl, startHost: tr.startUrl ? openHost(tr.startUrl) : null, tabHost: l.host, urlPath: snap.url_path, controls: actionableCount(snap), minControls: LOAD_MIN_CONTROLS, status: l.status, sig: snap.page_sig, cleanSig: l.host ? knownStartSig(l.userId, l.host) : undefined });
       const url = tr.acts === 0 && tr.startUrl && l.host && openHost(tr.startUrl) === l.host && !onStart ? tr.startUrl : undefined;
@@ -501,7 +501,7 @@ async function advance(l: Live): Promise<void> {
     const scan = snap ? scanGates(snap) : undefined;
     // M12 J3: after "No, do this instead" the SUBMIT gate of that page waits until the AI asks to click it again.
     const shownGate = scan?.gates[0];
-    // D-stop5 (live run 4: demoqa's Submit was pressed before the form was filled, then asked): where the stop list lets code press
+    // D-stop5 (live run 4: the practice form's Submit was pressed before the form was filled, then asked): where the stop list lets code press
     // a Send / Submit (an ordinary site, or the order names the act), a Submit button on the page is no gate of its own. The
     // explorer fills the form and CLICKs it when the form is ready; that click is pressed by code (no card). Only a control code can
     // find on the page is held (the explorer can click it); one code cannot find (an unnamed arrow) opens as before (pick_control).
@@ -531,14 +531,14 @@ async function advance(l: Live): Promise<void> {
       const controls = actionableCount(snap);
       const n = tr.loadWaits ?? 0;
       const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS, doc: l.rawDoc });
-      // Live run 6 (myntra): an error document (HTTP 4xx / 5xx, no control) is the site's answer, not a page still loading.
+      // Live run 6 (a shop site): an error document (HTTP 4xx / 5xx, no control) is the site's answer, not a page still loading.
       if ((d === "wait" || d === "cant_read") && siteErrorStop({ status: l.status, controls, waits: n, errorPage: siteErrorPageOf(snap) })) {
         console.log(`training: run ${l.runId} site error page (HTTP ${l.status ?? "?"}, 0 controls) on ${l.host ?? "the site"}: stopped`);
         // Live run 13: the kind is kept so the chat's last words name the site's error page (brain stopFact).
         await db(l, (t) => updateTraining(t, l.runId, (x) => { x.refused = "site_error"; }));
         return pauseWith(l, siteErrorMessage(pageHost(l.host) ?? l.host ?? "This site", l.status), "UNKNOWN");
       }
-      // Live run 7 (ae-search-l1): the site kept this browser on its bot check's "request is being verified" page.
+      // Live run 7 (shop-search-l1): the site kept this browser on its bot check's "request is being verified" page.
       if ((d === "wait" || d === "cant_read") && verifyWallStop({ verifying: verifyingPageOf(snap), controls, waits: n })) {
         return siteRefused(l, { kind: "bot_wall", why: "verifying", message: botWallMessage(pageHost(l.host) ?? l.host ?? "This site", "verifying") });
       }
@@ -671,7 +671,7 @@ async function advance(l: Live): Promise<void> {
       }
     }
 
-    // Live run 7 (gh-file-l2): package.json was open and every plan item ticked, yet the explorer (the file's lines are
+    // Live run 7 (repo-file-l2): package.json was open and every plan item ticked, yet the explorer (the file's lines are
     // value-blind page text, the code box reads "disabled") tried "show file code view" 3 times and the user was asked.
     // When the plan is all done, code asks the final check itself once (planDoneProbe); a "no" costs no try.
     if (snap && !l.doneAct && planDoneProbe(l, cur.ls, tr, snap)) {
@@ -711,13 +711,14 @@ async function advance(l: Live): Promise<void> {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withExtract(withPlan(l.goal, cur.ls.plan), cur.ls.orderAction), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
+          ...(l.host ? { tabHost: l.host } : {}), // D-sites: only the notes of the site the tab is on reach the explorer
           ...(full ? { full: true } : {}),
           ...(qualityFirst() && l.shot ? { shot: l.shot, ...(l.epoch !== undefined ? { shotEpoch: l.epoch } : {}) } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: dropped ? undefined : l.changedFrom, // live run 5: no false "nothing changed" after a drop
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
           dropped ? DROP_WORKED_NOTE : undefined,
-          answeredLast(tr.submitAnswered, tr.steps.length, snap) ? SUBMIT_ANSWERED_NOTE : undefined, // live run 9 (demoqa)
+          answeredLast(tr.submitAnswered, tr.steps.length, snap) ? SUBMIT_ANSWERED_NOTE : undefined, // live run 9 (form site)
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
@@ -1039,7 +1040,7 @@ async function popupBeforeHuman(l: Live, snap: Snapshot | undefined, intent: str
   return true;
 }
 
-/** Live run 7 (ti-drag): the drop fact still stands: the last checked act was a DRAG and no step was saved after it. */
+/** Live run 7 (drag-drop): the drop fact still stands: the last checked act was a DRAG and no step was saved after it. */
 const dropStands = (l: Live, tr: TrainingLoopState) => !!l.dropped || (l.dropSteps !== undefined && l.dropSteps === tr.steps.length);
 
 const lastIntent = (tr: TrainingLoopState) => (tr.lastError?.match(/^"([^"]+)"/)?.[1] ?? "the next step");
@@ -1052,7 +1053,7 @@ async function failTry(l: Live, why: string) {
 }
 
 /**
- * Live run 5 (demoqa-upload-l4 "ye file upload karo demoqa", ti-upload-l4): the owner attached a file in the chat, yet the
+ * Live run 5 (form-upload-l4 "ye file upload karo <form site>", file-upload-l4): the owner attached a file in the chat, yet the
  * explorer ASKed the owner for a new file slot ("File to upload"), following the plan's "you choose the file". Once per run,
  * an ASK for a file this run cannot serve while the session holds files the explorer may name is sent back with those names
  * (the same names its file list shows, never a value): it UPLOADs one, or asks again for a different file. Code never picks
@@ -1155,7 +1156,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const unsent = messageNeverTyped(cur.tr.valueRoles, cur.tr.steps);
       if (unsent.length) { console.log(`training: run ${l.runId} DONE refused: the order's message was never typed (${unsent.join(", ")})`); await refuse(MESSAGE_NEVER_TYPED_NOTE(intent, unsent)); return "again"; }
       if (messageLeftInBox(cur.tr.steps, snap, l.goal)) { await refuse(`"${intent}": DONE refused, the message is still in the box and was never sent. CLICK the Send button next to it (or the page's submit button), then check it was sent.`); return "again"; }
-      // Live run 7 (yt-play-l2): the song opened (from YouTube's "Mix"), then the Mix played on by itself and the run said done on
+      // Live run 7 (video-play-l2): the song opened (from a video site's "Mix"), then the Mix played on by itself and the run said done on
       // "Rihanna - Don't Stop The Music". For an order that plays an item, code checks the page now (no model): some heading
       // must hold one of the run's values (the song, the search words; by hash, case-free: no value is read). Once per run:
       // a title that words the item another way goes on to the final check at the next DONE.
@@ -1174,7 +1175,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
       // Run 3: the last saved step read the asked fact and showed it to the owner on its card (code fact): the result is that
       // card, not the page, and the check could never see it (the snapshot and the screenshot mask the value). No check then.
-      // Live run 9 (demoqa): the last step is a Submit code pressed and this page answered it (new free text, no error). The answer
+      // Live run 9 (form site): the last step is a Submit code pressed and this page answered it (new free text, no error). The answer
       // is value-blind page text (hidden from the check, and no screenshot is taken on a form page): with every plan item ticked (or
       // no plan) code's own reading is the proof, no model check; else the check is told the fact.
       const answered = answeredLast(cur.tr.submitAnswered, cur.tr.steps.length, snap);
@@ -1193,7 +1194,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
         const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc, dropStands(l, cur.tr), answered), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.reason === "no_credit") { await creditStop(l); return "done"; } // D-r15: the check could not run; not a refused DONE
         if (fin.happened !== "yes") {
-          // Live runs 5 and 6 (gh-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
+          // Live runs 5 and 6 (repo-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
           // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
           // server log, so the next live report shows why a DONE was refused.
           console.log(`training: run ${l.runId} DONE refused by the final check (${fin.happened}, shot ${l.shot ? "yes" : "no"}, ${snap.els.length} els): ${scrubPageText(fin.reason.replace(/\s+/g, " ").slice(0, 120)).text}`);
@@ -1259,7 +1260,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     }
     case "OPEN": {
       // B2: never an OPEN of the page the tab is already on, or of the start page once the tab is on its host: that
-      // reloads the page (the WhatsApp loop). Treated as a wait: no act sent, a fresh look after 2 s (B1 if loading).
+      // reloads the page (the chat app loop). Treated as a wait: no act sent, a fresh look after 2 s (B1 if loading).
       if (snap && l.host && openHost(act.url ?? "") === l.host && (await reloads(l, snap, act.url!))) {
         await db(l, (t) => updateTraining(t, l.runId, (tr) => {
           tr.lastError = `The tab is already on ${l.host}${snap.url_path}: "${intent.slice(0, 60)}" was NOT done (it reloads the page). Act on the page as it is, or STUCK if nothing fits.`.slice(0, 300);
@@ -1291,7 +1292,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (act.target_id !== undefined && !el) { await failTry(l, `"${intent}": element ${act.target_id} is not on this page.`); return "again"; }
   if (el) {
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
-    // D-pop7c (httpbin-submit): a Submit while a radio / checkbox the order names is not chosen is sent back once per page.
+    // D-pop7c (order-form-submit): a Submit while a radio / checkbox the order names is not chosen is sent back once per page.
     if (kind === "SUBMIT" && act.op === "CLICK" && !l.prefix && l.choicesNudged !== snap.page_sig) {
       const miss = unchosenOrderChoices(l.goal, snap);
       if (miss.length) {
@@ -1306,7 +1307,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       return (await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) })) === "again" ? "again" : "done";
     }
   }
-  // Live run 7 (yt-play-l2): the explorer clicked YouTube's "Mix" result for the song; the Mix played on by itself and the
+  // Live run 7 (video-play-l2): the explorer clicked a video site's "Mix" result for the song; the Mix played on by itself and the
   // run said "I opened the song" on another artist's video. Once per run, a CLICK on a playlist link for an order that names
   // no list is sent back with the note (a second CLICK on one goes ahead: the page may offer nothing else).
   if (act.op === "CLICK" && el?.playlist && !l.prefix && !l.playlistNudged && !ASKS_FOR_LIST.test(l.goal)) {
@@ -1369,7 +1370,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
 }
 
 /**
- * CORE2-3 (SPEC-5 §7.2 whatsapp:search-before-open, RC-4): a click on a list row whose name is a value of this order
+ * CORE2-3 (SPEC-5 §7.2 search-before-open, RC-4): a click on a list row whose name is a value of this order
  * ("chinnu") with no search for it yet: code types the value in the page's search box first, and the explorer then
  * looks at the filtered list. The saved steps are search, open, … as the replay needs them (a row found by its
  * position in an unfiltered list is the wrong chat on the next load). A row whose text is not yet a value of the run
@@ -1897,13 +1898,13 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }
       if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
-      // Live run 8 (ae-contact after ae-search): the site walled this browser a short while ago; its page that now does not load
+      // Live run 8 (shop-contact after shop-search): the site walled this browser a short while ago; its page that now does not load
       // is the same refusal, said plainly (no "safety rule" setup wait).
       if (recentWall(host)) return siteRefused(l, { kind: "bot_wall", why: "again", message: botWallAgainMessage(host) });
       return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press done.`, "OPEN_FAILED");
     }
     // Live run 10 (weather-hyderabad): a look failed while the run holds the page it read just before (the screenshot look after a
-    // step; weather.com's ads kept the tab loading past the extension's 15 s wait). The reply was dropped here and nothing asked
+    // step; the weather site's ads kept the tab loading past the extension's 15 s wait). The reply was dropped here and nothing asked
     // again: the run sat on "running" with no word. Now it looks again twice, then goes on with the page it holds.
     if (!msg.ok) {
       const next = knownPageLook(msg.failure, l.knownLookFails ?? 0);
@@ -2273,7 +2274,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
 // ── ASK (missing_data) ─────────────────────────────────────────────────────
 
 /**
- * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
+ * Values the order already gives ("order on shopkart a pant" -> the search term "pant"): one extraction call for the
  * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
  */
 async function fromOrder<T extends { name: string; label: string }>(l: Live, items: T[], why?: string, o: { search?: boolean } = {}): Promise<T[]> {
@@ -2420,7 +2421,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}), ...(free && target ? { auto: true as const } : {}),
-        // Live run 9 (demoqa): the free text rows before the press (a count): more after it, same page, no error = its answer.
+        // Live run 9 (form site): the free text rows before the press (a count): more after it, same page, no error = its answer.
         ...(kind === "SUBMIT" && snap ? { texts: textRows(snap) } : {}),
         // D-integ-review2 (LOW-3): the live page host the gate opened on (approveCheck refuses a cover on a government host).
         ...(l.host ? { host: l.host } : {}),
@@ -2599,7 +2600,7 @@ const RUN_ID_NOTE = (intent: string) =>
   `value_not_allowed: "${intent.slice(0, 60)}": the run id is not a value to type on a page. Use a value from the list, or ASK for the one the step needs.`;
 
 /**
- * Owner 15 Dec ("send hi to <person> on whatsapp" typed "hi" into the contact search): a TYPE of the order's MESSAGE into a
+ * Owner 15 Dec ("send hi to <person> on chatapp" typed "hi" into the contact search): a TYPE of the order's MESSAGE into a
  * search box. The page never receives it; the note says the flow (names only, no value).
  */
 export const MESSAGE_IN_SEARCH_NOTE = (intent: string) =>
@@ -2804,7 +2805,7 @@ async function onApproved(l: Live, ok: boolean) {
   }
   if (!cur || cur.tr.phase !== "gate" || !mayApprove(cur.openGate) || !g?.target) return;
   const target = g.target;
-  // D-stop5 (live run 4: "I clicked Submit." came before "Click Submit on demoqa.com?"): the press is only marked here. The chat
+  // D-stop5 (live run 4: "I clicked Submit." came before "Click Submit on forms.example.test?"): the press is only marked here. The chat
   // says "I clicked ..." once the page check after it is done (gateChecked), never before.
   if (ok) {
     await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.clicked = true; }));
@@ -2924,7 +2925,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   if (!cur?.tr.gate || cur.openGate) return;
   const g0 = cur.tr.gate;
   // D-stop5: code pressed this Send / Submit by the stop list (no card) and the extension did press it. The same page after it
-  // (demoqa writes its answer as text: no control changes) is no reason to ask: the press is saved and the explorer reads the page.
+  // (the practice form writes its answer as text: no control changes) is no reason to ask: the press is saved and the explorer reads the page.
   const auto = g0.kind === "SUBMIT" && g0.auto === true && g0.clicked === true;
   let unseen = false;
   // D-rev11: the gate's own page again (also as fill-first after a failed sign-in) = not done: no step is saved.
@@ -2945,7 +2946,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
       : checkPost(post, await postPage(l, t, snap)));
-    // Live run 9 (demoqa): a Submit code pressed that the same page answered (new free text, no error): read by code, value-blind.
+    // Live run 9 (form site): a Submit code pressed that the same page answered (new free text, no error): read by code, value-blind.
     answered = !v.pass && post.kind === "submit" && auto && answeredOnPage(g0.texts, g0.sig, snap);
     const n = l.polls ?? 0;
     if (!v.pass && !answered && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
@@ -2968,7 +2969,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
       tr.tries = 0;
       tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
       tr.submitAnswered = answered ? { at: tr.steps.length, sig: snap.page_sig } : undefined;
-      // Live run 11 (demoqa): the plan's own look at that answer ("Check the result below the form") is what code just read.
+      // Live run 11 (form site): the plan's own look at that answer ("Check the result below the form") is what code just read.
       if (answered && ls.plan) ls.planDone = resultLooksDone(ls.plan, ls.planDone ?? 0);
     });
     // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed). Owner 15 Dec:
@@ -3044,7 +3045,7 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
   // D-rev30: an approve gate with a target is asked again ([Yes] works): one reply with the line that fits, then the card.
   if (g0?.kind === "SUBMIT" && g0.target) {
     const target = g0.target;
-    // D-rev36: a Send that is not on the page (WhatsApp hides it while the box is empty): [Yes] cannot click it, so the line
+    // D-rev36: a Send that is not on the page (a chat app hides it while the box is empty): [Yes] cannot click it, so the line
     // says to send it in the tab.
     const shown = !snap || snap.els.some((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.key === target.key));
     await db(l, async (t) => {
@@ -3582,7 +3583,7 @@ async function enterAway(l: Live, rawHost: string | undefined, siteMade = false,
   // 9 Dec: the site itself sent the tab to another host (teams.microsoft.com -> teams.cloud.microsoft) and it is no sign-in
   // or payment page: that host is the same task's site. Code adds it, the rule follows (free mode: by code; else one card).
   if (siteMade && !kind && !cur.tr.gate && host && (await adoptRedirectHost(l, host))) return;
-  // Run 4 (live: www.wikipedia.org -> en.wikipedia.org after the search, github.com -> docs.github.com after a link): a host of the
+  // Run 4 (live: www.encyclopedia.test -> en.encyclopedia.test after the search, code-host.test -> docs.code-host.test after a link): a host of the
   // run's own site (a subdomain or a sibling under its registrable domain, never through a shared suffix such as github.io or
   // co.in) is no outside page. It is adopted like the site's own redirect (free mode: the rule by code; else one confirm card).
   const runHosts = [cur.ls.site, ...cur.tr.domains, cur.tr.startUrl ? openHost(cur.tr.startUrl) : undefined, l.host].filter((h): h is string => !!h);
@@ -3620,7 +3621,7 @@ const OWN_LEAVE_OPS = new Set(["CLICK", "TYPE", "SELECT"]);
 const OFFSITE_BACK_MAX = 2;
 
 /**
- * Run 4 (live gh-file: a link to GitHub Docs; the run then waited for the user with "Go back to github.com"): the run's own act
+ * Run 4 (live repo-file: a link to the code host's docs; the run then waited for the user with "Go back to code-host.test"): the run's own act
  * led the tab to an outside page that is no sign-in or payment page. The run opens its start page again (`back`: the extension
  * navigates the run's own away tab, never another one) and the explorer is told not to follow that link again. True = handled.
  */
@@ -3717,13 +3718,13 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   return "go";
 }
 
-/** Live run 7 (gh-file): the reason of code's own DONE act after the plan was all ticked (no model words). */
+/** Live run 7 (repo-file): the reason of code's own DONE act after the plan was all ticked (no model words). */
 export const PROBE_REASON = "every plan item is done";
 /** Orders whose end is not the page itself (an answer told, a file kept, a message or payment sent, a form sent): no probe. */
 const NO_PROBE_ACTIONS: ReadonlySet<string> = new Set(["extract", "download", "send_message", "send_email", "pay", "fill_form"]);
 
 /**
- * Live run 7 (gh-file-l2): code's own DONE look, once per saved-step count, when every item of the plan is ticked (ticks come
+ * Live run 7 (repo-file-l2): code's own DONE look, once per saved-step count, when every item of the plan is ticked (ticks come
  * from checked acts, never the model's words) and the final check exists (quality mode). Not for an order whose end is an
  * answer, a file, a send, a payment or a form; not on a gate page, during a list of acts, a ladder rung or an extend run.
  */
@@ -3736,7 +3737,7 @@ function planDoneProbe(l: Live, ls: RunLoopState, tr: TrainingLoopState, snap: S
 }
 
 /**
- * The pure rule of planDoneProbe (tested). Live run 9 (demoqa): `answered` = the last step is a Submit code pressed and this same page
+ * The pure rule of planDoneProbe (tested). Live run 9 (form site): `answered` = the last step is a Submit code pressed and this same page
  * answered (submit-answer.ts): the form's end happened and code saw it, so the Submit button still on the page (a gate page) and a
  * form / send order are no reason to wait for the explorer.
  */
@@ -3747,7 +3748,7 @@ export function shouldProbe(f: { quality: boolean; plan: number; ticked: number;
 
 /** Live run 7: an order that itself asks for a list (a playlist, a Mix, an album): a playlist link is what it wants. */
 export const ASKS_FOR_LIST = /\b(play\s*list|playlist|mix|radio|album|jukebox|queue)\b/i;
-/** Live run 7 (yt-play-l2): the note for a CLICK on a playlist / Mix link (`SnapEl.playlist`) when the order names one item. */
+/** Live run 7 (video-play-l2): the note for a CLICK on a playlist / Mix link (`SnapEl.playlist`) when the order names one item. */
 export const PLAYLIST_NOTE = (intent: string, id: number) =>
   `"${intent.slice(0, 80)}" was NOT done: element ${id} opens a playlist or Mix (marked opens-playlist): the site plays other items after the first by itself, so the one the order asks for would not stay open. CLICK the item's own plain result (no opens-playlist mark), the first one that matches.`;
 /**
@@ -3764,7 +3765,7 @@ export function playNames(play: Post | undefined, filled: ReadonlySet<string>): 
   const rest = [...filled].filter((n) => n.startsWith("session.") && !isSecretName(n)).map((n) => n.slice("session.".length));
   return [...new Set([...own, ...rest])];
 }
-/** Live run 8 (yt-play-l2): the explorer's note when the open page says its video does not play (code fact, no page text). */
+/** Live run 8 (video-play-l2): the explorer's note when the open page says its video does not play (code fact, no page text). */
 /** Live run 10: fresh looks at an unavailable video with no new step (the note's look, the explorer's turn, one more) before the stop. */
 const NO_PLAY_LOOKS = 3;
 export const NO_PLAY_NOTE = "The video open now does not play in this browser: the page says it is unavailable. Go back to the search results and CLICK another plain result of the same item (no opens-playlist mark), once. Do not search again and do not answer DONE on this page.";
@@ -3773,7 +3774,7 @@ export const NO_PLAY_NOTE = "The video open now does not play in this browser: t
 export const PLAY_MOVED_NOTE = (intent: string) =>
   `"${intent.slice(0, 80)}": DONE refused, the item open now is not the one you played: no title on the page holds the order's item (a playlist, Mix or autoplay may have moved on to another). Go back to the search results and CLICK the item's own plain result (no opens-playlist mark).`;
 
-/** Live run 5 (ti-drag): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
+/** Live run 5 (drag-drop): the explorer's note after a DRAG the browser saw change the page (code fact, no page text). */
 export const DROP_WORKED_NOTE = "Your DRAG worked: the browser saw the page change at the drop. The items' own text is hidden from you, so the table can look the same as before the drop: do not click, drag or read (EXTRACT) the items to check it: a plan item that only checks the swap is done by this drop. If the goal asked for this drag, answer DONE (code checks the page).";
 
 /** Live run 5: the site itself refuses this browser, in code words (`kind`, for the chat's stop fact) and the card's plain words. */
@@ -3787,14 +3788,14 @@ function botWallRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
 }
 
 /**
- * Live run 5 (wiki-edit): the hand-off would ask the user to type in a box the SITE locked for this browser (Wikipedia: "View
+ * Live run 5 (article-edit): the hand-off would ask the user to type in a box the SITE locked for this browser (an encyclopedia site: "View
  * source", "This IP address range has been globally blocked"). Asked only where the run would hand a step over, so a page
  * that merely shows a block (an order that reads the source) is never stopped by it.
  */
 function handOffRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
   const wall = botWallRefusal(l, snap);
   if (wall) return wall;
-  const block = editBlockOf(snap);
+  const block = editBlockOf(snap, siteEditBlockPhrases(l.host)); // D-sites: the tab's own site's block sentences too
   return block ? { kind: "edit_blocked", why: block, message: editBlockMessage(pageHost(l.host) ?? l.host ?? "This site", block) } : undefined;
 }
 

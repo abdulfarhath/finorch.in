@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { snapshot, textHash, type SnapEl, type Snapshot } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
+import { siteEditBlockPhrases } from "@orchesh/shared";
 import { botWallMessage, botWallOf, editBlockMessage, editBlockOf, playbackRefusedMessage, playbackRefusedOf, siteErrorPageOf, verifyingPageOf } from "./site-block.ts";
 
 const page = (els: Omit<SnapEl, "id">[], texts: string[] = []): Snapshot =>
@@ -52,6 +53,14 @@ test("run 5: Wikipedia's blocked-network page is an edit block, by its sentences
   assert.equal(editBlockOf(page([{ role: "text", label: "Your IP address has been blocked from editing." }, { role: "textbox", label: "Editor", state: "disabled" }])), "blocked");
 });
 
+test("D-sites: a site's own block sentence counts only when the tab's site note passes it (siteBlocked)", () => {
+  const own = "This block affects editing on all Wikimedia wikis.";
+  const locked = page([{ role: "textbox", label: "Editor", state: "disabled" }], [own]);
+  assert.equal(editBlockOf(locked), undefined, "not a general sentence: another site's page is not blocked by it");
+  assert.equal(editBlockOf(locked, [own]), "blocked", "on the note's own site it is a block sentence");
+  assert.equal(editBlockOf(page([], [own]), [own]), undefined, "still only beside a locked box");
+});
+
 test("run 5: no edit block on an editable page or in an article about blocks", () => {
   assert.equal(editBlockOf(page([{ role: "heading", label: "Editing Wikipedia:Sandbox" }, { role: "textbox", label: "Wikitext source editor" }])), undefined);
   assert.equal(editBlockOf(page([{ role: "heading", label: "Wikipedia:Blocking policy" }, { role: "link", label: "blocked" }, { role: "text", label: "An IP address range is blocked when it is used for abuse." }])), undefined, "no locked box, no refusal sentence");
@@ -89,11 +98,14 @@ const WIKI_VIEW_SOURCE = `
 test("live run 6: Wikipedia's real blocked-network page, through the page reader, is an edit block (and its message says so)", () => {
   const s = live(WIKI_VIEW_SOURCE, "https://en.wikipedia.org/w/index.php?title=Wikipedia:Sandbox&action=edit");
   assert.ok(s.els.some((e) => e.role === "textbox" && e.state === "disabled"), "the read-only box reads as locked");
-  assert.equal(editBlockOf(s), "blocked");
-  assert.match(editBlockMessage("en.wikipedia.org", editBlockOf(s)!), /does not let this browser edit here: the page says this network address is blocked/);
+  // D-sites: the engine passes the tab's own site note's block sentences (training.ts handOffRefusal), as here.
+  const own = siteEditBlockPhrases("en.wikipedia.org");
+  assert.equal(editBlockOf(s, own), "blocked");
+  assert.equal(editBlockOf(s), "no_permission", "without its site note the page still refuses (its general sentence)");
+  assert.match(editBlockMessage("en.wikipedia.org", editBlockOf(s, own)!), /does not let this browser edit here: the page says this network address is blocked/);
   assert.equal(botWallOf(s), undefined, "an edit block is not a bot wall");
   const open = live(WIKI_VIEW_SOURCE.replace(/View source for/, "Editing").replace(/<p>You do not have[\s\S]*?<\/div>\n<p>You can view[^<]*<\/p>/, "").replace(' readonly=""', ""), "https://en.wikipedia.org/w/index.php?title=Wikipedia:Sandbox&action=edit");
-  assert.equal(editBlockOf(open), undefined, "the same editor, open to edits, is no block");
+  assert.equal(editBlockOf(open, own), undefined, "the same editor, open to edits, is no block");
 });
 
 test("live run 6: YouTube's real bot wall, through the page reader, is a not_a_bot wall whose message never offers to try it", () => {

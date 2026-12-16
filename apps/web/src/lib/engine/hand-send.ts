@@ -6,7 +6,7 @@
  * loaded at the top, a timestamp, a chat-list badge): the items before the new ones must be the ones seen at the gate.
  * Items are the text items of a region (`reg`); number-only shapes (times, badges, counts) are ignored.
  */
-import type { RecipeStep } from "@orchesh/shared";
+import { MESSAGE_APP_VERBS, type RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
 import { isSearchBox } from "./learn-v4";
 
@@ -92,14 +92,17 @@ export function handSent(steps: readonly Pick<RecipeStep, "op" | "target">[], se
   return false;
 }
 
+/** Words that ask to send; an app's name used as a verb ("<app> him hi", D-sites: site-notes/words.ts) is one. */
+const SEND_WORDS = new RegExp(`\\b(?:send|sends|message|msg|reply|text|${MESSAGE_APP_VERBS.join("|")}|post|submit|dm|email|mail|ping|wish)\\b`, "i");
+
 /** The order asks to send something (a message, a reply, a form), and does not say "don't send / don't submit". */
 export function asksToSend(goal: string): boolean {
   if (/\b(?:don'?t|do not|never|without|not)\s+(?:send|sending|submit|submitting|post|posting)\b/i.test(goal)) return false;
-  return /\b(?:send|sends|message|msg|reply|text|whatsapp|post|submit|dm|email|mail|ping|wish)\b/i.test(goal);
+  return SEND_WORDS.test(goal);
 }
 
 /**
- * WhatsApp bug 2 (Dec 2026): the explorer said DONE right after typing the message, with the message still in the box and
+ * Chat app bug 2 (Dec 2026): the explorer said DONE right after typing the message, with the message still in the box and
  * Send never pressed. True when the order asks to send, the LAST saved step is a TYPE of a session value into a box that is
  * not a search box (and not a search-and-Enter step), and that box is still filled on the page now. Value-blind: role,
  * label and the box's filled flag only.

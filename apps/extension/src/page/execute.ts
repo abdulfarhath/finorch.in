@@ -428,7 +428,7 @@ async function clickWays_(el: Element): Promise<ExecReply> {
 }
 
 /** A rich-text editor framework owns this box: never put a raw text node into it (insert_node). */
-// Live run 4: CodeMirror 6 (`.cm-content`, Wikipedia's syntax-highlighting editor and many code boxes) keeps its own document.
+// Live run 4: CodeMirror 6 (`.cm-content`, an encyclopedia site's syntax-highlighting editor and many code boxes) keeps its own document.
 const EDITOR = "[data-lexical-editor],[data-slate-editor],.ProseMirror,.DraftEditor-root,.ql-editor,.ck-editor__editable,.cm-content";
 /** Wait for the editor's own update (Lexical renders a microtask / frame later). */
 const SETTLE_TEXT_MAX_MS = 120;
@@ -440,7 +440,7 @@ const settleText = async (): Promise<void> => {
 };
 
 /**
- * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, WhatsApp's Lexical message box). The caret
+ * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, a chat app's Lexical message box). The caret
  * goes into the box (all its text selected, so the value replaces it), then the value goes in by the ways of
  * `nextEditableWay`. Owner 6 Dec 2026 ("it said typed, nothing was there"): after each way the box is READ BACK here
  * (the value never leaves the content script); a way counts only when the text shows. No way: `not_typed`. No blur:
@@ -512,7 +512,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
 /**
  * CORE3-A2: Enter after a typed search. Never in a message box, a textarea or a rich editor (Enter there sends, D-108)
  * and never in a form that holds a password box (a login form: R4 / D-cc1). The key goes to the box first (pages with
- * their own handler, YouTube); when the page did not take it, the form is submitted the way Enter in a field does.
+ * their own handler, a video site); when the page did not take it, the form is submitted the way Enter in a field does.
  */
 export function mayPressEnter(el: Element): boolean {
   const input = el instanceof HTMLInputElement;

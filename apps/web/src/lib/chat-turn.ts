@@ -26,7 +26,7 @@ function siteHost(site: string): string | null {
   const raw = /^[a-z]+:\/\//i.test(site) ? site : `https://${site}`;
   return URL.canParse(raw) ? new URL(raw).hostname.toLowerCase() : null;
 }
-/** Same site: equal hosts, or one a subdomain of the other ("whatsapp.com" and "web.whatsapp.com"). */
+/** Same site: equal hosts, or one a subdomain of the other ("chat-app.test" and "web.chat-app.test"). */
 const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
 /**

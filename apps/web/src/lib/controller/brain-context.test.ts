@@ -85,7 +85,7 @@ test("D-stop5: brain.md answers a general-knowledge question in words and never 
   const md = readFileSync(new URL("../../../../../prompts/system/brain.md", import.meta.url), "utf8");
   assert.doesNotMatch(md, /the population of X/, "a population question is no extract example (live run 4: it asked which site)");
   assert.match(md, /general-knowledge question that names no site, page or app/);
-  assert.match(md, /"how many stars does the react repo have": GitHub/, "a fact that lives on one site stays a web task");
+  assert.match(md, /"how many stars does the abc repo have": the code-hosting site that holds the repo/, "a fact that lives on one site stays a web task (D-sites: an invented example)");
   assert.doesNotMatch(md, /Say "Press keep this on the card" or "Press Yes on the card and I click Send"/, "no Yes taught for every Send");
   assert.match(md, /never ask the user for a Yes to it/);
   assert.doesNotMatch(md, /"Send after your Yes"\)/, "a plan step does not wait for a Yes on an ordinary Send");

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The input bar (`#order`; M4 W5, owner 6 Dec 2026: "small, neat and simple, like WhatsApp"): one bar at the bottom of the
+ * The input bar (`#order`; M4 W5, owner 6 Dec 2026: "small, neat and simple", like a well-known chat app): one bar at the bottom of the
  * chat column: [+] | text | send. [+] opens a small panel with "attach file" and the agent picker ("agent: auto").
  * The text box starts at one line and grows to four. The `/` shortcut in AppFrame focuses #order.
  * Keys (`boxKey`): Enter gives the order, Shift+Enter is a new line, Esc leaves the box; Esc in the panel closes it.

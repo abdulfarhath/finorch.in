@@ -41,7 +41,7 @@ const SHORT_RE = `^[^\\p{L}]*(?:${PAY_SHORT})(?:\\s+(?:now|today))?[^\\p{L}]*$`;
 const MONEY_RE = new RegExp(MONEY, "iu");
 const PAYMENT_HARD_RE = new RegExp(`(?:${MONEY})|\\b(?:${PAY_HARD})\\b|${SHORT_RE}`, "iu");
 const PAYMENT_PHRASE_RE = new RegExp(`\\b(?:${PAY_HARD})\\b|${SHORT_RE}`, "iu"); // PAYMENT_HARD_RE without the money shape
-// Run 3 (15 Dec, live Wikipedia / YouTube): what makes the WHOLE page a payment page. Only the final pay act itself ("Pay now",
+// Run 3 (15 Dec, live: an encyclopedia site, a video site): what makes the WHOLE page a payment page. Only the final pay act itself ("Pay now",
 // "Place order", "Proceed to checkout", "Make payment", a "Net Banking" / "UPI" choice), a send of an amount ("Send ₹500",
 // "Transfer 500 ₹") or a
 // payment form's own field (card number, CVV, expiry, UPI ID: PAY_FIELD). A bare amount ("$25", a donation banner's amount
@@ -58,7 +58,7 @@ export const isPayField = (label: string): boolean => { const n = normLabel(labe
 /** A PAYMENT control label that makes its page a payment page (see PAY_ACT_RE): the pay act itself, or a send of an amount. */
 const opensPayment = (role: Role, label: string) => PAY_ACT_RE.test(label)
   || (role === "button" && (/^[^\p{L}]*(?:send|transfer)\b/iu.test(label) || ORDER_SUBMIT.test(label)) && MONEY_RE.test(label)); // run 4: "Submit order ₹499" names its price
-// Run 4 (15 Dec, live httpbin.org/forms/post, a pizza "order" form: name, phone, size, toppings, delivery time, "Submit order"):
+// Run 4 (15 Dec, live: an order form page, a pizza "order" form: name, phone, size, toppings, delivery time, "Submit order"):
 // "Submit order" is a form's plain submit (SUBMIT), not a pay act: no amount, no card / UPI field, no pay word. It is a payment
 // only on a page that shows what it costs (pageShowsAmount): then scanGates and livePaymentOnPage make it PAYMENT as before.
 const ORDER_SUBMIT = /\b(?:submit|submitting|send|sending)(?: the| your| my| an?)? orders?\b/i;
@@ -238,7 +238,7 @@ const searchBox = (e: SnapEl) => (e.role === "textbox" || e.role === "combobox")
   && (e.search === true || SEARCH_LABEL.test(normLabel(e.label ?? "")) || (!!e.key && SEARCH_KEY.test(e.key)));
 
 /**
- * D-stop5 (live run 4: "Click the submit button on automationexercise.com?" for a product search): the button of a search or
+ * D-stop5 (live run 4: "Click the submit button on a shop site?" for a product search): the button of a search or
  * filter form is never a Send / final Submit, on any site. A search button by markup (`search`), by its own label or site key
  * ("Search", "submit_search"), or the button right after a search / filter box (only static text between, within SEND_NEAR
  * rows). SUBMIT only: a payment, OTP, login or signing control keeps its kind.
@@ -247,7 +247,7 @@ export function isSearchControl(els: readonly SnapEl[], el: SnapEl): boolean {
   if (el.role !== "button" && el.role !== "link") return false;
   if (el.search === true || (!!el.key && SEARCH_KEY.test(el.key)) || SEARCH_LABEL.test(normLabel(el.label ?? ""))) return true;
   const i = els.indexOf(el);
-  // Only static text between: a list of rows (WhatsApp's chats, buttons) between the search box and a header arrow parts them.
+  // Only static text between: a list of rows (a chat app's chats, buttons) between the search box and a header arrow parts them.
   for (let j = i - 1; j >= 0 && j >= i - SEND_NEAR; j--) {
     const p = els[j]!;
     if (CONTEXT.has(p.role)) continue;
@@ -350,7 +350,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
     if (g?.kind === K.SUBMIT && g.opens && amount && (el.role === "button" || el.role === "link") && isOrderSubmit(el.label ?? "")) g = { kind: K.PAYMENT, opens: true };
     // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
     // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages. A list row
-    // (a WhatsApp chat "Amazon Pay") is named by user content: it guards only too.
+    // (a chat app's chat "ShopPay") is named by user content: it guards only too.
     if (g?.opens && !el.icon && !el.row) open(g.kind, el);
     else if (g) {
       controls.set(el.id, g.kind);
@@ -362,7 +362,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   const logins = live.filter((e) => e.role === "button" && !e.row && isOwnLabel(e.label ?? "", "button", !!e.icon) && kindOf(e.label ?? "") === K.LOGIN);
   if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
 
-  // Part A (send-word): an icon-only send arrow has no word the rules above can read (WhatsApp's arrow is a bare svg). Structure
+  // Part A (send-word): an icon-only send arrow has no word the rules above can read (a chat app's arrow is a bare svg). Structure
   // names it: the control right after a filled, ordinary text box (only static text between) that has no name of its own (no
   // label, or only an inner icon's name) is the box's Send. It guards only (code never acts on it), like a labelled "Send".
   // Only on a page with no gate signal (an OTP / captcha / payment page keeps the gate kinds its page-wide rule gives), and never

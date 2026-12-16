@@ -34,7 +34,7 @@ export function navStatus(perf: Pick<Performance, "getEntriesByType"> = performa
 }
 
 /**
- * Live run 5 (httpbin /post): true when the tab shows a document the browser draws itself (JSON, plain text, XML, an image),
+ * Live run 5 (a form echo service): true when the tab shows a document the browser draws itself (JSON, plain text, XML, an image),
  * not an HTML page. Such a page has no page script and no controls, and it never "loads" any further: the server must not
  * take its empty control list for a page that is still loading. The content type only, never content.
  */

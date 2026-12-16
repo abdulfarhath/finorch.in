@@ -29,7 +29,7 @@ export const zApprovalPart = z.strictObject({
   gateId: Id,
   pageSig: zPageSig,
   kind: zApprovalKind,
-  /** The header: the act and its target ("Submit on demoqa.com"). */
+  /** The header: the act and its target ("Submit on forms.example.test"). */
   head: z.string().min(1).max(100),
   /** 2 to 4 short facts (site, button, step, what the press does). */
   facts: z.array(z.string().min(1).max(100)).min(2).max(4),
@@ -43,7 +43,7 @@ export const zDraftPart = z.strictObject({
   runId: Id,
   gateId: Id,
   pageSig: zPageSig,
-  /** The app by its name ("WhatsApp", "Gmail"). */
+  /** The app by its name ("ChatApp", "Gmail"). */
   app: z.string().min(1).max(60),
   /** Who gets it, as the user gave it (for the user's card only). */
   to: z.string().max(200),

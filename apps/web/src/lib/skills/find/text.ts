@@ -31,7 +31,7 @@ export function coverage(a: Set<string>, b: Set<string>): number {
   return n / a.size;
 }
 
-/** The label words of a host without its last label ("web.whatsapp.com" -> whatsapp, web). */
+/** The label words of a host without its last label ("web.chat-app.test" -> chatapp, web). */
 export const hostLabels = (host: string): string[] => host.toLowerCase().split(".").slice(0, -1).filter(Boolean);
 
 /**

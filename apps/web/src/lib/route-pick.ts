@@ -36,8 +36,8 @@ const learnStart = (taskText: string, agentId?: string | null, startUrl?: string
 const VALUE_TAG = /\[(?:session\.[a-z0-9_]+|hidden [a-z][a-z ]{0,30})\]/g;
 
 /**
- * Live run 8 (demoqa-text-l3): the router's own task words ("fill Full Name "Test User" and the given email") dropped the
- * order's "[hidden email]", so the run did not know the order named an email and typed the PROFILE's (demoqa refused it).
+ * Live run 8 (form-text-l3): the router's own task words ("fill Full Name "Test User" and the given email") dropped the
+ * order's "[hidden email]", so the run did not know the order named an email and typed the PROFILE's (the form site refused it).
  * Every value tag of the order that the task words lost is put back after them (names and kinds only, never a value), so
  * the run reads what the order gave or hid. The task words are cut first so the tags always fit in `max`.
  */
@@ -63,10 +63,10 @@ export function cutWords(task: string, order: string): boolean {
 const NOT_A_NAME = new Set(["www", "m", "en", "com", "org", "net", "in", "co", "io", "gov", "edu", "app", "dev"]);
 
 /**
- * Live run 10 (wiki-open-l4 "charminar ka page kholo"): the router's own task words came from a model that reads the
- * user's saved skills ("T-Series channel page" on YouTube), so they said "Open the Charminar channel page" and the site
- * pick opened YouTube: a site the order never named. A site the router proposes is kept only when the USER'S OWN words
- * name it (its address, or a name label of its host as a word: "wikipedia", "youtube"); else the site is picked from
+ * Live run 10 (article-open-l4 "charminar ka page kholo"): the router's own task words came from a model that reads the
+ * user's saved skills ("T-Series channel page" on a video site), so they said "Open the Charminar channel page" and the site
+ * pick opened a video site: a site the order never named. A site the router proposes is kept only when the USER'S OWN words
+ * name it (its address, or a name label of its host as a word: "encyclopedia", "videos"); else the site is picked from
  * the user's own words (chat startTraining).
  */
 export function siteInOwnWords(startUrl: string | undefined, own: string): boolean {
@@ -127,11 +127,11 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
 const WORK_ACTIONS = new Set(["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "extract"]);
 
 /**
- * Live run 12 (httpbin-submit-l1): the order "Open https://httpbin.org/forms/post, fill ... then press 'Submit order'" came
+ * Live run 12 (order-form-submit-l1): the order "Open https://forms.example.test/order, fill ... then press 'Submit order'" came
  * after a saved "Pizza order entry" skill (fills the form, no Submit). route_skill picked no skill, and the orchestrator's
  * model answered with a `text` card that only talked about the saved skill; no run started. A `text` card is for a question
  * about FINORCH itself (orchestrator rule 6); an order to do work never ends in talk. Code decides from what it read of the
- * order, never from the card's words: it names a site address ("how many stars has github.com/x/y?" is work too), or it is
+ * order, never from the card's words: it names a site address ("how many stars has code-host.test/x/y?" is work too), or it is
  * not a question (no closing "?") and route_skill read a work action. Then it is a learning start with the user's own words.
  */
 export function talkedInsteadOfWork(card: { t: string }, order: string, o: { action?: string | null; hosts: readonly string[] }): boolean {

@@ -152,7 +152,7 @@ export const yourTurn = withFacts(
   }),
   z.strictObject({
     runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable(),
-    /** M5 C4: host of the run's tab (or the outside page it moved to); the card names the site ("Sign in to WhatsApp"). */
+    /** M5 C4: host of the run's tab (or the outside page it moved to); the card names the site ("Sign in to <site>"). */
     site: z.string().max(253).nullable().optional(),
   }),
 );

@@ -435,7 +435,7 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
 }
 const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
 
-// ---------- tiles (live run 11, ae-search: automationexercise.com's product grid) ----------
+// ---------- tiles (live run 11, shop-search: a shop site's product grid) ----------
 //
 // A grid of repeated tiles that is no list or table in the markup: sibling elements with the same tag and classes, each with
 // the same inner shape (the same paths to its text), such as a shop's product cards (`div.col-sm-4` > price `h2`, name `p`,
@@ -620,13 +620,13 @@ function readFacts(root: DomLike, rd: Reader): Got | undefined {
 }
 
 // ---------- lead paragraph (live run 6) ----------
-// "Tell me its first sentence" (wikipedia), "what the <dialog> element is for, in one line" (MDN): the answer is the article's
+// "Tell me its first sentence" (encyclopedia), "what the <dialog> element is for, in one line" (a reference site): the answer is the article's
 // opening paragraph, which is no table, list or count, so EXTRACT found no source and the run handed the user "read the
 // first sentence" (L1 stuck, runs 5 and 6). The page's lead paragraph is now one more `fields` source. Its header is our own
 // fixed word (never page text, R3); its caption is the page's main heading (a heading is always shown in the AI table
 // anyway), dropped when it looks like a value. The paragraph itself is read by code and shown on the owner's card only (R2).
 export const LEAD_HEADER = "Lead paragraph";
-/** Shorter than this, a paragraph is a caption, a date line or an empty placeholder (wikipedia's p.mw-empty-elt). */
+/** Shorter than this, a paragraph is a caption, a date line or an empty placeholder (encyclopedia's p.mw-empty-elt). */
 const LEAD_MIN_CHARS = 40;
 /** A paragraph inside one of these is page furniture or another source, not the article's opening. */
 const LEAD_SKIP_TAGS = new Set(["nav", "header", "footer", "aside", "form", "figure", "figcaption", "blockquote", "li", "dl", "button", "a"]);
@@ -640,7 +640,7 @@ function readLead(root: DomLike, rd: Reader): (Got & { caption?: string; el: Dom
     if (found || !isEl(n)) return;
     const tag = tagOf(n);
     if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
-    // A closed <details> shows its <summary> only (MDN's "Baseline" box sits between the heading and the lead).
+    // A closed <details> shows its <summary> only (a reference site's "Baseline" box sits between the heading and the lead).
     if (tag === "details" && attr(n, "open") === null) return;
     const out = skip || LEAD_SKIP_TAGS.has(tag) || LEAD_SKIP_ROLES.has(roleAttr(n)) || isTableEl(n) || isListEl(n);
     if (!h1 && tag === "h1") { if (rd.sq(n)) h1 = n; return; }
@@ -658,7 +658,7 @@ function readLead(root: DomLike, rd: Reader): (Got & { caption?: string; el: Dom
 }
 
 // ---------- page title (live run 8) ----------
-// docs-three-pages: "open the File system page, then Path, then URL, and tell me the title of each". nodejs.org's api pages
+// docs-three-pages: "open the File system page, then Path, then URL, and tell me the title of each". The reference site's api pages
 // hold ~500 lists and tables and the site name in their one h1 ("Node.js v26.15.0 documentation"); the page's own title is
 // an h2. No source held a title, and the 30-source cap was full before facts and lead were added, so EXTRACT "read the first
 // page title" failed 3 times and the run handed the user the step. The document's <title> is now one more `fields` source,
@@ -692,7 +692,7 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const lead = readLead(root, rd);
   const title = readTitle(root);
   const room = EXTRACT_LIMITS.sources - [facts, lead, title].filter(Boolean).length;
-  // Live run 12 (weather-hyderabad): a page of many menus (weather.com: nav, location, news and footer link lists) filled the
+  // Live run 12 (weather-hyderabad): a page of many menus (a weather site: nav, location, news and footer link lists) filled the
   // source cap in document order before its forecast, and the map AI answered that no source held the temperature. Candidates
   // are gathered past the cap (bounded); when there are more than the room, a menu (a list whose every item is only a link or
   // button: no data item) yields first. The kept sources keep document order, so their indices stay stable between reads.

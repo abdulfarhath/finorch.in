@@ -1,5 +1,5 @@
 /**
- * Live run 9 (msg-send-l3, "demoqa text box send hi to asha rao asha.rao@example.com"): the order gave the person
+ * Live run 9 (msg-send-l3, "<form site> text box send hi to asha rao asha.rao@example.com"): the order gave the person
  * (session.contact, role person) and the words to send (session.message, role message), both saved on the run before the
  * first step. On the Text Box page the explorer ASKed the owner for a new value "session.full_name" before it had typed
  * either, and the small order-values model did not map "asha rao" to that new name: the run waited on a "Full Name" card

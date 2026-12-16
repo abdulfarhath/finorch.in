@@ -102,7 +102,7 @@ export interface RunLoopState {
   /** Value names (`session.x`) the run types; field review lists these. Missing = every session value. */
   valuesUsed?: string[];
   /**
-   * Owner 6 Dec 2026: the plan the chat showed ("Open WhatsApp", "Search chinnu", …, "You press Send"), max 8 items,
+   * Owner 6 Dec 2026: the plan the chat showed ("Open a chat app", "Search chinnu", …, "You press Send"), max 8 items,
    * drawn as a live checklist on the run card. `planDone`: the highest item a step with a PASSED postcondition matched
    * (CORE2-4 PC-1: never the model's claim); `planAt`: the item of the act in flight. Words only, never a value.
    */
@@ -312,7 +312,7 @@ export interface TrainingLoopState {
     clicked?: true;
     /** D-stop5: SUBMIT pressed by code because the stop list lets it (no card): never asked, the same page after it is no re-ask. */
     auto?: true;
-    /** Live run 9 (demoqa): SUBMIT: the free text rows the page showed when the gate opened (a count, never a word): more after the press = its answer. */
+    /** Live run 9 (form site): SUBMIT: the free text rows the page showed when the gate opened (a count, never a word): more after the press = its answer. */
     texts?: number;
     /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
     filled?: "sent" | "ok" | "failed";
@@ -327,7 +327,7 @@ export interface TrainingLoopState {
     login?: true;
   };
   /**
-   * Live run 9 (demoqa): a Submit code pressed and the same page answered (new free text, no error): `at` = the saved-step count right
+   * Live run 9 (form site): a Submit code pressed and the same page answered (new free text, no error): `at` = the saved-step count right
    * after it, `sig` = that page. Code's fact for the plan-done look and the final check (submit-answer.ts). Never page text.
    */
   submitAnswered?: { at: number; sig: string };

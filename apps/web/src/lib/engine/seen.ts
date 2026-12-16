@@ -2,7 +2,7 @@
  * M12 J10 (owner: "like a Claude Code agent … you see what it sees"): what the run looks at when it sends an act, from
  * the value-blind snapshot only: the page's first heading and the label + role of the control the act is on. Labels
  * and headings are what the explorer sees too; a text that equals a session value (`held`) is dropped (R2), and a
- * session tag is cut out. A list row (a WhatsApp chat) has role "row". Pure: no DB, no React.
+ * session tag is cut out. A list row (a chat app's chat) has role "row". Pure: no DB, no React.
  */
 import type { Snapshot } from "@orchesh/snapshot";
 

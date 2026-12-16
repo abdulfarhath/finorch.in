@@ -20,7 +20,7 @@ import type { TemplateCardValue } from "@/components/templates/parse";
  */
 export function loadDecision(x: { waits: number | undefined; controls: number; loadedSig?: string; sig: string; max: number; min?: number; gate?: boolean; doc?: boolean }):
   "go" | "wait" | "cant_read" | "few_ok" {
-  // `doc` (live run 5, httpbin /post): the tab shows a JSON / text document the browser draws itself. It has no controls and
+  // `doc` (live run 5, a form echo service): the tab shows a JSON / text document the browser draws itself. It has no controls and
   // never loads further: waiting ~40 s and then "I can't read this page yet" stalled a finished submit.
   if (x.gate || x.doc || x.controls >= (x.min ?? 2) || x.loadedSig === x.sig) return "go";
   if ((x.waits ?? 0) < x.max) return "wait";
@@ -28,7 +28,7 @@ export function loadDecision(x: { waits: number | undefined; controls: number; l
 }
 
 /**
- * Live runs 5 and 6 (myntra-shoes, L1): the site answered the browser with an error document ("Oops! Something went wrong",
+ * Live runs 5 and 6 (shop-shoes, L1): the site answered the browser with an error document ("Oops! Something went wrong",
  * no control at all) and the run waited ~40 s, then said "I can't read this page yet. Open or reload it", as if the page
  * were still loading. A main document with an HTTP error status (4xx / 5xx, from the extension's navigation entry: a code
  * fact, no page text) and no control has loaded: it is the site's refusal or failure. After a short wait (the first few
@@ -41,7 +41,7 @@ export function siteErrorStop(x: { status: number | undefined; controls: number;
   return ((x.status !== undefined && x.status >= 400) || x.errorPage === true) && x.controls === 0 && (x.waits ?? 0) >= SITE_ERROR_WAITS;
 }
 /**
- * Live run 7 (ae-search-l1): a bot check's "please wait, your request is being verified" page (site-block.ts verifyingPageOf)
+ * Live run 7 (shop-search-l1): a bot check's "please wait, your request is being verified" page (site-block.ts verifyingPageOf)
  * may pass by itself, so it gets this many load looks (~16 s: 0.25 + 0.5 + 1 + 2 + 4 + 8) before it counts as the site refusing
  * this browser; then the run says so and stops, never "I can't read this page yet".
  */
@@ -64,7 +64,7 @@ export const SNAP_REFUSED_MESSAGE = "I could not read this page: what the browse
 
 /**
  * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
- * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
+ * loading (a chat app's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
  * D-fixg: replay and the self-heal use the same numbers as training (they used to act on the empty page).
  */
 export const LOAD_MIN_CONTROLS = 2;
@@ -83,7 +83,7 @@ export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e)
 export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
 
 /**
- * The final check's question (training DONE). Live run 5: on a raw JSON / text document (httpbin's /post echo after a
+ * The final check's question (training DONE). Live run 5: on a raw JSON / text document (a form echo service's answer after a
  * Submit) the table has no row and the screenshot hides every word, so the check had nothing to judge by. A code fact (no
  * page text, no value) says what the tab is.
  */
@@ -92,13 +92,13 @@ export function finalIntent(goal: string, rawDoc?: boolean, dropped?: boolean, a
   const facts = [
     rawDoc ? "Code fact: the tab now shows a plain JSON / text document the site sent back, so its words are hidden from you; a page the site returns after a Submit is how such a site answers." : "",
     dropped ? DROP_FACT : "",
-    answered ? SUBMIT_ANSWERED_FACT : "", // live run 9 (demoqa): the same page answered the Submit with text hidden from the check
+    answered ? SUBMIT_ANSWERED_FACT : "", // live run 9 (form site): the same page answered the Submit with text hidden from the check
   ].filter(Boolean);
   return facts.length ? `${base} (${facts.join(" ")})` : base;
 }
 
 /**
- * Live run 7 (ti-drag-l2, main 9ba4593): the drop worked (the tab showed column A "B"), the explorer answered DONE as told, and
+ * Live run 7 (drag-drop-l2, main 9ba4593): the drop worked (the tab showed column A "B"), the explorer answered DONE as told, and
  * the final check refused it 3 times: "the box labels are hidden, so the page can't show whether they swapped" (the items'
  * one-letter text is value-blind page text). The extension answers a DRAG ok only when the drop changed the items or the page
  * (execute.ts drag: dropMark / pageReacted), so code states that fact to the check, as it does for a raw document.
@@ -144,7 +144,7 @@ export const STUCK_GRACE_NOTE = "You answered STUCK, but your last action worked
   + "and do the next step of the goal. Answer STUCK again only if nothing on the page fits.";
 
 /**
- * 9 Dec: the page is still loading (fewer than LOAD_MIN_CONTROLS actionable controls and no gate on it: WhatsApp's splash).
+ * 9 Dec: the page is still loading (fewer than LOAD_MIN_CONTROLS actionable controls and no gate on it: a chat app's splash).
  * A replay step that failed on such a page is not evidence that the saved steps stopped working (relearn.ts ignores it).
  */
 export const pageStillLoading = (s: Snapshot): boolean => actionableCount(s) < LOAD_MIN_CONTROLS && !showsGate(s);

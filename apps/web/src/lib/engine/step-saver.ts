@@ -119,7 +119,7 @@ export function clickEffect(before: Snapshot | undefined, after: Snapshot, check
 export const isSearchSubmit = (e: Pick<SnapEl, "role" | "search"> | undefined): boolean => e?.search === true && e.role === "button";
 
 /**
- * Live run 6 (httpbin-form-nosubmit): a radio or checkbox is a choice on the same page. A click on one whose label is a
+ * Live run 6 (order-form-nosubmit): a radio or checkbox is a choice on the same page. A click on one whose label is a
  * value of this run ("Medium" for the Size the order gave) opens no item, so it gets no open_item postcondition: the
  * click's own check (the box's state changed) decides. Before, every such click "failed" its open_item check, was never
  * saved, and the run ended with only the typed name in its steps although the page showed both choices made.
@@ -137,7 +137,7 @@ function resultsAppeared(after: Snapshot, fresh: ReadonlySet<number>): boolean {
  */
 export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string, effect?: ClickEffect): { pass: boolean; why?: string } {
   if (!ok && failure === "not_typed") return { pass: false, why: "the text did not show in the box (tried typing, pasting and an input event)" };
-  // Live run 4 (wiki-edit): the page does not let anyone type there (a read-only or disabled box: Wikipedia shows "View source" when editing is blocked).
+  // Live run 4 (article-edit): the page does not let anyone type there (a read-only or disabled box: an encyclopedia site shows "View source" when editing is blocked).
   if (!ok && failure === "no_match" && op === "TYPE") return { pass: false, why: "the box takes no typing (it is read-only or disabled on this page)" };
   if (!ok && failure === "no_effect") return { pass: false, why: "the page did not change after the click (tried a pointer click, a click on the element and the Enter key)" };
   if (!ok) return { pass: false, why: failure ? failure.replace(/_/g, " ") : "the action failed" };

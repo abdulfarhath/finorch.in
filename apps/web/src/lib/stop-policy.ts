@@ -6,7 +6,7 @@
  *   SUBMIT on a payment host   always stop too (a Submit on a checkout / gateway page is a payment).
  *   SUBMIT on a stop site      (a government portal, a bank's net banking, or a host code cannot read) stops when the owner's
  *                              "Stop before final submit" toggle is ON (default) and the order does not itself name the act.
- *   SUBMIT on a send site      (a mail or chat app: WhatsApp, Gmail, Outlook, …) always stops: the draft card (panel spec 4, owner
+ *   SUBMIT on a send site      (a mail or chat app: its site note says so, …) always stops: the draft card (panel spec 4, owner
  *                              15 Dec: "only a press of the card's Send sends it"; neither the toggle nor the order's words lift it).
  *   SUBMIT anywhere else       never stops: code presses it (no approve card).
  *   CAPTCHA, OTP, AADHAAR, GSK always the owner's (human gates). LOGIN is the code-login path (engine), never an approve here.
@@ -67,7 +67,7 @@ export function isBankHost(host: string): boolean {
 
 /**
  * More stop sites from the environment: `FINORCH_STOP_HOSTS`, a comma list of host suffixes (a firm's own portals). It can only ADD
- * stop sites, never remove one. The bench sets it to its test WhatsApp / portal hosts so the older rows keep testing the approve
+ * stop sites, never remove one. The bench sets it to its test chat app / portal hosts so the older rows keep testing the approve
  * card; a stop-list row clears it. Read at each call.
  */
 export function extraStopHosts(): string[] {

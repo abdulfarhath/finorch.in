@@ -19,7 +19,7 @@ export const forgetStartSigs = (): void => startSigs.clear();
 
 /**
  * Lean tab: does a learning run need to reload its start page? Not when the run tab is already on it and loaded. A reload of
- * WhatsApp Web cost ~34 s; a tab on another page of the site, a page that is not the one the last reload showed, a page that shows almost
+ * a chat web app cost ~34 s; a tab on another page of the site, a page that is not the one the last reload showed, a page that shows almost
  * nothing yet (still loading) or an error status is reloaded, as before (CORE2-3 RC-4: every learning run starts from its start page).
  */
 export function startPath(u: string): string {

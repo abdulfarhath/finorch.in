@@ -25,8 +25,8 @@ const zEl = z.strictObject({
   dir: z.enum(["in", "out"]).optional(),
   reg: z.string().max(32).optional(),
   /**
-   * A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`: a WhatsApp chat row). M3 C3: missing here,
-   * every WhatsApp snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
+   * A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`: a chat app's chat row). M3 C3: missing here,
+   * every chat app snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
    */
   row: z.literal(true).optional(),
   /** D-choices: the options that are static page text (@orchesh/snapshot `SnapEl.shownOptions`); a subset of `options`. */
@@ -80,7 +80,7 @@ export const zSnapshotFrame = z.object({
   host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).transform((h) => h.replace(/:\d+$/, "")).optional(),
   /** CORE3-B5: HTTP status of the tab's main document, when the extension sent one (additive; a bad value parses to absent). */
   status: z.int().min(100).max(599).optional().catch(undefined),
-  /** Live run 5: the tab shows a JSON / text document (httpbin's /post echo): it has loaded, with no controls. Additive. */
+  /** Live run 5: the tab shows a JSON / text document (a form echo service's answer): it has loaded, with no controls. Additive. */
   raw_doc: z.literal(true).optional().catch(undefined),
   /** Q6: the masked screenshot of this page (quality mode). Checked again by lib/ai/shot.ts before any model sees it; a bad value parses to absent. */
   shot: zShot.optional().catch(undefined),

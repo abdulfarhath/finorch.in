@@ -107,7 +107,7 @@ export function paintBoxes(g: { fillStyle: unknown; fillRect(x: number, y: numbe
 }
 
 /**
- * Live run 8 (weather-hyderabad L1): after a saved step on weather.com the run made no act, no model call and no word for 90 s
+ * Live run 8 (weather-hyderabad L1): after a saved step on a weather site the run made no act, no model call and no word for 90 s
  * (the harness called it stuck). Not proven which wait it was; one wait had no bound: the masked screenshot (a mask message to
  * the page and the capture), which the server's look waits for. A screenshot is optional ("any failure = no screenshot"), so
  * it now has a bound: past SHOT_WAIT_MS the snapshot goes alone and `late` runs (the mask is taken off).

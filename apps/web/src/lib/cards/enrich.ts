@@ -36,7 +36,7 @@ type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 /** Short run number for readouts ("run #0f3a"). */
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
-// Named by the run's order, never its id letters: "run aeea, open whatsapp ..." read as if "aeea" were a saved skill.
+// Named by the run's order, never its id letters: "run aeea, open chatapp ..." read as if "aeea" were a saved skill.
 const runLabel = (r: { subagent: string | null; goal: string | null }) => `run ${runName(r)}`;
 /** Replay token range shown before a soldier exists (TEMPLATES.md 3.4 / 3.9 "about 0–2k tokens"). */
 // shortcut: replay token range is the plan's fixed estimate — upgrade: average of the officer's replay runs (ai_usage) once there are some
@@ -186,7 +186,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
   },
 
   teach: async (tx, d: S.TeachData): Promise<Facts<S.TeachData>> => {
-    // A1: the start page's host, else the first site named in the order ("…, web.whatsapp.com").
+    // A1: the start page's host, else the first site named in the order ("…, web.chat-app.test").
     const host = hostOf(d.startUrl) ?? extractHosts(d.taskText)[0] ?? null;
     const rule = await siteRule(tx, host);
     return {
@@ -230,7 +230,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
   field_review: async (tx, d: S.FieldReviewData): Promise<Facts<S.FieldReviewData> | null> => {
     if (!isUuid(d.runId)) return null;
     const [r] = await tx.select({ sessionId: runs.sessionId, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).limit(1);
-    // M10 I7: the site too (host only), so the review sentence says "Check it in WhatsApp, then press Send".
+    // M10 I7: the site too (host only), so the review sentence says "Check it in <site>, then press Send".
     return r ? { ...(await fieldReviewFacts(tx, d.runId, r.sessionId, d.fields)), site: turnSite(r.loopState) } : null;
   },
 

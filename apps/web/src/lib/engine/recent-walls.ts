@@ -1,5 +1,5 @@
 /**
- * Live run 8 (ae-search-l1 then ae-contact-l1, and the same at L4): automationexercise.com kept this browser on its "your request
+ * Live run 8 (shop-search-l1 then shop-contact-l1, and the same at L4): a shop site kept this browser on its "your request
  * is being verified" page (the run stopped plainly at the bot wall); the next run's start page on the same site never loaded in
  * the run tab, and that run waited at a setup card whose last words were "A safety rule stopped me". The site had refused this
  * browser minutes before, so a start page there that does not load is the same refusal: said plainly, the run stops like a bot

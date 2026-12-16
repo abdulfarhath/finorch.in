@@ -280,7 +280,7 @@ export function searchBoxOf(snap: Snapshot): SnapEl | undefined {
 }
 
 /**
- * The search a click on a list row needs first (SPEC-5 §7.2 whatsapp:search-before-open): the row's label is the
+ * The search a click on a list row needs first (SPEC-5 §7.2 search-before-open): the row's label is the
  * value `name` of this run, the page has a search box, and no saved step typed that value yet. Then code types the
  * value in the search box before the row is clicked (the filtered list is the one the replay finds again).
  */

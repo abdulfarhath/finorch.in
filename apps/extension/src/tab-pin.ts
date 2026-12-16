@@ -11,7 +11,7 @@ export type TabSeen = { id: number; url: string | undefined; lastAccessed: numbe
 /** Second-level labels under a country code ("gov.in", "co.uk"): the base domain then has three labels. */
 const SECOND_LEVEL = new Set(["co", "gov", "nic", "org", "net", "ac", "edu", "com", "res", "firm", "gen", "ind"]);
 
-/** The base domain of a host: "web.whatsapp.com" -> "whatsapp.com", "services.gst.gov.in" -> "gst.gov.in". */
+/** The base domain of a host: "web.chat-app.test" -> "chat-app.test", "services.gst.gov.in" -> "gst.gov.in". */
 function baseDomain(host: string): string {
   const p = host.toLowerCase().split(".");
   const n = p.length >= 3 && p[p.length - 1]!.length === 2 && SECOND_LEVEL.has(p[p.length - 2]!) ? 3 : 2;
@@ -93,7 +93,7 @@ export function startTab(o: {
 
 /**
  * CORE2-5 phase 2: the chat's kept tab (hint) goes to the run's start page unless it shows that page already (same
- * origin and path; a query or hash is the same page), so WhatsApp Web is never reloaded but a portal tab left on its
+ * origin and path; a query or hash is the same page), so a chat web app is never reloaded but a portal tab left on its
  * result page goes back to the start page.
  */
 export function needsNavigate(tabUrl: string | undefined, startUrl: string): boolean {
@@ -109,7 +109,7 @@ export function needsNavigate(tabUrl: string | undefined, startUrl: string): boo
 export function useThisTab(
   tabs: readonly TabSeen[], allowed: (url?: string) => boolean, origin?: string,
 ): { tab: number; origin: string } | undefined {
-  // D-rev21: only a tab on the run's own site (runs.tab_origin): a GST tab never takes a WhatsApp run.
+  // D-rev21: only a tab on the run's own site (runs.tab_origin): a GST tab never takes a chat app's run.
   const t = tabs.filter((x) => allowed(x.url) && x.url && URL.canParse(x.url) && (!origin || sameSite(new URL(x.url).hostname, origin.split(":")[0]!)))
     .sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
   return t ? { tab: t.id, origin: new URL(t.url!).host } : undefined;

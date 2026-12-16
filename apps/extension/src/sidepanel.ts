@@ -151,7 +151,7 @@ const GUARD_LINE: Record<NonNullable<GateView["guard"]>, string> = {
   nav: "Open the next page yourself (its link or tab). FINORCH never opens it for you.",
 };
 
-/** The run tab's host, for the site's name in the words ("Sign in to WhatsApp"). Undefined: "the site". */
+/** The run tab's host, for the site's name in the words ("Sign in to <site>"). Undefined: "the site". */
 async function runHost(v: RunView | undefined): Promise<string | undefined> {
   if (v?.tabId === undefined) return undefined;
   const tab = await chrome.tabs.get(v.tabId).catch(() => undefined);

@@ -5,6 +5,7 @@
  * is small and already read in code (D-hand1). Pure (no DB, no `@/` imports) so root `tsx --test` runs it.
  * The order text never leaves this function (no AI call).
  */
+import { APP_NAME_ALIAS, APP_NAME_WORDS } from "@orchesh/shared";
 import { tokens } from "./orchestrator-keywords";
 
 export interface IntentCandidate {
@@ -21,25 +22,22 @@ export interface IntentCandidate {
 // shortcut: KNOWN_MIN / SITE_BONUS / MARGIN are hand-set on the cases in intent-match.test.ts — upgrade: tune on real orders that got [learn again]
 /** Lowest score that offers the card. */
 export const KNOWN_MIN = 0.6;
-/** The order names the candidate's site ("… on whatsapp"). */
+/** The order names the candidate's site ("… on <app>"). */
 const SITE_BONUS = 0.15;
 /** The best must beat the next by this much; else two saved ones fit and none is offered. */
 export const MARGIN = 0.1;
 
-/** Host words that do not name a site ("web" in web.whatsapp.com). */
+/** Host words that do not name a site ("web" in web.<app>.com). */
 const HOST_NOISE = new Set(["www", "web", "m", "app", "mail", "accounts", "services", "com", "in", "org", "net", "co", "gov", "nic", "io"]);
 const HOST_RE = /\b(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:\/\S*)?/gi;
 
 /**
- * D-rev20: site names an order may use WITHOUT a dot ("on instagram"). With the site words of every candidate they
+ * D-rev20: site names an order may use WITHOUT a dot ("on <app>"). With the site words of every candidate they
  * form the site vocabulary: an order that names a site the candidate does not use scores 0. Alias: the word the user
- * says -> the host word of its site.
+ * says -> the host word of its site. D-sites: the words live with the site notes (@orchesh/shared site-notes/words.ts).
  */
-const SITE_NAMES = [
-  "whatsapp", "instagram", "youtube", "gmail", "facebook", "twitter", "linkedin", "telegram", "amazon", "flipkart",
-  "myntra", "outlook", "google", "zoho", "tally", "swiggy", "zomato", "netflix", "spotify", "github",
-];
-const SITE_ALIAS: Record<string, string> = { gmail: "google", outlook: "live" };
+const SITE_NAMES = APP_NAME_WORDS;
+const SITE_ALIAS = APP_NAME_ALIAS;
 
 const siteWords = (sites: readonly string[]) =>
   new Set(sites.flatMap((h) => h.toLowerCase().split(".")).filter((w) => w.length > 1 && !HOST_NOISE.has(w)));

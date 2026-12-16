@@ -219,7 +219,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;
-      // D-fixg: the self-heal never looks at a page that is still loading (0 controls: WhatsApp's splash). It looks again with
+      // D-fixg: the self-heal never looks at a page that is still loading (0 controls: a chat app's splash). It looks again with
       // training's back-off (guard.ts), then hands the step to the user. No model call on an empty page.
       // A page that shows a gate has loaded (a Submit page with one button): no wait, the gate decides (as in training).
       let snap = input.snapshot;
@@ -243,6 +243,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
           return await explore(t, {
             runId: c.runId, userId: c.userId, sessionId, goal: fallback ? fallbackGoal(c, input.step) : healGoal(c, input.step), done: c.done,
             lastError: input.last_failure, snap, site: c.site, role: fallback ? "page" : "heal", ...(fallback ? { full: true } : {}),
+            ...(c.host() ? { tabHost: c.host() } : {}), // D-sites: the notes of the site the tab is on
             ...(shot ? { shot, ...(shotEpoch !== undefined ? { shotEpoch } : {}) } : {}),
           });
         } catch (e) {

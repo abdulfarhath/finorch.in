@@ -23,7 +23,7 @@ import {
 // ---- 3.5 run_progress ----
 /**
  * M10 I7 (owner: "exactly like running an agent in Claude Code"): the run as small grey lines, like tool calls:
- * "● opened web.whatsapp.com ✓", "● typed in search ✓", a spinner on the step it works on now. Only the last 3 show,
+ * "● opened web.chat-app.test ✓", "● typed in search ✓", a spinner on the step it works on now. Only the last 3 show,
  * "+N more" opens the rest. [pause] and [stop] are small text buttons (seen on hover or focus; always on a touch
  * screen and when the run is the newest message, screens.css). No title bar, no chips, no progress bar.
  */
@@ -211,7 +211,7 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const own = data.kind !== "OTHER" ? undefined
     : data.stepNo > 0 ? [data.instructions[0], repair].filter(Boolean).join(" ")
     : data.instructions.filter((l) => l !== "Then press the button here.").join(" ");
-  // CORE2-5 RN-5: a gate card says what the run waits for ("Waiting for you: sign in to WhatsApp.").
+  // CORE2-5 RN-5: a gate card says what the run waits for ("Waiting for you: sign in to <site>.").
   const waiting = data.kind !== "OTHER" ? data.instructions.find((l) => /^waiting for you:/i.test(l)) : undefined;
   // Step 0 is not a step: a setup wait or a browser/tab hold. It has no "do this step" line.
   const stepLine = data.kind !== "OTHER" || data.stepNo > 0;
@@ -329,7 +329,7 @@ function TurnProblem({ data, lines, button, onAction }: { data: YourTurnData; li
 
 // ---- 3.7 field_review ----
 /**
- * M10 I7: one sentence ("I typed: Message to send ✓. Check it in WhatsApp, then press Send.") and ONE primary button
+ * M10 I7: one sentence ("I typed: Message to send ✓. Check it in <site>, then press Send.") and ONE primary button
  * with the existing hand-off word (handoffWords: "I pressed Send" / "I submitted"). The masked value rows (show / edit)
  * open from a small "show what I typed"; no table, no source column.
  */
@@ -418,7 +418,7 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
 
 // ---- 3.10 result ----
 /**
- * M10 I7 / M12 J11: the end of a run as words: ONE sentence of what was done (resultWords: "Done: opened WhatsApp, …"),
+ * M10 I7 / M12 J11: the end of a run as words: ONE sentence of what was done (resultWords: "Done: opened <site>, …"),
  * then a learning run's name field + [Save] (the one primary) and one small line "next time about N tokens instead of
  * M"; after [Save] it says "Saved as <name>. …" and the field is gone. Old or unfinished runs keep their summary and
  * the small facts line. Evidence is a short list (no table).

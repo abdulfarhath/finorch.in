@@ -3,7 +3,7 @@ import { OTHER_CHAT_TERMS } from "@orchesh/shared";
 const OTHER_CHAT_BUSY = OTHER_CHAT_TERMS.busy;
 
 /**
- * M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): consecutive messages from the same side form one group.
+ * M4 W1 (owner, 6 Dec 2026: look like a well-known chat app): consecutive messages from the same side form one group.
  * Inside a group the bubbles sit 4px apart; between groups 12px (screens.css `.msg-group`).
  */
 export type Side = "you" | "agent";
