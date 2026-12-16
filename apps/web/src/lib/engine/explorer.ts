@@ -55,7 +55,7 @@ export interface ExplorerInput {
   sessionId: string;
   goal: string;
   guide?: string;
-  /** D-research1: the web notes block (lib/research/notes.ts webNotes): information only; unset = "(none)". */
+  /** D-research1: the web notes block (lib/research/notes.ts webNotes): information only; unset = no block. */
   webNotes?: string;
   /** Intents of the steps saved so far, in order. */
   done: string[];
@@ -142,7 +142,7 @@ export function explorerVars(
   return {
     goal: input.goal.slice(0, 500),
     guide: (guideWithRules(input.guide, got.rules) ?? "").slice(0, 4000),
-    web_notes: (input.webNotes ?? NO_WEB_NOTES).slice(0, 1500), // D-research1: its own slot, ranked below the guide
+    web_notes: input.webNotes ?? NO_WEB_NOTES, // D-research1: its own block (capped in guard.ts), ranked below the guide
     // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
     value_names: valueNamesBlock(got.values),
     file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),

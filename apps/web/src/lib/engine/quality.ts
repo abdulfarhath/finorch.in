@@ -50,7 +50,7 @@ export async function qualityPlan(tx: Tx, c: QCtx, goal: string, known: readonly
   if (!model) return null; // quality is off
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.explore, prompt: "plan", vars: { goal: goal.slice(0, 500), known: list(known.slice(0, 30)), web_notes: webNotes.slice(0, 1500) }, schema: zPlan, model },
+      { purpose: zAiPurpose.enum.explore, prompt: "plan", vars: { goal: goal.slice(0, 500), known: list(known.slice(0, 30)), web_notes: webNotes }, schema: zPlan, model },
       await callCtx(c, tx),
     );
     return output.steps.map((s) => s.trim()).filter(Boolean).slice(0, 8);

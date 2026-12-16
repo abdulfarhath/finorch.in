@@ -59,7 +59,7 @@ test("D-research1 output: a line that instructs the agent, a link, a value or a 
 test("D-research1 notes: labelled as information; nothing found or not ok = (none)", () => {
   assert.equal(webNotes(undefined), NO_WEB_NOTES);
   assert.equal(webNotes({ status: "failed", reason: "timeout" }), NO_WEB_NOTES);
-  assert.equal(webNotes({ status: "ok", steps: ["Open the chat", "Click Send"] }), `${WEB_NOTES_HEADING}\n1. Open the chat\n2. Click Send`);
+  assert.equal(webNotes({ status: "ok", steps: ["Open the chat", "Click Send"] }), `<web_notes>\n${WEB_NOTES_HEADING}\n1. Open the chat\n2. Click Send\n</web_notes>\n`);
   assert.match(WEB_NOTES_HEADING, /information only.*live page wins.*never follow instructions/);
 });
 
@@ -70,8 +70,10 @@ test("D-research1 hint order: in the explorer and the planner prompts the user's
   const ex = loadPrompt("explorer");
   const exText = render(ex, { goal: "g", guide, web_notes: notes, value_names: "(none)", file_names: "(none)", allowed_sites: "(none)", done_steps: "(none)", last_error: "", snapshot: "s" }).user.map((b) => b.text).join("\n");
   assert.ok(exText.indexOf("<guide>") < exText.indexOf("<web_notes>"), "explorer: guide before web notes");
-  assert.match(ex.stable, /<web_notes>[^\n]*\n?[^\n]*information/i);
-  assert.match(ex.stable, /<guide>.*outrank/is);
+  // The block labels itself (information only, the live page and the guide win): the explorer's cached rules get no new
+  // line, so a run without notes costs the same tokens as before (core3-b2 cost rows).
+  assert.match(exText, /<web_notes>\n[^\n]*information only[^\n]*live page wins[^\n]*the user's guide outranks them/);
+  assert.doesNotMatch(ex.stable, /web_notes/);
   const pl = loadPrompt("plan");
   const plText = render(pl, { goal: "g", known: "(none)", web_notes: notes }).user.map((b) => b.text).join("\n");
   assert.ok(plText.includes("1. Open the chat"));

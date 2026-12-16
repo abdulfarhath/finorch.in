@@ -51,7 +51,7 @@ scenario("research:a-failed-research-call-never-stops-the-run", { before: on }, 
   const run = (await lastRun(w))!;
   assert.equal(run.loopState.training?.research?.status, "failed");
   assert.ok(w.model.byTool("explore_act").length > 0, "the run went on");
-  assert.equal(tagOf(w.model.byTool("explore_act")[0]!.text, "web_notes").trim(), "(none)", "no notes");
+  assert.ok(!w.model.byTool("explore_act")[0]!.user.includes("<web_notes>"), "no notes block");
 });
 
 scenario("research:off-switch-makes-no-request", {}, async (w) => {
