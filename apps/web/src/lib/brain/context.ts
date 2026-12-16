@@ -43,7 +43,7 @@ export type BrainRun = {
   /** D-rev10: the run's page has a password / secret field (pageHasSecret). Code only: never in the prompt. */
   secretField?: boolean;
   /** Live run 5: code saw the site refuse this browser (a bot wall, editing blocked) and stopped the run (code word only). */
-  refused?: "bot_wall" | "edit_blocked" | "no_playback";
+  refused?: "bot_wall" | "edit_blocked" | "no_playback" | "site_error";
   /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
   endPage?: { host: string; heading?: string; query?: string[]; answered?: true };
   /**
@@ -420,6 +420,9 @@ export function stopFact(r: BrainRun): string | null {
   if (!w && r.refused === "bot_wall") return "Why it stopped: the site refuses automated browsing (it shows a check that asks to confirm the user is not a bot). FINORCH never tries a bot check, so the task stopped there. The user can open the page in their own browser.";
   if (!w && r.refused === "no_playback") return "Why it stopped: the site does not play videos in this browser (each video it opened says it is unavailable). FINORCH cannot make it play, so the task stopped there. The user can open the video in their own browser.";
   if (!w && r.refused === "edit_blocked") return "Why it stopped: the site does not let this browser edit the page (the page says editing is blocked from this network or there is no permission), so the edit box is locked. FINORCH cannot type there; the block is the site's.";
+  // Live run 13 (myntra-shoes L1, ae-search-l3): the error card said the site answered with its own error page (HTTP 503 /
+  // "Oops! Something went wrong"), but no code kind was kept and the last words were "The task stopped, and I do not know why".
+  if (!w && r.refused === "site_error") return "Why it stopped: the site answered with an error page (it shows only an error message and nothing to work on: a fault on the site's side, or it refused this browser). FINORCH cannot fix that, so the task stopped there. The user can try again later, or open the page in their own browser.";
   // Live run 8 (ae-contact-l1): a start page that did not load waited at a SETUP gate and the chat said "A safety rule stopped me".
   // The setup cause is a code marker on the gate: each one in its own true words.
   if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:open") return "Why it stopped: the site's page did not load in the run tab (the site may be down, or it refuses this browser). No safety rule stopped it. The user can reload the tab or open the page, then press done.";
@@ -432,9 +435,11 @@ export function stopFact(r: BrainRun): string | null {
   if (w?.kind === "review") return "Why it stopped: it waits for the user's check.";
   if (w?.kind === "rule") return "Why it stopped: it waits for the user to confirm a rule.";
   if (r.status === "needs_repair") return `Why it stopped: a saved step did not work on the page.${tries}${op}`;
-  if (r.status === "failed") return `Why it stopped: the task failed. The exact reason is not known; do not guess one.${tries}${op}`;
+  // Live run 13: "the exact reason is not known. Say so" became "I do not know why" in the chat. Code's card above names what
+  // it saw; the brain points to it and says what the user can do, never that it does not know why.
+  if (r.status === "failed") return `Why it stopped: the task failed; the card above in the chat says what code saw. Do not guess another reason and do not say you do not know why: point to that card and say the user can try again or do the step in the site tab.${tries}${op}`;
   if (r.status === "stopped") return "Why it stopped: the user stopped it.";
-  return "Why it stopped: the exact reason is not known. Say so; do not guess one.";
+  return "Why it stopped: the run stopped by itself; the card above in the chat says what code saw. Do not guess another reason and do not say you do not know why: point to that card and say the user can resume, try again later, or open the site themselves.";
 }
 
 /** The <state> block: the task, the run, what it waits for. Words only. */
@@ -665,6 +670,27 @@ const ASK_VERB = /\b(type|enter|send|give|share|tell|paste|write|provide|reply|p
 const SECRET_NOUN = /\b(pass ?words?|passcodes?|passwd|pwd|otps?|one[- ]time (?:password|code|pin)|m?pins?|tpin|upi pin|cvv|cvc|captcha|card (?:number|no|details)|(?:debit|credit|atm) card|pan|aadhaa?r|codes?)\b/i;
 const CHAT_PLACE = /\b(here|in (?:the |this |our )?chat|to me|with me|me (?:the|your|its|it)|in your (?:next )?(?:reply|message|answer)|reply with)\b/i;
 const SAFE_PLACE = /\b(site|tab|page|portal|website|browser|box|field|form|yourself|there|button|screen|window)\b/i;
+
+/** Live run 13: code's line in place of a sentence that says the reason a task stopped is not known. */
+export const NO_WHY_LINE = "It stopped there; the card above says what happened. You can try again later, or open the site yourself.";
+const NO_WHY_RE = /[^.!?\n]*\b(?:(?:i|we)\s+(?:do\s+not|don['’]?t|did\s+not|didn['’]?t)\s+know\s+why|(?:i|we)\s+(?:am|are)\s+not\s+sure\s+why|(?:it\s+is|it['’]s)\s+(?:not\s+(?:known|clear)|unclear)\s+why|(?:the\s+)?(?:exact\s+)?reason\s+is\s+(?:not\s+known|unknown)|for\s+(?:an\s+)?unknown\s+reason)\b[^.!?\n]*[.!?]?/gi;
+/**
+ * Live run 13 (myntra-shoes L1, ae-search-l3; r9 and r11 tried the prompt): "The task stopped, and I do not know why" must
+ * never reach the user. Code replaces each such sentence (whatever the model was told) with one plain line that points to
+ * the card and says what the user can do; the line is added once.
+ */
+export function noUnknownWhy(text: string): string {
+  if (!NO_WHY_RE.test(text)) return text;
+  NO_WHY_RE.lastIndex = 0;
+  let used = false;
+  const out = text.replace(NO_WHY_RE, (m) => {
+    const lead = /^\s*/.exec(m)![0];
+    if (used) return "";
+    used = true;
+    return `${lead}${NO_WHY_LINE}`;
+  });
+  return out.replace(/(open the site yourself\.)\s*Try again later\.?/i, "$1").replace(/[ \t]{2,}/g, " ").trim();
+}
 
 /**
  * D-rev10 (review bug 5): true when a brain text asks the user to type a password, OTP, PIN, code, card number or PAN

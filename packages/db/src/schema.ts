@@ -185,7 +185,7 @@ export interface TrainingLoopState {
    * Live run 5: the site itself refused this browser (a bot wall; editing blocked), told on the error card by code. The
    * chat's stop fact names it (brain/context stopFact), so the last words never say "I do not know why". Code words only.
    */
-  refused?: "bot_wall" | "edit_blocked" | "no_playback";
+  refused?: "bot_wall" | "edit_blocked" | "no_playback" | "site_error";
   /** Failed tries on the current step (R7: max 3). */
   tries: number;
   lastError?: string;

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runCapUsed, weightedTokens } from "@orchesh/ai-proxy";
 import { CONTROL_TERMS } from "@orchesh/shared";
-import { stopFact } from "./context";
+import { NO_WHY_LINE, noUnknownWhy, stopFact } from "./context";
 import { zBrainOut } from "./tools";
 
 const prompt = readFileSync(new URL("../../../../../prompts/system/brain.md", import.meta.url), "utf8");
@@ -40,7 +40,7 @@ test("stop facts come from code fields only and never repeat a page-shaped reaso
   const base = { status: "waiting_human", mode: "training", done: [] };
   assert.match(stopFact({ ...base, waitingFor: { kind: "gate", gate: "CAPTCHA" } })!, /gate waits/);
   assert.match(stopFact({ ...base, waitingFor: { kind: "stuck", intent: "x" }, tries: 3, op: "CLICK" })!, /tried 3.*CLICK/);
-  assert.match(stopFact({ ...base, status: "failed" })!, /not known/);
+  assert.match(stopFact({ ...base, status: "failed" })!, /card above/);
   assert.equal(stopFact({ ...base, status: "running" }), null, "only while stopped or waiting");
   assert.equal(stopFact({ ...base, status: "running", current: "page did not respond" }), null);
   assert.ok(!/respond/i.test(stopFact({ ...base, status: "needs_repair", current: "the page did not respond" } as never)!));
@@ -55,7 +55,8 @@ test("live run 5: a run code stopped at the site's own refusal says that reason,
   const edit = stopFact({ ...paused, refused: "edit_blocked" })!;
   assert.match(edit, /does not let this browser edit/);
   assert.match(edit, /block is the site's/);
-  assert.match(stopFact(paused)!, /not known/, "no refusal: still not known");
+  assert.match(stopFact(paused)!, /card above in the chat says what code saw/, "no refusal: the card is pointed to");
+  assert.doesNotMatch(stopFact(paused)!, /Say so/, "never told to say the reason is unknown (live run 13)");
   assert.match(stopFact({ ...paused, status: "waiting_human", refused: "bot_wall", waitingFor: { kind: "gate", gate: "CAPTCHA" } })!, /gate waits/, "a later wait wins over an old refusal");
 });
 
@@ -131,4 +132,28 @@ test("live run 6: the brain says a card shows a read value only when a card in t
   assert.match(prompt, /values the user sees are only on a card in <chat> that starts "Here is what the\s+page shows", "The row with" or "The first"/);
   assert.match(prompt, /the result card never does: then say the data is in that file/);
   assert.match(prompt, /Never say that a card shows the answer when no such card is in <chat>/);
+});
+
+// Live run 13 (myntra-shoes L1, ae-search-l3): the error card named the site's error page (HTTP 503 / "Oops!"), but the chat's
+// last words were "The task stopped, and I do not know why. Try again later." Code keeps the kind and backs the prompt up.
+test("live run 13: a site error page is the stop reason, and 'I do not know why' never reaches the user", () => {
+  const paused = { status: "paused", mode: "training", done: ["search tshirt"] };
+  const err = stopFact({ ...paused, refused: "site_error" })!;
+  assert.match(err, /site answered with an error page/);
+  assert.match(err, /try again later, or open the page in their own browser/);
+  assert.doesNotMatch(err, /not known|do not know/);
+  for (const s of [
+    "The task stopped, and I do not know why. Try again later.",
+    "The task stopped after the search, and I do not know why. Look at the card below for your next step.",
+    "I don't know why it stopped.",
+    "It stopped for an unknown reason.",
+    "It is not clear why the run stopped.",
+  ]) {
+    const out = noUnknownWhy(s);
+    assert.ok(out.includes(NO_WHY_LINE), out);
+    assert.doesNotMatch(out, /know why|unknown reason|not clear why/i, out);
+  }
+  assert.equal(noUnknownWhy("The task stopped, and I do not know why. Try again later."), NO_WHY_LINE);
+  assert.equal(noUnknownWhy("I found 3 shirts. I know why you asked."), "I found 3 shirts. I know why you asked.", "other words untouched");
+  assert.equal(noUnknownWhy("Done."), "Done.");
 });

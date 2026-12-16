@@ -534,6 +534,8 @@ async function advance(l: Live): Promise<void> {
       // Live run 6 (myntra): an error document (HTTP 4xx / 5xx, no control) is the site's answer, not a page still loading.
       if ((d === "wait" || d === "cant_read") && siteErrorStop({ status: l.status, controls, waits: n, errorPage: siteErrorPageOf(snap) })) {
         console.log(`training: run ${l.runId} site error page (HTTP ${l.status ?? "?"}, 0 controls) on ${l.host ?? "the site"}: stopped`);
+        // Live run 13: the kind is kept so the chat's last words name the site's error page (brain stopFact).
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.refused = "site_error"; }));
         return pauseWith(l, siteErrorMessage(pageHost(l.host) ?? l.host ?? "This site", l.status), "UNKNOWN");
       }
       // Live run 7 (ae-search-l1): the site kept this browser on its bot check's "request is being verified" page.

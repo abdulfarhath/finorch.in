@@ -13,7 +13,7 @@ import { cleanChips, zAiPurpose } from "@orchesh/shared";
 import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
-import { asksForSecret, brainVars, endPageLine, readLine, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
+import { asksForSecret, brainVars, endPageLine, noUnknownWhy, readLine, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
 import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainCall, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars and the allowed intents in, the checked `brain_reply` out (+ tokens for `tok`). */
@@ -139,7 +139,8 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   const starts = STARTS.has(String((intent as { intent?: unknown }).intent));
   // Owner 6 Dec 2026: a plan that starts a task is shown ON the run card as a live checklist; else a numbered list.
   const steps = starts ? safeSteps(out.steps, asksForSecret) : [];
-  const reply = steps.length ? out.reply : out.reply + planOf(out);
+  const said = noUnknownWhy(out.reply); // live run 13: never "I do not know why"
+  const reply = steps.length ? said : said + planOf(out);
   return {
     intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none"), chips: safeChips(out.chips),
     ...(out.task_action ? { action: out.task_action } : {}), ...(out.site?.trim() ? { site: out.site.trim() } : {}),
@@ -163,7 +164,8 @@ export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefi
     const page = facts.event === "done" ? endPageLine(facts.run, out.reply, isValue, facts.goal) : null;
     // Live run 10: a done run that read facts (extract cards) lists them on code's own line; the model never sees the values.
     const read = facts.event === "done" ? readLine(facts.run, out.reply) : null;
-    return { text: out.reply.slice(0, 400) + (page ? ` ${page}` : "") + (read ? `\n\n${read}` : "") + planOf(out), tok, vars };
+    // Live run 13: never "I do not know why" (noUnknownWhy): code's plain line instead.
+    return { text: noUnknownWhy(out.reply).slice(0, 400) + (page ? ` ${page}` : "") + (read ? `\n\n${read}` : "") + planOf(out), tok, vars };
   } catch (e) {
     if (e instanceof AiError) return null;
     throw e;

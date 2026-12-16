@@ -277,6 +277,18 @@ scenario("live:r6-site-error-page-stops-plainly-whatever-its-status", ROW, async
   assert.match(said, /shop\.test answered with its own error page/, said.slice(0, 400));
   assert.doesNotMatch(said, /can't read this page yet/, "never the loading card");
   assert.equal(calls, 0, "no explorer call on a page with nothing to work on");
+  // Live run 13 (myntra-shoes L1, ae-search-l3): the card named the error page, but the chat's last words were "The task
+  // stopped, and I do not know why. Try again later.": no code kind was kept. Now the stop fact names it, and code replaces
+  // any "I do not know why" the model still writes.
+  assert.equal(run?.loopState.training?.refused, "site_error", "code keeps why the run stopped");
+  const event = w.model.byTool("brain_reply");
+  assert.ok(event.length > 0, "the stop got the brain's own sentence (the run event)");
+  for (const r of event) assert.match(r.text, /Why it stopped: the site answered with an error page/, "the event sentence is told the real reason");
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "question" }, { reply: "The task stopped, and I do not know why. Try again later." }) });
+  await w.human.say("why did it stop?");
+  const words = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.doesNotMatch(words, /do not know why/, "the sentence never reaches the user");
+  assert.match(words, /the card above says what happened/);
   await leave(w, run as never);
 });
 
