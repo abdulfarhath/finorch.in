@@ -152,20 +152,16 @@ export function ecsLauncher(client: EcsLike, cfg: EcsConfig): Launcher {
 }
 
 /**
- * The real ECS client, loaded only when BROWSER_LAUNCHER=ecs. The SDK is not a dependency yet.
+ * The real ECS client (D-cloudrun9: `@aws-sdk/client-ecs` is a dependency of apps/web). The SDK module is imported only when
+ * BROWSER_LAUNCHER=ecs (a lazy import: dev and the bench never load it). `sdk` is for tests: a fake module, so no test ever
+ * builds a real client or calls AWS.
  */
-// shortcut: @aws-sdk/client-ecs is loaded by name at run time (not in package.json; this build had no registry) — upgrade: add it to apps/web dependencies and import it statically.
-export async function awsEcsClient(region: string | undefined): Promise<EcsLike> {
-  const name = "@aws-sdk/client-ecs";
-  const sdk = (await import(/* webpackIgnore: true */ name)) as {
-    ECSClient: new (o: { region?: string }) => { send(c: unknown): Promise<unknown> };
-    RunTaskCommand: new (i: unknown) => unknown;
-    StopTaskCommand: new (i: unknown) => unknown;
-  };
-  const c = new sdk.ECSClient(region ? { region } : {});
+export async function awsEcsClient(region: string | undefined, sdk?: Pick<typeof import("@aws-sdk/client-ecs"), "ECSClient" | "RunTaskCommand" | "StopTaskCommand">): Promise<EcsLike> {
+  const { ECSClient, RunTaskCommand, StopTaskCommand } = sdk ?? (await import("@aws-sdk/client-ecs"));
+  const c = new ECSClient(region ? { region } : {});
   return {
-    runTask: async (i) => (await c.send(new sdk.RunTaskCommand(i))) as Awaited<ReturnType<EcsLike["runTask"]>>,
-    stopTask: (i) => c.send(new sdk.StopTaskCommand(i)),
+    runTask: async (i) => (await c.send(new RunTaskCommand(i))) as Awaited<ReturnType<EcsLike["runTask"]>>,
+    stopTask: async (i) => { await c.send(new StopTaskCommand(i)); },
   };
 }
 

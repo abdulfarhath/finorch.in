@@ -1,7 +1,9 @@
 // D-cloudrun3: the two launchers. The ecs one is tested ONLY with a mocked client: nothing here calls AWS.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EcsLike, dialUrlOf, ecsConfig, ecsLauncher, localHostEnv, localLauncher } from "./launcher";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { type EcsLike, awsEcsClient, dialUrlOf, ecsConfig, ecsLauncher, localHostEnv, localLauncher } from "./launcher";
 
 const RUN = "77777777-7777-4777-8777-777777777777";
 const TICKET = "s".repeat(43);
@@ -74,4 +76,36 @@ test("ecs launcher: RunTask with the run's env override on private subnets, the 
 test("ecs config: every part is needed", () => {
   assert.equal(ecsConfig({ BROWSER_ECS_CLUSTER: "c1", BROWSER_ECS_TASK_DEF: "t", BROWSER_ECS_SUBNETS: "s" }), null);
   assert.equal(ecsConfig({}), null);
+});
+
+// D-cloudrun9 (SHORTCUTS 408 closed): the SDK is a real dependency; the client is built from a FAKE module here (no AWS call).
+test("aws ecs client: built from the SDK's ECSClient / RunTaskCommand / StopTaskCommand (a fake module: nothing reaches AWS)", async () => {
+  const made: { region?: string }[] = [];
+  const sent: { cmd: string; input: unknown }[] = [];
+  class Cmd { constructor(readonly cmd: string, readonly input: unknown) {} }
+  const fake = {
+    ECSClient: class { constructor(o: { region?: string }) { made.push(o); } async send(c: Cmd) { sent.push({ cmd: c.cmd, input: c.input }); return c.cmd === "run" ? { tasks: [{ taskArn: "arn:aws:ecs:ap-south-1:000000000000:task/c/fake" }] } : {}; } },
+    RunTaskCommand: class extends Cmd { constructor(i: unknown) { super("run", i); } },
+    StopTaskCommand: class extends Cmd { constructor(i: unknown) { super("stop", i); } },
+  } as unknown as Parameters<typeof awsEcsClient>[1];
+  const c = await awsEcsClient("ap-south-1", fake);
+  assert.deepEqual(made, [{ region: "ap-south-1" }]);
+  const cfg = ecsConfig({ BROWSER_ECS_CLUSTER: "c", BROWSER_ECS_TASK_DEF: "td", BROWSER_ECS_SUBNETS: "s1", BROWSER_ECS_SECURITY_GROUPS: "g1" });
+  assert.ok(cfg);
+  const l = ecsLauncher(c, cfg);
+  assert.equal((await l.start(input)).ref, "arn:aws:ecs:ap-south-1:000000000000:task/c/fake");
+  await l.stop("arn:aws:ecs:ap-south-1:000000000000:task/c/fake", "ended");
+  assert.deepEqual(sent.map((x) => x.cmd), ["run", "stop"]);
+  assert.equal((sent[0]!.input as { cluster: string }).cluster, "c", "the RunTask input goes to the SDK command as is");
+  assert.equal((sent[1]!.input as { task: string }).task, "arn:aws:ecs:ap-south-1:000000000000:task/c/fake");
+  await awsEcsClient(undefined, fake);
+  assert.deepEqual(made.at(-1), {}, "no region: the SDK's own default");
+});
+
+test("@aws-sdk/client-ecs is a pinned dependency of apps/web and its commands are there (the module is loaded, no client is made)", async () => {
+  const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../package.json"), "utf8")) as { dependencies: Record<string, string> };
+  assert.match(pkg.dependencies["@aws-sdk/client-ecs"] ?? "", /^\d+\.\d+\.\d+$/, "an exact version");
+  const sdk = await import("@aws-sdk/client-ecs");
+  for (const k of ["ECSClient", "RunTaskCommand", "StopTaskCommand"] as const) assert.equal(typeof sdk[k], "function", k);
+  assert.doesNotMatch(readFileSync(resolve(import.meta.dirname, "launcher.ts"), "utf8"), /webpackIgnore|import\(name\)/, "no import by a variable name");
 });
