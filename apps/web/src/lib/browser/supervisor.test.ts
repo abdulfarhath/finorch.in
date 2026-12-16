@@ -12,7 +12,7 @@ const s = { run_id: RUN, mode: "training" };
 function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boolean } = {}) {
   const log: string[] = [];
   const metered = new Map<string, { ms: number; bytes: number }>();
-  const clock = { now: 1_000_000, status: "running" as string | null, resumable: null as { userId: string; start: Record<string, unknown> } | null };
+  const clock = { now: 1_000_000, status: "running" as string | null, resumable: null as { userId: string; start: Record<string, unknown> } | null, keep: [] as string[] };
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const launcher: Launcher = {
     kind: o.kind ?? "ecs",
@@ -41,6 +41,9 @@ function rig(o: { kind?: "local" | "ecs"; startFails?: boolean; noLauncher?: boo
       return d;
     },
     onBrowserMinutes: async (r, ms, bytes) => void log.push(`credits:${r}:${ms}:${bytes}`),
+    keepSites: async () => clock.keep,
+    loadState: async (_u, sites) => (log.push(`load:${sites.join(",")}`), sites.map((x) => ({ name: "sid", value: "kept", domain: x, path: "/" }))),
+    saveState: async (_u, site, cookies) => void log.push(`save:${site}:${cookies.map((c) => c.name).join(",")}`),
     resumable: async () => clock.resumable,
     setTimer: (fn, ms) => {
       const t = { fn, ms, live: true };
@@ -69,12 +72,13 @@ function link(taskId = "task-1") {
   };
   const l = new HostLink({ taskId, userId: "user-a", runId: RUN, start: { t: "start", run_id: RUN } }, ws);
   const reply = (id: number, ok = true) => fns.message.forEach((f) => f(JSON.stringify({ t: "reply", id, ok })));
+  const replyData = (id: number, data: unknown) => fns.message.forEach((f) => f(JSON.stringify({ t: "reply", id, ok: true, data })));
   const meter = (ms: number, bytes: number) => fns.message.forEach((f) => f(JSON.stringify({ t: "meter", browser_ms: ms, stream_bytes: bytes })));
   const bye = () => {
     fns.message.forEach((f) => f(JSON.stringify({ t: "bye", why: "ended" })));
     fns.close.forEach((f) => f());
   };
-  return { l, sent, reply, bye, meter };
+  return { l, sent, reply, bye, meter, replyData };
 }
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -271,4 +275,42 @@ test("supervisor: a viewer on a hidden page is not someone watching", async () =
   clock.now += IDLE_NO_VIEWER_MS;
   await sup.tick();
   assert.deepEqual(log.slice(-1), [`pause:${RUN}:idle_no_viewer`]);
+});
+
+// stay-signed-in
+test("supervisor stay signed in: only opted-in sites; their cookies go in before start and are kept (each site its own) before the browser stops", async () => {
+  const off = rig();
+  await off.sup.launch("user-a", s, {});
+  const h0 = link();
+  const p0 = off.sup.onLink(h0.l);
+  await tick();
+  h0.reply(1);
+  await p0;
+  await off.sup.stop(RUN, "ended");
+  assert.ok(!off.log.some((l) => /^(load|save):/.test(l)), "default off: nothing is read or kept");
+  assert.ok(!h0.sent.some((m) => m.t === "state_in" || m.t === "state_out"));
+
+  const { sup, log, clock } = rig();
+  clock.keep = ["portal.example", "bank.example"];
+  await sup.launch("user-a", s, {});
+  const h = link();
+  const p = sup.onLink(h.l);
+  await tick();
+  await tick();
+  assert.deepEqual(h.sent.map((m) => m.t), ["state_in", "start"], "the kept sign-ins go in before the run starts");
+  assert.equal((h.sent[0]!.cookies as unknown[]).length, 2);
+  h.reply(1);
+  await p;
+  const stopping = sup.stop(RUN, "ended");
+  await tick();
+  const out = h.sent.at(-1)!;
+  assert.deepEqual([out.t, out.sites], ["state_out", ["portal.example", "bank.example"]]);
+  h.replyData(out.id as number, { cookies: [
+    { name: "a", value: "1", domain: ".portal.example", path: "/" },
+    { name: "b", value: "2", domain: "login.bank.example", path: "/" },
+    { name: "c", value: "3", domain: "tracker.example", path: "/" },
+  ] });
+  await stopping;
+  assert.deepEqual(log.filter((l) => l.startsWith("save:")), ["save:portal.example:a", "save:bank.example:b"], "each site keeps only its own; another site's cookie is never kept");
+  assert.deepEqual(h.sent.at(-1), { t: "end", why: "ended" }, "end goes after the sign-ins are kept");
 });

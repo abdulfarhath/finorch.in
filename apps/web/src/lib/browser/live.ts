@@ -8,6 +8,7 @@
  * the run's end revokes that device and stops its browser.
  */
 import type { IncomingMessage } from "node:http";
+import { blobStoreFromEnv, keyProviderFromEnv } from "@orchesh/vault";
 import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import {
@@ -19,6 +20,8 @@ import { hostConfig, httpHostClient } from "./host-client";
 import { dialUrlOf, launcherFromEnv } from "./launcher";
 import { handleHostUpgrade } from "./link";
 import { onBrowserMinutes } from "./metering";
+import { sealedStateStore, type StateStore } from "./storage-state";
+import { taskSettingsOf } from "./task-settings";
 import { serverRuns } from "./registry";
 import { Supervisor, type SupervisorDeps, TICK_MS, WALL_CLOCK_MS } from "./supervisor";
 
@@ -101,6 +104,15 @@ const appDeps = (): LiveDeps => ({
 
 const appDbOf = async () => (await import("../db")).appDb();
 
+/** "Stay signed in" storage: the vault key seals, the blob store keeps (S3 in production). Null when the vault is not set up. */
+export function stateStore(): StateStore | null {
+  try {
+    return sealedStateStore({ kp: keyProviderFromEnv(), blobs: blobStoreFromEnv() });
+  } catch {
+    return null;
+  }
+}
+
 /** The supervisor's database and run moves, as this app does them (RLS: each under the run's own user). */
 export const appSupervisorDeps = (): SupervisorDeps => ({
   launcher: () => launcherFromEnv(),
@@ -134,6 +146,9 @@ export const appSupervisorDeps = (): SupervisorDeps => ({
   },
   meter: async (userId, taskId, browserMs, streamBytes) => withUser(await appDbOf(), userId, (tx) => meterBrowserTask(tx, { taskId, browserMs, streamBytes })),
   onBrowserMinutes,
+  keepSites: async (userId) => (await withUser(await appDbOf(), userId, (tx) => taskSettingsOf(tx, userId))).keepSignedIn,
+  loadState: async (userId, sites) => (await stateStore()?.load(userId, sites)) ?? [],
+  saveState: async (userId, site, cookies) => void (await stateStore()?.save(userId, site, cookies)),
   maxMs: (Number(process.env.BROWSER_RUN_MAX_MIN) > 0 ? Number(process.env.BROWSER_RUN_MAX_MIN) * 60_000 : WALL_CLOCK_MS),
   log: (m) => console.warn(m),
 });

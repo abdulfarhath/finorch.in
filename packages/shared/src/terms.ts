@@ -88,7 +88,7 @@ export const SHELL_TERMS = {
    */
   settings: {
     sections: {
-      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser", api: "API",
+      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser", tasks: "tasks", api: "API",
     },
     listLabel: "settings sections",
     name: "name",
@@ -1099,6 +1099,25 @@ export const STOP_FINAL_TERMS = {
   heading: "Stop before final submit",
   toggle: "Stop before final submit",
   help: "Stops before the final filing submit on government and bank sites. Payments and digital signing always wait for you. On other sites FINORCH presses Send and Submit by itself. If your order says \"submit it\" or \"click send\", FINORCH presses it there too.",
+  saved: "Saved.",
+  failed: "Could not save. Try again.",
+} as const;
+
+/** D-cloudrun6: Settings › Tasks: where tasks run, and staying signed in on the live browser (per site, default off). */
+export const TASK_SETTINGS_TERMS = {
+  whereHeading: "Where tasks run",
+  whereHelp: "Your own Chrome uses the FINORCH extension and the sign-ins you already have. The FINORCH live browser runs on our server; you watch it on the task page and can take over at any time.",
+  ask: "Ask me every time",
+  myChrome: "My Chrome",
+  live: "FINORCH live browser",
+  keepHeading: "Stay signed in on the live browser",
+  keepHelp: "Off for every site unless you add it here. For a site you add, FINORCH keeps that site's sign-in after a live task, locked with your vault key, so the next live task starts signed in. Remove the site to forget it.",
+  keepNone: "No site. Every live task starts signed out.",
+  keepAdd: "Add site",
+  keepSite: "Site",
+  keepRemove: "Remove",
+  badSite: "Type a site such as example.com.",
+  tooMany: "You can keep at most 20 sites.",
   saved: "Saved.",
   failed: "Could not save. Try again.",
 } as const;

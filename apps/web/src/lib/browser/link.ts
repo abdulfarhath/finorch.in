@@ -65,14 +65,14 @@ export class HostLink {
   }
 
   /** A request the host answers with `reply` (or `{ok:false}` on timeout or when the link goes). */
-  request(m: LinkRequest): Promise<{ ok: boolean; error?: string; data?: unknown }> {
+  request(m: LinkRequest, ms = this.replyMs): Promise<{ ok: boolean; error?: string; data?: unknown }> {
     if (this.closed) return Promise.resolve({ ok: false, error: "link closed" });
     const id = this.nextId++;
     return new Promise((res) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         res({ ok: false, error: "no answer" });
-      }, this.replyMs);
+      }, ms);
       timer.unref();
       this.pending.set(id, { res, timer });
       this.send({ ...m, id } as HostDown);

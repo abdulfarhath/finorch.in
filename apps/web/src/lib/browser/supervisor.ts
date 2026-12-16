@@ -6,6 +6,8 @@
  * end reason and the meters.
  */
 import type { BrowserEnd } from "@orchesh/db";
+import { type LinkCookie, zLinkCookie } from "@orchesh/shared";
+import { cookieOfSite } from "./storage-state";
 import type { HostLink } from "./link";
 import type { Launcher } from "./launcher";
 import type { LiveResult, LiveStart } from "./live";
@@ -67,6 +69,10 @@ export interface SupervisorDeps {
   meter: (userId: string, taskId: string, browserMs: number, streamBytes: number) => Promise<{ runId: string; dMs: number; dBytes: number } | null>;
   /** The credits module's hook (metering.ts onBrowserMinutes), with the growth only. */
   onBrowserMinutes: (runId: string, ms: number, bytes: number) => Promise<void>;
+  /** D-cloudrun6: the sites the user keeps signed in on the live browser (empty: nothing is read or kept). */
+  keepSites: (userId: string) => Promise<string[]>;
+  loadState: (userId: string, sites: string[]) => Promise<LinkCookie[]>;
+  saveState: (userId: string, site: string, cookies: LinkCookie[]) => Promise<void>;
   maxMs?: number;
   idleMs?: number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
@@ -88,6 +94,8 @@ interface Entry {
   waitingSince?: number;
   /** Meter reports are kept in order (each adds only the growth since the one before). */
   metering?: Promise<void>;
+  /** The "stay signed in" sites read at the start (the same list is kept at the end). */
+  keep?: string[];
   timers: { cancel(): void }[];
 }
 
@@ -136,6 +144,12 @@ export class Supervisor {
       if (m.t === "meter") void this.metered(e, m.browser_ms, m.stream_bytes);
     });
     link.onClose(() => void this.linkClosed(e));
+    // Stay signed in (opted-in sites only): their kept cookies go in before the run starts.
+    e.keep = await this.d.keepSites(e.userId).catch(() => []);
+    if (e.keep.length) {
+      const cookies = await this.d.loadState(e.userId, e.keep).catch(() => []);
+      if (cookies.length) link.send({ t: "state_in", cookies });
+    }
     const r = await link.request({ t: "start", start: link.task.start, pairCode: await this.d.pairCode(e.userId, e.runId) });
     if (!r.ok) return void this.stop(e.runId, "not_started");
     e.started = true;
@@ -161,6 +175,7 @@ export class Supervisor {
     if (!e || e.ending) return;
     e.ending = why;
     for (const t of e.timers.splice(0)) t.cancel();
+    if (e.link && !e.link.closed && e.started && e.keep?.length) await this.keepState(e, e.link);
     if (e.link && !e.link.closed) {
       e.link.send({ t: "end", why });
       e.timers.push(this.timer(() => void this.finish(e, true), END_GRACE_MS));
@@ -202,6 +217,14 @@ export class Supervisor {
     const r = await this.d.resumable(runId).catch(() => null);
     if (!r) return null;
     return this.launch(r.userId, { run_id: runId, mode: String(r.start.mode ?? "run") }, r.start);
+  }
+
+  /** Stay signed in: read the opted-in sites' cookies from the browser before it stops, and keep each site's own (sealed). */
+  private async keepState(e: Entry, link: HostLink): Promise<void> {
+    const r = await link.request({ t: "state_out", sites: e.keep! }, 5_000).catch(() => null); // short: the 30 s stop rule
+    const raw = (r?.ok ? (r.data as { cookies?: unknown[] } | undefined)?.cookies : undefined) ?? [];
+    const cookies = raw.map((c) => zLinkCookie.safeParse(c)).filter((p) => p.success).map((p) => p.data);
+    for (const site of e.keep!) await this.d.saveState(e.userId, site, cookies.filter((c) => cookieOfSite(c.domain, site))).catch(() => undefined);
   }
 
   private async notStarted(e: Entry): Promise<void> {
