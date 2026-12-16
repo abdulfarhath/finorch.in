@@ -6,7 +6,7 @@
 // out of time. Then (15 Dec 2026) it READS the case's own site tab (tab.ts) to see that the result is really there, and
 // films the app and the site side by side (video.ts). Between cases every site tab is closed, so nothing stale leaks.
 // It never acts on a site itself: FINORCH's own agent does every site act. Report: docs/review/live/<date>.md.
-// Entry: scripts/live/run.sh [LIVE_CASES=id,id | prefix* | level:N].
+// Entry: scripts/live/run.sh [LIVE_CASES=id,id | prefix* | level:N | heldout | heldout:N].
 // Never prints, logs or stores a key. Never answers payment / OTP / captcha / sign-in (policy.ts).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -318,7 +318,7 @@ async function runCase(c: LiveCase, app: Page, panel: Panel, appUrl: string, use
   const ms0 = Date.now();
   const rel = (d: Date | string) => new Date(d).getTime() - ms0;
   current = { c, urls: [], hit: null };
-  const res: CaseResult = { id: c.id, level: c.level, order: c.order, outcome: c.outcome, verdict: "error", reason: "", ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [], answer: "", tab: null, video: null };
+  const res: CaseResult = { id: c.id, level: c.level, ...(c.heldOut ? { heldOut: true } : {}), order: c.order, outcome: c.outcome, verdict: "error", reason: "", ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [], answer: "", tab: null, video: null };
   say(`── case ${c.id} (level ${c.level}): "${c.order}"`);
   let end: CaseEnd = "error";
   let why = "";
@@ -553,7 +553,7 @@ async function main(): Promise<void> {
       const down = c.hosts.filter((h) => !reach.get(h)?.ok);
       // With no site reachable, the first case still runs once as the plumbing probe (order -> first model call).
       if (down.length && (anyReach || i > 0) && process.env.LIVE_FORCE !== "1") {
-        report.cases.push({ id: c.id, level: c.level, order: c.order, outcome: c.outcome, verdict: "blocked", reason: `Site not reachable from this container: ${down.map((h) => `${h} (${reach.get(h)?.detail})`).join("; ")}`, ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] });
+        report.cases.push({ id: c.id, level: c.level, ...(c.heldOut ? { heldOut: true } : {}), order: c.order, outcome: c.outcome, verdict: "blocked", reason: `Site not reachable from this container: ${down.map((h) => `${h} (${reach.get(h)?.detail})`).join("; ")}`, ms: 0, runIds: [], runStatus: null, steps: [], calls: [], cards: [], pressed: [], urls: [] });
         continue;
       }
       // LIVE_REPEAT=N (owner, 15 Dec 2026: measure first run vs replay): the same order again, N-1 more times.

@@ -90,3 +90,21 @@ export const echoedForm = (want: Record<string, string>): TabCheck => async (tab
 /** FINORCH's answer (not the tab) matches `re`: for read-a-number cases, next to a tab check of the page it read. */
 export const answerMatches = (re: RegExp): TabCheck => async (_tab, ctx) =>
   re.test(ctx.answer) ? ok("answer fits") : no(`answer does not match ${re}`);
+
+/** Letters and digits only, lower case: "J.K. Rowling" and "j. k. rowling" read the same; "£51.77" holds "5177". */
+const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The value the tab shows is in FINORCH's answer: the first match of `pick` (its group 1 when it has one) in the text of the first
+ * element of `sels` that has one. For "tell me the X" cases whose X can change on the site (a price, a version, a name): the
+ * answer is judged on what the page shows now, never on a fixed value. Letters and digits are compared, case and dots ignored.
+ */
+export const answerSays = (sels: string | string[], pick: RegExp, what = "value"): TabCheck => async (tab, ctx) => {
+  for (const sel of [sels].flat()) {
+    const m = (await tab.text(sel)).match(pick);
+    const v = m ? (m[1] ?? m[0]).replace(/\s+/g, " ").trim() : "";
+    if (!compact(v)) continue;
+    return compact(ctx.answer).includes(compact(v)) ? ok(`${what} "${short(v, 60)}" on the page; the answer says it`) : no(`${what} "${short(v, 60)}" on the page; the answer does not say it`);
+  }
+  return no(`no ${what} on the page (${[sels].flat().join(", ")})`);
+};
