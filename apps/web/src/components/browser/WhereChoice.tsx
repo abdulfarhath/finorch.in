@@ -1,14 +1,28 @@
 "use client";
 
-/** D-srv: where does a run happen: My Chrome (the extension, the default) or the FINORCH browser (our server's Chrome). */
+/**
+ * D-srv / D-cloudrun6: where does a run happen: My Chrome (the extension) or the FINORCH live browser. Shown as a choice only when
+ * the account's "Where tasks run" is "Ask me every time" (Settings › Tasks); otherwise the account's choice holds.
+ */
 import { useEffect, useId, useState } from "react";
 import { BROWSER_TERMS as B } from "@orchesh/shared";
-import { getWhere, setWhere, type Where } from "@/lib/browser/where";
+import { getWhere, loadDefaultWhere, setWhere, type Where } from "@/lib/browser/where";
 
 export function WhereChoice({ onChange }: { onChange?: (w: Where) => void }) {
   const id = useId();
   const [w, setW] = useState<Where>("local");
-  useEffect(() => { setW(getWhere()); }, []);
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    let off = false;
+    void Promise.all([loadDefaultWhere(), getWhere()]).then(([d, now]) => {
+      if (off) return;
+      setAsk(d === "ask");
+      setW(now);
+      onChange?.(now);
+    });
+    return () => { off = true; };
+  }, [onChange]);
+  if (!ask) return null;
   return (
     <label className="run-where" htmlFor={id}>
       {B.where}

@@ -68,7 +68,8 @@ export function extensionTooOld(extVersion: string): boolean {
 export const extensionTooOldResponse = () =>
   jsonNoStore({ error: "extension_too_old", minVersion: process.env.MIN_EXTENSION_VERSION?.trim() }, 426);
 
-export type Device = { id: string; userId: string };
+/** `runId`: D-cloudrun1 (G6): the live browser's device is bound to ONE run; null = the user's own extension (any of their runs). */
+export type Device = { id: string; userId: string; runId: string | null };
 
 /**
  * Device of this request, or the Response to return (403 wrong origin, 401 bad / revoked / expired token,
@@ -85,6 +86,7 @@ export async function requireDevice(req: Request): Promise<Device | Response> {
       userId: extensionSessions.userId,
       status: extensionSessions.status,
       extVersion: extensionSessions.extVersion,
+      runId: extensionSessions.runId,
     })
     .from(extensionSessions)
     .where(eq(extensionSessions.tokenHash, sha256Hex(m[1])))
@@ -96,8 +98,11 @@ export async function requireDevice(req: Request): Promise<Device | Response> {
   await withUser(appDb(), row.userId, (tx) =>
     tx.update(extensionSessions).set({ lastSeen: new Date() }).where(eq(extensionSessions.id, row.id)),
   );
-  return { id: row.id, userId: row.userId };
+  return { id: row.id, userId: row.userId, runId: row.runId ?? null };
 }
+
+/** D-cloudrun1 (G6): one device per run. A run-bound device (the live browser's) may drive its own run only; the user's own extension any of theirs. */
+export const deviceMayDrive = (d: Pick<Device, "runId">, runId: string): boolean => d.runId === null || d.runId === runId;
 
 /** Hook for the WS gateway (B4.2): is this extension_sessions row still active? Call it on upgrade and per run token. */
 export async function isDeviceActive(sessionId: string): Promise<boolean> {

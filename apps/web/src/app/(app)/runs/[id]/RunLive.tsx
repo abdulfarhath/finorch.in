@@ -107,7 +107,7 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
   const [paneMode, setPaneMode] = useState<"checking" | "local" | "server">("checking");
   const [recheck, setRecheck] = useState(0);
   const [where, setWhereState] = useState<Where>("local");
-  useEffect(() => { setWhereState(getWhere()); }, []);
+  useEffect(() => { void getWhere().then(setWhereState); }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef(v);
   const screenRef = useRef(v.screen);

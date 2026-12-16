@@ -14,7 +14,7 @@ test("a labelled nav with the nine sections in order, then help", () => {
   const links = [...html.matchAll(/href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[1]} ${m[2]}`);
   assert.deepEqual(links, [
     "/settings profile", "/settings/memory memory", "/settings/sites sites", "/settings/usage usage", "/settings/credits credits",
-    "/settings/files files", "/settings/security security", "/settings/browser this browser", "/settings/api API", "/help help",
+    "/settings/files files", "/settings/security security", "/settings/browser this browser", "/settings/tasks tasks", "/settings/api API", "/help help",
   ]);
 });
 

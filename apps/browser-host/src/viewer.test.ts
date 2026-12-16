@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CdpEvent, CdpLike } from "./cdp.ts";
 import { chromeArgs, profileName } from "./chrome-launch.ts";
 import { BrowserHost, secretOk } from "./host.ts";
-import { Viewer, type ViewerOut } from "./viewer.ts";
+import { AGENT_GAP_MS, AGENT_Q, Viewer, type ViewerOut } from "./viewer.ts";
 
 function fake() {
   const calls: { method: string; params: Record<string, unknown>; sessionId?: string }[] = [];
@@ -55,10 +55,11 @@ test("viewer: when the run ends the screencast stops and no frame goes out after
   assert.equal(await v.onClient({ k: "ack", seq: 1 }), "bad", "nothing is accepted after the end");
 });
 
+// D-cloudrun5: in-flight and adaptive quality are the full-rate mode's (the user holds control); the agent mode is below.
 test("viewer: one frame in flight; the newest waits and goes out on the ack", async () => {
   const f = fake();
   const out: ViewerOut[] = [];
-  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => false });
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => true });
   await v.refresh();
   f.frame(1);
   f.frame(2);
@@ -74,7 +75,7 @@ test("viewer: one frame in flight; the newest waits and goes out on the ack", as
 test("viewer: quality drops on a slow client and rises on a fast one", async () => {
   const f = fake();
   let now = 0;
-  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: () => undefined, takeover: () => false, now: () => now });
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: () => undefined, takeover: () => true, now: () => now });
   await v.refresh();
   f.frame(1);
   now = 800;
@@ -85,6 +86,65 @@ test("viewer: quality drops on a slow client and rises on a fast one", async () 
   now = 2850;
   await v.onClient({ k: "ack", seq: 2 });
   assert.equal(v.quality, 55);
+});
+
+// stream-throttle
+test("viewer throttle: agent at work 2 fps at quality 40; the user in control full rate up to 80; a hidden page gets no frames", async () => {
+  const f = fake();
+  const out: ViewerOut[] = [];
+  let now = 0;
+  let takeover = false;
+  const timers: { fn: () => void; ms: number }[] = [];
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => takeover, now: () => now, setTimer: (fn, ms) => (timers.push({ fn, ms }), () => undefined) });
+  await v.refresh();
+  assert.equal(v.quality, AGENT_Q);
+  assert.equal(f.calls.find((c) => c.method === "Page.startScreencast")?.params.quality, 40);
+  const frames = () => out.filter((m) => m.t === "frame").length;
+  f.frame(1);
+  await v.onClient({ k: "ack", seq: 1 });
+  now = 100;
+  f.frame(2);
+  f.frame(3);
+  assert.equal(frames(), 1, "within 500 ms of the last frame nothing more goes out");
+  assert.equal(timers.at(-1)?.ms, AGENT_GAP_MS - 100);
+  now = AGENT_GAP_MS;
+  timers.at(-1)!.fn();
+  assert.equal(frames(), 2, "the newest frame goes out when the gap is over");
+  assert.ok(f.calls.some((c) => c.method === "Page.screencastFrameAck" && c.params.sessionId === 2), "the superseded frame is acked to Chrome");
+  // A fast client cannot push the quality past 40 while the agent works.
+  now = AGENT_GAP_MS + 10;
+  await v.onClient({ k: "ack", seq: 2 });
+  assert.equal(v.quality, AGENT_Q);
+  // The user takes control: full rate, from 60 up to 80.
+  takeover = true;
+  v.notify({ t: "takeover", on: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(v.quality, 60);
+  for (let i = 0; i < 4; i++) {
+    now += 2000;
+    f.frame(10 + i);
+    now += 10;
+    await v.onClient({ k: "ack", seq: 3 + i });
+  }
+  assert.equal(v.quality, 80, "adapts up to 80, never above");
+  const before = frames();
+  now += 10;
+  f.frame(20);
+  assert.equal(frames(), before + 1, "no gap while the user holds control");
+  await v.onClient({ k: "ack", seq: before + 1 });
+  takeover = false;
+  v.notify({ t: "takeover", on: false });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(v.quality, AGENT_Q, "back to the agent's quality");
+  // Hidden page: the screencast stops; visible again: it starts again.
+  assert.equal(await v.onClient({ k: "vis", on: false }), "ack");
+  assert.equal(f.calls.at(-1)?.method, "Page.stopScreencast");
+  const n = frames();
+  f.frame(30);
+  await v.refresh();
+  assert.equal(frames(), n, "no frames while hidden, and refresh does not restart it");
+  await v.onClient({ k: "vis", on: true });
+  assert.equal(f.calls.at(-1)?.method, "Page.startScreencast");
 });
 
 test("host: idle sessions close after 15 minutes, busy ones stay; the CDP port is 127.0.0.1 only", async () => {

@@ -38,3 +38,19 @@ The stack as written keeps ONE task running all the time (desiredCount 1): about
 even with nobody using it. The cheap version is "start on demand, stop after 15 idle minutes": the host already closes a
 user's Chrome after 15 idle minutes, but stopping the task itself needs the app to call ECS `RunTask` / `StopTask`
 (set desiredCount 0 and start from the app). That is the next step, not done here.
+
+## One task per run (D-cloudrun8, written, not deployed)
+
+`src/browser-run-stack.ts` is the newer shape: one short-lived Fargate task per run, started by the app with `RunTask` and
+stopped with `StopTask` (apps/web `lib/browser/launcher.ts`, `BROWSER_LAUNCHER=ecs`). Nothing in it has been deployed; it was
+synthesized only in memory by `apps/browser-host/src/run-stack.test.ts` (no account, no lookup, no image build).
+
+| Part | Setting |
+|---|---|
+| Compute | Fargate, ARM64 (Graviton), 1 vCPU, 2 GB, the default 20 GiB ephemeral storage; no service (desired count 0) |
+| Profile | a temp dir in the task, deleted at the end of the run; no EFS, no volume |
+| Start | a 60 s single-use ticket in the task's environment (RunTask override); the host dials `wss://<app>/api/browser/host` |
+| Network | its own VPC (10.90.0.0/16) behind one NAT gateway; no ingress at all; the run subnets' NACL denies 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 both ways before web ports 443 and 80 out (the VPC resolver is allowed first) |
+| Stop | the app's wall clock (45 min, `BROWSER_RUN_MAX_MIN`), 5 min unwatched while waiting, the run's end; the host's own backstop 50 min |
+| Warm pool | config only (`WARM_POOL`: 1 idle task 09:00 to 21:00 Asia/Kolkata), not wired |
+| App env | `BROWSER_LAUNCHER=ecs`, `BROWSER_ECS_CLUSTER`, `BROWSER_ECS_TASK_DEF`, `BROWSER_ECS_SUBNETS`, `BROWSER_ECS_SECURITY_GROUPS` (the stack's outputs); the app role needs `grantLaunch` |

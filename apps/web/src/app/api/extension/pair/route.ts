@@ -37,7 +37,7 @@ export async function POST(req: Request) {
 
   // The code's owner is not known yet: this one lookup runs on the jobs pool (cross-user). The rest runs under RLS.
   const [pc] = await dbFor("JOBS_DATABASE_URL")
-    .select({ id: extensionPairCodes.id, userId: extensionPairCodes.userId })
+    .select({ id: extensionPairCodes.id, userId: extensionPairCodes.userId, runId: extensionPairCodes.runId })
     .from(extensionPairCodes)
     .where(and(eq(extensionPairCodes.codeHash, sha256Hex(code)), isNull(extensionPairCodes.usedAt), gt(extensionPairCodes.expiresAt, new Date())))
     .limit(1);
@@ -54,7 +54,8 @@ export async function POST(req: Request) {
     if (!used.length) return false;
     const [s] = await tx
       .insert(extensionSessions)
-      .values({ userId: pc.userId, deviceLabel, extVersion, lastSeen: new Date(), tokenHash: sha256Hex(token) })
+      // D-cloudrun1 (G6): a code made for one live-browser run pairs a device bound to that run only.
+      .values({ userId: pc.userId, deviceLabel, extVersion, lastSeen: new Date(), tokenHash: sha256Hex(token), ...(pc.runId ? { runId: pc.runId } : {}) })
       .returning({ id: extensionSessions.id });
     await audit(tx, { userId: pc.userId, actor: "extension", action: "device.pair", target: s?.id });
     return true;

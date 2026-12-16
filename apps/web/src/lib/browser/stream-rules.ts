@@ -1,15 +1,21 @@
-/** D-srv: the pure rules of the viewer relay (no database, no Next): unit-tested in stream-rules.test.ts. */
-import { claimViewerToken, verifyViewerToken } from "./viewer-token";
+/** D-srv: the pure rules of the viewer relay (no database, no Next): unit-tested in viewer-token.test.ts. */
 
-/** Pure: may this upgrade go through? (the checks, in the order that matters) */
-export function mayStream(o: { token: string | null; userId: string | null; secret: string; run: (runId: string, userId: string) => boolean; now?: number }): { ok: true; userId: string; runId: string } | { ok: false; why: string } {
+/**
+ * May this upgrade go through? The checks, in the order that matters: a signed-in user, a token, the token spent by
+ * THIS user (claim: one database update, single use, 60 s), then the run is a server run of that user.
+ */
+export async function mayStream(o: {
+  token: string | null;
+  userId: string | null;
+  claim: (token: string, userId: string) => Promise<{ runId: string } | null>;
+  run: (runId: string, userId: string) => Promise<boolean> | boolean;
+}): Promise<{ ok: true; userId: string; runId: string } | { ok: false; why: string }> {
   if (!o.userId) return { ok: false, why: "not signed in" };
   if (!o.token) return { ok: false, why: "no token" };
-  const t = verifyViewerToken(o.token, { userId: o.userId, secret: o.secret, ...(o.now !== undefined ? { now: o.now } : {}) });
-  if (!t.ok) return { ok: false, why: t.reason };
-  if (!o.run(t.runId, t.userId)) return { ok: false, why: "not a server run of this user" };
-  if (!claimViewerToken(t.jti, t.exp, o.now)) return { ok: false, why: "token already used" }; // last: only a token that passed everything is spent
-  return { ok: true, userId: t.userId, runId: t.runId };
+  const t = await o.claim(o.token, o.userId);
+  if (!t) return { ok: false, why: "bad token" };
+  if (!(await o.run(t.runId, o.userId))) return { ok: false, why: "not a server run of this user" };
+  return { ok: true, userId: o.userId, runId: t.runId };
 }
 
 /**
@@ -35,4 +41,3 @@ export function watchRunEnd(o: { getStatus: () => Promise<string | null>; isDone
     clearInterval(timer);
   };
 }
-

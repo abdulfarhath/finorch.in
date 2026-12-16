@@ -12,8 +12,11 @@ import { getAuth } from "../auth";
 import { appDb } from "../db";
 import { devAuthBypass, devBypassUser } from "../dev-auth";
 import { type HostClient, hostConfig, httpHostClient } from "./host-client";
+import type { LinkViewer } from "./link";
+import { type LiveMode, liveMode, supervisor } from "./live";
 import { serverRuns } from "./registry";
 import { mayStream, watchRunEnd } from "./stream-rules";
+import { viewerTokens } from "./viewer-token";
 
 /** The signed-in user of a raw upgrade request (cookie), or null. */
 export async function userOfRequest(req: IncomingMessage): Promise<string | null> {
@@ -42,25 +45,49 @@ export async function handleStreamUpgrade(
   socket: Duplex,
   head: Buffer,
   host?: HostClient,
-  deps: { userOf?: (req: IncomingMessage) => Promise<string | null>; appOrigin?: string | null; run?: (runId: string, userId: string) => boolean } = {},
+  deps: {
+    userOf?: (req: IncomingMessage) => Promise<string | null>;
+    appOrigin?: string | null;
+    run?: (runId: string, userId: string) => Promise<boolean> | boolean;
+    claim?: (token: string, userId: string) => Promise<{ runId: string } | null>;
+    mode?: () => LiveMode;
+    /** Per-run browsers: the run's dial-home link opens a viewer channel (supervisor.ts). */
+    viewerOf?: (runId: string) => LinkViewer | null;
+  } = {},
 ): Promise<void> {
+  const mode = (deps.mode ?? liveMode)();
   const cfg = hostConfig();
   const refuse = (code: number): void => {
     socket.write(`HTTP/1.1 ${code} Refused\r\nConnection: close\r\n\r\n`);
     socket.destroy();
   };
-  if (!cfg) return refuse(503);
+  if (mode === "off" || (mode === "shared" && !cfg && !host)) return refuse(503);
   if (!originOk(req.headers.origin, deps.appOrigin !== undefined ? deps.appOrigin : appOrigin())) return refuse(403);
-  const client = host ?? httpHostClient(cfg);
   const u = new URL(req.url ?? "/", "http://x");
-  const verdict = mayStream({
+  const verdict = await mayStream({
     token: u.searchParams.get("token"),
     userId: await (deps.userOf ?? userOfRequest)(req).catch(() => null),
-    secret: cfg.secret,
-    run: deps.run ?? ((runId, userId) => !!serverRuns.get(runId, userId)),
+    claim: deps.claim ?? viewerTokens.claim,
+    run: deps.run ?? serverRuns.isServer,
   });
   if (!verdict.ok) return refuse(403);
   const { userId, runId } = verdict;
+  if (mode === "per_run") {
+    // D-cloudrun3: the viewer goes over the run's own link; the browser has no port to dial.
+    const v = (deps.viewerOf ?? ((id: string) => supervisor().linkOf(id)?.openViewer() ?? null))(runId);
+    if (!v) return refuse(503);
+    wss.handleUpgrade(req, socket, head, (browser) => {
+      v.onMessage((m) => browser.readyState === browser.OPEN && browser.send(JSON.stringify(m)));
+      v.onClose(() => browser.close(1000, "browser closed"));
+      browser.on("message", (d) => {
+        const s = String(d);
+        if (s.length <= 64 * 1024) v.send(s);
+      });
+      browser.on("close", () => v.close());
+    });
+    return;
+  }
+  const client = host ?? httpHostClient(cfg!);
   wss.handleUpgrade(req, socket, head, (browser) => {
     const up = new WebSocket(client.streamUrl({ userId, runId }), { headers: client.headers(), perMessageDeflate: false });
     const queue: string[] = [];
@@ -78,7 +105,6 @@ export async function handleStreamUpgrade(
       getStatus: () => withUser(appDb(), userId, async (tx) => (await tx.select({ s: runs.status }).from(runs).where(eq(runs.id, runId)))[0]?.s ?? null),
       isDone: (s) => isTerminal(s as Parameters<typeof isTerminal>[0]),
       onEnd: () => {
-        serverRuns.delete(runId);
         void client.end({ userId, runId }).catch(() => undefined);
         browser.close(1000, "run ended");
       },

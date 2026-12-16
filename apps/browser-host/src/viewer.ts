@@ -12,6 +12,8 @@ export const zClientMsg = z.discriminatedUnion("k", [
   z.strictObject({ k: z.literal("wheel"), x: num, y: num, dx: num, dy: num }),
   z.strictObject({ k: z.literal("key"), type: z.enum(["down", "up"]), key: z.string().max(32), code: z.string().max(32), text: z.string().max(8).optional(), mods: z.int().min(0).max(15).default(0), vk: z.int().min(0).max(255).optional() }),
   z.strictObject({ k: z.literal("paste"), text: z.string().min(1).max(10_000) }),
+  /** D-cloudrun5: the run page is visible (Page Visibility API) or not. Hidden: no frames at all. */
+  z.strictObject({ k: z.literal("vis"), on: z.boolean() }),
 ]);
 export type ClientMsg = z.infer<typeof zClientMsg>;
 
@@ -28,14 +30,31 @@ export interface ViewerDeps {
   out: (m: ViewerOut) => void;
   takeover: () => boolean;
   now?: () => number;
+  /** Tests: a fake timer for the agent-mode frame gap. */
+  setTimer?: (fn: () => void, ms: number) => () => void;
 }
 
 const Q_MIN = 30;
 const Q_MAX = 80;
+/** D-cloudrun5 (G9): while the agent works the user only watches: 2 frames a second at quality 40. */
+export const AGENT_Q = 40;
+export const AGENT_GAP_MS = 500;
+/** When the user takes control: full rate, the quality starts here and adapts up to Q_MAX. */
+const TAKEOVER_Q = 60;
+
+const defaultTimer = (fn: () => void, ms: number): (() => void) => {
+  const t = setTimeout(fn, ms);
+  t.unref?.();
+  return () => clearTimeout(t);
+};
 
 export class Viewer {
-  quality = 60;
+  quality = AGENT_Q;
   ignoredInput = 0;
+  /** The page that shows this viewer is hidden: the screencast is stopped. */
+  hidden = false;
+  private lastPushAt = Number.NEGATIVE_INFINITY;
+  private cancelFlush: (() => void) | undefined;
   private shown: string | undefined; // session the screencast runs on
   private seq = 0;
   private inflight: { seq: number; ackId: number; at: number; session: string } | undefined;
@@ -46,6 +65,7 @@ export class Viewer {
 
   constructor(private readonly d: ViewerDeps) {
     this.now = d.now ?? Date.now;
+    this.quality = d.takeover() ? TAKEOVER_Q : AGENT_Q;
     this.off = d.cdp.on((e) => this.onEvent(e));
   }
 
@@ -55,7 +75,7 @@ export class Viewer {
 
   /** Begin (or move to the front tab). Safe to call often. */
   async refresh(): Promise<void> {
-    if (this.ended) return;
+    if (this.ended || this.hidden) return;
     const s = this.d.session();
     if (s === this.shown) return;
     if (this.shown) await this.d.cdp.send("Page.stopScreencast", {}, this.shown).catch(() => undefined);
@@ -87,9 +107,40 @@ export class Viewer {
 
   private waiting: { ackId: number; session: string; data: string; w: number; h: number } | undefined;
   private push(f: { ackId: number; session: string; data: string; w: number; h: number }): void {
+    // Agent at work: at most one frame per AGENT_GAP_MS. The newest frame waits for the gap; the older ones are acked away.
+    const gap = this.d.takeover() ? 0 : AGENT_GAP_MS - (this.now() - this.lastPushAt);
+    if (gap > 0) {
+      if (this.waiting && this.waiting !== f) void this.d.cdp.send("Page.screencastFrameAck", { sessionId: this.waiting.ackId }, this.waiting.session).catch(() => undefined);
+      this.waiting = f;
+      if (!this.cancelFlush) this.cancelFlush = (this.d.setTimer ?? defaultTimer)(() => this.flush(), gap);
+      return;
+    }
     const seq = ++this.seq;
+    this.lastPushAt = this.now();
     this.inflight = { seq, ackId: f.ackId, at: this.now(), session: f.session };
     this.d.out({ t: "frame", seq, data: f.data, w: f.w, h: f.h });
+  }
+
+  private flush(): void {
+    this.cancelFlush = undefined;
+    if (this.ended || this.inflight || !this.waiting) return;
+    const n = this.waiting;
+    this.waiting = undefined;
+    this.push(n);
+  }
+
+  /** The cap of the quality now: 40 while the agent works, up to 80 while the user holds control. */
+  get qualityCap(): number {
+    return this.d.takeover() ? Q_MAX : AGENT_Q;
+  }
+
+  /** Takeover moved: restart the screencast at the mode's quality (agent: 40; user: from 60, adapting up to 80). */
+  private async applyMode(): Promise<void> {
+    const q = this.d.takeover() ? Math.max(this.quality, TAKEOVER_Q) : AGENT_Q;
+    if (q === this.quality) return;
+    this.quality = q;
+    const s = this.shown;
+    if (s) await this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: q, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s).catch(() => undefined);
   }
 
   /** A client message (already JSON-parsed). Returns what was done, for the tests. */
@@ -97,6 +148,20 @@ export class Viewer {
     const m = zClientMsg.safeParse(raw);
     if (!m.success || this.ended) return "bad";
     const c = m.data;
+    if (c.k === "vis") {
+      if (c.on === !this.hidden) return "ack";
+      this.hidden = !c.on;
+      if (this.hidden) {
+        const s = this.shown;
+        this.shown = undefined;
+        this.inflight = undefined;
+        this.waiting = undefined;
+        this.cancelFlush?.();
+        this.cancelFlush = undefined;
+        if (s) await this.d.cdp.send("Page.stopScreencast", {}, s).catch(() => undefined);
+      } else await this.refresh();
+      return "ack";
+    }
     if (c.k === "ack") {
       const f = this.inflight;
       if (!f || f.seq !== c.seq) return "ack";
@@ -127,7 +192,7 @@ export class Viewer {
   private adapt(rtt: number): void {
     const t = this.now();
     if (t - this.lastAdapt < 1500) return;
-    const q = rtt > 350 ? Math.max(Q_MIN, this.quality - 15) : rtt < 120 ? Math.min(Q_MAX, this.quality + 10) : this.quality;
+    const q = rtt > 350 ? Math.max(Q_MIN, this.quality - 15) : rtt < 120 ? Math.min(this.qualityCap, this.quality + 10) : Math.min(this.qualityCap, this.quality);
     if (q === this.quality) return;
     this.quality = q;
     this.lastAdapt = t;
@@ -137,7 +202,9 @@ export class Viewer {
 
   /** A message from the host (the takeover was released by the time limit, ...). */
   notify(m: ViewerOut): void {
-    if (!this.ended) this.d.out(m);
+    if (this.ended) return;
+    this.d.out(m);
+    if (m.t === "takeover") void this.applyMode();
   }
 
   /** The run is over (or the client left): stop the screencast, send nothing more. */
@@ -145,6 +212,8 @@ export class Viewer {
     if (this.ended) return;
     this.ended = true;
     this.off();
+    this.cancelFlush?.();
+    this.cancelFlush = undefined;
     const s = this.shown;
     this.shown = undefined;
     this.inflight = undefined;

@@ -4,7 +4,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { type WebSocket, WebSocketServer } from "ws";
+import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { Cdp, type CdpLike } from "./cdp.ts";
 import { type Launched, launchChrome } from "./chrome-launch.ts";
@@ -42,8 +42,19 @@ export interface HostConfig {
 /** Takeover is per user AND run: the flag of one run never leaks to the next run or to another user's. */
 export const takeoverKey = (userId: string, runId: string): string => `${userId}:${runId}`;
 
+/** What a viewer is to the host: a real WebSocket (multi-user mode) or one virtual socket over the dial-home link (one-run mode). */
+export interface ViewerSocket {
+  readonly readyState: number;
+  readonly OPEN: number;
+  send(data: string): void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ws's own listener type; both events are read field by field
+  on(event: string, listener: (...a: any[]) => void): unknown;
+}
+
 export class UserSession {
   lastActive = Date.now();
+  /** D-cloudrun5 (G9): when this Chrome was opened (its browser time counts from here). */
+  readonly openedAt = Date.now();
   readonly viewers = new Map<string, Set<Viewer>>();
   constructor(readonly userId: string, readonly cdp: CdpLike, readonly worker: Worker, readonly kill: () => void) {}
   touch(): void {
@@ -66,6 +77,8 @@ export class BrowserHost {
   private egress: Promise<EgressProxy> | undefined;
   private readonly opening = new Map<string, Promise<UserSession>>();
   private sweeper: NodeJS.Timeout | undefined;
+  /** D-cloudrun5 (G9): bytes sent to viewers (every frame and notice, as sent), over the host's life. */
+  streamBytes = 0;
   constructor(readonly cfg: HostConfig) {}
 
   startSweeper(everyMs = 60_000): void {
@@ -122,6 +135,9 @@ export class BrowserHost {
     s.touch();
     if (typeof start.run_id === "string") this.takeovers.delete(takeoverKey(userId, start.run_id)); // a run always starts with input refused
     if (pairCode) {
+      // D-cloudrun1 (G6): the code is bound to THIS run, so the device of an earlier run is dropped first (unpair; the app has
+      // revoked it at that run's end) and this run gets its own.
+      await s.worker.panel({ t: "unpair" }).catch(() => undefined);
       const r = (await s.worker.app({ t: "pair", code: pairCode })) as { ok?: boolean; error?: string } | undefined;
       if (!r?.ok) return { ok: false, error: r?.error ?? "pair_failed" };
     }
@@ -152,6 +168,7 @@ export class BrowserHost {
     } else {
       this.takeovers.delete(key);
       this.clearHold(key);
+      for (const v of s.viewers.get(runId) ?? []) v.notify({ t: "takeover", on: false }); // back to the agent's 2 fps at quality 40
       this.refreshViewers(s, runId);
       await s.worker.panel({ t: "resume" }).catch(() => undefined);
     }
@@ -221,11 +238,14 @@ export class BrowserHost {
   }
 
   /** A viewer socket (already authenticated by the :3100 relay). */
-  async attachViewer(userId: string, runId: string, ws: WebSocket): Promise<void> {
+  async attachViewer(userId: string, runId: string, ws: ViewerSocket): Promise<void> {
     const s = await this.session(userId);
     s.touch();
     const out = (m: ViewerOut) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
+      if (ws.readyState !== ws.OPEN) return;
+      const text = JSON.stringify(m);
+      this.streamBytes += Buffer.byteLength(text);
+      ws.send(text);
     };
     const v = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => this.takeovers.has(takeoverKey(userId, runId)) });
     this.clearGrace(takeoverKey(userId, runId)); // someone is back: the takeover stays (hello says so, the page shows Give back)

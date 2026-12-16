@@ -7,7 +7,7 @@ export interface HostClient {
   headers(): Record<string, string>;
 }
 
-export function hostConfig(env: NodeJS.ProcessEnv = process.env): { url: string; secret: string } | null {
+export function hostConfig(env: Record<string, string | undefined> = process.env): { url: string; secret: string } | null {
   const secret = env.BROWSER_HOST_SECRET;
   if (!secret || secret.length < 16) return null;
   return { url: (env.BROWSER_HOST_URL ?? "http://127.0.0.1:4300").replace(/\/$/, ""), secret };

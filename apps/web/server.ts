@@ -10,7 +10,7 @@ import "./als-global.ts";
 import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
-import { WS_MAX_PAYLOAD } from "@orchesh/shared";
+import { HOST_LINK_MAX_BYTES, HOST_LINK_PATH, WS_MAX_PAYLOAD } from "@orchesh/shared";
 import { startGateway } from "./src/lib/ws/gateway.ts";
 import { handleStreamUpgrade } from "./src/lib/browser/stream.ts";
 import { devAuthBypass } from "./src/lib/dev-auth.ts";
@@ -20,6 +20,7 @@ import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler 
 import "./src/lib/controller/panel.ts"; // D-core2-2d: side panel presses go through the controller
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 import "./src/lib/workflows/listener.ts"; // #5: a skill run that ends resumes its workflow run
+import { hostLinkUpgrade } from "./src/lib/browser/live.ts"; // D-cloudrun1: a run that ends in the live browser revokes its device and stops its browser
 import { startWebhookWorker } from "./src/lib/api/webhooks.ts";
 import { dbFor } from "./src/lib/db.ts";
 
@@ -43,11 +44,14 @@ const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload:
 
 // D-srv: the server browser's viewer socket (frames out, takeover input in); the host's own port is never public.
 const viewerWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+// D-cloudrun3: a per-run browser host dials home here (Bearer start ticket, single use); it has no port of its own.
+const hostWss = new WebSocketServer({ noServer: true, maxPayload: HOST_LINK_MAX_BYTES, perMessageDeflate: false });
 const server = createServer((req, res) => void handle(req, res));
 server.on("upgrade", (req, socket, head) => {
   const path = (req.url ?? "").split("?")[0];
   if (path === "/ws") wsUpgrade(req, socket, head);
   else if (path === "/api/browser/stream") void handleStreamUpgrade(viewerWss, req, socket, head);
+  else if (path === HOST_LINK_PATH) hostLinkUpgrade(hostWss, req, socket, head);
   else nextUpgrades.emit("upgrade", req, socket, head);
 });
 server.listen(port, () => console.log(`> FINORCH ready on http://localhost:${port} (${dev ? "dev" : "production"}, build ${build.id})`));

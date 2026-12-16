@@ -88,7 +88,7 @@ export const SHELL_TERMS = {
    */
   settings: {
     sections: {
-      profile: "profile", memory: "memory", sites: "sites", usage: "usage", credits: "credits", files: "files", security: "security", browser: "this browser", api: "API",
+      profile: "profile", memory: "memory", sites: "sites", usage: "usage", credits: "credits", files: "files", security: "security", browser: "this browser", tasks: "tasks", api: "API",
     },
     listLabel: "settings sections",
     name: "name",
@@ -1103,6 +1103,25 @@ export const STOP_FINAL_TERMS = {
   failed: "Could not save. Try again.",
 } as const;
 
+/** D-cloudrun6: Settings › Tasks: where tasks run, and staying signed in on the live browser (per site, default off). */
+export const TASK_SETTINGS_TERMS = {
+  whereHeading: "Where tasks run",
+  whereHelp: "Your own Chrome uses the FINORCH extension and the logins you already have. The FINORCH live browser runs on our server; you watch it on the task page and can take over at any time.",
+  ask: "Ask me every time",
+  myChrome: "My Chrome",
+  live: "FINORCH live browser",
+  keepHeading: "Stay logged in on the live browser",
+  keepHelp: "Off for every site unless you add it here. For a site you add, FINORCH keeps that site's login after a live task, locked with your vault key, so the next live task starts logged in. Remove the site to forget it.",
+  keepNone: "No site. Every live task starts logged out.",
+  keepAdd: "Add site",
+  keepSite: "Site",
+  keepRemove: "Remove",
+  badSite: "Type a site such as example.com.",
+  tooMany: "You can keep at most 20 sites.",
+  saved: "Saved.",
+  failed: "Could not save. Try again.",
+} as const;
+
 /** Feature #12: password managers as login sources (Settings › Security). */
 export const PWMGR_TERMS = {
   heading: "Password managers",
@@ -1583,6 +1602,16 @@ export const BROWSER_TERMS = {
   unavailable: "The browser is not available right now.",
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
+  /** D-cloudrun3: a per-run browser is coming up (up to 90 s). */
+  starting: "Starting the FINORCH browser…",
+  /** Why the live browser of this task stopped (runs.browser_end). */
+  endNotStarted: "The FINORCH browser did not start, so this task stopped. Nothing was done on any site. You can run it in your own Chrome.",
+  endIdle: "No one was watching while the task waited for you, so I paused it and closed the browser. Resume it to go on from the last saved step.",
+  endWallClock: "The task used the browser for its longest time, so I paused it. Resume it to go on from the last saved step.",
+  endLost: "The FINORCH browser stopped. The task is paused at its last saved step. Resume it to go on.",
+  endDsc: "Signing with your DSC needs your own computer. Continue this task in your Chrome.",
+  useMyChrome: "Use my Chrome",
+  usingMyChrome: "Your next task runs in your Chrome.",
 } as const;
 
 /** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */

@@ -36,6 +36,8 @@ export const zApprovalPart = z.strictObject({
   /** The primary button's words: the act ("Submit form"). Absent for PAYMENT / DSC / EVC (the user's step). */
   act: z.string().min(1).max(30).optional(),
   state: zGateCardState,
+  /** D-cloudrun7: a DSC step met in the FINORCH live browser: the token is on the user's own computer, so the card offers their Chrome. */
+  live: z.literal(true).optional(),
 });
 export type ApprovalPart = z.infer<typeof zApprovalPart>;
 

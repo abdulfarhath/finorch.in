@@ -27,7 +27,6 @@ import { controlRun, runStatusChanged } from "../runs";
 import { scopeRunValues } from "../start-values";
 import { subagentStartUrl } from "../start-url";
 import { stepLabel } from "../step-label";
-import { serverRuns } from "../browser/registry";
 import type { ExtStart } from "../tell-extension";
 import type { ApiRun, ApiRunStart } from "./contract";
 import { ApiError } from "./handler";
@@ -90,8 +89,9 @@ const openGateOf = async (tx: Tx, runId: string) =>
   (await tx.select({ kind: gateEvents.kind, openedAt: gateEvents.openedAt }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1))[0] ?? null;
 
-const browserOf = (r: { id: string; userId: string; startedAt: Date | null }): ApiRun["browser"] =>
-  serverRuns.get(r.id, r.userId) ? "server" : r.startedAt ? "owner" : "waiting";
+/** G4: `runs.where` is read with the row (RLS), the same in every web process. */
+const browserOf = (r: { where: string; startedAt: Date | null }): ApiRun["browser"] =>
+  r.where === "server" ? "server" : r.startedAt ? "owner" : "waiting";
 
 /** The skill runs a workflow run started, oldest first (RLS). */
 const childRunIds = (w: WfRow) => [...new Set(w.blocks.flatMap((b) => b.runIds ?? []))];
