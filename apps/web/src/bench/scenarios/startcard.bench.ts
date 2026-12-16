@@ -14,7 +14,7 @@ import { START_CARD_TERMS } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { holdQuote } from "@/lib/credits/meter";
 import { q } from "../harness/checks";
-import { approveSend, lastRun } from "../harness/flows";
+import { approveSend, lastRun, savedSubagent, waOrder } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -67,6 +67,7 @@ scenario("startcard:ask-then-my-chrome-run-proceeds", {}, (w) => liveOn(async ()
   const r = await w.human.say(ORDER);
   assert.equal(await lastRun(w), undefined, "nothing starts before the choice");
   assert.equal(r.start, undefined);
+  assert.equal(r.status, START_CARD_TERMS.status, "the status line says the choice waits");
   const card = (await startCard(w))!;
   assert.ok(card, "the card is posted");
   assert.equal(card.markdown, START_CARD_TERMS.question, "credits off: the question alone, no numbers");
@@ -167,4 +168,24 @@ scenario("startcard:live-browser-not-set-up-runs-in-my-chrome-with-one-line", {}
   assert.ok(r.start);
   assert.equal((await runWhere(w, run.id)).where, "local");
   assert.ok((await texts(w)).includes(START_CARD_TERMS.lineNoLive), "one line says why");
+});
+
+scenario("startcard:a-saved-skill-run-from-its-page-asks-in-the-chat-then-replays-at-the-chosen-place", {}, async (w) => {
+  await waOrder(w, ORDER, { save: true }); // the live browser not set up: learned in my Chrome, no card
+  const skill = await savedSubagent(w);
+  const learned = (await lastRun(w))!;
+  await liveOn(async () => {
+    await chromeConnected(w);
+    const r = await w.human.action({ type: "start_run", subagentId: skill.id }); // the skill page's [Run]
+    assert.equal(r.start, undefined, "nothing starts before the choice");
+    assert.equal(r.status, START_CARD_TERMS.status, "the page is told the choice waits in the chat (it opens the chat)");
+    assert.ok(r.chatId);
+    assert.equal((await lastRun(w))!.id, learned.id);
+    const card = (await startCard(w))!;
+    await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
+    const run = (await lastRun(w))!;
+    assert.notEqual(run.id, learned.id, "the press starts the replay");
+    assert.equal(run.mode, "replay");
+    assert.equal((await runWhere(w, run.id)).where, "server");
+  });
 });
