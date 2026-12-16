@@ -407,6 +407,31 @@ test("live run 7: a done sentence names the page the run ended on (prompt fact, 
   assert.equal(s!.text, "I am stuck.");
 });
 
+// Live run 10 (docs-three-pages): "open the File system page, then the Path page, then the URL page, and tell me the title of
+// each". The run read the three titles (three extract cards, "Page title"), but the done sentence said only "I read the three
+// page titles". Code's own line lists what the run read; the model never gets the values, and its later view hides the line.
+test("live run 10: a done run's read facts are listed on code's line, never in a prompt", async () => {
+  const titles = ["File system | Node.js v26.15.0 Documentation", "Path | Node.js v26.15.0 Documentation", "URL | Node.js v26.15.0 Documentation"];
+  const docs: BrainRun = { ...wikiDone, endPage: { host: "nodejs.org", heading: "URL" }, reads: titles.map((value) => [{ label: "Page title", value }]) };
+  const goal = { goal: "on nodejs.org/docs/latest/api/ open the File system page, then the Path page, then the URL page, and tell me the title of each", site: "nodejs.org" };
+  const log = newLog();
+  const s = await brainSentence(facts(docs, { ...goal, event: "done" }), isValue, fakeThink(log, { reply: "I read the three page titles in the Node.js documentation.", tools: [] }));
+  assert.equal(s!.text, `I read the three page titles in the Node.js documentation. The page open now is “URL” (nodejs.org).\n\nWhat I read: ${titles.join("; ")}.`);
+  assert.match(s!.text, /file system[\s\S]*path[\s\S]*url/i, "the live case's answer check");
+  for (const t of titles) assert.ok(!JSON.stringify(log.prompts[0]).includes(t), "no read value in the prompt");
+  assertBlind(log.prompts[0]!);
+  assert.equal(cardLine({ t: "text", data: { markdown: s!.text } }, isValue), "I read the three page titles in the Node.js documentation. The page open now is the one the task asked for (nodejs.org). What I read: (shown to the user on the cards above).");
+  // Several values of one read: label and value; a value the sentence names already, or a secret-asking text: not repeated.
+  const more: BrainRun = { ...docs, reads: [[{ label: "Stars", value: "251k" }, { label: "Forks", value: "51k" }], [{ label: "Note", value: "Enter your OTP" }]] };
+  const m = await brainSentence(facts(more, { ...goal, event: "done" }), isValue, fakeThink(newLog(), { reply: "Done.", tools: [] }));
+  assert.match(m!.text, /What I read: Stars: 251k, Forks: 51k\.$/);
+  const named = await brainSentence(facts({ ...docs, reads: [[{ label: "Page title", value: "URL" }]] }, { ...goal, event: "done" }), isValue, fakeThink(newLog(), { reply: "The title is URL.", tools: [] }));
+  assert.doesNotMatch(named!.text, /What I read/);
+  // Not done: no line.
+  const stuck = await brainSentence(facts({ ...docs, status: "running" }, { ...goal, event: "stuck" }), isValue, fakeThink(newLog(), { reply: "I am stuck.", tools: [] }));
+  assert.equal(stuck!.text, "I am stuck.");
+});
+
 // Live run 9 (demoqa-text): code saw the form's page answer the Submit below the form (a count, no words): <page_data> says so,
 // brain.md 2.8.4 says to name what was submitted and that the page shows it. No value and no page text reach the model.
 test("live run 9: a done form run whose page answered the Submit tells the brain so, value-blind", async () => {

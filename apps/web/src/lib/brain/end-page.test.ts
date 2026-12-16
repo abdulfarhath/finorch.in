@@ -36,3 +36,10 @@ test("D-pop7e: endPageOf keeps the end address's query values (decoded, at most 
   assert.deepEqual(endPageOf({ url_path: "/results?search_query=jai%20ho#t", els: [] }, "www.youtube.com")?.query, ["jai ho"]);
   assert.equal(endPageOf({ url_path: `/q?x=${"a".repeat(61)}&y=%E0%A4`, els: [] }, "x.test")?.query, undefined, "too long or a bad escape: none");
 });
+
+test("live run 10 (docs-three-pages): a page file's extension is no word of its heading", () => {
+  // nodejs.org/docs/latest/api/url.html: the site header's heading first, then the module's own.
+  const node = { url_path: "/docs/latest/api/url.html", els: [el(1, "heading", "Node.js v26.15.0 documentation"), el(2, "heading", "Table of contents"), el(3, "heading", "URL"), el(4, "heading", "URL strings and URL objects")] };
+  assert.equal(endPageOf(node, "nodejs.org")?.heading, "URL");
+  assert.equal(endPageOf({ ...node, url_path: "/docs/latest/api/" }, "nodejs.org")?.heading, "Node.js v26.15.0 documentation", "no file name: the first heading");
+});

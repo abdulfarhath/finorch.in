@@ -46,6 +46,11 @@ export type BrainRun = {
   refused?: "bot_wall" | "edit_blocked" | "no_playback";
   /** Live run 7: a done run's last page: its host and main heading (public page text, untrusted; end-page.ts). */
   endPage?: { host: string; heading?: string; query?: string[]; answered?: true };
+  /**
+   * Live run 10 (docs-three-pages): what the run READ (its extract cards' answers, oldest first; each answer is label + value
+   * pairs of public page text already shown to the owner). Code only: never in a prompt; code's done line lists it (readLine).
+   */
+  reads?: { label: string; value: string }[][];
 };
 
 export type BrainEventKind = "stuck" | "value" | "gate" | "done" | "failed";
@@ -518,6 +523,7 @@ const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").tr
  */
 /** Code's end-page line as the brain reads it later in <chat>: the page heading (page text, maybe a value) never goes back. */
 const withoutEndHeading = (text: string) => text
+  .replace(/What I read: [^\n]*/g, READ_HIDDEN)
   .replace(/The page open now is “[^”]*” \(([^)]*)\)(?:, for “[^”]*”)?\./g, "The page open now is the one the task asked for ($1).")
   .replace(/The page open now is the one for “[^”]*” \(([^)]*)\)\./g, "The page open now is the one the task asked for ($1).");
 
@@ -541,6 +547,34 @@ function orderQuery(p: { query?: string[] }, goal: string | null | undefined, is
     return v;
   }
   return undefined;
+}
+
+/** The brain's view of code's read line (the values stay on the owner's cards). */
+const READ_HIDDEN = "What I read: (shown to the user on the cards above).";
+const READ_MAX = 8;
+const READ_ITEM_MAX = 160;
+
+/**
+ * Live run 10 (docs-three-pages: "tell me the title of each"): the run read the three titles (three extract cards), but the
+ * done sentence, written by the value-blind model, said only "I read the three page titles". Code's line lists what the run
+ * read, in order, on its own line: "What I read: File system | Node.js …; Path | …; URL | …." Public page text the owner's
+ * cards already show; never a secret-asking text; a value the sentence names already is not repeated. The brain never
+ * reads it back (cardLine hides it). null: nothing read, or all of it named already.
+ */
+export function readLine(r: BrainRun | null | undefined, reply: string): string | null {
+  if (r?.status !== "done" || !r.reads?.length) return null;
+  const said = ` ${words(reply)} `;
+  const items: string[] = [];
+  for (const row of r.reads) {
+    const pairs = row.map((a) => ({ label: clean(a.label).slice(0, 60), value: clean(a.value) })).filter((a) => a.value);
+    if (!pairs.length) continue;
+    const raw = pairs.length === 1 ? pairs[0]!.value : pairs.map((a) => (a.label ? `${a.label}: ${a.value}` : a.value)).join(", ");
+    const item = raw.length > READ_ITEM_MAX ? `${raw.slice(0, READ_ITEM_MAX - 1)}…` : raw;
+    if (secretWords(item) || items.includes(item) || (words(item) && said.includes(` ${words(item)} `))) continue;
+    items.push(item);
+    if (items.length >= READ_MAX) break;
+  }
+  return items.length ? `What I read: ${items.join("; ")}.` : null;
 }
 
 export function endPageLine(r: BrainRun | null | undefined, reply: string, valueCheck?: IsValue, goal?: string | null): string | null {

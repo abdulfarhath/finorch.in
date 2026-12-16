@@ -13,7 +13,7 @@ import { cleanChips, zAiPurpose } from "@orchesh/shared";
 import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
-import { asksForSecret, brainVars, endPageLine, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
+import { asksForSecret, brainVars, endPageLine, readLine, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
 import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainCall, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars and the allowed intents in, the checked `brain_reply` out (+ tokens for `tok`). */
@@ -161,7 +161,9 @@ export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefi
     if (asksForSecret(out.reply)) return null; // D-rev10: dropped, the card alone says what to do
     // Live run 7: a done sentence that does not name the page the run ended on gets code's one line naming it.
     const page = facts.event === "done" ? endPageLine(facts.run, out.reply, isValue, facts.goal) : null;
-    return { text: out.reply.slice(0, 400) + (page ? ` ${page}` : "") + planOf(out), tok, vars };
+    // Live run 10: a done run that read facts (extract cards) lists them on code's own line; the model never sees the values.
+    const read = facts.event === "done" ? readLine(facts.run, out.reply) : null;
+    return { text: out.reply.slice(0, 400) + (page ? ` ${page}` : "") + (read ? `\n\n${read}` : "") + planOf(out), tok, vars };
   } catch (e) {
     if (e instanceof AiError) return null;
     throw e;

@@ -54,7 +54,8 @@ export function endPageOf(snap: Pick<Snapshot, "url_path" | "els"> | undefined, 
   const heads = (snap?.els ?? []).filter((e) => e.role === "heading" && !!e.label?.trim() && !/\[session\.[a-z0-9_]+\]/.test(e.label));
   let last = "";
   try {
-    last = words(decodeURIComponent((snap?.url_path ?? "").split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) ?? "").replace(/_/g, " "));
+    // Live run 10 (nodejs.org /docs/latest/api/url.html): a page file's extension is no word of its heading ("URL").
+    last = words(decodeURIComponent((snap?.url_path ?? "").split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) ?? "").replace(/\.(?:html?|php|aspx?)$/i, "").replace(/_/g, " "));
   } catch { /* a bad %-escape: no address match */ }
   const byPath = last ? heads.find((e) => words(e.label!) === last) : undefined;
   const pick = byPath ?? heads.find((e) => !e.off) ?? heads[0];

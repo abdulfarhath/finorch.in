@@ -8,7 +8,8 @@
 import { endPageFor } from "./end-page";
 import { freeModeHere } from "../policy";
 import { asksBeforeSend } from "../memory/memory";
-import { and, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, subagents, type Tx } from "@orchesh/db";
+import { and, asc, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, inArray, isNull, messages, rulesFor, runs, sql, subagents, type Tx } from "@orchesh/db";
+import { extractFileStore } from "../extract/file-store";
 import { labelOfName } from "@orchesh/shared";
 import { NOT_KEPT } from "../chat-turn";
 import { pageHasSecret } from "../engine/hints";
@@ -36,7 +37,7 @@ export const ruleWaits = (host: string, allowed: readonly string[]): boolean => 
 
 /** The run of a chat task as the brain sees it (status, steps done, what it waits for). */
 async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
-  const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId, userId: runs.userId }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r) return null;
   const [g] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
   const tr = r.ls.training;
@@ -59,6 +60,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
   const current = tr?.inFlight?.reason;
   const secretField = pageHasSecret(liveSnap(runId));
   const endPage = r.status === "done" ? endPageFor(runId) : undefined; // live run 7: the page a done run ended on
+  const reads = r.status === "done" ? await runReads(tx, r.userId, runId) : []; // live run 10: what it read (code's done line only)
   return {
     status: r.status, mode: r.mode, sessionId: r.sessionId,
     ...(tr?.phase ? { phase: tr.phase } : {}),
@@ -72,7 +74,28 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
     ...(secretField ? { secretField } : {}),
     ...(tr?.refused ? { refused: tr.refused } : {}),
     ...(endPage ? { endPage } : {}),
+    ...(reads.length ? { reads } : {}),
   };
+}
+
+/**
+ * Live run 10 (docs-three-pages): the answers of this run's extract cards (extract/step.ts `answerOf`: label + value pairs the
+ * owner's card shows), oldest first. Read by code for the done line (context.ts readLine), never put in a prompt. RLS: own rows.
+ */
+async function runReads(tx: Tx, userId: string, runId: string): Promise<{ label: string; value: string }[][]> {
+  // The run's files through the store seam (the database; a memory store in tests), then the cards that told each one.
+  const ids = (await extractFileStore().listForRun(userId, runId).catch(() => [])).map((f) => f.id).slice(0, 12);
+  if (!ids.length) return [];
+  const rows = await tx.select({ card: messages.card }).from(messages)
+    .where(inArray(sql`${messages.card}->'data'->'extract'->>'fileId'`, ids)).orderBy(asc(messages.createdAt)).limit(12);
+  const out: { label: string; value: string }[][] = [];
+  for (const r of rows) {
+    const a = (r.card as { data?: { extract?: { answer?: unknown } } }).data?.extract?.answer;
+    if (!Array.isArray(a)) continue;
+    const pairs = a.filter((x): x is { label: string; value: string } => !!x && typeof x.label === "string" && typeof x.value === "string");
+    if (pairs.length) out.push(pairs.map((x) => ({ label: x.label.slice(0, 120), value: x.value.slice(0, 600) })));
+  }
+  return out;
 }
 
 /**

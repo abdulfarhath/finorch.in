@@ -448,6 +448,9 @@ scenario("extract:told-count-ends-done-in-quality-mode", { invariants: { secrets
   const run = (await lastRun(w))!;
   assert.equal(run.status, "done", `the run ends done (status ${run.status})`);
   assert.equal(w.model.byTool("effect_check").filter((r) => /whole task/.test(r.text)).length, 0, "no final check after the told answer");
+  // Live run 10 (docs-three-pages): the done line lists what the run read (code's line; the invariant keeps it out of every prompt).
+  const texts = (await w.human.cards()).filter((c) => c.t === "text").map((c) => String((c.data as { markdown?: string }).markdown ?? ""));
+  assert.ok(texts.some((t) => t.includes(`What I read: ${REPO_STARS}.`)), `the done line says the count: ${JSON.stringify(texts.slice(-2))}`);
 });
 
 // ── Run 4 (15 Dec, live): "on the-internet herokuapp tables page who owes the most in the first table" ──────────────────
