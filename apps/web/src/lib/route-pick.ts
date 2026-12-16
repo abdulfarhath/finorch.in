@@ -22,8 +22,14 @@ type LearnStart = { taskText: string; agentId?: string; startUrl?: string };
 /** Run this saved subagent now, start learning, or post this card. */
 export type RoutePick = { run: { subagentId: string; agentId: string } } | { learn: LearnStart } | { card: TemplateCardValue };
 
+/**
+ * Live run 13 (msg-send-l1): the run's goal is the order, and its values are read from it (order-values.ts). A cut at 200
+ * characters ended the order at "email '[sess…": the message to send was never in the goal, the value reader took the cut
+ * mark "…" as the message, the run typed "…" and said done. The goal keeps the whole order, up to the run's own goal cap.
+ */
+export const LEARN_GOAL_MAX = 500;
 const learnStart = (taskText: string, agentId?: string | null, startUrl?: string): RoutePick => ({
-  learn: { taskText: clip(taskText, 200), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) },
+  learn: { taskText: clip(taskText, LEARN_GOAL_MAX), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) },
 });
 
 /** A value tag of the user's (masked) order: a kept value's name or the kind of a hidden one ("[session.email]", "[hidden email]"). */
@@ -40,6 +46,17 @@ export function withOrderTags(task: string, order: string, max = 200): string {
   if (!lost.length) return clip(task, max);
   const tail = ` (the order gives ${lost.join(", ")})`;
   return `${clip(task, Math.max(20, max - tail.length))}${tail}`;
+}
+
+/**
+ * Live run 13 (msg-send-l1): the router's task words were the order itself, cut at the card's 200 characters ("... Send the
+ * message '…"): the words to send were lost. Task words that end in a cut mark the order does not have, or that are only the
+ * start of the order, are a cut copy: the order's own words are the goal then (all its values stay readable).
+ */
+export function cutWords(task: string, order: string): boolean {
+  const t = task.replace(/\s+/g, " ").trim(), o = order.replace(/\s+/g, " ").trim();
+  if (/(?:…|\.\.\.)$/.test(t) && !/(?:…|\.\.\.)$/.test(o)) return true;
+  return t.length < o.length && t.length >= 20 && o.toLowerCase().startsWith(t.toLowerCase());
 }
 
 /** Host labels that name no site ("www", a public suffix, a language prefix). */
@@ -88,7 +105,7 @@ const CODE_ONLY = ["known", "pick", "otherChat", "doneAsk", "buttons", "list", "
 export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unknown }, order: string, agentId?: string | null): RoutePick {
   const known = (id: string | undefined) => (id && cat.agents.some((a) => a.id === id) ? id : undefined);
   const d = (c.data ?? {}) as { taskText?: string; agentId?: string; subagentId?: string; startUrl?: string; options?: { subagentId: string }[] };
-  const task = d.taskText ? withOrderTags(d.taskText, order) : order;
+  const task = d.taskText && !cutWords(d.taskText, order) ? withOrderTags(d.taskText, order) : order;
   if (c.t === "agent_suggest") {
     return d.subagentId && runnable(cat, d.subagentId) ? runOf(cat, d.subagentId) : learnStart(task, known(d.agentId) ?? agentId);
   }

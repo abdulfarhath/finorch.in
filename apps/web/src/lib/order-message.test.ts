@@ -157,3 +157,12 @@ test("live run 8: a quote that is an attached file's name (with or without its e
   assert.equal(namesAttachedFile("report.pdf", files), false, "another file's name is not the attached one");
   assert.equal(namesAttachedFile("finorch-test-upload.png", []), false, "no file attached");
 });
+
+// Live run 13 (msg-send-l1): the goal ended in a cut mark ("Send the message '…") and the small model quoted "…" as the
+// message; it was typed and the run said done. A quote with no letter or digit is never a value.
+test("live run 13: a quote with no letter or digit (a cut mark) is never a value", () => {
+  const order = "Open the text box. Send the message '…";
+  assert.deepEqual(acceptAnswers(order, ITEMS, [{ name: "session.message", quote: "…", role: "message" }]), []);
+  assert.deepEqual(acceptAnswers("say '...' to chinnu", ITEMS, [{ name: "session.message", quote: "...", role: "message" }]), []);
+  assert.deepEqual(pairs(acceptAnswers("send 5 to chinnu", ITEMS, [{ name: "session.message", quote: "5", role: "message" }])), [["session.message", "5"]], "a digit is a value");
+});

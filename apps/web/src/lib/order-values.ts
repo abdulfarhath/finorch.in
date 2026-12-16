@@ -75,6 +75,8 @@ export type ValueRole = OrderAnswer["role"];
 function verifyQuote(order: string, quote: string | null): string | null {
   const q = (quote ?? "").trim();
   if (q.length < 1 || q.length > QUOTE_MAX) return null;
+  // Live run 13 (msg-send-l1): the quote "…" (a cut mark, no word in it) was taken as the message and typed. A value has a letter or a digit.
+  if (!/[\p{L}\p{N}]/u.test(q)) return null;
   let at = order.indexOf(q);
   // Case-insensitive only when lower-casing keeps the length (so the index maps back to the order's characters).
   if (at < 0 && order.toLowerCase().length === order.length) at = order.toLowerCase().indexOf(q.toLowerCase());

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiPick, keywordPick, learnFromOrder, REMOVED_KINDS, siteInOwnWords, talkedInsteadOfWork, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
+import { aiPick, keywordPick, learnFromOrder, REMOVED_KINDS, siteInOwnWords, talkedInsteadOfWork, withOrderTags, type RouteCatalog, type RoutePick, cutWords } from "./route-pick";
 
 const A1 = "11111111-1111-4111-8111-111111111111";
 const S1 = "33333333-3333-4333-8333-333333333333";
@@ -130,4 +130,21 @@ test("live run 12 httpbin-submit-l1: a router text card for an order to do work 
   assert.equal(talkedInsteadOfWork({ t: "error" }, order, { action: "fill_form", hosts: ["httpbin.org"] }), false);
   const l = learnFromOrder(order, A1);
   assert.ok("learn" in l && l.learn.taskText.startsWith("Open https://httpbin.org/forms/post") && l.learn.agentId === A1 && !l.learn.startUrl);
+});
+
+// Live run 13 (msg-send-l1): the router's task words were the order cut at 200 characters ("... Send the message '…"); the run
+// read its values from that goal and typed the cut mark as the message. A cut copy gives way to the order's own words.
+test("live run 13: router words that are a cut copy of the order give way to the whole order", () => {
+  const order = "Open https://demoqa.com/text-box and use it like a messenger: the recipient goes in Full Name ('Asha Rao', email '[session.email]') and the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' by pressing Submit.";
+  const cut = `${order.slice(0, 199)}…`;
+  assert.equal(cutWords(cut, order), true, "a cut mark the order does not have");
+  assert.equal(cutWords(order.slice(0, 200), order), true, "only the start of the order");
+  assert.equal(cutWords("Fill the DemoQA text box and submit", order), false, "a real rewording stays");
+  for (const taskText of [cut, order.slice(0, 200)]) {
+    const p = aiPick(cat, { t: "teach", v: 1, data: { taskText } }, order) as { learn: { taskText: string } };
+    assert.equal(p.learn.taskText, order, "the goal is the whole order");
+    assert.match(p.learn.taskText, /'hi Asha, meeting at 5'/);
+  }
+  const own = learnFromOrder(order) as { learn: { taskText: string } };
+  assert.equal(own.learn.taskText, order, "the learning start keeps the whole order (no 200 cut)");
 });
