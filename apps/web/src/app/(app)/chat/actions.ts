@@ -48,7 +48,7 @@ import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
-import { dropPlace, placeHeldSince, placeStart, planForHeld, takePlace } from "@/lib/browser/start-place";
+import { dropPlace, placeHeldSince, placeNoCard, placeStart, planForHeld, takePlace } from "@/lib/browser/start-place";
 import { setDefaultWhere } from "@/lib/browser/task-settings";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
@@ -1338,11 +1338,12 @@ async function startSubagentRun(
     await appendCard(tx, user.id, "assistant", relearnAskCard(s.name, subagentId, (order ?? s.name).slice(0, 200), due, s.agentId), { chatId });
     return null;
   }
-  // D-startcard1: where the run's browser is: the card asks (the start is held until its press) or one line tells. A list's
-  // row run (row) goes where the list's first run went: the user's own Chrome, or the default (no card per row).
-  // shortcut: a list's row runs always go to the user's own Chrome (no card per row, not the place the list's first run went) — upgrade: keep the first run's place on the list and give it to each row
+  // D-startcard1: where the run's browser is: the card asks (the start is held until its press) or one line tells. D-startcard5:
+  // a list's row run (row) has no card: it goes where the list's first row run went (`o.where`, kept on list_runs); the first
+  // row goes where Settings > Tasks says with no card (placeNoCard, as an API run).
   let where: "local" | "server" = o.where ?? "local";
-  if (!o.where && !row) {
+  if (!o.where && row) where = await placeNoCard(tx, user.id, { subagentId, order: order ?? s.name });
+  else if (!o.where) {
     const held: PlaceHeld = { kind: "replay", subagentId, ...(order ? { order } : {}), ...(keepRunId ? { keepRunId } : {}), ...(action ? { action } : {}), ...(o.repeatCount ? { repeatCount: o.repeatCount } : {}) };
     const p = await placeStart(tx, user, chatId, { subagentId, order: order ?? s.name, start: held });
     if ("held" in p) return null;
@@ -2685,7 +2686,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
             const s0 = await startList(tx, user, a.listId, { stopOnFail: a.stopOnFail === true });
             if (!s0.ok) return { error: s0.why };
           }
-          const n = await nextRow(tx, user, a.listId, (t, u, rowChat, o) => startSubagentRun(t, u, rowChat ?? c, o.subagentId, o.order, undefined, undefined, { values: o.values }));
+          const n = await nextRow(tx, user, a.listId, (t, u, rowChat, o) => startSubagentRun(t, u, rowChat ?? c, o.subagentId, o.order, undefined, undefined, { values: o.values }, o.where ? { where: o.where } : {}));
           if (n.ended) await appendCard(tx, user.id, "assistant", textCard(n.status), { chatId: c });
           return n.start ? { start: n.start, status: n.status } : { status: n.status };
         });

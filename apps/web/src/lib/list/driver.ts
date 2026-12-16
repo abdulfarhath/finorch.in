@@ -21,8 +21,8 @@
  * cells are read from the file when its run starts and go straight to `scopeRunValues` (run_values, encrypted).
  */
 import {
-  and, asc, eq, inArray, isBuiltInValue, isTerminal, listRows, listRuns, loadVerifiedSkill, runs, sessionFiles, sql, subagents, type ListColumnMap, type ListRowStatus,
-  type ListStatus, type Tx,
+  and, asc, eq, inArray, isBuiltInValue, isNull, isTerminal, listRows, listRuns, loadVerifiedSkill, runs, sessionFiles, sql, subagents, type ListColumnMap, type ListRowStatus,
+  type ListStatus, type RunWhere, type Tx,
 } from "@orchesh/db";
 import { isSecretName, isSessionValueName, labelOfName, type RunStatus } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
@@ -40,8 +40,11 @@ import { parseSheet, SheetError, toCsv, type Sheet } from "./sheet";
 
 export { SHEET_MIMES };
 
-/** The one run start a row uses (the chat's [run it] start with this row's values): injected by the chat actions. */
-export type StartRow = (tx: Tx, user: { id: string }, chatId: string | null, o: { subagentId: string; order?: string; values: Record<string, string> }) => Promise<ExtStart | null>;
+/**
+ * The one run start a row uses (the chat's [run it] start with this row's values): injected by the chat actions. `where`: the
+ * place the list's first row run went (D-startcard5); absent for the first row (the start decides it with no card).
+ */
+export type StartRow = (tx: Tx, user: { id: string }, chatId: string | null, o: { subagentId: string; order?: string; values: Record<string, string>; where?: RunWhere }) => Promise<ExtStart | null>;
 export type MapColumns = typeof mapColumnsAi;
 
 type Refused = { ok: false; why: string };
@@ -262,7 +265,7 @@ export async function nextRow(tx: Tx, user: { id: string }, listId: string, star
     const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, l.subagentId)).limit(1);
     // Review L3: the row's run gets a one-row goal (never the whole list order: it is no value source and asks for one row only).
     const order = LIST_WORDS.rowGoal((sub?.name ?? "").slice(0, 80), row.idx + 1, l.rowCount);
-    const start = await startRow(tx, user, l.chatId, { subagentId: l.subagentId, order, values });
+    const start = await startRow(tx, user, l.chatId, { subagentId: l.subagentId, order, values, ...(l.where ? { where: l.where } : {}) });
     if (!start) {
       // Review M5 pattern: the row did not start (a skill due to be learned again): it stays queued, the list pauses.
       await tx.update(listRows).set({ note: LIST_WORDS.notStarted }).where(eq(listRows.id, row.id));
@@ -270,6 +273,8 @@ export async function nextRow(tx: Tx, user: { id: string }, listId: string, star
       return { status: LIST_WORDS.notStarted };
     }
     await tx.update(listRows).set({ status: "running", runId: start.run_id, note: null }).where(eq(listRows.id, row.id));
+    // D-startcard5: the first row run's place is the list's: every later row goes there too (no card per row).
+    if (!l.where && start.where) await tx.update(listRuns).set({ where: start.where }).where(and(eq(listRuns.id, listId), isNull(listRuns.where)));
     await auditAs(tx, { userId: user.id, actor: "system" }, "list.row", listId, `row ${row.idx + 1} · run ${start.run_id}`);
     return { start, status: LIST_WORDS.rowStarted(row.idx + 1, l.rowCount) };
   }

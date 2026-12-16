@@ -1251,6 +1251,8 @@ export const listRuns = pgTable("list_runs", {
   status: text("status").$type<ListStatus>().notNull().default("ready"),
   stopOnFail: boolean("stop_on_fail").notNull().default(false),
   orderText: text("order_text"),
+  /** D-startcard5 (0047): where the list's first row run went; every later row run goes there too. NULL until then. */
+  where: text("where").$type<RunWhere>(),
 }, (t) => [index("list_runs_user_idx").on(t.userId, t.chatId)]);
 
 /** #6: one row of a list: index, status and the replay run that did it. No cell value (they go to run_values at the start). */

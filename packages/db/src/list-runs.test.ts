@@ -35,3 +35,16 @@ test("0031 in the journal: last, with a higher `when` than 0023", () => {
   assert.ok(i > j && j >= 0);
   assert.ok(journal.entries[i]!.when > journal.entries[j]!.when);
 });
+
+test("0047 (D-startcard5): list_runs.where is the first row run's place (local or server, NULL before); RLS run again; journal in order", () => {
+  const m = readFileSync(resolve(import.meta.dirname, "../migrations/0047_list_where.sql"), "utf8");
+  assert.match(m, /ALTER TABLE "list_runs" ADD COLUMN "where" text;/);
+  assert.match(m, /CHECK \("where" IS NULL OR "where" IN \('local', 'server'\)\)/);
+  assert.ok(m.trimEnd().endsWith("SELECT orchesh_secure_tables();"), "RLS last");
+  assert.equal(getTableConfig(listRuns).columns.find((c) => c.name === "where")?.notNull, false, "the schema has it, nullable");
+  const journal = JSON.parse(readFileSync(resolve(import.meta.dirname, "../migrations/meta/_journal.json"), "utf8")) as { entries: { idx: number; tag: string }[] };
+  const e = journal.entries.find((x) => x.tag === "0047_list_where");
+  assert.ok(e);
+  assert.equal(e.idx, journal.entries.find((x) => x.tag === "0046_start_holds")!.idx + 1);
+  assert.deepEqual(journal.entries.map((x) => x.idx), journal.entries.map((_, i) => i), "journal idx has no gap");
+});

@@ -176,6 +176,33 @@ scenario("runs-each-row-with-its-values", { invariants: { skip: ["I1", "I2", "I3
   assert.deepEqual(cellsSeen(w, rows.map((r) => r[1]!), 0), [], "no message cell reached a model, on any tool");
 });
 
+// D-startcard5 (SHORTCUTS 416): a list's row runs go where its first row run went (no card per row).
+scenario("list-rows-go-where-the-first-row-went", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: NO_ROTATE, timeout: 120_000 }, async (w) => {
+  const rows = [["Amma", "note one-A"], ["Ravi", "note two-B"], ["husn", "note three-C"]];
+  const { listId } = await offer(w, { name: "file.clients", body: xlsxBytes([HEAD, ...rows]), mime: XLSX }); // learned in my Chrome
+  const setWhere = (v: string) => w.db.owner.execute(sql`update users set settings = settings || ${JSON.stringify({ defaultWhere: v })}::jsonb where id = ${w.user.id}`);
+  const listWhere = async () => (await w.db.owner.select({ where: listRuns.where }).from(listRuns).where(eq(listRuns.id, listId)))[0]!.where;
+  assert.equal(await listWhere(), null, "no row run yet: no place");
+  const was = process.env.BROWSER_LAUNCHER;
+  process.env.BROWSER_LAUNCHER = "local"; // the live browser counts as set up (only read: the bench's fake extension runs every row)
+  try {
+    await setWhere("server");
+    await w.human.action({ type: "list_start", listId });
+    const first = (await w.allRuns())[1]!;
+    assert.equal(first.where, "server", "the first row goes where Settings > Tasks says (no card)");
+    assert.equal(await listWhere(), "server", "and the list keeps that place");
+    await setWhere("local"); // a later change of the setting does not move the list's next rows
+    const f = await driveList(w, listId);
+    assert.equal(f.status, "done");
+    const runs = (await w.allRuns()).slice(1);
+    assert.equal(runs.length, 3);
+    assert.deepEqual(runs.map((r) => r.where), ["server", "server", "server"], "every row run went where the first one went");
+    assert.ok(!(await w.human.cards()).some((c) => (c.data as { where?: unknown }).where), "no start card for any row");
+  } finally {
+    if (was === undefined) delete process.env.BROWSER_LAUNCHER; else process.env.BROWSER_LAUNCHER = was;
+  }
+});
+
 // ── 3 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 scenario("failed-row-continues-others", { invariants: { skip: ["I1", "I2", "I3", "I6"] }, world: NO_ROTATE, timeout: 180_000 }, async (w) => {
