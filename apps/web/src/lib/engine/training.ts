@@ -176,6 +176,12 @@ interface Live {
   indexReask?: boolean;
   /** Live run 8 (yt-play-l2): the step count when a page first said its video does not play (NO_PLAY_NOTE given). */
   noPlayAt?: number;
+  /**
+   * Live run 10 (yt-play-l3): fresh looks (new snapshots) that said so with no new step since `noPlayAt`, and the last one counted.
+   * The server has no query string (url_path is value-blind), so a Mix moving on by itself shows as new looks of /watch.
+   */
+  noPlayLooks?: number;
+  noPlaySeen?: Snapshot;
   /** Live run 5: the explorer was told once that the owner attached a file for this work (askAttached). */
   fileNudged?: boolean;
   /** Live run 9 (msg-send-l3): asked names already sent back once because the order's person / message were untyped (ask-order.ts). */
@@ -447,11 +453,16 @@ async function advance(l: Live): Promise<void> {
     // still or again says so after a later step: the site does not play videos to this browser, said plainly, and a stop.
     if (snap && playbackRefusedOf(snap)) {
       const n = tr.steps.length;
-      if (l.noPlayAt !== undefined && n > l.noPlayAt) {
+      // Live run 10 (yt-play-l3): a YouTube Mix moves on to the next (unavailable) video by itself, with no step of the run;
+      // another video's page that says so is the second one too, so the run stops there instead of waiting on the site.
+      if (l.noPlayAt !== undefined && n === l.noPlayAt && l.noPlaySeen !== snap) { l.noPlaySeen = snap; l.noPlayLooks = (l.noPlayLooks ?? 0) + 1; }
+      if (l.noPlayAt !== undefined && (n > l.noPlayAt || (l.noPlayLooks ?? 0) >= NO_PLAY_LOOKS)) {
         return siteRefused(l, { kind: "no_playback", why: "unavailable", message: playbackRefusedMessage(pageHost(l.host) ?? l.host ?? "This site") });
       }
       if (l.noPlayAt === undefined) {
         l.noPlayAt = n;
+        l.noPlaySeen = snap;
+        l.noPlayLooks = 1;
         await db(l, (t) => updateTraining(t, l.runId, (x) => { x.lastError = NO_PLAY_NOTE; }));
         continue; // read the run again: the explorer is asked with the note
       }
@@ -3701,6 +3712,8 @@ export function playNames(play: Post | undefined, filled: ReadonlySet<string>): 
   return [...new Set([...own, ...rest])];
 }
 /** Live run 8 (yt-play-l2): the explorer's note when the open page says its video does not play (code fact, no page text). */
+/** Live run 10: fresh looks at an unavailable video with no new step (the note's look, the explorer's turn, one more) before the stop. */
+const NO_PLAY_LOOKS = 3;
 export const NO_PLAY_NOTE = "The video open now does not play in this browser: the page says it is unavailable. Go back to the search results and CLICK another plain result of the same item (no opens-playlist mark), once. Do not search again and do not answer DONE on this page.";
 
 /** Live run 7: the note when the page now shows another item than the one the run played (a Mix or autoplay moved on). */

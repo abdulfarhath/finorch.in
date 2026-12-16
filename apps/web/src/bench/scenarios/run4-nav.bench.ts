@@ -358,6 +358,29 @@ scenario("live:r8-video-unavailable-twice-stops-plainly", ROW, async (w) => {
   await leave(w, run as never);
 });
 
+// Live run 10 (yt-play-l3): the Mix moved on to the next unavailable video by itself (index=2 ... 27), with no step of the run, so
+// "again after a later step" never came; the tab looped for 8 minutes. Fresh looks at unavailable videos with no step stop it too.
+scenario("live:r10-mix-moving-on-by-itself-stops-plainly", ROW, async (w) => {
+  await free(w);
+  // Each watch page says unavailable and moves on to the next video of the Mix by itself (YouTube's autoplay skip).
+  w.browser.serve("video.test", (req) => {
+    const n = Number(req.url.searchParams.get("index") ?? "1");
+    return { html: UNPLAYABLE(`<script>setTimeout(() => location.replace("/watch?v=v${n + 1}&list=RDx&index=${n + 1}"), 800)</script>`) };
+  });
+  let asks = 0;
+  w.model.use({ explore_act: () => { asks++; return { op: "WAIT", reason: "wait for the video to play" }; } });
+  const id = await startOn(w, "video.test", "on video.test play the song jai ho", "/watch?v=v1&list=RDx&index=1");
+  await w.idle(12000).catch(() => undefined);
+  const run = await runById(w, id);
+  const said = JSON.stringify((await w.human.cards()).map((c) => c.data));
+  assert.equal(run?.status, "paused", `the run stopped (status ${run?.status}, phase ${run?.loopState.training?.phase}; ${asks} explorer asks)`);
+  assert.equal(run?.loopState.training?.refused, "no_playback", "code keeps why the run stopped");
+  assert.equal(run?.loopState.training?.steps.length ?? 0, 0, "no step was needed for the stop");
+  assert.match(said, /video\.test does not play videos in this browser/, said.slice(0, 500));
+  assert.ok(asks <= 3, `a bounded number of explorer turns before the stop (${asks})`);
+  await leave(w, run as never);
+});
+
 // ── 3. A bot wall: the site blocks automated browsing ──────────────────────────────────────────────────────────────────
 
 const WALL = `<!doctype html><html><head><title>YouTube</title></head><body><div id="player"><div>Sign in to confirm you’re not a bot</div>
