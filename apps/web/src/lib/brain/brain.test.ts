@@ -772,7 +772,7 @@ test("D-order8 covers the live L1/L2/L4 demoqa-text and msg-send orders: the one
   const orders: [string, boolean][] = [
     ["Open https://demoqa.com/text-box and fill: Full Name 'Test User', Email 'test.user@example.com', Current Address '12 Test Street, Hyderabad', Permanent Address '34 Sample Road, Hyderabad'. Then press Submit.", true],
     ["on demoqa text box fill name Test User, email test.user@example.com, both addresses Hyderabad, and submit", true],
-    ["demoqa form bhar do Test User test.user@example.com", true],
+    ["demoqa text box form bhar do Test User test.user@example.com", true],
     ["Open https://demoqa.com/text-box and use it like a messenger: the recipient goes in Full Name ('Asha Rao', email 'asha.rao@example.com') and the message goes in the Current Address box. Send the message 'hi Asha, meeting at 5' by pressing Submit.", true],
     ["on demoqa.com/text-box send 'hi Asha, meeting at 5' to Asha Rao (asha.rao@example.com); the message goes in Current Address, then submit", true],
     ["asha ko hi bhejo demoqa pe", false],

@@ -311,7 +311,10 @@ const LEVEL_CASES: LiveCase[] = [
     "Open https://demoqa.com/text-box and fill: Full Name 'Test User', Email 'test.user@example.com', Current Address '12 Test Street, Hyderabad', Permanent Address '34 Sample Road, Hyderabad'. Then press Submit.",
     "on demoqa text box fill name Test User, email test.user@example.com, both addresses Hyderabad, and submit",
     "demoqa textbox Test User test.user@example.com submit",
-    "demoqa form bhar do Test User test.user@example.com",
+    // Live run 9: "demoqa form bhar do …" named no text box, and demoqa's page called "Practice Form" (First Name, Last Name,
+    // gender, mobile) is the plain reading of "form": the run went there and asked for a first name, which the check (/text-box)
+    // can never pass. The novice words stay; the page they mean is named.
+    "demoqa text box form bhar do Test User test.user@example.com",
   ]),
   ...levels("demoqa-upload", {
     hosts: ["demoqa.com"], outcome: "The attached dummy file is set on the upload input; the page shows its path.",
