@@ -94,8 +94,7 @@ const EDIT_SENTENCES: readonly [string, EditBlock][] = [
   ...["You do not have permission to edit this page, for the following reason:", "You do not have permission to edit this page, for the following reasons:",
     "You do not have permission to edit this page."].map((s): [string, EditBlock] => [s, "no_permission"]),
   ...["This IP address range has been globally blocked.", "This IP address has been globally blocked.", "This IP address range has been blocked.",
-    "This IP address has been blocked.", "This block affects editing on all Wikimedia wikis.", "Your IP address has been blocked from editing.",
-    "Your IP address is in a range that has been blocked on all Wikimedia Foundation wikis."].map((s): [string, EditBlock] => [s, "blocked"]),
+    "This IP address has been blocked.", "Your IP address has been blocked from editing."].map((s): [string, EditBlock] => [s, "blocked"]),
 ];
 const EDIT_HASHES = new Map(EDIT_SENTENCES.map(([s, k]) => [textHash(s), k]));
 const EDIT_WORDS: readonly [RegExp, EditBlock][] = [
@@ -108,11 +107,13 @@ const BLOCK_LINK = /^(?:globally |temporarily )?blocked$/i;
 /**
  * The edit block this page shows, or undefined. It needs the page's own refusal sentence ("You do not have permission to
  * edit this page"), or a locked edit box (state disabled) on a "View source" page or beside a block sentence.
+ * `siteBlocked`: D-sites, the block sentences only the tab's own site prints (its site note's `blockPhrases.edit`).
  */
-export function editBlockOf(snap: Pick<Snapshot, "els" | "text_hashes">): EditBlock | undefined {
+export function editBlockOf(snap: Pick<Snapshot, "els" | "text_hashes">, siteBlocked: readonly string[] = []): EditBlock | undefined {
   const said = new Set<EditBlock>();
+  const own = new Set(siteBlocked.map(textHash));
   for (const h of snap.text_hashes ?? []) {
-    const k = EDIT_HASHES.get(h);
+    const k = EDIT_HASHES.get(h) ?? (own.has(h) ? "blocked" : undefined);
     if (k) said.add(k);
   }
   for (const e of snap.els) {

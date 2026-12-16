@@ -122,7 +122,7 @@ import { pickSendControl } from "./send-pick";
 import { approveTargetOf, isChoiceControl } from "./step-saver";
 import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
-import { AI_CREDIT_TERMS, zRecipe, type ExtractionMap } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, siteEditBlockPhrases, zRecipe, type ExtractionMap } from "@orchesh/shared";
 import { bindHash, chatOfRun, loadVerifiedSkill, notePmValue, runValueTags } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
@@ -3794,7 +3794,7 @@ function botWallRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
 function handOffRefusal(l: Live, snap: Snapshot): SiteRefusal | undefined {
   const wall = botWallRefusal(l, snap);
   if (wall) return wall;
-  const block = editBlockOf(snap);
+  const block = editBlockOf(snap, siteEditBlockPhrases(l.host)); // D-sites: the tab's own site's block sentences too
   return block ? { kind: "edit_blocked", why: block, message: editBlockMessage(pageHost(l.host) ?? l.host ?? "This site", block) } : undefined;
 }
 

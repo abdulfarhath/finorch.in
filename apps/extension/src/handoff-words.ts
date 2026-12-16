@@ -5,40 +5,22 @@
  * copied here too. Intents and hosts only: never a value (R2/R3).
  */
 
-/** Sites by their own name; any other host shows as itself without "www.". */
-const SITE_NAMES: readonly [RegExp, string][] = [
-  [/(^|\.)whatsapp\.com$/, "WhatsApp"],
-  [/^mail\.google\.com$/, "Gmail"],
-  [/(^|\.)google\.com$/, "Google"],
-  [/(^|\.)youtube\.com$/, "YouTube"],
-  [/^outlook\.(live|office|office365)\.com$/, "Outlook"],
-  [/(^|\.)telegram\.org$/, "Telegram"],
-  [/(^|\.)gst\.gov\.in$/, "the GST portal"],
-  [/(^|\.)incometax\.gov\.in$/, "the income tax portal"],
-  [/(^|\.)mca\.gov\.in$/, "the MCA portal"],
-];
+import { isQrLoginSite, isSendSite, siteNoteName } from "@orchesh/shared";
 
-/** Mail and message sites: there the final submit is a "Send" button (D-108: the user presses it). */
-const SEND_SITES = /(^|\.)(whatsapp\.com|mail\.google\.com|outlook\.(live|office|office365)\.com|telegram\.org|slack\.com|messenger\.com|discord\.com|teams\.microsoft\.com|mail\.yahoo\.com|proton\.me)$/;
-
-/** A mail or message site: its final submit is "Send". */
-export const isSendSite = (host: string | null | undefined): boolean => SEND_SITES.test((host ?? "").toLowerCase());
-
-/** "WhatsApp" for web.whatsapp.com; "example.org" for www.example.org; "the site" when unknown. */
+/** D-sites: a site's own name, its Send and QR-login facts live in its site note (@orchesh/shared site-notes). */
+export { isSendSite };
+/** The site note's name ("the GST portal" for services.gst.gov.in); "example.org" for www.example.org; "the site" when unknown. */
 export function siteName(host: string | null | undefined): string {
   const h = (host ?? "").trim().toLowerCase().replace(/\.$/, "");
   if (!h) return "the site";
-  const known = SITE_NAMES.find(([re]) => re.test(h));
-  if (known) return known[1];
+  const known = siteNoteName(h);
+  if (known) return known;
   const bare = h.replace(/^www\./, "");
   return bare.length > 30 ? `${bare.slice(0, 29)}…` : bare;
 }
 
 /** Gate kinds (packages/shared gateKind, the your_turn Checkpoint, hand-over kinds) to one word set. */
 const KIND_ALIAS: Record<string, string> = { AADHAAR_OTP: "AADHAAR", GSK_VISIT: "GSK" };
-
-/** Sites whose sign-in is a QR code scanned with the phone: no login to fill, no captcha. */
-const QR_SITES = /(^|\.)(whatsapp\.com|telegram\.org)$/;
 
 export type HandoffWords = {
   /** The ONE primary button: what the user did ("signed in"). Pressing it = the existing `continue`. */
@@ -57,7 +39,7 @@ export function handoffWords(kind: string, site: string | null | undefined): Han
   const host = (site ?? "").toLowerCase();
   switch (KIND_ALIAS[kind] ?? kind) {
     case "LOGIN":
-      return QR_SITES.test(host)
+      return isQrLoginSite(host)
         ? { button: "signed in", line: `Scan the QR code to sign in to ${s}.` }
         : { button: "signed in", line: `I filled your login. Type the captcha and press Login in ${s}.` };
     case "CAPTCHA": return { button: "captcha done", line: `Type the captcha in ${s}.` };
@@ -89,7 +71,7 @@ export function approveWords(site: string | null | undefined): HandoffWords {
 
 /**
  * M8 F6: chat words for a hand-off. They never send the user to the extension side panel: the step is done in the
- * site's tab and the button is the one on the card in this chat ("Do it in the WhatsApp tab, then press “done” here.").
+ * site's tab and the button is the one on the card in this chat ("Do it in the <site> tab, then press “done” here.").
  */
 export function handoffChatLine(site: string | null | undefined, button: string): string {
   const name = siteName(site).replace(/^the /, "");

@@ -7,7 +7,7 @@
  * (`typedValues`, I4) before anything else sees the message. The prompt holds names, labels and step intents only.
  */
 import { findPii, maskPii, scanPii } from "@orchesh/ai-proxy";
-import { AI_CREDIT_TERMS } from "@orchesh/shared";
+import { AI_CREDIT_TERMS, PHONE_APP_WORDS } from "@orchesh/shared";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
 import { plain } from "../live-panel";
 
@@ -137,8 +137,10 @@ const AMOUNT_AFTER = /^\s*(?:₹|rs\b|rupees?\b|inr\b|\/-|bucks\b|dollars?\b|usd
 /** "2000 and 3000", "2000-3000", "2000 to 3000": a range; its second number is kept only when its first one is. */
 const RANGE_BEFORE = /(?<!\d)(\d{1,7})\s*(?:-|–|to|and)\s*(?:₹|rs\.?|\$)?\s*$/i;
 const YEAR_BEFORE = /(?:^|[^\p{L}])(?:in|for|of|since|during|before|after|until|till|year|fy|ay)\s*$/iu;
+/** D-sites: app names that stand for a phone number (site-notes/words.ts), as alternatives of a pattern. */
+const PHONE_APPS = PHONE_APP_WORDS.join("|");
 /** A line that names a secret or an id keeps no digit run at all (an OTP or PIN is never let through as an "amount"). */
-const SECRET_NEAR = /(?<![\p{L}])(?:otp|one[- ]time|pass(?:word|code|wd)?|pwd|m?pin|tpin|cvv|cvc|captcha|code|card|account|a\/c|acct|aadhaa?r|pan|ifsc|mobile|phone|whatsapp|call)(?![\p{L}])/iu;
+const SECRET_NEAR = new RegExp(`(?<![\\p{L}])(?:otp|one[- ]time|pass(?:word|code|wd)?|pwd|m?pin|tpin|cvv|cvc|captcha|code|card|account|a\\/c|acct|aadhaa?r|pan|ifsc|mobile|phone|${PHONE_APPS}|call)(?![\\p{L}])`, "iu");
 
 /** D-pop7a: true when the run at `at` is an amount / limit / range end / year by the words around it (see AMOUNT_BEFORE). */
 function markedAmount(t: string, at: number, run: string): boolean {
@@ -187,7 +189,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   pan: "pan(?:\\s+(?:number|no|card))?",
   gstin: "gstin|gst(?:\\s+(?:number|no|id))?",
   aadhaar: "aadhaa?r(?:\\s+(?:number|no))?",
-  mobile: "mobile|phone|cell|whatsapp|number",
+  mobile: `mobile|phone|cell|${PHONE_APPS}|number`,
   email: "e-?mail|mail(?:\\s+id)?",
   ifsc: "ifsc(?:\\s+code)?",
   account: "(?:bank\\s+)?account|a/c|acct",

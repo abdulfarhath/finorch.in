@@ -1,28 +1,24 @@
 /**
- * D-core3-b5: direct search URLs filled by code. A site's search address is DATA (SEARCH_TEMPLATES, one row per host),
- * for example `https://www.youtube.com/results?search_query={session.q}`. The tag in it is a slot: code fills it with
+ * D-core3-b5: direct search URLs filled by code. A site's search address is DATA (its site note's `search`, one row per host,
+ * @orchesh/shared site-notes), for example `https://www.example-videos.test/results?q={session.q}`. The tag in it is a slot: code fills it with
  * the URL-encoded real value of the session tag the explorer named in its TYPE (R2: the AI names the tag, never the
  * value). The filled address leaves in memory only, in the `do` frame: it is never logged, saved or sent to the AI;
  * only the template and the tag name are.
  *
  * Pure parts only (checked here, tested in search-template.test.ts). The act is wired in the training loop.
  */
-import { sameSite } from "@orchesh/shared";
+import { sameSite, siteSearchRows } from "@orchesh/shared";
 
 export interface SearchTemplate { host: string; url: string }
 
-/** Real sites. Tests and benches pass their own rows (`extra`) for their test hosts. */
-export const SEARCH_TEMPLATES: readonly SearchTemplate[] = [
-  { host: "www.youtube.com", url: "https://www.youtube.com/results?search_query={session.q}" },
-  { host: "www.google.com", url: "https://www.google.com/search?q={session.q}" },
-  { host: "www.amazon.in", url: "https://www.amazon.in/s?k={session.q}" },
-];
+/** Real sites: the search rows of the site notes (D-sites, one file per site). Tests and benches pass their own rows (`extra`). */
+export const SEARCH_TEMPLATES: readonly SearchTemplate[] = siteSearchRows();
 
 /** The most the extension takes for an OPEN url (zRunAct.url); longer: code types the search instead. */
 export const MAX_URL = 500;
 const SLOT = /\{session\.[a-z][a-z0-9_]{0,39}\}/g;
 
-/** Bench / test seam (like setModelTransport): extra rows for test hosts. Real sites live in SEARCH_TEMPLATES. */
+/** Bench / test seam (like setModelTransport): extra rows for test hosts. Real sites live in their site notes. */
 let seam: readonly SearchTemplate[] = [];
 export function setSearchTemplates(rows: readonly SearchTemplate[]): void { seam = rows; }
 
