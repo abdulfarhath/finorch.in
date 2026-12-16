@@ -545,3 +545,40 @@ test("live run 12: link menus never crowd a page's data source out of the cap", 
   const small = scanStructure(body(`${menus.slice(0, menus.indexOf("</nav>") + 6)}${forecast}`), {});
   assert.deepEqual(small.sources.map((s) => s.kind), ["list", "table"]);
 });
+
+// ── Live run 13 (weather-hyderabad): the temperature stood alone ("77°") or beside capitalised page words ("Feels Like 77°") ──
+import { loneReadingOf } from "./tables.ts";
+
+/** weather.com/…/today/… as run 13 saw it, trimmed: the current conditions card and today's outlook. */
+const WEATHER = `
+<main><section><div><h1>Hyderabad Weather</h1><span>As of 10:39 am GMT+5:30</span></div>
+<div><span data-testid="TemperatureValue">77°</span><div>Mist</div></div>
+<div><span>Feels Like</span> <span>77°</span></div>
+<div><span>High <span>84°</span></span> | <span>Low <span>64°</span></span></div>
+<ol><li>Now</li></ol><div><span>79°</span></div>
+<div>Chance of Rain <span>0%</span></div></section>
+<section><h2>Today's Outlook</h2><p>Today's high temperature will be the same as yesterday's.</p></section>
+<div><a href="/u/asha">Asha Rao <span>3</span></a></div></main>`;
+
+test("live run 13: a reading with a unit is a fact, alone or beside capitalised page words; its value keeps the unit", () => {
+  assert.deepEqual(factOf("Feels Like 77°"), { label: "Feels Like", value: "77°" });
+  assert.deepEqual(factOf("Humidity 62%"), { label: "Humidity", value: "62%" });
+  assert.equal(factOf("Asha Rao 3"), undefined, "a capitalised name beside a plain count is still no fact");
+  assert.equal(factOf("Asha Rao ₹500"), undefined, "nor beside money");
+  assert.deepEqual(loneReadingOf("77°"), { label: "Reading shown alone (°)", value: "77°" });
+  assert.deepEqual(loneReadingOf("-3°C"), { label: "Reading shown alone (°)", value: "-3°C" });
+  assert.equal(loneReadingOf("77"), undefined, "a bare number has no unit");
+  assert.equal(loneReadingOf("₹500"), undefined);
+  const st = scanStructure(body(WEATHER), { url_path: "/weather/today/l/hyderabad" });
+  zPageStructure.parse(st);
+  const facts = st.sources.find((s) => s.kind === "fields" && s.headers.includes("Feels Like"));
+  assert.ok(facts, `a facts source: ${JSON.stringify(st.sources.map((s) => s.headers))}`);
+  assert.deepEqual(facts.headers, ["Reading shown alone (°)", "Feels Like", "High", "Low", "Reading shown alone (°) (2)", "Chance of Rain"]);
+  assert.equal(factOf("77° Mist"), undefined, "a capitalised word after the reading is no name for it");
+  const text = JSON.stringify(st);
+  for (const v of ["77°", "84°", "64°", "Asha"]) assert.ok(!text.includes(v), `${v} never reaches the AI's structure`);
+  const map = mk({ source: { kind: "fields", headers: facts.headers, index: facts.index }, columns: [col("Reading shown alone (°)", "temperature")] });
+  const r = readSource(body(WEATHER), map);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.rows, [["77°"]], "code reads the temperature with its unit");
+});

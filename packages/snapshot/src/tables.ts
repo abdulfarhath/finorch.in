@@ -550,9 +550,26 @@ export function factOf(text: string, button = false): { label: string; value: st
   if (words.length === 0 || words.length > FACT_WORDS_MAX || words.some((w) => /\d/.test(w))) return undefined;
   const label = words.join(" ");
   if (label.length > FACT_LABEL_MAX || valueLike(label)) return undefined;
-  if (!button && !words.every((w) => /^\p{Ll}/u.test(w))) return undefined; // page wording, never a name (see above)
+  // Live run 13 (weather-hyderabad): "Feels Like 77°", "High 84°" were never facts (capitalised), the run read the lead paragraph
+  // and the answer had no temperature. A reading with a measuring unit (°, °C, °F, %) is page wording, not a name with a badge.
+  const reading = UNIT_TOKEN.test(nums[0]!) && toks[toks.length - 1] === nums[0]; // the name first, then the reading ("High 84°")
+  if (!button && !reading && !words.every((w) => /^\p{Ll}/u.test(w))) return undefined; // page wording, never a name (see above)
   return { label, value: nums[0]! };
 }
+/** A count token with a measuring unit: degrees (°, °C, °F) or percent. Never a currency or a k / M count. */
+const UNIT_TOKEN = /^[+\-−]?\d[\d,.]*(?:°[CcFf]?|%)$/u;
+/**
+ * Live run 13 (weather-hyderabad): the page's main reading stands ALONE in its element ("77°", the big current temperature), with
+ * no words beside it. Such a lone reading with a unit is a fact too; its name is code's own words with the unit ("Reading shown
+ * alone (°)"), never page text, so no page word reaches the AI. Its value keeps the unit, so the answer does too.
+ */
+export const LONE_READING = "Reading shown alone";
+export function loneReadingOf(text: string): { label: string; value: string } | undefined {
+  const t = squash(text);
+  if (!UNIT_TOKEN.test(t)) return undefined;
+  return { label: `${LONE_READING} (${t.includes("%") ? "%" : "°"})`, value: t };
+}
+const LONE_MAX = 4;
 const FACT_BUTTON_ROLES = new Set(["button", "tab", "menuitem"]);
 const buttonish = (n: DomLike) => {
   const r = roleAttr(n);
@@ -575,13 +592,17 @@ function readFacts(root: DomLike, rd: Reader): Got | undefined {
     const table = inTable || isTableEl(n);
     const parts: string[] = [];
     const kids: string[] = [];
+    const from = found.length;
     for (const c of kidsOf(n)) {
       const t = walk(c, table);
       if (c.nodeType === TEXT) { if (h !== 2) parts.push(t); } else { parts.push(t); kids.push(squash(t)); }
     }
     const own = squash(parts.join(" ")).slice(0, 2 * FACT_TEXT_MAX);
     if (!table && found.length < FACTS_MAX && !kids.includes(own)) {
-      const f = factOf(own, buttonish(n));
+      const lone = found.filter((x) => x.label.startsWith(LONE_READING)).length;
+      const f = factOf(own, buttonish(n)) ?? (lone < LONE_MAX ? loneReadingOf(own) : undefined);
+      // A reading found alone just below ("High <span>84°</span>") is this named fact's value: kept once, under its name.
+      if (f && !f.label.startsWith(LONE_READING)) for (let i = found.length - 1; i >= from; i--) if (found[i]!.label.startsWith(LONE_READING) && found[i]!.value === f.value) found.splice(i, 1);
       if (f && !found.some((x) => x.label === f.label && x.value === f.value)) found.push(f);
     }
     return own;

@@ -159,3 +159,11 @@ test("W6: late start adds a problem with its own plain line", async () => {
   assert.deepEqual(lines(v.problems), ["The first pages could not be read again after the connection dropped; this file starts later."]);
   assert.deepEqual(validateRows([{ header: "A", field: "a", type: "text" }], [["x"]], { stop: "end" }).problems, []);
 });
+
+// Live run 13 (weather-hyderabad): a reading with a degree unit in a number column keeps its unit (the answer says "77°").
+test("validateRows: a degree reading in a number column is kept as shown, with no problem", () => {
+  const v = validateRows([{ header: "Reading shown alone (°)", field: "temperature", type: "number" }], [["77°"], ["-3 °C"]]);
+  assert.deepEqual(v.rows, [["77°"], ["-3 °C"]]);
+  assert.equal(v.summary.bad_cells, 0);
+  assert.deepEqual(validateRows([{ header: "x", field: "x", type: "number" }], [["77 apples"]]).summary.bad_cells, 1, "other words are still not a number");
+});

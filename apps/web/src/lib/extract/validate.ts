@@ -139,10 +139,14 @@ const BAD: Record<Exclude<ExtractColType, "text">, ProblemKind> = {
   number: "bad_number", money: "bad_number", percent: "bad_percent", date: "bad_date", id: "bad_id",
 };
 
+/** A number with a degree unit ("77°", "-3 °C", "98.6°F"): a reading whose unit is part of the answer. */
+const UNIT_READING = /^[+\-−]?\d[\d,.]*\s?°\s?[CcFf]?$/u;
+
 function parseCell(type: ExtractColType, s: string, order: DateOrder = "dmy"): Cell | undefined {
   switch (type) {
     case "text": return s;
-    case "number": case "money": return parseNumber(s);
+    // Live run 13 (weather-hyderabad): a reading with a measuring unit ("77°", "31 °C") is kept as shown, so the answer keeps the unit.
+    case "number": case "money": return parseNumber(s) ?? (UNIT_READING.test(s) ? s : undefined);
     case "percent": return parsePercent(s);
     case "date": return parseDate(s, order);
     case "id": return /\s/.test(s) ? undefined : s;
