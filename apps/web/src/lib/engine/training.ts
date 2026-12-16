@@ -96,7 +96,7 @@ import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, knownPageLook, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage, withAnswer } from "../brain/end-page";
-import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, textRows } from "./submit-answer";
+import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, resultLooksDone, textRows } from "./submit-answer";
 import { ORDER_VALUES_UNTYPED_NOTE, untypedOrderValues } from "./ask-order";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
@@ -2940,6 +2940,8 @@ async function gateChecked(l: Live, snap: Snapshot) {
       tr.tries = 0;
       tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
       tr.submitAnswered = answered ? { at: tr.steps.length, sig: snap.page_sig } : undefined;
+      // Live run 11 (demoqa): the plan's own look at that answer ("Check the result below the form") is what code just read.
+      if (answered && ls.plan) ls.planDone = resultLooksDone(ls.plan, ls.planDone ?? 0);
     });
     // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed). Owner 15 Dec:
     // a PAYMENT / DSC / EVC card reads "Done. I checked it on the page." only here, after the fresh look showed the step gone.

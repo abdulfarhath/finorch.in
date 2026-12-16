@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { fromDom, snapshot, toBudgetTable, type DomLike } from "@orchesh/snapshot";
-import { answeredLast, answeredOnPage, showsError, textRows } from "./submit-answer";
+import { answeredLast, answeredOnPage, showsError, textRows, looksAtResult, resultLooksDone } from "./submit-answer";
 import { finalIntent } from "./guard";
 
 const FORM = (emailClass: string, output: string) => `<form id="userForm">
@@ -46,4 +46,19 @@ test("live run 9: the answer stands only while it is the last step and the tab i
   assert.equal(answeredLast(undefined, 5, { page_sig: "abc" }), false);
   assert.match(finalIntent("fill the form and submit", false, false, true), /Code fact: the last step pressed Submit/);
   assert.doesNotMatch(finalIntent("fill the form and submit"), /Code fact/);
+});
+
+test("live run 11: the plan's own look at a same-page answer is ticked by code's reading; another act is not", () => {
+  for (const s of ["Check the result below the form", "check submitted result", "Confirm the message was sent", "Verify the output shows the details", "See the submitted details", "Make sure the form went through"]) {
+    assert.equal(looksAtResult(s), true, s);
+  }
+  for (const s of ["Open the Check Box page", "Check the Home box", "Read the order number in the result", "Press Submit", "Check the email field", "Tell me the result", "Type the name"]) {
+    assert.equal(looksAtResult(s), false, s);
+  }
+  const plan = ["Open the Text Box page", "Type the full name", "Press Submit", "Check the result below the form"];
+  assert.equal(resultLooksDone(plan, 3), 4, "the look after Submit is ticked");
+  assert.equal(resultLooksDone(plan, 4), 4);
+  assert.equal(resultLooksDone(plan, 2), 2, "an open act before it stops the tick");
+  assert.equal(resultLooksDone([...plan, "Open the Check Box page"], 3), 4, "an act after the look stays open");
+  assert.equal(resultLooksDone(undefined, 0), 0);
 });

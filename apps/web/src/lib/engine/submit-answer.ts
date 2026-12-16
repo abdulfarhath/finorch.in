@@ -39,3 +39,28 @@ export const SUBMIT_ANSWERED_FACT =
  */
 export const answeredLast = (a: { at: number; sig: string } | undefined, steps: number, snap: Pick<Snapshot, "page_sig"> | undefined): boolean =>
   !!a && a.at === steps && !!snap && snap.page_sig === a.sig;
+
+/**
+ * Live run 11 (demoqa-text-l1..l4, msg-send-l2, main acd0292): the plan the brain wrote ends with a look at the answer ("Press
+ * Submit", then "Check the result below the form"). Code read that answer on the same page, but no step ever ticks a look, so
+ * the plan stayed open, the plan-done look never ran and the final check (blind to the output box, no screenshot on a form
+ * page) refused the explorer's DONE three times even with code's fact: the user was handed "check submitted result".
+ *
+ * A plan item that only looks at the Submit's result (a look verb first and a result word, no other act) is what code's
+ * reading did. Returns the new tick: the open items from `done` on, while each is such a look. Another act ("Open the Check
+ * Box page", "Read the order number", "Check the Home box") stops it. Pure.
+ */
+const LOOK_FIRST = /^(?:check|verify|confirm|see|look|view|ensure|make sure|wait for)\b/i;
+const RESULT_WORD = /\b(?:result|results|output|response|submission|submitted|confirmation|success|successful|answer|shown|shows|appears?|below|sent|went through)\b/i;
+const OTHER_ACT = /\b(?:open|go|click|press|type|fill|enter|select|choose|search|upload|download|read|copy|note|tell|report|send|save|add|delete|remove|navigate|visit|tick|box|checkbox)\b/i;
+
+export const looksAtResult = (item: string): boolean => {
+  const s = item.replace(/\s+/g, " ").trim();
+  return LOOK_FIRST.test(s) && RESULT_WORD.test(s) && !OTHER_ACT.test(s.replace(LOOK_FIRST, ""));
+};
+
+export function resultLooksDone(plan: readonly string[] | undefined, done: number): number {
+  let n = Math.max(0, Math.min(done, plan?.length ?? 0));
+  while (plan && n < plan.length && looksAtResult(plan[n]!)) n++;
+  return n;
+}

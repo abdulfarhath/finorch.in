@@ -23,7 +23,7 @@ import type { World } from "../harness/world";
 const HOST = "demoqa.test";
 
 /** demoqa.com/text-box, trimmed from the live page: labels in their own column (no `for`), the output box filled by Submit. */
-const PAGE = (validate: boolean) => `<!doctype html><html><head><title>DEMOQA</title></head><body><div id="app">
+const PAGE = (validate: boolean, delay = 0) => `<!doctype html><html><head><title>DEMOQA</title></head><body><div id="app">
 <header><a href="https://demoqa.test"><img src="/images/Toolsqa.jpg" alt="Tools QA"></a></header>
 <div class="col-12 mt-4 col-md-3"><div class="left-pannel"><div class="header-text">Elements</div>
 <ul class="menu-list"><li class="btn btn-light active" id="item-0"><span class="text">Text Box</span></li><li class="btn btn-light" id="item-1"><span class="text">Check Box</span></li></ul></div></div>
@@ -39,6 +39,7 @@ const PAGE = (validate: boolean) => `<!doctype html><html><head><title>DEMOQA</t
 <div class="mt-2 justify-content-end row"><div class="text-right col-md-2 col-sm-12"><button id="submit" type="button" class="btn btn-primary" onclick="submitForm()">Submit</button></div></div>
 <div class="mt-4 row" id="output"></div></form></div></div>
 <footer><span>© 2013-2026 TOOLSQA.COM | ALL RIGHTS RESERVED.</span></footer></div>
+${delay ? `<div id="fixedban"><iframe title="3rd party ad content" src="about:blank" width="728" height="90"></iframe></div>` : ""}
 <script>
 function submitForm() {
   const g = (i) => document.getElementById(i).value;
@@ -54,8 +55,8 @@ function submitForm() {
   if (g('currentAddress')) box.appendChild(p('currentAddress', 'Current Address :' + g('currentAddress') + ' '));
   if (g('permanentAddress')) box.appendChild(p('permanentAddress', 'Permananet Address :' + g('permanentAddress')));
   const out = document.getElementById('output');
-  out.innerHTML = '';
-  out.appendChild(box);
+  const show = () => { out.innerHTML = ''; out.appendChild(box); };
+  if (${delay}) setTimeout(show, ${delay}); else show();
 }
 </script></body></html>`;
 
@@ -111,9 +112,9 @@ const row = (order: string, explore: (v: ExplorerView) => ExploreAnswer, plan = 
   },
 });
 
-async function setUp(w: World, validate = false): Promise<void> {
+async function setUp(w: World, validate = false, delay = 0): Promise<void> {
   shippedStopList();
-  w.browser.serve(HOST, () => ({ html: PAGE(validate) }));
+  w.browser.serve(HOST, () => ({ html: PAGE(validate, delay) }));
   await w.db.owner.insert(rules).values({ userId: w.user.id, domain: HOST, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() }).onConflictDoNothing();
 }
 
@@ -252,4 +253,56 @@ scenario("demoqa9:msg-send-l3-an-ask-for-a-name-the-order-gives-goes-back-once-a
     assert.equal(run.status, "waiting_human", `stopped at the draft card: ${said}`);
     assert.ok(cards.some((c) => c.t === "your_turn" || c.t === "ready_to_submit"), `a draft card: ${said}`);
   }
+});
+
+// ── Live run 11 (main acd0292, which held the rows above): code read the answer ("Submit answered on the same page (4 new
+// text row(s), no error)") and the explorer said DONE at once, but the brain's plan ended with a look at the answer ("Check the
+// result below the form", 6 of 7 ticked on the panel). No step ever ticks a look, so the plan stayed open: no plan-done look,
+// and the final check ran. Live, that check refused even with code's fact ("The step says output text appeared, but the page
+// shows only the filled form") 3 times, and the user was handed "check submitted result". demoqa's ad frame is in the page and
+// the output box comes a moment after the press here, as a slow page would write it.
+
+const LIVE_PLAN = ["Open the Text Box page", "Type the full name", "Type the email", "Type the current address", "Type the permanent address", "Press Submit", "Check the result below the form"];
+
+/** The final check as live run 11 met it: it never trusts the hidden output box, with or without code's fact. */
+const refusingCheck = () => ({ happened: "no", reason: "The fields are still filled, but no output section shows the submitted details below the Submit button." });
+
+const liveRow = (order: string, explore: (v: ExplorerView) => ExploreAnswer, plan: string[]): ScenarioOptions => {
+  const r = row(order, explore, plan);
+  return { ...r, world: { ...r.world, model: { ...r.world!.model, effect_check: refusingCheck } } };
+};
+
+for (const [name, delay] of [["at-once", 0], ["after-a-delay-with-an-ad-frame", 600]] as const) {
+  scenario(`demoqa11:text-l1-plan-ends-with-a-look-at-the-result-${name}-ends-done`, liveRow(L1, liveLike({
+    "full name": "session.full_name", email: "session.email", "current address": "session.current_address", "permanent address": "session.permanent_address",
+  }, "done"), LIVE_PLAN), async (w) => {
+    await setUp(w, false, delay);
+    await w.human.say(L1);
+    await w.idle();
+    await endsDone(w);
+    assert.match(outputBox(w), /Name:Test User.*Email:test\.user@example\.com/s, "the output box shows the name and the email");
+    assert.equal(w.model.byTool("effect_check").filter((r) => /The whole task is finished/.test(r.text)).length, 0, "no blind final check: code read the answer the plan's last item looks at");
+  });
+}
+
+const MSG_L2_PLAN = ["Open the text box page", "Type Asha Rao in Full Name", "Type the email", "Type the message in Current Address", "Press Submit", "Confirm the message was sent"];
+
+scenario("demoqa11:msg-send-l2-plan-ends-with-a-confirm-ends-done", liveRow(MSG_L1, liveLike({ "full name": "session.full_name", email: "session.email", "current address": "session.current_address" }, "done"), MSG_L2_PLAN), async (w) => {
+  await setUp(w, false, 600);
+  await w.human.say(MSG_L1);
+  await w.idle();
+  await endsDone(w);
+  assert.match(outputBox(w), /Current Address :hi Asha, meeting at 5/);
+});
+
+scenario("demoqa11:a-later-act-after-the-submit-keeps-the-plan-open", liveRow(L1, liveLike({ "full name": "session.full_name", email: "session.email" }, "done"),
+  ["Open the text box page", "Type the name and the email", "Press Submit", "Open the Check Box page"]), async (w) => {
+  // An act after the Submit ("Open the Check Box page") is no look at its answer: code never ticks it, and the explorer's early
+  // DONE goes to the final check (which refuses here), never a false done.
+  await setUp(w);
+  await w.human.say(L1);
+  await w.idle();
+  const run = (await lastRun(w))!;
+  assert.notEqual(run.status, "done", "no done while the plan still has an act after the Submit");
+  assert.ok(w.model.byTool("effect_check").some((r) => /The whole task is finished/.test(r.text)), "the explorer's DONE went to the final check");
 });
