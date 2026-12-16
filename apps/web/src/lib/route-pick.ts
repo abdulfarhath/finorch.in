@@ -26,6 +26,22 @@ const learnStart = (taskText: string, agentId?: string | null, startUrl?: string
   learn: { taskText: clip(taskText, 200), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) },
 });
 
+/** A value tag of the user's (masked) order: a kept value's name or the kind of a hidden one ("[session.email]", "[hidden email]"). */
+const VALUE_TAG = /\[(?:session\.[a-z0-9_]+|hidden [a-z][a-z ]{0,30})\]/g;
+
+/**
+ * Live run 8 (demoqa-text-l3): the router's own task words ("fill Full Name "Test User" and the given email") dropped the
+ * order's "[hidden email]", so the run did not know the order named an email and typed the PROFILE's (demoqa refused it).
+ * Every value tag of the order that the task words lost is put back after them (names and kinds only, never a value), so
+ * the run reads what the order gave or hid. The task words are cut first so the tags always fit in `max`.
+ */
+export function withOrderTags(task: string, order: string, max = 200): string {
+  const lost = [...new Set(order.match(VALUE_TAG) ?? [])].filter((t) => !task.includes(t));
+  if (!lost.length) return clip(task, max);
+  const tail = ` (the order gives ${lost.join(", ")})`;
+  return `${clip(task, Math.max(20, max - tail.length))}${tail}`;
+}
+
 const runnable = (cat: RouteCatalog, id: string) => cat.subagents.some((s) => s.id === id) && cat.versions.has(id);
 const runOf = (cat: RouteCatalog, subagentId: string): RoutePick =>
   ({ run: { subagentId, agentId: cat.subagents.find((s) => s.id === subagentId)!.agentId } });
@@ -53,7 +69,7 @@ const CODE_ONLY = ["known", "pick", "otherChat", "doneAsk", "buttons", "list", "
 export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unknown }, order: string, agentId?: string | null): RoutePick {
   const known = (id: string | undefined) => (id && cat.agents.some((a) => a.id === id) ? id : undefined);
   const d = (c.data ?? {}) as { taskText?: string; agentId?: string; subagentId?: string; startUrl?: string; options?: { subagentId: string }[] };
-  const task = d.taskText || order;
+  const task = d.taskText ? withOrderTags(d.taskText, order) : order;
   if (c.t === "agent_suggest") {
     return d.subagentId && runnable(cat, d.subagentId) ? runOf(cat, d.subagentId) : learnStart(task, known(d.agentId) ?? agentId);
   }

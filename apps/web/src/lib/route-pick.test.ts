@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiPick, keywordPick, REMOVED_KINDS, type RouteCatalog, type RoutePick } from "./route-pick";
+import { aiPick, keywordPick, REMOVED_KINDS, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
 
 const A1 = "11111111-1111-4111-8111-111111111111";
 const S1 = "33333333-3333-4333-8333-333333333333";
@@ -80,4 +80,21 @@ test("M8 F3: an AI text card never carries the code-only \"Continue anyway?\" bu
   const card = { t: "text", v: 1, data: { markdown: "hi", doneAsk: { runId: "x" } } };
   const p = aiPick(cat, card, "hello") as { card: { data: Record<string, unknown> } };
   assert.equal("doneAsk" in p.card.data, false);
+});
+
+// Live run 8 (demoqa-text-l3): the router's task words dropped the order's "[hidden email]"; the run then typed the
+// PROFILE's email. Code puts every value tag of the order the words lost back after them (names and kinds only).
+test("D-order8: the router's task words keep the order's value tags", () => {
+  const order = "demoqa textbox Test User [hidden email] submit";
+  const lost = aiPick(cat, { t: "teach", v: 1, data: { taskText: 'On DemoQA Text Box, fill Full Name "Test User" and the given email, then click Submit' } }, order) as { learn: { taskText: string } };
+  assert.equal(lost.learn.taskText, 'On DemoQA Text Box, fill Full Name "Test User" and the given email, then click Submit (the order gives [hidden email])');
+  const kept = aiPick(cat, { t: "teach", v: 1, data: { taskText: 'send "hi" to Asha Rao [session.email]' } }, "send hi to asha rao [session.email]") as { learn: { taskText: string } };
+  assert.equal(kept.learn.taskText, 'send "hi" to Asha Rao [session.email]', "a tag the words keep is not repeated");
+  assert.equal(withOrderTags("open the form", "fill [session.full_name] and [session.email] and [session.email]"), "open the form (the order gives [session.full_name], [session.email])");
+  assert.equal(withOrderTags("pay pf", "pay pf"), "pay pf", "no tag, no change");
+  // A long task is cut so the tags always fit.
+  const long = withOrderTags("x".repeat(400), "a [hidden email] b");
+  assert.ok(long.length <= 200 && long.endsWith("(the order gives [hidden email])"), long);
+  // No value can ride along: only tag shapes are copied.
+  assert.equal(withOrderTags("go", "to [hidden email] see a@b.in [session.x_y] [not a tag]"), "go (the order gives [hidden email], [session.x_y])");
 });
