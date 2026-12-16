@@ -12,7 +12,8 @@ export interface DomLike {
   childNodes: ArrayLike<DomLike>;
   shadowRoot?: { childNodes: ArrayLike<DomLike> } | null;
   getAttribute?(name: string): string | null;
-  ownerDocument?: { getElementById(id: string): DomLike | null } | null;
+  /** `title`: the document's <title> (live run 8: the extraction reader's "Page title" source). */
+  ownerDocument?: { getElementById(id: string): DomLike | null; title?: string } | null;
   labels?: ArrayLike<DomLike> | null;
   value?: string;
   type?: string;

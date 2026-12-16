@@ -447,3 +447,37 @@ test("D-pop7d: a numbered list says so (markup only); the map of that list reads
   const r = readSource(body(WIKTIONARY), mk({ source: { kind: "list", headers: ["#1"], index: noun.index }, columns: [col("#1", "meaning")] }));
   assert.match(String(r.rows[0]?.[0] ?? ""), /^An unsought, unintended.*fortunate.*accident/);
 });
+
+// Live run 8 (docs-three-pages L1): nodejs.org/docs/latest/api/fs.html (markup trimmed from the live page; the TOC list is
+// repeated to the live page's size, ~500 lists). The page's title is in <title> and an h2; the one h1 is the site name. No
+// source held a title and the 30-source cap was full before facts and lead were added: EXTRACT "read the first page title"
+// failed 3 times. The <title> is now a "Page title" fields source, and facts, lead and title keep their room under the cap.
+const NODE_TOC = `<ul>
+<li><a href=fs.html#promise-example>Promise example</a></li>
+<li><a href=fs.html#callback-example>Callback example</a></li>
+<li><a href=fs.html#synchronous-example>Synchronous example</a></li>
+</ul>`;
+const NODE_FS = `<!doctype html><html><head><title>File system | Node.js v26.15.0 Documentation</title></head><body>
+<div id=column2 class=interior><ul><li><a class=nav-fs href=fs.html>File system</a></li><li><a class=nav-path href=path.html>Path</a></li><li><a class=nav-url href=url.html>URL</a></li></ul></div>
+<div id=column1 data-id=fs class=interior><header class=header><div class=header-container><h1>Node.js v26.15.0 documentation</h1></div></header>
+<div id=apicontent>${NODE_TOC.repeat(40)}
+<section><h2>File system<span><a id=fs_file_system></a></span><span><a class=mark id=file-system href=#file-system>#</a></span></h2><div class=api_metadata><span><b>Source Code: </b><a href=https://github.com/nodejs/node/blob/main/lib/fs.js>lib/fs.js</a></span></div><div class="api_stability api_stability_2"><p><a href=documentation.html#stability-index>Stability: 2</a> - Stable</div><p>The <code>node:fs</code> module enables interacting with the file system in a
+way modeled on standard POSIX functions.</section></div></div></body></html>`;
+
+test("run 8: a page's <title> is a 'Page title' fields source that survives the source cap; its text is never in the structure", () => {
+  const doc = new JSDOM(NODE_FS).window.document.body as unknown as DomLike;
+  const st = scanStructure(doc, { url_path: "/docs/latest/api/fs.html" });
+  zPageStructure.parse(st);
+  assert.equal(st.sources.length, 30, "the cap still holds");
+  const title = st.sources.find((s) => s.headers.length === 1 && s.headers[0] === "Page title");
+  assert.ok(title, JSON.stringify(st.sources.map((s) => s.headers)));
+  assert.equal(title.kind, "fields");
+  assert.ok(st.sources.some((s) => s.headers.includes("Lead paragraph")), "the lead keeps its room too");
+  assert.ok(!JSON.stringify(st).includes("File system |"), "no title text in the structure");
+  const r = readSource(doc, mk({ source: { kind: "fields", headers: ["Page title"], index: title.index }, columns: [col("Page title", "title")] }));
+  zReadResult.parse(r);
+  assert.ok(r.ok);
+  assert.equal(r.rows[0]![0], "File system | Node.js v26.15.0 Documentation");
+  const none = scanStructure(body(`<p>no title here</p>`));
+  assert.ok(!none.sources.some((s) => s.headers.includes("Page title")), "an empty <title> is no source");
+});

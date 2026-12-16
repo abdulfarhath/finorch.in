@@ -546,12 +546,30 @@ function readLead(root: DomLike, rd: Reader): (Got & { caption?: string; el: Dom
   return { kind: "fields", headers: [LEAD_HEADER], rows: [[clipTo(found.text, EXTRACT_LIMITS.cell)]], rowCount: 1, cut: false, data: [], el: found.el, ...(caption ? { caption } : {}) };
 }
 
-/** Every source of the page in page order (internal: carries the cell texts). The page's facts come last (readFacts). */
+// ---------- page title (live run 8) ----------
+// docs-three-pages: "open the File system page, then Path, then URL, and tell me the title of each". nodejs.org's api pages
+// hold ~500 lists and tables and the site name in their one h1 ("Node.js v26.15.0 documentation"); the page's own title is
+// an h2. No source held a title, and the 30-source cap was full before facts and lead were added, so EXTRACT "read the first
+// page title" failed 3 times and the run handed the user the step. The document's <title> is now one more `fields` source,
+// with our fixed header (never page text, R3); the title itself is read by code and shown on the owner's card only (R2).
+export const TITLE_HEADER = "Page title";
+function readTitle(root: DomLike): Got | undefined {
+  const t = squash(root.ownerDocument?.title ?? "");
+  if (!t) return undefined;
+  return { kind: "fields", headers: [TITLE_HEADER], rows: [[clipTo(t, EXTRACT_LIMITS.cell)]], rowCount: 1, cut: false, data: [] };
+}
+
+/** Every source of the page in page order (internal: carries the cell texts). The page's facts, lead paragraph and title come
+ *  last, and keep their room under the source cap (live run 8: on a page of 500 lists they were cut). */
 function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const rd = makeReader(opts);
   const out: Raw[] = [];
+  const facts = readFacts(root, rd);
+  const lead = readLead(root, rd);
+  const title = readTitle(root);
+  const room = EXTRACT_LIMITS.sources - [facts, lead, title].filter(Boolean).length;
   const visit = (n: DomLike) => {
-    if (!isEl(n) || out.length >= EXTRACT_LIMITS.sources) return;
+    if (!isEl(n) || out.length >= room) return;
     const tag = tagOf(n);
     if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
     let got: Got | undefined;
@@ -565,14 +583,9 @@ function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
     for (const c of kidsOf(n)) visit(c);
   };
   visit(root);
-  if (out.length < EXTRACT_LIMITS.sources) {
-    const facts = readFacts(root, rd);
-    if (facts) out.push({ ...facts, index: out.length, el: root });
-  }
-  if (out.length < EXTRACT_LIMITS.sources) {
-    const lead = readLead(root, rd);
-    if (lead) out.push({ ...lead, index: out.length });
-  }
+  if (facts) out.push({ ...facts, index: out.length, el: root });
+  if (lead) out.push({ ...lead, index: out.length });
+  if (title) out.push({ ...title, index: out.length, el: root });
   return out;
 }
 
