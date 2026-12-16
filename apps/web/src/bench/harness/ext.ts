@@ -32,11 +32,13 @@ import { approvedClick, execAct, expectCheck, look, secretFill, type BenchFile, 
 import type { Check } from "@orchesh/shared";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 import { landedThenLeft } from "../../../../extension/src/act-reply";
+import { dialogDecision, dialogNote, MAX_DIALOGS } from "../../../../extension/src/site-dialog";
+import type { SiteDialog, SiteDialogKind } from "@orchesh/shared";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
   "gate", "human_step", "paused", "invalid_act", "open_bad_url", "open_not_allowed", "no_page", "stale_target", "no_match", "no_effect", "not_typed",
-  "tab_gone", "file_unavailable", "snapshot_failed",
+  "tab_gone", "file_unavailable", "snapshot_failed", "dialog",
 ] as const;
 
 export type ExtStartMsg = {
@@ -434,10 +436,11 @@ export class FakeExtension {
         const kind = f.login === true ? "LOGIN" : "SUBMIT";
         if (this.gate !== kind || !t) return this.send({ t: "approved", ok: false, failure: this.gate !== kind ? "no_gate" : "no_page" });
         const started = tick();
+        this.watchBoxes(t, true); // D-dialog1: the approved press's box is covered by the user's Yes
         const r = await approvedClick(t, f.target as ApproveTarget, f.page_sig, f.login === true);
         this.acts.push({ runId, tabId: t.id, url: t.url, op: "APPROVED_CLICK", label: f.target.label, role: f.target.role, reply: r.ok ? "ok" : r.failure, at: started });
-        if (!r.ok) return this.send({ t: "approved", ok: false, failure: r.failure });
-        this.send({ t: "approved", ok: true });
+        if (!r.ok) return this.send({ t: "approved", ok: false, failure: r.failure, ...this.takeBoxes() });
+        this.send({ t: "approved", ok: true, ...this.takeBoxes() });
         return this.continueGate(true);
       }
       case "secret_fill": {
@@ -506,6 +509,42 @@ export class FakeExtension {
     if (!t || !URL.canParse(t.url)) return undefined;
     const host = new URL(t.url).hostname;
     return (await this.allowed()).includes(host) ? undefined : host;
+  }
+
+  /** D-dialog1: the site boxes this act opened (the worker's site-dialog.ts decision, on the jsdom page). */
+  private boxes: SiteDialog[] = [];
+  /** D-dialog1: a prompt was left for the user during this act (the real page would be frozen: no snapshot). */
+  private boxPrompt = false;
+  /** Every box the fake saw, with its verdict (for the bench's checks; never the message). */
+  readonly boxLog: { kind: string; verdict: string }[] = [];
+
+  /**
+   * D-dialog1: background.ts + site-dialog.ts on a jsdom page. jsdom has no native boxes, so window.alert / confirm /
+   * prompt are replaced for this act: the REAL `dialogDecision` decides (run tab, held, time since the act); OK on
+   * accept (confirm returns true), a prompt is left for the user (the act answers `dialog`), anything else is the box
+   * nobody pressed (confirm false). `approving` = the approved click (the user's Yes covers its box).
+   */
+  private watchBoxes(tab: Tab, approving: boolean): void {
+    const at = Date.now();
+    this.boxes = [];
+    this.boxPrompt = false;
+    const w = tab.window as unknown as Record<string, unknown>;
+    const box = (kind: SiteDialogKind) => (message?: unknown) => {
+      const v = dialogDecision({ kind, runTab: true, held: approving || this.held() !== undefined, approving, sinceActMs: Date.now() - at });
+      this.boxLog.push({ kind, verdict: v });
+      if (v !== "leave" && this.boxes.length < MAX_DIALOGS) this.boxes.push(dialogNote(kind, message, v === "accept" ? "finorca" : "user"));
+      if (v === "user") this.boxPrompt = true;
+      if (kind === "confirm") return v === "accept";
+      return kind === "prompt" ? null : undefined;
+    };
+    w.alert = box("alert");
+    w.confirm = box("confirm");
+    w.prompt = box("prompt");
+  }
+  private takeBoxes(): { dialogs?: SiteDialog[] } {
+    const b = this.boxes;
+    this.boxes = [];
+    return b.length ? { dialogs: b } : {};
   }
 
   private held(): string | undefined {
@@ -598,6 +637,7 @@ export class FakeExtension {
         // A tab closed under the act (the world closing while a late job runs): the real worker answers no_page, never throws.
         // The page navigated under the act (jsdom closed the old window: its methods throw): nothing was typed there.
         const dom0 = tab.dom;
+        if (act.op === "CLICK" || (act.op === "TYPE" && act.submit)) this.watchBoxes(tab, false); // D-dialog1
         const r = await execAct(tab, at, act, value, file).catch((e: unknown) => {
           if (tab!.closed || windowGone(tab!)) return { reply: { ok: false as const, failure: "no_page" }, el: undefined };
           if (tab!.dom !== dom0) return { reply: { ok: false as const, failure: "stale_target" }, el: undefined };
@@ -608,6 +648,12 @@ export class FakeExtension {
         if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);
         acted = r.el;
         failure = r.reply.ok ? undefined : r.reply.failure;
+        // D-dialog1: a prompt left for the user freezes the real page: `dialog`, no snapshot (background.ts runDo).
+        if (this.boxPrompt) {
+          this.boxPrompt = false;
+          this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: "dialog", at: started });
+          return this.send({ t: "result", ok: false, failure: "dialog", ...this.takeBoxes() });
+        }
         if (this.replyLostOnLeave && tab!.url !== at.url) {
           this.lostReplies++;
           const closed = new Error("A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received");
@@ -629,7 +675,8 @@ export class FakeExtension {
     const check = expectCheck(before, after, acted, act.target_id);
     this.patchCheck?.(check, acted);
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
-    this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
+    const dl = this.takeBoxes(); // D-dialog1
+    this.send(failure ? { t: "result", ok: false, failure, check, ms, ...dl } : { t: "result", ok: true, check, ms, ...dl });
     await this.afterSnapshot(tab, after);
   }
 
