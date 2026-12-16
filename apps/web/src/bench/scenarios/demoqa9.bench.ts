@@ -448,3 +448,15 @@ scenario("r14:an-order-message-never-typed-is-never-done", {
   assert.match(notes, /the order's words to send \(session\.message\) were never typed/, "the explorer is told why");
   await leave(w, run as never);
 });
+
+// Live run 13 (demoqa-text-l3, build ad43b82: 287d8ec in, ecfea58 not): code read demoqa's answer, but the brain's plan ended with
+// "Read the result below the form" (seen on the run card), the refusing final check said no 3 times, and the user was handed
+// "confirm form submitted". ecfea58 (READ_RESULT) ticks that look: this row is the live plan word for word.
+scenario("r14:text-l3-live-plan-ends-with-read-the-result-below-the-form-ends-done", liveRow(L3, liveLike({ "full name": "session.full_name", email: "session.email" }, "done"),
+  ["Open the Text Box page on demoqa", "Type the full name", "Type your email", "Press Submit", "Read the result below the form"]), async (w) => {
+  await setUp(w);
+  await w.human.say(L3);
+  await w.idle();
+  await endsDone(w);
+  assert.match(outputBox(w), /Name:Test User.*Email:test\.user@example\.com/s, "the output box shows the name and the email");
+});
