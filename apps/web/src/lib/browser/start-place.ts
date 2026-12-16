@@ -7,7 +7,7 @@
  * prices that place (the card's numbers come from the same `holdQuote`).
  */
 import {
-  and, desc, dropHoldOf, eq, extensionSessions, gt, holdStartAt, holdWaitsSince, isNotNull, isNull, loadVerifiedSkill, setHoldPlan, skills, takeHeldStartAt,
+  and, desc, dropHoldOf, eq, extensionSessions, holdStartAt, holdWaitsSince, isNotNull, isNull, loadVerifiedSkill, setHoldPlan, skills, takeHeldStartAt,
   uuidv7, type Tx,
 } from "@orchesh/db";
 import {
@@ -21,17 +21,20 @@ import { balance } from "../credits/ledger";
 import { loadPriceBook } from "../credits/estimate";
 import { liveMode } from "./live";
 import { taskSettingsOf } from "./task-settings";
+import { chromeConnected, openDevicesOf } from "../ws/presence";
 
-/** The user's own Chrome counts as connected when its paired extension was seen this lately (it drops itself after 30 idle min, A-28). */
-// shortcut: "connected" is a paired device of the user's own seen in the last 30 min, not a live socket check (a Chrome closed a minute ago still counts) — upgrade: ask the extension registry for an open socket of the user
-export const EXTENSION_SEEN_MS = 30 * 60_000;
+export { EXTENSION_SEEN_MS } from "../ws/presence";
 
-/** A paired extension of the user's own (not a live browser's run-bound device), seen lately. */
-export async function extensionConnected(tx: Tx, userId: string, now = new Date()): Promise<boolean> {
-  const [d] = await tx.select({ id: extensionSessions.id }).from(extensionSessions)
-    .where(and(eq(extensionSessions.userId, userId), eq(extensionSessions.status, "active"), isNull(extensionSessions.runId),
-      gt(extensionSessions.lastSeen, new Date(now.getTime() - EXTENSION_SEEN_MS)))).limit(1);
-  return !!d;
+/**
+ * D-startcard6: a paired extension of the user's own (not a live browser's run-bound device) is connected: its run socket is
+ * up (in this process, or `open` and fresh on its row), else it was seen in the last 30 min and its last socket did not drop
+ * since (lib/ws/presence.ts `chromeConnected`).
+ */
+export async function extensionConnected(tx: Tx, userId: string, now = new Date(), openHere: ReadonlySet<string> = openDevicesOf(userId)): Promise<boolean> {
+  const rows = await tx.select({ id: extensionSessions.id, lastSeen: extensionSessions.lastSeen, socketState: extensionSessions.socketState, socketAt: extensionSessions.socketAt })
+    .from(extensionSessions)
+    .where(and(eq(extensionSessions.userId, userId), eq(extensionSessions.status, "active"), isNull(extensionSessions.runId)));
+  return chromeConnected(rows, openHere, now);
 }
 
 /** A saved skill whose live steps sign with the DSC token (a recipe gate step, or gates.json). A skill that does not verify: false. */

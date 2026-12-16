@@ -52,6 +52,7 @@ import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
 import { dropExtractWaits, extractReplied, setExtractSender } from "./extract-port";
 import { afterFrame, beforeAct, noteAiCall, noteStatus } from "./act-guard"; // its own status listener is registered on import, before the loops'
+import { PRESENCE_BEAT_MS, presenceBeat, socketClosed, socketOpened } from "./presence";
 
 import { onModelCall } from "@orchesh/ai-proxy";
 
@@ -405,9 +406,12 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
     prev.ws.close(CLOSE.done, "replaced");
   }
   state.conns.set(c.runId, c);
+  // D-startcard6: the device's socket is up (the start card's "Your Chrome is connected", any process).
+  call(c.runId, () => socketOpened(dbFor("JOBS_DATABASE_URL"), c.deviceId, c.userId));
   ws.on("message", (data, isBinary) => receive(c, data, isBinary));
   ws.on("error", () => ws.terminate());
-  ws.on("close", () => {
+  ws.on("close", (code?: number) => {
+    call(c.runId, () => socketClosed(dbFor("JOBS_DATABASE_URL"), c.deviceId, code)); // clean (1000, 4xxx) or dropped
     if (state.conns.get(c.runId) !== c) return; // replaced: the new socket keeps the lock
     dropExtractWaits(c.runId); // feature #7: an extraction waiting on this socket ends now
     state.conns.delete(c.runId);
@@ -482,6 +486,8 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
   onRunStatus(extendEndHook); // EXT: an extend run that is done gets its end card (lib/extend-end.ts)
   later("extend end cards catch-up", catchUpExtendCards); // EXT: cards a restart lost
   onModelCall(noteAiCall); // never-stuck: a model call of a run is work (the watchdog's silence clock)
+  // D-startcard6: the devices with a socket up here are still there (their rows stay `open` and fresh for other processes).
+  setInterval(() => void presenceBeat(dbFor("JOBS_DATABASE_URL")).catch(() => undefined), PRESENCE_BEAT_MS).unref();
   onRunStatus((runId, status) => {
     if (isTerminal(status)) {
       closeRun(runId, CLOSE.done);

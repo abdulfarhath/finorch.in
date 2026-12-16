@@ -316,6 +316,13 @@
       "when": 1799000000000,
       "tag": "0049_browser_task_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1799100000000,
+      "tag": "0050_extension_socket_state",
+      "breakpoints": true
     }
   ]
 }

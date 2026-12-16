@@ -58,6 +58,16 @@ test("0049 (D-cloudrun11): a task's owner process and its heartbeat; open tasks 
   assert.ok(journal.entries.some((e) => e.tag === "0049_browser_task_owner"));
 });
 
+test("0050 (D-startcard6): an extension device's last socket state (open, closed, dropped) and when", () => {
+  const sql = mig("0050_extension_socket_state.sql");
+  assert.match(sql, /ALTER TABLE "extension_sessions" ADD COLUMN "socket_state" text;/);
+  assert.match(sql, /ALTER TABLE "extension_sessions" ADD COLUMN "socket_at" timestamp with time zone;/);
+  assert.match(sql, /CHECK \("socket_state" IS NULL OR "socket_state" IN \('open', 'closed', 'dropped'\)\)/);
+  assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
+  const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
+  assert.ok(journal.entries.some((e) => e.tag === "0050_extension_socket_state"));
+});
+
 // shortcut: the single-use rules are checked on a pg-proxy fake that applies the WHERE of each UPDATE, not on a real Postgres — upgrade: run against a throwaway migrated database as the app role
 type Row = Record<string, unknown>;
 function fakeDb() {

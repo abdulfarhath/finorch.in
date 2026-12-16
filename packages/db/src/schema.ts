@@ -494,6 +494,9 @@ export const extensionSessions = pgTable("extension_sessions", {
   tokenHash: text("token_hash").notNull().unique(), // sha256 hex of the opaque device token; the token itself is never stored
   /** D-cloudrun1 (0044, G6): the live browser's device is bound to ONE run (token route refuses others); revoked at its end. Null = the user's own extension. */
   runId: uuid("run_id").references((): AnyPgColumn => runs.id, { onDelete: "cascade" }),
+  /** D-startcard6 (0050): the device's last run socket as the gateway saw it (open: up, refreshed every 30 s; closed: cleanly; dropped: went away). */
+  socketState: text("socket_state").$type<"open" | "closed" | "dropped">(),
+  socketAt: ts("socket_at"),
 });
 
 /** One-time pairing codes (Settings → Devices → Pair). Only the sha256 of the code is stored. */
