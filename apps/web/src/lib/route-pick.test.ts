@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiPick, keywordPick, REMOVED_KINDS, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
+import { aiPick, keywordPick, REMOVED_KINDS, siteInOwnWords, withOrderTags, type RouteCatalog, type RoutePick } from "./route-pick";
 
 const A1 = "11111111-1111-4111-8111-111111111111";
 const S1 = "33333333-3333-4333-8333-333333333333";
@@ -55,7 +55,7 @@ test("loop 9.5: an order with no saved subagent is a learning start, never a tea
   for (const o of orders) assert.notEqual(kindOf(keywordPick(cat, o)), "teach", o);
   assert.deepEqual(keywordPick(cat, "company registration for abc traders"),
     { learn: { taskText: "company registration for abc traders", agentId: A1 } });
-  const t = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: A1, startUrl: "https://example.com/" } }, "order");
+  const t = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: A1, startUrl: "https://example.com/" } }, "pay pf on example.com");
   assert.deepEqual(t, { learn: { taskText: "pay pf", agentId: A1, startUrl: "https://example.com/" } });
   const unknownAgent = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: S1 } }, "order");
   assert.deepEqual(unknownAgent, { learn: { taskText: "pay pf" } });
@@ -97,4 +97,20 @@ test("D-order8: the router's task words keep the order's value tags", () => {
   assert.ok(long.length <= 200 && long.endsWith("(the order gives [hidden email])"), long);
   // No value can ride along: only tag shapes are copied.
   assert.equal(withOrderTags("go", "to [hidden email] see a@b.in [session.x_y] [not a tag]"), "go (the order gives [hidden email], [session.x_y])");
+});
+
+test("live run 10 wiki-open-l4: a site the router adds is kept only when the user's own words name it", () => {
+  // The router read the user's saved YouTube skill and reworded "charminar ka page kholo" as a channel page on YouTube.
+  const own = "charminar ka page kholo";
+  const yt = aiPick(cat, { t: "teach", v: 1, data: { taskText: "Open the Charminar channel page", startUrl: "https://www.youtube.com/" } }, own);
+  assert.ok("learn" in yt);
+  assert.equal(yt.learn.startUrl, undefined, "no site the order did not name");
+  // A site the order names stays (by name label or address).
+  const wiki = aiPick(cat, { t: "teach", v: 1, data: { taskText: "Open the Charminar article", startUrl: "https://en.wikipedia.org/" } }, "charminar wikipedia pe kholo");
+  assert.ok("learn" in wiki && wiki.learn.startUrl === "https://en.wikipedia.org/");
+  assert.equal(siteInOwnWords("https://www.youtube.com/", "open the t-series channel on youtube"), true);
+  assert.equal(siteInOwnWords("https://github.com/", "see github.com/react/react stars"), true);
+  assert.equal(siteInOwnWords("https://www.youtube.com/", own), false);
+  assert.equal(siteInOwnWords("https://en.wikipedia.org/", "open the page in english"), false, "a language prefix or suffix is no site name");
+  assert.equal(siteInOwnWords(undefined, own), false);
 });

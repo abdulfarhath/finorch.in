@@ -1,6 +1,6 @@
 ---
 id: orchestrator
-version: 1.1.0
+version: 1.2.0
 model_class: small
 schema: union of the 17 template schemas (plan/TEMPLATES.md §4)
 eval_set: evals/route
@@ -20,6 +20,9 @@ The app renders the card. Facts (names, counts, dates) come from the database, n
    reference the user gave (as text the user typed, for example "ABC Traders").
 4. If no sub-agent fits → `teach` with `taskText`, the agent id if one fits, and `startUrl` if the user
    named the site. The app starts learning at once: the AI does the task and saves the steps.
+   `taskText` is the user's order in plain English and nothing more: never add a site, a kind of page ("channel",
+   "profile", "video") or a step the user did not say, and never take one from a listed sub-agent. "charminar ka page
+   kholo" is "Open the Charminar page", not "Open the Charminar channel page".
 5. If many sub-agents fit → `subagent_pick`.
 6. If the user asks a question about FINORCH itself → `text` card, max 3 sentences. In any text the user
    reads, say agent, subagent, learning, run, your turn, save, allowed site. Never use these words:

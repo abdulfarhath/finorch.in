@@ -42,6 +42,25 @@ export function withOrderTags(task: string, order: string, max = 200): string {
   return `${clip(task, Math.max(20, max - tail.length))}${tail}`;
 }
 
+/** Host labels that name no site ("www", a public suffix, a language prefix). */
+const NOT_A_NAME = new Set(["www", "m", "en", "com", "org", "net", "in", "co", "io", "gov", "edu", "app", "dev"]);
+
+/**
+ * Live run 10 (wiki-open-l4 "charminar ka page kholo"): the router's own task words came from a model that reads the
+ * user's saved skills ("T-Series channel page" on YouTube), so they said "Open the Charminar channel page" and the site
+ * pick opened YouTube: a site the order never named. A site the router proposes is kept only when the USER'S OWN words
+ * name it (its address, or a name label of its host as a word: "wikipedia", "youtube"); else the site is picked from
+ * the user's own words (chat startTraining).
+ */
+export function siteInOwnWords(startUrl: string | undefined, own: string): boolean {
+  if (!startUrl || !URL.canParse(startUrl)) return false;
+  const host = new URL(startUrl).hostname.toLowerCase();
+  const low = own.toLowerCase();
+  if (low.includes(host) || low.includes(host.replace(/^www\./, ""))) return true;
+  const words = new Set(low.split(/[^a-z0-9-]+/).filter((w) => w.length >= 3));
+  return host.split(".").some((l) => l.length >= 3 && !NOT_A_NAME.has(l) && words.has(l));
+}
+
 const runnable = (cat: RouteCatalog, id: string) => cat.subagents.some((s) => s.id === id) && cat.versions.has(id);
 const runOf = (cat: RouteCatalog, subagentId: string): RoutePick =>
   ({ run: { subagentId, agentId: cat.subagents.find((s) => s.id === subagentId)!.agentId } });
@@ -78,7 +97,7 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
     return ok ? runOf(cat, ok.subagentId) : learnStart(task, agentId);
   }
   if (c.t === "agent_create") return learnStart(task, agentId);
-  if (c.t === "teach") return learnStart(task, known(d.agentId) ?? agentId, d.startUrl);
+  if (c.t === "teach") return learnStart(task, known(d.agentId) ?? agentId, siteInOwnWords(d.startUrl, order) ? d.startUrl : undefined);
   // M5 D4 / M6 E4: the "I know this one" and the other-chat buttons are code-made only; an AI text card never carries them.
   if (c.t === "text" && c.data && typeof c.data === "object" && CODE_ONLY.some((k) => k in (c.data as object))) {
     const rest = Object.fromEntries(Object.entries(c.data as Record<string, unknown>).filter(([k]) => !CODE_ONLY.includes(k)));

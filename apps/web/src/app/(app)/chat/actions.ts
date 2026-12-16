@@ -971,7 +971,8 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   const checking = await siteCards(tx, user.id, hosts, chatId, { ask });
   const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
   if ("learn" in reply) {
-    const learn = { ...reply.learn, taskText: reply.learn.taskText || text, ...(pick.action ? { orderAction: pick.action } : {}) };
+    // Live run 10: the router's words are the run's goal; the site is read from the user's own words (`own`).
+    const learn = { ...reply.learn, taskText: reply.learn.taskText || text, own: text, ...(pick.action ? { orderAction: pick.action } : {}) };
     // D-rev21: a saved skill that does this was already asked for above (route_skill); no word-overlap guess here.
     const r = await startTraining(tx, user, chatId, learn);
     return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
@@ -1382,7 +1383,12 @@ async function hostRule(tx: Tx, host: string) {
 }
 
 type TrainInput = {
-  taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
+  taskText: string;
+  /**
+   * Live run 10 (wiki-open-l4): the user's OWN order words when `taskText` is the router's rewording. The start site is
+   * read from these (a URL, a site name, the site resolver), never from words the router added ("channel" -> YouTube).
+   */
+  own?: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
   /** "demo" = "i will show you" (F-03 b): the user does the task, the extension records it. Default training. */
   mode?: "training" | "demo";
   /** M3 C1: explorer context of a follow-up (the earlier goal, summary and recent messages of this chat; lib/memory chatContext, M5 C2). */
@@ -1524,6 +1530,9 @@ function urlInOrder(text: string): string | undefined {
   return localStart(raw) || cleanHost(new URL(raw).hostname) ? raw.slice(0, 500) : undefined;
 }
 
+/** The words a training start's site is read from: the user's own order when the router reworded it. */
+const siteWords = (t: { taskText: string; own?: string }): string => t.own ?? t.taskText;
+
 const PENDING_MS = 30 * 60_000;
 
 /** After a confirmed rule for `host`: run the start held for it in this chat, once. null = nothing held. */
@@ -1566,8 +1575,8 @@ async function allowedHosts(tx: Tx): Promise<string[]> {
 async function pickSite(tx: Tx, user: { id: string }, chatId: string, t: TrainInput, reply?: string): Promise<ChatResult> {
   const key = askKey(user.id, chatId);
   const before = openAsk(user.id, chatId);
-  const input = reply ? { ...t, taskText: `${t.taskText} — ${reply}`.slice(0, 500) } : t;
-  const cands = await siteCandidates(tx, { userId: user.id }, input.taskText, await allowedHosts(tx));
+  const input = reply ? { ...t, taskText: `${t.taskText} — ${reply}`.slice(0, 500), ...(t.own ? { own: `${t.own} — ${reply}`.slice(0, 500) } : {}) } : t;
+  const cands = await siteCandidates(tx, { userId: user.id }, siteWords(input), await allowedHosts(tx));
   const sure = sureSite(cands);
   if (sure) {
     siteAsks.delete(key);
@@ -1642,8 +1651,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     const [m] = await tx.select({ into: subagents.mergedInto }).from(subagents).where(eq(subagents.id, id)).for("share").limit(1);
     if (m?.into) throw new RunError("not_found", FIND_TERMS.gone);
   }
-  const named = extractHosts(t.taskText)[0] ?? null;
-  const startUrl = t.startUrl ?? urlInOrder(t.taskText) ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  const words = siteWords(t);
+  const named = extractHosts(words)[0] ?? null;
+  const startUrl = t.startUrl ?? urlInOrder(words) ?? (named ? `https://${named}/` : await guessStartUrl(tx, words));
   if (!startUrl) {
     // No address and no allowed site named: rank sites (resolver + the user's allowed sites); open the sure one, else
     // ONE options card. The same order again while its card is open: no second card.
