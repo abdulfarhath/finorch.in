@@ -56,7 +56,7 @@ test("RLS: message_feedback is owned (user_id NOT NULL), secured with owner_only
   const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
   const e = journal.entries.find((x) => x.tag === "0043_message_feedback");
   assert.ok(e);
-  assert.equal(e.idx, journal.entries.length - 1);
+  assert.equal(e.idx, journal.entries.indexOf(e), "its idx is its place in the journal (later migrations come after it)");
 });
 
 // shortcut: RLS is proved from the migration text and a fake that applies owner_only, not on a real Postgres — upgrade: run this test against a throwaway migrated database as the app role

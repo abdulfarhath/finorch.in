@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, numeric, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { AiProvider, ExtractionMap, HandoverKind, RecipeStep, WorkflowBlockState, WorkflowDefinition, WorkflowRunStatus, WorkflowTrigger } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
@@ -427,6 +427,8 @@ export interface UserSettings {
   loginSource?: "vault" | "password_manager";
   /** D-provider1 (0042): the provider whose key every AI call uses. Absent = "anthropic" (the default, recommended). */
   aiProvider?: AiProvider;
+  /** Credits (Settings > Credits): a task asks before it uses more than this many credits. Absent = 300. */
+  creditStopAbove?: number;
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */
@@ -788,6 +790,12 @@ export const runs = pgTable("runs", {
   govSubmitOwed: boolean("gov_submit_owed").notNull().default(false),
   /** D-integ-api (0041): when the owner's own Submit (or the Pay / DSC / EVC that files it) of this run was confirmed. */
   ownerSubmitAt: ts("owner_submit_at"),
+  /** Credits (0044): the run's hold so far (its cap); grows when the user says go on at 90%. 0 = nothing held. */
+  creditsReserved: integer("credits_reserved").notNull().default(0),
+  /** Credits (0044): what the run was charged at its final status (after D5 refunds: the user's net); null until then. */
+  creditsCharged: integer("credits_charged"),
+  /** Credits (0044, D1): byok = 0 AI credits (the user's own key), platform = AI credits too. null = not metered (flag off at start). */
+  creditsMode: text("credits_mode").$type<"byok" | "platform">(),
 }, (t) => [
   index("runs_chat_id_idx").on(t.chatId),
   // CORE2-5 (R-5, RN-4; 0020 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
@@ -872,6 +880,60 @@ export const runFeedback = pgTable("run_feedback", {
   unique().on(t.userId, t.runId),
   check("run_feedback_reason_check", sql`${t.reason} is null or ${t.vote} = 'down'`),
 ]);
+
+// ── Credits (0044, credits plan) ───────────────────────────────────────────
+
+/** List prices: one row per resource + unit + valid_from (a price change = one new row). Global (jobs role writes). */
+export const priceBook = pgTable("price_book", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  /** A model id, or "browser" / "stream". */
+  resource: text("resource").notNull(),
+  unit: text("unit").$type<"mtok_input" | "mtok_cache_write" | "mtok_cache_read" | "mtok_output" | "start" | "minute" | "gb">().notNull(),
+  /** US$ per unit (numeric: node-postgres returns a string). */
+  usdPerUnit: numeric("usd_per_unit", { precision: 14, scale: 6 }).notNull(),
+  validFrom: ts("valid_from").notNull(),
+}, (t) => [unique("price_book_resource_unit_from_unique").on(t.resource, t.unit, t.validFrom)]);
+
+/** D3 plans (INR, excl. GST). Global, read only. `credits` = monthly credits (monthly) or the pack's credits (topup). */
+export const plans = pgTable("plans", {
+  id: text("id").primaryKey(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  name: text("name").notNull(),
+  kind: text("kind").$type<"monthly" | "topup">().notNull(),
+  credits: integer("credits").notNull(),
+  priceInr: integer("price_inr").notNull(),
+  validMonths: integer("valid_months"),
+  sort: integer("sort").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+});
+
+/** A user's plan. D6: provider / provider_id stay null (no payment provider). The app role may only read it. */
+export const subscriptions = pgTable("subscriptions", {
+  ...owned(),
+  planId: text("plan_id").notNull().references(() => plans.id),
+  status: text("status").$type<"active" | "cancelled" | "expired">().notNull().default("active"),
+  periodStart: ts("period_start").notNull().defaultNow(),
+  periodEnd: ts("period_end"),
+  provider: text("provider"),
+  providerId: text("provider_id"),
+}, (t) => [uniqueIndex("subscriptions_one_active").on(t.userId).where(sql`${t.status} = 'active'`)]);
+
+export type CreditKind = "grant" | "topup" | "reserve" | "release" | "charge" | "refund" | "expire";
+
+/** Append-only (app role: SELECT + INSERT). Balance = sum(amount). Every engine write is idempotent on `idempotencyKey`. */
+export const creditLedger = pgTable("credit_ledger", {
+  ...owned(),
+  kind: text("kind").$type<CreditKind>().notNull(),
+  amount: integer("amount").notNull(),
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  idempotencyKey: text("idempotency_key").notNull().unique("credit_ledger_idempotency_key_unique"),
+  note: text("note"),
+  /** A top-up lot's end (12 months); null for every other kind. */
+  expiresAt: ts("expires_at"),
+}, (t) => [index("credit_ledger_user_created_idx").on(t.userId, t.createdAt), index("credit_ledger_run_idx").on(t.runId)]);
 
 export const aiUsage = pgTable("ai_usage", {
   ...owned(),
