@@ -1,5 +1,5 @@
 /**
- * Live run 7 (httpbin-submit, D-pop7c): a form was sent while choices the order named ("medium, bacon") were not ticked; the
+ * Live run 7 (order-form-submit, D-pop7c): a form was sent while choices the order named ("medium, bacon") were not ticked; the
  * JSON echo the site sends back is value-blind to the final check, so it could not see the miss. Code compares the order's
  * words with the form's radio / checkbox labels BEFORE Submit is pressed: an option the order names as a whole word that is
  * not chosen yet sends the explorer back once ("choose X first"). Labels are static page text (the explorer's table shows

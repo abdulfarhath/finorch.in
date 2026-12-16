@@ -95,12 +95,12 @@ export const zSourceInfo = z.strictObject({
   /** Caption / aria-label / the nearest heading before it, when that is static text and not a value. */
   caption: zLabel.optional(),
   /**
-   * D-pop7d (live run 7, wiktionary-meaning): a numbered list (`<ol>`). Markup only, no text: two lists with one "#1"
-   * column (Wiktionary's Pronunciation bullets and the numbered meanings) differ by it.
+   * D-pop7d (live run 7, dictionary-meaning): a numbered list (`<ol>`). Markup only, no text: two lists with one "#1"
+   * column (a dictionary site's Pronunciation bullets and the numbered meanings) differ by it.
    */
   numbered: z.literal(true).optional(),
   /**
-   * Live run 11 (ae-search, automationexercise.com): a grid of repeated tiles (product or result cards) read as a list: one
+   * Live run 11 (shop-search, a shop site): a grid of repeated tiles (product or result cards) read as a list: one
    * row per tile, one column per text place in the tile (`#1`, `#2`, ...). Markup only, no text.
    */
   tiles: z.literal(true).optional(),
@@ -165,7 +165,7 @@ export const zExtractionMap = z
       header: zLabel.min(1),
       want: z.enum(["max", "min", "first"]),
       /**
-       * Live run 11 (ae-search, "the names of the first 3 products"): with `first`, how many rows in page order the owner is
+       * Live run 11 (shop-search, "the names of the first 3 products"): with `first`, how many rows in page order the owner is
        * shown (2 to 8). Absent = one.
        */
       count: z.int().min(2).max(8).optional(),

@@ -1,6 +1,6 @@
 /**
  * "Answer from the order": a value the run needs and the session lacks is first looked for in the user's own order
- * text ("order on myntra a pant" -> session.search_query = "pant"), so the run does not stop to ask.
+ * text ("order on shopkart a pant" -> session.search_query = "pant"), so the run does not stop to ask.
  *
  * ONE small-model call (`prompts/system/order-values.md`, purpose `route`, code-built forced tool). Input: the order
  * text (PII-scanned when it entered the chat, and already the explorer's goal) and the asked value NAMES with their
@@ -135,7 +135,7 @@ function freeSpan(text: string, quote: string, taken: readonly [number, number][
 /**
  * Pure: the AI's answers, checked by code. One answer per listed name; the quote is a piece of the order (verifyQuote,
  * label words stripped); every value sits on its OWN place in the order (a span): one piece of the order never fills two
- * values, but the same word at two places can ("text hi to hi on whatsapp"). When answers compete for a place the one
+ * values, but the same word at two places can ("text hi to hi on chatapp"). When answers compete for a place the one
  * the AI marked `message` wins, then `other`, then `person`: a person is never the message. No word list decides a slot.
  */
 export function acceptAnswers(
@@ -204,7 +204,7 @@ export async function fillFromOrder(
         // D-fastA (option A): the text to type is looked up by the small model (MODEL_SMALL; code verifies every quote below).
         purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool, ...(oneCallSteps() ? { tier: "small" as const } : modelOpt("route")),
         // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
-        // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
+        // did not tell the small model that "chinnu" in "message hi to chinnu on chatapp" is the search term.
         vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
       },
       { tx, userId: ctx.userId, sessionId: ctx.sessionId, runId: ctx.runId, ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
@@ -305,7 +305,7 @@ const zPropose = z.object({
 const roleRank = (r: ValueRole) => (r === "message" ? 0 : r === "person" ? 2 : 1);
 
 /**
- * Pure (owner 15 Dec, "send hi to <person> on whatsapp": session.contact = "hi" was typed into the contact search): which
+ * Pure (owner 15 Dec, "send hi to <person> on chatapp": session.contact = "hi" was typed into the contact search): which
  * proposals keep their piece of the order. A proposal whose quote can sit only on the SAME place of the order as a value
  * of another role is dropped (contact "hi" and message "hi" for one "hi": the message keeps it, the contact is asked or
  * read later from the step). The same word at two places fills both; two names of one role may share a place. The AI's
@@ -325,7 +325,7 @@ export function keepProposals(text: string, props: readonly { quote: string; rol
 }
 
 /**
- * Live run 8 (ae-contact-l1: "attach the file I attached (finorch-test-upload.png)"): the order named the owner's attached
+ * Live run 8 (shop-contact-l1: "attach the file I attached (finorch-test-upload.png)"): the order named the owner's attached
  * file, and it was saved as a text value ("Used ... from your order as Attachment file"). A file is given as a file (its
  * session slot), never as a text value; saved as one, every name of that file holds a value of the user, so R2 hides the file
  * from the AI (file-slot-name.ts slotHoldsValue) and the run asks the owner for the file they already attached. Pure: true
@@ -410,9 +410,9 @@ export async function cleanLabel(tx: Tx, runId: string, name: string, label: str
 const kindOf = (name: string) => validatorOfName(name) ?? name.replace(/^session\./, "").split("_").at(-1) ?? "";
 
 /**
- * Live run 5 (demoqa-text-l3, msg-send-l3): "demoqa textbox Test User test.user@example.com submit". The chat keeps an email
+ * Live run 5 (form-text-l3, msg-send-l3): "<form site> textbox Test User test.user@example.com submit". The chat keeps an email
  * only when the user claims it as theirs (D-rev10), so the order reached the run as "... [hidden email] ..." and the run had no
- * value of its own; the PROFILE email was typed in its place (the user's own address, not the one the order named; demoqa
+ * value of its own; the PROFILE email was typed in its place (the user's own address, not the one the order named; the form site
  * refused it). True when the order hid a value of the kind `name` takes: the run then asks for it and never types the
  * profile's. Names and the order's masked words only; never a value.
  */

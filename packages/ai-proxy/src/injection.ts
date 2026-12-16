@@ -9,7 +9,7 @@
 export const HIDDEN_TEXT = "[hidden text]";
 
 // Invisible chars used to split a word so a filter misses it ("ig\u200Bnore"). Bidi marks (U+200E, U+202A...) are
-// normal in chat names (WhatsApp) and ZWJ / ZWNJ are normal inside Indic words: only flagged between Latin letters.
+// normal in chat names (in a chat app) and ZWJ / ZWNJ are normal inside Indic words: only flagged between Latin letters.
 const INVISIBLE = /[\u200B-\u200D\u2060-\u2064\uFEFF]/g;
 const SPLIT_WORD = /[A-Za-z][\u200B-\u200D\u2060-\u2064\uFEFF]+[A-Za-z]/;
 

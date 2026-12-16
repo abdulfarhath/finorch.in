@@ -651,7 +651,7 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
 
 /**
  * Navigate the run tab when it is still on an allowed site (its URL is visible). Else (owner 6 Dec 2026, "it never
- * typed"): a tab the user already has on the SAME site is used, not a second one. A site such as WhatsApp Web keeps
+ * typed"): a tab the user already has on the SAME site is used, not a second one. A site such as a chat web app keeps
  * one tab live and shows "Use here" in the other, so a new tab could act on a page the user does not look at. Opening
  * the site's home ("/") on a tab already on that site only brings it to the front (no reload, no lost state).
  */
@@ -782,7 +782,7 @@ async function tabsSeen(): Promise<TabSeen[]> {
 
 /**
  * True when the tab already shows the start page (same origin and path, tab-pin.ts needsNavigate): it is not loaded
- * again (WhatsApp keeps its state). CORE2-5 phase 2: a tab on another page of the same site goes to the start page.
+ * again (a chat app keeps its state). CORE2-5 phase 2: a tab on another page of the same site goes to the start page.
  */
 async function onStartPage(tabId: number, url: string): Promise<boolean> {
   const t = await chrome.tabs.get(tabId).catch(() => null);
@@ -1019,7 +1019,7 @@ async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, de
     const r = zExecReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: to.frameId }));
     return !r.success ? "no_page" : r.data.ok ? undefined : (r.data.failure as ExecFailure);
   } catch (e) {
-    // Live run 12 (wiki-open-l3): a search Enter navigated before the reply got out. The act landed: the snapshot decides.
+    // Live run 12 (article-open-l3): a search Enter navigated before the reply got out. The act landed: the snapshot decides.
     if (landedThenLeft(e, before, await chrome.tabs.get(tabId).catch(() => null))) return undefined;
     return "no_page"; // no content script in the tab (page loading, not injected)
   } finally {

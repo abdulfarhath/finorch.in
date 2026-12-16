@@ -212,7 +212,7 @@ export function claimsValue(before: string, kind: string): boolean {
  * D-order7 (amends D-rev10): the field words that, written right before a value in an order, name the field it goes in
  * ("email test.user@example.com", "email: x", "phone 98…"). Email and mobile only: a PAN, Aadhaar, GSTIN, IFSC, card or
  * bank number keeps D-rev10's rules (claim words or an open ask), and a password / OTP is never typed in chat at all.
- * Bare "mail" / "whatsapp" / "number" are not field words: "mail ca@firm.in the bill" and "whatsapp 98… hi" stay masked.
+ * Bare "mail" / "chatapp" / "number" are not field words: "mail ca@firm.in the bill" and "chatapp 98… hi" stay masked.
  */
 const FIELD_WORDS: Readonly<Record<string, string>> = {
   email: "e-?mail(?:\\s+(?:id|address))?|mail\\s+id",
@@ -234,7 +234,7 @@ export function namesField(before: string, kind: string): boolean {
 type TypedValue = { name: string; value: string; label: string; runOnly?: true };
 
 /**
- * D-order8 (amends D-order7): an order that holds ONE email address and no field word before it ("demoqa textbox Test User
+ * D-order8 (amends D-order7): an order that holds ONE email address and no field word before it ("<form site> textbox Test User
  * test.user@example.com submit", "send hi to asha rao asha.rao@example.com", "to Asha Rao (asha.rao@example.com)") gives
  * that email to THIS order's run only, like D-order7. Email only (never a mobile, PAN, Aadhaar, card, bank number, OTP or
  * password). Not when a run is open (a message mid-run never replaces the run's email unasked), not when the order holds
@@ -423,10 +423,10 @@ export function stopFact(r: BrainRun): string | null {
   if (!w && r.refused === "bot_wall") return "Why it stopped: the site refuses automated browsing (it shows a check that asks to confirm the user is not a bot). FINORCH never tries a bot check, so the task stopped there. The user can open the page in their own browser.";
   if (!w && r.refused === "no_playback") return "Why it stopped: the site does not play videos in this browser (each video it opened says it is unavailable). FINORCH cannot make it play, so the task stopped there. The user can open the video in their own browser.";
   if (!w && r.refused === "edit_blocked") return "Why it stopped: the site does not let this browser edit the page (the page says editing is blocked from this network or there is no permission), so the edit box is locked. FINORCH cannot type there; the block is the site's.";
-  // Live run 13 (myntra-shoes L1, ae-search-l3): the error card said the site answered with its own error page (HTTP 503 /
+  // Live run 13 (shop-shoes L1, shop-search-l3): the error card said the site answered with its own error page (HTTP 503 /
   // "Oops! Something went wrong"), but no code kind was kept and the last words were "The task stopped, and I do not know why".
   if (!w && r.refused === "site_error") return "Why it stopped: the site answered with an error page (it shows only an error message and nothing to work on: a fault on the site's side, or it refused this browser). FINORCH cannot fix that, so the task stopped there. The user can try again later, or open the page in their own browser.";
-  // Live run 8 (ae-contact-l1): a start page that did not load waited at a SETUP gate and the chat said "A safety rule stopped me".
+  // Live run 8 (shop-contact-l1): a start page that did not load waited at a SETUP gate and the chat said "A safety rule stopped me".
   // The setup cause is a code marker on the gate: each one in its own true words.
   if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:open") return "Why it stopped: the site's page did not load in the run tab (the site may be down, or it refuses this browser). No safety rule stopped it. The user can reload the tab or open the page, then press done.";
   if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:credit") return AI_CREDIT_TERMS.stopFact; // D-r15
@@ -512,7 +512,7 @@ function pageData(f: BrainFacts, isValue?: IsValue, strict?: IsValue): string {
     const h = r.endPage.heading?.replace(/\s+/g, " ").trim();
     const named = !h ? "" : blind(h, strict, 200) === h ? `${pageItem(h, isValue, 100)} on ` : "a page whose heading is a value of the order (say it with the order's own words) on ";
     lines.push(`page open at the end: ${named}${pageItem(r.endPage.host, isValue, 80)}`);
-    // Live run 9 (demoqa): code saw the page answer the Submit below the form (a count of new text; the words are never read).
+    // Live run 9 (form site): code saw the page answer the Submit below the form (a count of new text; the words are never read).
     if (r.endPage.answered) lines.push("after Submit: the page answered below the form, showing what was submitted (code saw it appear; its words are not given)");
   }
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
@@ -526,8 +526,8 @@ function pageData(f: BrainFacts, isValue?: IsValue, strict?: IsValue): string {
 const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /**
- * Live run 7 (wiki-open-l2: "The task ended. Check your Wikipedia tab for the article."): the line code adds to a done
- * sentence that does not name the page the run ended on: "The page open now is “Charminar” (en.wikipedia.org)." The
+ * Live run 7 (article-open-l2: "The task ended. Check your encyclopedia tab for the article."): the line code adds to a done
+ * sentence that does not name the page the run ended on: "The page open now is “Charminar” (en.encyclopedia.test)." The
  * heading and host pass `blind` (a value-like or secret-like heading gives no line). null: nothing to add.
  */
 /** Code's end-page line as the brain reads it later in <chat>: the page heading (page text, maybe a value) never goes back. */
@@ -541,7 +541,7 @@ const secretWords = (t: string) => asksForSecret(t) || hintHasSecret(t) || /\b(?
 const clean = (t: string) => t.replace(/[<>{}`"“”[\]]/g, " ").replace(/\s+/g, " ").trim();
 
 /**
- * D-pop7e (live run 7, ae-search-l4): the end address's query value that is the order's own words ("tshirt" in "tshirt
+ * D-pop7e (live run 7, shop-search-l4): the end address's query value that is the order's own words ("tshirt" in "tshirt
  * dhundo"), for the user's line: what the page open now is for. Every word of it must be a word of the order (the user typed
  * it; the model never sees it); `blind` with the order's words allowed must leave it as is; no secret word. undefined: none.
  */
@@ -679,7 +679,7 @@ const SAFE_PLACE = /\b(site|tab|page|portal|website|browser|box|field|form|yours
 export const NO_WHY_LINE = "It stopped there; the card above says what happened. You can try again later, or open the site yourself.";
 const NO_WHY_RE = /[^.!?\n]*\b(?:(?:i|we)\s+(?:do\s+not|don['’]?t|did\s+not|didn['’]?t)\s+know\s+why|(?:i|we)\s+(?:am|are)\s+not\s+sure\s+why|(?:it\s+is|it['’]s)\s+(?:not\s+(?:known|clear)|unclear)\s+why|(?:the\s+)?(?:exact\s+)?reason\s+is\s+(?:not\s+known|unknown)|for\s+(?:an\s+)?unknown\s+reason)\b[^.!?\n]*[.!?]?/gi;
 /**
- * Live run 13 (myntra-shoes L1, ae-search-l3; r9 and r11 tried the prompt): "The task stopped, and I do not know why" must
+ * Live run 13 (shop-shoes L1, shop-search-l3; r9 and r11 tried the prompt): "The task stopped, and I do not know why" must
  * never reach the user. Code replaces each such sentence (whatever the model was told) with one plain line that points to
  * the card and says what the user can do; the line is added once.
  */

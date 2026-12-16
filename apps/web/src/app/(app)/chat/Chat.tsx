@@ -308,7 +308,7 @@ export function Chat({
         <ChatHeaderIcons chatId={chatId} />
       </header>
       {visible.length === 0 && !outgoing && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
-      {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
+      {/* M4 W1 (owner, 6 Dec 2026: look like a well-known chat app): your messages right in a tinted bubble, the agent's left in a neutral
           one; no header line or avatar per message (who and time stay for screen readers); same-side messages grouped. */}
       <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-log">
         {groupBySide(visible).map((g) => (

@@ -102,7 +102,7 @@ const NEW_SITE_NOTE = "A site that is not in this list may still be the target: 
 /**
  * Code-built note after the value names (stable, cached): what a "[session.x]" tag in the page table means. Without it
  * the AI could not tell that a search result row shown as "[session.search_query]" is the contact it searched for, and
- * clicked a near-name row instead (WhatsApp run 01a247d2, 6 Dec 2026). The value itself is never sent (R2).
+ * clicked a near-name row instead (chat app run 01a247d2, 6 Dec 2026). The value itself is never sent (R2).
  */
 export const SESSION_TAG_NOTE = 'In the page table, "[session.x]" means the page shows the text of value session.x there '
   + "(you never see the value itself). For example, a search result or chat shown as [session.search_query] has exactly the "
@@ -179,7 +179,7 @@ export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean;
  * A page type new in this run: this page_sig was not seen yet, its URL path already had another page_sig in this run,
  * AND the page is a real surprise: an open dialog (a top-layer element) or mostly new content (`delta.newPage`).
  * Plain navigation (the first visit of an address) and a chat switch in the same app (same address, only the sig
- * changes: WhatsApp's search results, an open chat) are not new page types.
+ * changes: a chat app's search results, an open chat) are not new page types.
  */
 // shortcut: "new page type" = an unseen page_sig on an address already seen in this run that also shows a dialog or mostly new content (a first visit and a chat switch stay small) — upgrade: also treat a page_sig that earlier runs of the site never met as new (page_signatures is written by the jobs role, not readable per run yet)
 export function newPageType(paths: ReadonlyMap<string, ReadonlySet<string>>, snap: Pick<Snapshot, "page_sig" | "url_path" | "els">, delta?: Pick<PageDelta, "newPage">, last?: Snapshot): boolean {

@@ -140,7 +140,7 @@ export function gateWords(kind: string): string {
 }
 
 /**
- * One line of what the run did, e.g. "open WhatsApp, search chat, type message — waiting for you to press submit".
+ * One line of what the run did, e.g. "open a chat app, search chat, type message — waiting for you to press submit".
  * From step intents only (names, never values); an intent that still looks like PII, a secret or a session value is
  * dropped. Too long: the newest steps stay, after "(+n earlier)".
  */

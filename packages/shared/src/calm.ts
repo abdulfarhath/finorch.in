@@ -7,7 +7,7 @@
  *   a page that gave no answer …) as a small card: a one-line title, a one-line hint, "What I tried" (1-3 bullets),
  *   the next steps (the first is the main button) and the full words for "Details".
  * - `calmText`: a long plain answer as one short lead line and the rest for "Details".
- * - `answerChips`: the answer options of a question the chat asks ("WhatsApp or Telegram?", "Send it now?"), as chips.
+ * - `answerChips`: the answer options of a question the chat asks ("ChatApp or Telegram?", "Send it now?"), as chips.
  * - `stepView`: a compact step list (the last done steps, the one now, "+N done").
  *
  * Words only from CALM_TERMS (terms.ts). No value ever goes in: the inputs are card words, which are value-blind (R2/R3).
@@ -46,7 +46,7 @@ export type ProblemInput = {
   lines: readonly string[];
   /** Error card code (ErrorCode), when the card is an error card. */
   code?: string;
-  /** The site's name for the words ("YouTube"); null: "the site". */
+  /** The site's name for the words ("VideoTube"); null: "the site". */
   site?: string | null;
   /** The step the card is about (0 or absent: not a step: a setup wait or a hold). */
   stepNo?: number | null;
@@ -249,7 +249,7 @@ function optionsOf(list: string): string[] | null {
 /**
  * The answers of a question the chat asks, as chips (each sends its words as the user's message; typing still works).
  * - a list under a question line ("Which contact?" then "- Chinnu", "- Chinnu work"): its items (2-4);
- * - a question with options ("Which app: WhatsApp or Telegram?", "Should I use Gmail or Outlook?"): the options;
+ * - a question with options ("Which app: ChatApp or Telegram?", "Should I use Gmail or Outlook?"): the options;
  * - a yes / no question ("Should I send it now?"): Yes, No.
  * Anything else (no question, a table, more than 4 options, long options): none.
  */

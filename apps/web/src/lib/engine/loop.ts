@@ -784,7 +784,7 @@ async function gatePost(st: RunState, step: RecipeStep, snap: Snapshot, at: Read
   const n = st.postPolls ?? 0;
   if (n < POST_POLL_MS.length) { st.postPolls = n + 1; poll(st, POST_POLL_MS[n]!); return "poll"; }
   st.postPolls = 0;
-  // D-stop5 (live run 4, demoqa): code pressed this Submit itself (the site is no stop) and the page shows its answer as text only:
+  // D-stop5 (live run 4, form site): code pressed this Submit itself (the site is no stop) and the page shows its answer as text only:
   // the press is not asked again ("Press Yes and I click Submit" was the bug); the run goes on, as learning did.
   if (post.kind === "submit" && step.gate === G.SUBMIT && freePressed(st, step.id)) return "pass";
   return "fail";
@@ -960,7 +960,7 @@ async function steps(st: RunState): Promise<void> {
     // CORE2-3 (RC-4): a format 4 replay begins at the recipe's start page, reloaded, whatever the tab showed.
     if (st.v4 && !st.reset && !rp.confirmedStepId) return resetToStart(st);
 
-    // D-fixg: the same loading wait as training (guard.ts). A page with fewer than 2 controls is still loading (WhatsApp's
+    // D-fixg: the same loading wait as training (guard.ts). A page with fewer than 2 controls is still loading (a chat app's
     // splash has none): no act, no self-heal; look again with the back-off, then the user. Gate and WAIT steps look only.
     if (isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
       const w = await loadWait(st, step, snap);

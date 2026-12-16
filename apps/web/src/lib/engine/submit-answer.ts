@@ -1,5 +1,5 @@
 /**
- * Live run 9 (demoqa-text-l1..l3, msg-send-l1/l2, main 74ee6b4): code pressed demoqa's Submit (an ordinary site, D-stop5) and the
+ * Live run 9 (form-text-l1..l3, msg-send-l1/l2, main 74ee6b4): code pressed the practice form's Submit (an ordinary site, D-stop5) and the
  * page answered ON THE SAME PAGE: the output box under the form showed "Name:Test User", "Email:…". That box is free page text the
  * user typed, so the value-blind snapshot keeps it as shape only, the explorer's table drops shape-only text, the masked screenshot
  * is not taken on a form page, and no receipt word shows. The explorer saw an unchanged page 4 times and the user was handed "the
@@ -13,7 +13,7 @@ import type { Snapshot } from "@orchesh/snapshot";
 /** Free text rows of a snapshot (labelled or shape only): a count, never a word. */
 export const textRows = (s: Pick<Snapshot, "els">): number => s.els.reduce((n, e) => n + (e.role === "text" ? 1 : 0), 0);
 
-/** A field in error or an error message on the page (demoqa's refused email box reads state=error). */
+/** A field in error or an error message on the page (the practice form's refused email box reads state=error). */
 export const showsError = (s: Pick<Snapshot, "els">): boolean => s.els.some((e) => e.role === "error" || e.state === "error");
 
 /**
@@ -41,7 +41,7 @@ export const answeredLast = (a: { at: number; sig: string } | undefined, steps: 
   !!a && a.at === steps && !!snap && snap.page_sig === a.sig;
 
 /**
- * Live run 11 (demoqa-text-l1..l4, msg-send-l2, main acd0292): the plan the brain wrote ends with a look at the answer ("Press
+ * Live run 11 (form-text-l1..l4, msg-send-l2, main acd0292): the plan the brain wrote ends with a look at the answer ("Press
  * Submit", then "Check the result below the form"). Code read that answer on the same page, but no step ever ticks a look, so
  * the plan stayed open, the plan-done look never ran and the final check (blind to the output box, no screenshot on a form
  * page) refused the explorer's DONE three times even with code's fact: the user was handed "check submitted result".

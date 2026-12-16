@@ -92,7 +92,7 @@ export const editableCaret = (hasText: boolean): "select_all" | "empty_line" => 
  *   paste         a `paste` event with the text in `clipboardData`: Lexical, Slate, ProseMirror, Draft and Quill read it.
  *   before_input  a cancelable beforeinput with the text (editors that insert on beforeinput).
  *   insert_node   a text node at the caret, then an input event. ONLY a plain contenteditable with no editor: an editor
- *                 (WhatsApp's Lexical) never draws a node it did not make, so the box looks filled but sends nothing.
+ *                 (a chat app's Lexical) never draws a node it did not make, so the box looks filled but sends nothing.
  * Owner 6 Dec 2026 ("it never typed"): `took` is no longer "the command ran" but "the text is in the box now" (read
  * back by the content script after the editor's update). No way took: the TYPE fails `not_typed`.
  */
@@ -144,7 +144,7 @@ function bordersOk(ns: { s: string; gap: boolean[] }, at: number, len: number, n
   return true;
 }
 
-/** The visible text of a box (content script only): text nodes, `<img alt>` (WhatsApp emoji), no zero-width chars. */
+/** The visible text of a box (content script only): text nodes, `<img alt>` (chat app emoji), no zero-width chars. */
 export function boxText(node: Node): string {
   if (node.nodeType === 3) return (node as Text).data;
   if (node.nodeType !== 1) return "";

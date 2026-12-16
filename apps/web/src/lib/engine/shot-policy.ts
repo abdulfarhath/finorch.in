@@ -1,6 +1,6 @@
 /**
  * Lean tab: when a masked screenshot is worth taking. A screenshot of a big app costs 0.5-0.8 s and memory in the user's tab
- * (run 01a25c21: WhatsApp Web crashed), so it is taken only when it helps a model decide:
+ * (run 01a25c21: a chat web app crashed), so it is taken only when it helps a model decide:
  *  - the end-of-task check (DONE): the final look that says whether the page shows the result;
  *  - after a failure or a doubt: a failed try, the code's retry ladder, a note left by a failed check or a STUCK.
  * A routine step on a page the table already describes gets the table alone. (R2/R3 are untouched: every shot that is taken

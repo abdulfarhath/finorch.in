@@ -34,7 +34,7 @@ function ed(w: string): string {
   return `${w}ed`;
 }
 
-/** "open web.whatsapp.com" -> "opened web.whatsapp.com". A line that does not start with a verb stays as it is. */
+/** "open web.chat-app.test" -> "opened web.chat-app.test". A line that does not start with a verb stays as it is. */
 export function pastLine(intent: string): string {
   const text = clean(intent);
   if (!text) return "a step";
@@ -170,7 +170,7 @@ function gateDone(kind: string | undefined, site: string | null | undefined): st
   }
 }
 
-/** A host in a step's words ("open web.whatsapp.com") said by the site's name ("WhatsApp"). */
+/** A host in a step's words ("open web.chat-app.test") said by the site's name ("ChatApp"). */
 const HOST = /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
 const named = (s: string) => s.replace(HOST, (h) => siteName(h));
 

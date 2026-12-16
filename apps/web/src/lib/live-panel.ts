@@ -122,7 +122,7 @@ export function pulsesBetween(prev: RunView | null, next: RunView, routed = fals
   return [...out];
 }
 
-/** Three-letter mark for a skill circle ("Search YouTube" gives "SY"). */
+/** Three-letter mark for a skill circle ("Search VideoTube" gives "SV"). */
 export function acronymOf(name: string): string {
   const w = name.replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
   const a = w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join("") : (w[0] ?? "").slice(0, 3);

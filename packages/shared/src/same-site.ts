@@ -1,7 +1,7 @@
 /**
  * D-core3-b5b: the one rule for "the same site" between the server (search templates) and the extension (the allow-list
  * check of OPEN). Two hosts are the same site when they are equal after lower-casing, removing a trailing dot and removing
- * ONE leading "www.". Nothing broader: no other subdomain (m.youtube.com), no registrable-domain rule. A port, when
+ * ONE leading "www.". Nothing broader: no other subdomain (m.videos.test), no registrable-domain rule. A port, when
  * given ("host:8443"), must match.
  */
 export function siteKey(host: string): string {
@@ -16,8 +16,8 @@ export function sameSite(a: string, b: string): boolean {
 }
 
 // ── Run 4 (15 Dec): one site across its subdomains ────────────────────────────────────────────────────────────────────
-// Live run 4: the Wikipedia portal's search sent the tab from www.wikipedia.org to en.wikipedia.org, and a GitHub page's link to
-// docs.github.com; both were treated as "the tab left the site" and handed to the user. `sameSite` above stays exact (search
+// Live run 4: an encyclopedia portal's search sent the tab from www.encyclopedia.test to en.encyclopedia.test, and a code-hosting site's page link to
+// docs.code-host.test; both were treated as "the tab left the site" and handed to the user. `sameSite` above stays exact (search
 // templates, the OPEN allow-list check); `sameRegistrableSite` is the run's own "still the same site" test.
 
 /** Second-level labels under a two-letter country code that make a public suffix of two labels ("co.in", "gov.in", "com.au"). */
@@ -37,8 +37,8 @@ const SHARED_SUFFIX = new Set([
 const hostName = (host: string) => (/^(.*?)(:\d+)?$/.exec(host.trim().toLowerCase())?.[1] ?? "").replace(/\.$/, "");
 
 /**
- * The registrable domain of a host: "en.wikipedia.org" -> "wikipedia.org", "services.gst.gov.in" -> "gst.gov.in",
- * "docs.github.com" -> "github.com", "user.github.io" -> "user.github.io". Undefined for a bare public suffix ("co.in",
+ * The registrable domain of a host: "en.encyclopedia.test" -> "encyclopedia.test", "services.gst.gov.in" -> "gst.gov.in",
+ * "docs.code-host.test" -> "code-host.test", "user.github.io" -> "user.github.io". Undefined for a bare public suffix ("co.in",
  * "github.io"), an IP address, "localhost" or an empty host: such a host is only ever the same site as itself.
  */
 export function registrableDomain(host: string): string | undefined {
@@ -55,7 +55,7 @@ export function registrableDomain(host: string): string | undefined {
 
 /**
  * Run 4: two hosts are the same site for a run: equal (after `siteKey`), or the same registrable domain (a subdomain of the
- * run's site, or a sibling under its registrable domain: en.wikipedia.org ~ www.wikipedia.org, docs.github.com ~ github.com).
+ * run's site, or a sibling under its registrable domain: en.encyclopedia.test ~ www.encyclopedia.test, docs.code-host.test ~ code-host.test).
  * Never through a shared suffix (a.github.io !~ b.github.io, shop.co.in !~ other.co.in). A port must match.
  */
 export function sameRegistrableSite(a: string, b: string): boolean {

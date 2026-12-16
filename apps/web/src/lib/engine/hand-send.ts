@@ -102,7 +102,7 @@ export function asksToSend(goal: string): boolean {
 }
 
 /**
- * WhatsApp bug 2 (Dec 2026): the explorer said DONE right after typing the message, with the message still in the box and
+ * Chat app bug 2 (Dec 2026): the explorer said DONE right after typing the message, with the message still in the box and
  * Send never pressed. True when the order asks to send, the LAST saved step is a TYPE of a session value into a box that is
  * not a search box (and not a search-and-Enter step), and that box is still filled on the page now. Value-blind: role,
  * label and the box's filled flag only.

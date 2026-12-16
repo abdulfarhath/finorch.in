@@ -2,7 +2,7 @@
  * M9 H2: what a training run does when a snapshot WAIT finds no page and the run has none yet (pure; tested).
  *
  * Run 01a2486c: the tab was held by the side panel's human step after a hint; each WAIT came back `human_step`, all
- * four were counted as "no page", and the run paused with "The page of web.whatsapp.com did not load" (false alarm).
+ * four were counted as "no page", and the run paused with "The page of web.chat-app.test did not load" (false alarm).
  * Now only `no_page`, `snapshot_failed`, `exec_error` and unknown codes count. A held tab (HELD: human_step, paused,
  * taken_over) or a `gate` is looked at again after RELOOK_MS without counting. The pause card is posted only when the
  * run is still `running` in phase `explore`; otherwise the count resets quietly.
@@ -67,7 +67,7 @@ export function lostLook(fails: number): { do: "retry"; fails: number; ms: numbe
 export const KNOWN_LOOK_RETRIES = 2;
 
 /**
- * Live run 10 (weather-hyderabad): a look failed (`snapshot_failed`: the tab kept loading, as weather.com's ads reload it;
+ * Live run 10 (weather-hyderabad): a look failed (`snapshot_failed`: the tab kept loading, as the weather site's ads reload it;
  * `no_page`, ...) while the run holds the page it read just before (a step's own snapshot). The reply used to be dropped and
  * nothing asked again: the run sat on "running" with no word. Now: look again (3 s, 6 s), then go on with the page it holds
  * (the explorer reads it; an act on a page that moved meanwhile is refused as stale by the extension and looked at again).

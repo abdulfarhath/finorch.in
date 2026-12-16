@@ -28,7 +28,7 @@ interface RecordLike {
  * observe.js:468-479). Text ticks (clocks, counters) never count.
  */
 export function countsAsChange(records: readonly RecordLike[], maxScan = SCAN_MAX): boolean {
-  // Lean tab: a big app (WhatsApp, Gmail) sends thousands of records in one callback, and each `closest(ANIM_SEL)` walks the
+  // Lean tab: a big app (a chat app, Gmail) sends thousands of records in one callback, and each `closest(ANIM_SEL)` walks the
   // ancestors with a long selector. At most `maxScan` records are looked at: the first half and the last half of the burst.
   const n = records.length;
   const half = Math.ceil(maxScan / 2);

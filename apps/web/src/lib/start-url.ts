@@ -3,7 +3,7 @@
  *
  * - Training: `runs.loop_state.training.startUrl` (from the teach card, from the order, or the first OPEN).
  * - Replay: the page the soldier's training run started on, so a replay opens its own tab (no "no tab" refusal).
- * - Order with a site name but no URL ("order on myntra a pant"): the confirmed allow rule whose host name is a word
+ * - Order with a site name but no URL ("order on shopkart a pant"): the confirmed allow rule whose host name is a word
  *   of the order (code-only guess, no AI; the rule is already confirmed, so no rule step).
  * URLs only, never a value.
  */
@@ -34,12 +34,12 @@ export async function subagentStartUrl(tx: Tx, subagentId: string): Promise<stri
   return trainingStartUrl(tr?.loopState);
 }
 
-/** Host name without "www." and the public suffix guess: "www.myntra.com" -> "myntra". */
+/** Host name without "www." and the public suffix guess: "www.shopkart.test" -> "shopkart". */
 const nameLabel = (host: string) => host.replace(/^www\./, "").split(".")[0] ?? "";
 
 /**
  * A start page for an order that names a site without a URL: a host with a confirmed `allow` rule whose name label
- * ("myntra") is a word of the order. One site only (two different sites named: no guess). Prefers the `www.` host.
+ * ("shopkart") is a word of the order. One site only (two different sites named: no guess). Prefers the `www.` host.
  */
 export async function guessStartUrl(tx: Tx, order: string): Promise<string | undefined> {
   const words = new Set(order.toLowerCase().split(/[^a-z0-9-]+/).filter((w) => w.length >= 3));

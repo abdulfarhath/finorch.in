@@ -156,7 +156,7 @@ export const ANSWER_TEXT_MAX = 600;
  */
 export function answerOf(map: ExtractionMap, rows: readonly (readonly string[])[]): { label: string; value: string }[] | undefined {
   if (map.columns.length > ANSWER_MAX) return undefined;
-  // Live run 11 (ae-search, "the names of the first 3 products"): `first` with a count shows that many rows in page order, one
+  // Live run 11 (shop-search, "the names of the first 3 products"): `first` with a count shows that many rows in page order, one
   // value each, numbered (one column read; several columns stay one row).
   const n = map.pick?.want === "first" && map.columns.length === 1 ? Math.min(map.pick.count ?? 1, ANSWER_MAX) : 1;
   if (n > 1) {
@@ -190,7 +190,7 @@ function sortKey(type: ExtractionMap["columns"][number]["type"], raw: string): n
  * value of `map.pick.header` from every row read. The model named only the column (a page label, R3); no value ever
  * reaches a prompt (R2). Undefined when no cell of that column reads as a number or a date. A tie keeps the first row in
  * page order (the card says which row it is, the file holds them all).
- * Live run 6 ("tell me its first meaning" on Wiktionary read 2 rows; nothing was on the card): `first` picks the first row
+ * Live run 6 ("tell me its first meaning" on a dictionary site read 2 rows; nothing was on the card): `first` picks the first row
  * in page order whose cell of that column is not empty.
  */
 export function pickedRow(map: ExtractionMap, rows: readonly (readonly string[])[]): readonly string[] | undefined {

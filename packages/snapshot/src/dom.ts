@@ -20,7 +20,7 @@ export interface DomLike {
   form?: { querySelector?(selector: string): unknown; getAttribute?(name: string): string | null } | null;
   checked?: boolean;
   disabled?: boolean;
-  /** Live run 4: a read-only `<textarea>` (Wikipedia's "View source" box when editing is blocked). */
+  /** Live run 4: a read-only `<textarea>` (an encyclopedia site's "View source" box when editing is blocked). */
   readOnly?: boolean;
   files?: { length: number } | null;
   selectedIndex?: number;
@@ -37,7 +37,7 @@ const ELEMENT = 1;
 const TEXT = 3;
 
 /**
- * Live run 4 (wiki-edit): a text box that takes no typing: a read-only `<textarea>`, or a rich box / ARIA text box marked
+ * Live run 4 (article-edit): a text box that takes no typing: a read-only `<textarea>`, or a rich box / ARIA text box marked
  * `aria-readonly="true"`. Shown as state "disabled", so the explorer does not try to TYPE there and says why. A read-only
  * `<input>` is not counted: date and list pickers set it and open on a click.
  */
@@ -113,7 +113,7 @@ function labelOf(el: DomLike, tag: string): string | undefined {
 const NAMED_ROLES = new Set(["button", "link", "tab", "menuitem"]);
 const SIBLING_MAX = 60;
 
-/** Icon name from `data-icon` markup: "send", "wds-ic-send-filled" -> "send" (WhatsApp's Send button, L3). */
+/** Icon name from `data-icon` markup: "send", "wds-ic-send-filled" -> "send" (a chat app's Send button, L3). */
 const iconWord = (v: string | null | undefined) =>
   v?.trim().replace(/^(wds-)?ic-/, "").replace(/-(filled|outlined?|refreshed)$/, "").replace(/[-_]+/g, " ").trim() || undefined;
 
@@ -133,7 +133,7 @@ function innerName(n: DomLike, depth = 0): string | undefined {
 }
 
 /**
- * List / grid rows a site makes clickable with no control role (WhatsApp chat list and search results:
+ * List / grid rows a site makes clickable with no control role (a chat app's chat list and search results:
  * `role=listitem|row|gridcell` with `tabindex` / `aria-selected`, the chat name in a `span[title]`).
  */
 const ROW_ROLES = new Set(["row", "gridcell", "listitem"]);
@@ -244,7 +244,7 @@ export function dirOfRects(item: Box, box: Box, rtl = false): "in" | "out" | und
 /**
  * D-rev37: the box that is judged for a list / log item: its BUBBLE, the highest box on the way up from the text to the
  * region that is still narrower than 90% of the region. A timestamp inside an incoming bubble is lower, a full-width row
- * (WhatsApp nests several of them) is higher: neither is judged. `chainUp` = the boxes from the text element up to the
+ * (a chat app nests several of them) is higher: neither is judged. `chainUp` = the boxes from the text element up to the
  * region's child. None narrow = the item spans the region: no side.
  */
 export function bubbleBox(chainUp: readonly Box[], region: Box): Box | undefined {
@@ -303,7 +303,7 @@ export function fromDom(
   }
   // A focusable list / grid row: a button named by its markup (core keeps it only when it holds no other control).
   const focusable = el.getAttribute?.("tabindex") != null || el.getAttribute?.("aria-selected") != null;
-  // A list / grid row or cell that sets cursor:pointer itself (SPEC-3 M12, reach bench: the WhatsApp chat cell holds
+  // A list / grid row or cell that sets cursor:pointer itself (SPEC-3 M12, reach bench: the chat app's chat cell holds
   // the click handler inside the focusable row): a row button too, named the same way (markup only, never text
   // content). The row around it then holds a control and stays plain. Only row roles: a pointer card with no role
   // would hide its text behind one markup name.

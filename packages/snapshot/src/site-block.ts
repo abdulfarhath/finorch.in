@@ -1,5 +1,5 @@
-// Run 4 (15 Dec, live YouTube from the CI machine): the watch page showed "Sign in to confirm you’re not a bot" and the run
-// handed the user "Do the next step in the YouTube tab". A bot wall is the site refusing automated browsing: FINORCH says so
+// Run 4 (15 Dec, live: a video site from the CI machine): the watch page showed "Sign in to confirm you’re not a bot" and the run
+// handed the user "Do the next step in the <site> tab". A bot wall is the site refusing automated browsing: FINORCH says so
 // plainly and stops; it never works a bot check or goes round one (a CAPTCHA control stays the CAPTCHA gate, the user's).
 // Value-blind: free page text leaves the browser as a hash only (core.ts keep), so the known wall sentences are matched by
 // their hash in `text_hashes`, and by words on a kept label (a heading, an error, static text).
@@ -54,7 +54,7 @@ export function botWallMessage(site: string, wall: BotWall): string {
 }
 
 /**
- * Live run 8 (ae-contact-l1/l4): the case just before (ae-search) stopped at the site's bot check; the next run's start page
+ * Live run 8 (shop-contact-l1/l4): the case just before (shop-search) stopped at the site's bot check; the next run's start page
  * then never loaded in the run tab, and the run said "A safety rule stopped me". When the same site walled this browser a short
  * while ago (training.ts recentWall), its page that does not load is said plainly as the same refusal: both facts, no guess.
  */
@@ -62,7 +62,7 @@ export function botWallAgainMessage(site: string): string {
   return `${site} is blocking automated browsing: it showed this browser a bot check a short while ago, and now its page does not load in the run tab. FINORCH never tries to get past a bot check, so this run stopped here.`;
 }
 
-// Live run 7 (ae-search-l1, automationexercise.com from the CI machine): the site answered with an anti-bot interstitial, "Please
+// Live run 7 (shop-search-l1, a shop site from the CI machine): the site answered with an anti-bot interstitial, "Please
 // wait while your request is being verified..." and nothing else, for the whole ~40 s load wait; the run then said "I can't read
 // this page yet. Open or reload it in the site tab", as if the page were slow. Such a page may pass by itself in a few seconds
 // (it is a check the site runs on the browser), so it is no wall at once: only a page that still shows it, with no control at
@@ -82,7 +82,7 @@ export function verifyingPageOf(snap: Pick<Snapshot, "els" | "text_hashes">): bo
   return snap.els.some((e) => !!e.label && e.label.length <= WALL_LABEL_MAX && VERIFYING_WORDS.test(e.label));
 }
 
-// Live run 5 (wiki-edit, CI machine): Wikipedia showed "View source" with a locked box and "This IP address range has been
+// Live run 5 (article-edit, CI machine): an encyclopedia site showed "View source" with a locked box and "This IP address range has been
 // globally blocked"; FINORCH said only "the edit box is locked" and handed the user a step the site would refuse them too.
 // The site refusing to let this browser edit is said in plain words. Value-blind like botWallOf: free text by hash only, kept
 // labels by words; a block named only in content (an article about blocks) counts only beside a locked edit box.
@@ -101,7 +101,7 @@ const EDIT_WORDS: readonly [RegExp, EditBlock][] = [
   [/\b(?:ip address|ip range|address range|this address|your address)\b[^.]{0,40}\b(?:has been|is|was) (?:globally |temporarily |indefinitely |partially )?blocked\b|\bblocked from editing\b|\bblock affects editing\b/i, "blocked"],
   [/\byou do not have permission to edit\b|\byou don['’]t have permission to edit\b/i, "no_permission"],
 ];
-/** A link that names the block ("globally blocked": Wikipedia's link to its block policy). Short: never an article's link. */
+/** A link that names the block ("globally blocked": an encyclopedia site's link to its block policy). Short: never an article's link. */
 const BLOCK_LINK = /^(?:globally |temporarily )?blocked$/i;
 
 /**
@@ -136,7 +136,7 @@ export function editBlockMessage(site: string, block: EditBlock): string {
   return `${site} does not let this browser edit here: ${said}. FINORCH cannot type in a locked edit box, so this run stopped here.`;
 }
 
-// Live runs 5 and 6 (myntra-shoes): the site answered this browser with its own bare error page ("Oops! Something went
+// Live runs 5 and 6 (shop-shoes): the site answered this browser with its own bare error page ("Oops! Something went
 // wrong" / "Please contact your administrator", no control at all). Whatever HTTP status it came with, that page is the
 // site's answer, not a page still loading. Value-blind like botWallOf: free text by hash, kept labels (a heading) by words.
 const ERROR_PAGE_SENTENCES = [
@@ -156,8 +156,8 @@ export function siteErrorPageOf(snap: Pick<Snapshot, "els" | "text_hashes">): bo
   return snap.els.some((e) => !!e.label && e.label.length <= WALL_LABEL_MAX && ERROR_PAGE_WORDS.test(e.label.trim()));
 }
 
-// Live run 8 (yt-play-l2, YouTube from the CI machine): the plain result of the asked song opened on a watch page that said "Video
-// unavailable / This content isn't available", and every video YouTube then moved on to (its Mix, 60 videos) said the same: the
+// Live run 8 (video-play-l2, a video site from the CI machine): the plain result of the asked song opened on a watch page that said "Video
+// unavailable / This content isn't available", and every video the site then moved on to (its Mix, 60 videos) said the same: the
 // site does not play videos to this browser. The run went back, searched and clicked again for 8 minutes. Value-blind like
 // botWallOf: the player's error sentences are matched by hash on free text, or as a short kept label.
 const UNPLAYABLE_SENTENCES = [
@@ -168,7 +168,7 @@ const UNPLAYABLE_HASHES = new Set(UNPLAYABLE_SENTENCES.map((s) => textHash(s)));
 /** A short label that starts with the player's own sentence (the alert reads "Video unavailable This content isn’t available."). */
 const UNPLAYABLE_WORDS = /^(?:video unavailable|this video is unavailable|this content isn['’]t available|this video isn['’]t available anymore)\b/i;
 
-/** True when the page's player says its video does not play (YouTube's "Video unavailable"). Headings, errors and static text only. */
+/** True when the page's player says its video does not play (a video site's "Video unavailable"). Headings, errors and static text only. */
 export function playbackRefusedOf(snap: Pick<Snapshot, "els" | "text_hashes">): boolean {
   if ((snap.text_hashes ?? []).some((h) => UNPLAYABLE_HASHES.has(h))) return true;
   return snap.els.some((e) => (e.role === "heading" || e.role === "text" || e.role === "error") && !!e.label && e.label.length <= WALL_LABEL_MAX && UNPLAYABLE_WORDS.test(e.label.trim()));

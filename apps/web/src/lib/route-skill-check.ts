@@ -50,7 +50,7 @@ export function checkFit(out: Pick<RouteSkillOut, "fit" | "extra" | "repeat_coun
   return { fit, extra, ...(repeatCount !== undefined ? { repeatCount } : {}) };
 }
 
-/** A plain host name ("web.whatsapp.com"), lower case, or null ("none", a URL with a path is cut to its host). */
+/** A plain host name ("web.chat-app.test"), lower case, or null ("none", a URL with a path is cut to its host). */
 export function orderHost(raw: string | null | undefined): string | null {
   let s = (raw ?? "").trim().toLowerCase();
   if (!s || s === "none") return null;
@@ -59,7 +59,7 @@ export function orderHost(raw: string | null | undefined): string | null {
   return /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(s) ? s : null;
 }
 
-/** Same site: equal hosts, or one is a subdomain of the other (web.whatsapp.com and whatsapp.com). */
+/** Same site: equal hosts, or one is a subdomain of the other (web.chat-app.test and chat-app.test). */
 export const sameHost = (a: string, b: string) => {
   const x = a.replace(/^www\./, ""), y = b.replace(/^www\./, "");
   return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
@@ -69,8 +69,8 @@ export const sameHost = (a: string, b: string) => {
  * The checked answer: the picked skill (or null), the order's site (or null), the order's action and `askApp`.
  * - The order names its site: the skill must be on it.
  * - D-rev26/27: it names none. On the chat's own site (`chatSite`) the skill is kept and the site stays none ("message
- *   husn saying hello" in a WhatsApp chat). Else the ONE skill that does the action gives the site (its first site: a
- *   new site, its own tab), so "message chinnu saying hi" in a YouTube chat goes to WhatsApp.
+ *   husn saying hello" in a chat app's chat). Else the ONE skill that does the action gives the site (its first site: a
+ *   new site, its own tab), so "message chinnu saying hi" in a video site's chat goes to a chat app.
  * - No skill and no site, in a chat with a site: `askApp` ("Which app should I use?") unless the order's action is the
  *   chat's stored one (`prev`, kept with the chat's last run; play and search follow each other). An unclear action or
  *   no stored action asks too: the order is never typed into another site's run on a guess.
@@ -95,7 +95,7 @@ export function checkRoutePick(
   if (site) return r({ skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false });
   if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return r({ skill: s!, site: null, action, askApp: false });
   const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
-  // D-rev28: the chat's own action with no site named ("play the next one" in a YouTube chat) stays on the chat's
+  // D-rev28: the chat's own action with no site named ("play the next one" in a video site's chat) stays on the chat's
   // site, before a skill of another site that does the same action (a Spotify skill) is considered.
   if (chat && same) return r({ skill: null, site: null, action, askApp: false });
   const other = acts ? orderHost(s!.sites[0]) : null;
@@ -137,13 +137,13 @@ export function sameTaskAtWait(v: "same_task" | "order" | "unknown", now: RouteA
   return !now || now === "other" ? "same_task" : v;
 }
 
-/** The words of a host a user may say: its labels without "www", "web", "m" and the last one (youtube, music, whatsapp). */
+/** The words of a host a user may say: its labels without "www", "web", "m" and the last one (videos, music, chatapp). */
 const hostWords = (h: string) => h.split(".").slice(0, -1).filter((l) => !["www", "web", "m"].includes(l));
 const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
  * D-rev32 (3): the brain's `site` against the live run's site. A host, or a name the app knows from its hosts
- * ("WhatsApp" = web.whatsapp.com, "YouTube Music" = music.youtube.com): `same` / `other`. A name the app cannot place:
+ * ("ChatApp" = web.chat-app.test, "Videos Music" = music.videos.test): `same` / `other`. A name the app cannot place:
  * `unknown` (the user is asked; never skipped). None named, or the run has no site: `none` (the action decides).
  */
 export function siteVerdict(said: string | null | undefined, here: string | null, known: readonly string[]): "same" | "other" | "unknown" | "none" {
@@ -159,7 +159,7 @@ export function siteVerdict(said: string | null | undefined, here: string | null
   return hits.some((h) => sameHost(h, here)) ? "same" : "other";
 }
 
-/** The name a user says for a host: the label before its public suffix ("youtube" of music.youtube.com, "whatsapp" of web.whatsapp.com, "incometax" of incometax.gov.in). */
+/** The name a user says for a host: the label before its public suffix ("videos" of music.videos.test, "chatapp" of web.chat-app.test, "incometax" of incometax.gov.in). */
 const siteNameOf = (h: string) => {
   const l = h.split(".");
   const i = l.length >= 3 && l[l.length - 1]!.length === 2 && l[l.length - 2]!.length <= 3 ? l.length - 3 : l.length - 2;
@@ -167,10 +167,10 @@ const siteNameOf = (h: string) => {
 };
 
 /**
- * Owner 15 Dec (bug 3: "search <song> on YouTube and play it" went to the open WhatsApp run as a steer and YouTube was
+ * Owner 15 Dec (bug 3: "search <song> on a video site and play it" went to the open chat app run as a steer and the video site was
  * searched for that run's message): the user's OWN words name a site the app knows (a host, or its name as a whole word:
- * "youtube" for youtube.com) that is none of the run's hosts. Returns that host, or null. A site the words name next to the
- * run's own site ("send the youtube link on whatsapp") is not another task: null. Hosts come from the app's site rules and
+ * "videos" for videos.test) that is none of the run's hosts. Returns that host, or null. A site the words name next to the
+ * run's own site ("send the videos link on chatapp") is not another task: null. Hosts come from the app's site rules and
  * the run (no word list); a name under 4 letters ("gst", "mca") is too often a plain word and is not read.
  */
 export function wordsNameOtherSite(words: string, runHosts: readonly (string | null | undefined)[], known: readonly string[]): string | null {

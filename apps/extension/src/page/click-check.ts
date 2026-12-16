@@ -38,7 +38,7 @@ function otherControl(n: AimNode, el: AimNode): boolean {
 /**
  * F1: the element that gets the click events. Synthetic events bubble UP only, so they must start at the deepest
  * element at the point (`hit`), as a real click does: a page's handler often sits on an inner div of a row
- * (WhatsApp's chat list: role=row > role=gridcell[tabindex] > spans) and never hears an event dispatched on the
+ * (a chat app's chat list: role=row > role=gridcell[tabindex] > spans) and never hears an event dispatched on the
  * outer row. `el` itself when nothing (or `el`) is at the point, the point is outside `el` (a styled input under its
  * label), or a different control sits at the point inside `el` (a button on a link card).
  */
@@ -134,7 +134,7 @@ export function mayRetry(c: RetryInfo): boolean {
   const tag = c.tag.toUpperCase();
   // Review 6 Dec: a native control's handler always gets the synthetic click, so "no change in time" means a slow
   // page, not a missed handler. A second way would press "Add item", "Delete" or "Next" twice. Only div-like rows
-  // (the WhatsApp chat list) get the other ways.
+  // (the chat app's chat list) get the other ways.
   if (NATIVE_TAGS.has(tag)) return false;
   if (tag === "INPUT" && (c.type === "submit" || c.type === "image")) return false;
   if (tag === "BUTTON" && c.type === "submit" && c.inForm) return false;

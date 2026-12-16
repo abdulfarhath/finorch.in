@@ -24,7 +24,7 @@ export interface SnapNode<R = unknown> {
   iconName?: boolean;
   /**
    * A list / grid row (`role=listitem|row|gridcell`) that is focusable or sets `cursor:pointer` itself, with a markup
-   * name in `label` (adapter): a button when it holds no other control (a WhatsApp chat row or its
+   * name in `label` (adapter): a button when it holds no other control (a chat app's chat row or its
    * clickable cell in the chat list or the search results).
    */
   row?: boolean;
@@ -85,8 +85,8 @@ export interface SnapEl {
    */
   icon?: true;
   /**
-   * A focusable list / grid row shown as a button (`SnapNode.row`: a WhatsApp chat row). Its label is the row's title,
-   * which is user content (a chat named "Amazon Pay"): a gate word in it guards the row but does not open a gate.
+   * A focusable list / grid row shown as a button (`SnapNode.row`: a chat app's chat row). Its label is the row's title,
+   * which is user content (a chat named "ShopPay"): a gate word in it guards the row but does not open a gate.
    */
   row?: true;
   /** FAST-LEARN C6: wholly outside the viewport when the snapshot was taken: the explorer's table lists it short (never in the page signature). */
@@ -125,7 +125,7 @@ export interface SnapEl {
    */
   drag?: true;
   /**
-   * Live run 7 (yt-play-l2): a link whose address carries a `list=` query (a playlist or a YouTube "Mix" radio), or a row
+   * Live run 7 (video-play-l2): a link whose address carries a `list=` query (a playlist or a video-site "Mix" radio), or a row
    * that holds one (a result title heading around its link). Opening it
    * plays other items after the first by itself, so the one item an order asked for does not stay open. Markup only (a
    * flag, never the address). The explorer's table marks it `opens-playlist`; training refuses it once for an order that
@@ -244,7 +244,7 @@ const ARIA_ROLES: Record<string, Role> = {
  * its own; a labelled listbox is an ordinary field of the form).
  */
 const popupLayer = (n: SnapNode<unknown>, role: string | undefined) => role === "menu" || (role === "listbox" && !n.label);
-// Live runs 5 and 6 (demoqa-text): demoqa marks a refused field with "field-error" (red box, no output after Submit); read
+// Live runs 5 and 6 (form-text): the form site marks a refused field with "field-error" (red box, no output after Submit); read
 // as a field in error, the explorer sees why Submit did nothing instead of idling on an unchanged page.
 const ERROR_CLASS = /(^|\s)(error|errors|error-msg|errormsg|err-msg|invalid-feedback|text-danger|field-validation-error|field-error|is-invalid|has-error)(\s|$)/i;
 const SECRET = /password|passcode|otp|one-time|captcha/i;
@@ -335,10 +335,10 @@ interface Raw<R> {
   ref?: R;
 }
 
-/** Live run 7: an address that opens a list (`?list=` / `&list=`: a playlist, a YouTube Mix radio). Query key only. */
+/** Live run 7: an address that opens a list (`?list=` / `&list=`: a playlist, a video site's mix radio). Query key only. */
 const PLAYLIST_HREF = /[?&]list=[^&#]/;
 /**
- * The element is such a link, or holds one (a role owns its subtree: YouTube's result title is `<h3><a href=…>`, read as one
+ * The element is such a link, or holds one (a role owns its subtree: a video site's result title is `<h3><a href=…>`, read as one
  * heading row, and a click on that row follows the link inside).
  */
 function opensList(n: SnapNode<unknown>): boolean {
@@ -417,7 +417,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false,
     return;
   }
   const own = roleOf(n);
-  // Live runs 5 and 6 (gh-file, every level): GitHub's code view keeps an EMPTY `role="alert"` live region on the page (a
+  // Live runs 5 and 6 (repo-file, every level): a code-hosting site's code view keeps an EMPTY `role="alert"` live region on the page (a
   // screen-reader announcer, `&nbsp;` only). Read as an error, it made the run refuse every DONE ("the page shows 1 error")
   // with package.json open. An alert with no text says nothing: it is no error, and what it holds is read as usual.
   const role = own === "error" && !norm(n.label || deepText(n)) ? undefined : own;
@@ -540,7 +540,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
 }
 
 /**
- * Live run 6 (docs-three-pages, nodejs.org/docs/latest/api/fs.html): a huge reference page gave more elements than the
+ * Live run 6 (docs-three-pages, a reference site's fs.html): a huge reference page gave more elements than the
  * server's frame schema takes (5000), so every snapshot of it was refused and the run sat on "On it. My plan:" with no
  * word. The snapshot itself now stays inside the frame limits: every control, heading and error is kept; past the cap,
  * free text and links are dropped from the END of the page (the AI table cuts those first anyway). Page order and the
@@ -708,7 +708,7 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
     rows.push({ id: el.id, role: el.role, line: lineOf(el), pri });
   }
   flush();
-  // (5) tiers: a field is cut last (a long list of row buttons before WhatsApp's message box must not push it out, L3).
+  // (5) tiers: a field is cut last (a long list of row buttons before a chat app's message box must not push it out, L3).
   const tierOf = (role: Role) => role === "text" || role === "link" ? role : FIELD_ROLES.has(role) ? "field" : "other";
   const head = tableHead(s);
   let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 400);

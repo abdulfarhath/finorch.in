@@ -394,12 +394,12 @@ function liveDeps(out: ControlOut): HandleDeps {
     }),
     appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(out.msgId ? { id: out.msgId } : {}) })),
     // D-rev28: the brain's task_action / site of words for the live run vs the run's stored order action and site.
-    // The site check comes first ("search ravi on whatsapp" while YouTube plays is another task). Actions are
+    // The site check comes first ("search ravi on chatapp" while a video site plays is another task). Actions are
     // ROUTE_ACTIONS (route-skill-check.ts), compared by code; no second model call.
     sameTask: (chatId, said) => withRequestUser(async (tx) => {
       const task = await chatTaskStateOf(tx, chatId);
       const here = task?.site ? orderHost(siteStartUrl(task.site) ?? task.site) : null;
-      // D-rev32 (3): a site NAME ("WhatsApp") is placed among the hosts the app knows (its site rules); one it cannot
+      // D-rev32 (3): a site NAME ("ChatApp") is placed among the hosts the app knows (its site rules); one it cannot
       // place is asked about, never skipped. Owner 15 Dec: the user's own words are read against the same hosts.
       const known = (await tx.select({ d: rules.domain }).from(rules)).map((r) => r.d);
       const [run] = task?.runId ? await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, task.runId)).limit(1) : [];
@@ -963,7 +963,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   }
   const routed = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
   const linked = extractHosts(text);
-  // Live run 12 (httpbin-submit-l1): the router's model only talked about a saved skill; an order to do work starts learning.
+  // Live run 12 (order-form-submit-l1): the router's model only talked about a saved skill; an order to do work starts learning.
   const reply = "card" in routed && talkedInsteadOfWork(routed.card, text, { action: pick.action, hosts: linked })
     ? { ...learnFromOrder(text, agentId ?? chatAgent), by: routed.by, tok: routed.tok }
     : routed;
@@ -1054,7 +1054,7 @@ async function nextRunRouted(
   // values) replays; never a new learning run for a task the chat already saved.
   // D-rev21 (SPEC-5 A7): the model reads the order once (route_skill): the saved skill that does it (code-checked:
   // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
-  // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
+  // never a word of the message body ("message ravi saying check shopkart" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
   if (await tryWorkflowOrder(tx, user, chatId, n.text, (t2, words) => appendCard(t2, user.id, "assistant", textCard(words), { chatId }).then(() => undefined))) return { chatId, checking: [] as string[] };
   const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, prev: await chatOrderAction(tx, chatId) });
@@ -1390,8 +1390,8 @@ async function hostRule(tx: Tx, host: string) {
 type TrainInput = {
   taskText: string;
   /**
-   * Live run 10 (wiki-open-l4): the user's OWN order words when `taskText` is the router's rewording. The start site is
-   * read from these (a URL, a site name, the site resolver), never from words the router added ("channel" -> YouTube).
+   * Live run 10 (article-open-l4): the user's OWN order words when `taskText` is the router's rewording. The start site is
+   * read from these (a URL, a site name, the site resolver), never from words the router added ("channel" -> a video site).
    */
   own?: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
   /** "demo" = "i will show you" (F-03 b): the user does the task, the extension records it. Default training. */
@@ -1646,7 +1646,7 @@ async function answerSite(tx: Tx, user: { id: string }, chatId: string, reply: s
 /**
  * `teach_start` (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then startTrainingRun
  * (or startDemoRun for "i will show you"), a run_progress card, and the extension `start` message for the client.
- * Start page: the card's, else a URL in the order, else the confirmed site the order names ("order on myntra ...").
+ * Start page: the card's, else a URL in the order, else the confirmed site the order names ("order on shopkart ...").
  */
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
   const demo = t.mode === "demo";
@@ -1758,7 +1758,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   return {
     start: {
       run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
-      // M3 C1: a follow-up works in the site's open tab (WhatsApp in a second tab says "open in another window").
+      // M3 C1: a follow-up works in the site's open tab (a chat app in a second tab says "open in another window").
       // CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id, from its last run's pin) is the extension's first choice.
       ...(host && startUrl && !t.followUp ? { start_url: startUrl } : {}),
       // CORE2-5 phase 2: an order for another site (a start page is sent) opens its own tab; the chat's tab stays.

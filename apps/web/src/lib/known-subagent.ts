@@ -79,7 +79,7 @@ export async function routeChatOrder(
 /** "I know this one: <name>." with [run it] (run_start) and [learn again] (teach_start, the learning the router chose). */
 export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; repeatCount?: number }, site?: string | null): TemplateCardValue {
   const name = k.name.slice(0, 120);
-  // D-rev27 (G): the card names where it runs ("on whatsapp.test"), so the user sees the site before [run it].
+  // D-rev27 (G): the card names where it runs ("on chat-app.test"), so the user sees the site before [run it].
   const on = site ? ` on ${site.slice(0, 80)}` : "";
   return {
     t: "text", v: 1,
