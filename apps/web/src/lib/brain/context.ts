@@ -17,7 +17,7 @@ export type BrainTurn = { role: "user" | "assistant"; text: string };
 
 /** What a waiting run waits for: names and labels only. */
 type BrainWait =
-  | { kind: "gate"; gate: string }
+  | { kind: "gate"; gate: string; /** Live run 8: a SETUP wait's cause marker (wait-kind.ts setupStep, e.g. "~setup:open"). */ step?: string }
   | { kind: "value"; items: { name: string; label: string }[] }
   | { kind: "stuck"; intent: string }
   | { kind: "review" }
@@ -369,7 +369,9 @@ const GATE_WORDS: Record<string, string> = {
 
 function waitLine(w: BrainWait, isValue?: IsValue): string {
   switch (w.kind) {
-    case "gate": return `It waits for ${GATE_WORDS[w.gate] ?? "the user to do one step in the site tab"}.`;
+    case "gate": return w.gate === "SETUP" && w.step === "~setup:open" // live run 8: a page that did not load is no step on the site
+      ? "It waits for the user to reload the site's page in the run tab (it did not load) or open it, then press done."
+      : `It waits for ${GATE_WORDS[w.gate] ?? "the user to do one step in the site tab"}.`;
     case "value": return `It waits for the user to give: ${w.items.map((i) => `${i.name} (${blind(i.label, isValue, 60)})`).join(", ")}.`;
     case "stuck": return "The hands could not do a step and asked the user to do it in the tab (its name is in <page_data>).";
     case "review": return "It waits for the user to check the filled values before the final submit.";
@@ -412,6 +414,11 @@ export function stopFact(r: BrainRun): string | null {
   // ended with "I stopped after the search step, and I do not know why." The site's refusal is the reason, said plainly.
   if (!w && r.refused === "bot_wall") return "Why it stopped: the site refuses automated browsing (it shows a check that asks to confirm the user is not a bot). FINORCH never tries a bot check, so the task stopped there. The user can open the page in their own browser.";
   if (!w && r.refused === "edit_blocked") return "Why it stopped: the site does not let this browser edit the page (the page says editing is blocked from this network or there is no permission), so the edit box is locked. FINORCH cannot type there; the block is the site's.";
+  // Live run 8 (ae-contact-l1): a start page that did not load waited at a SETUP gate and the chat said "A safety rule stopped me".
+  // The setup cause is a code marker on the gate: each one in its own true words.
+  if (w?.kind === "gate" && w.gate === "SETUP" && w.step === "~setup:open") return "Why it stopped: the site's page did not load in the run tab (the site may be down, or it refuses this browser). No safety rule stopped it. The user can reload the tab or open the page, then press done.";
+  if (w?.kind === "gate" && w.gate === "SETUP" && (w.step === "~setup:key")) return "Why it stopped: the AI key does not work. The user fixes it in Settings, then presses done.";
+  if (w?.kind === "gate" && w.gate === "SETUP" && (w.step === "~setup:limit" || w.step === "~setup:cap")) return "Why it stopped: the AI use limit is reached. The user can raise it in Settings, then press done.";
   if (w?.kind === "gate") return "Why it stopped: a safety rule or gate waits for the user.";
   if (w?.kind === "value") return "Why it stopped: it needs a value from the user.";
   if (w?.kind === "stuck") return `Why it stopped: it could not do this step and the user does it.${tries}${op}`;

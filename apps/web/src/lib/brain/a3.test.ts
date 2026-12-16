@@ -60,6 +60,19 @@ test("live run 5: a run code stopped at the site's own refusal says that reason,
 });
 
 
+// Live run 8 (ae-contact-l1/l4): the start page did not load; the run waited at a SETUP gate (marker ~setup:open) and the chat said
+// "A safety rule stopped me. Do the next step in the site tab." The setup cause now gives its own true line.
+test("live run 8: a SETUP wait for a page that did not load says so, never 'a safety rule'", () => {
+  const w = { status: "waiting_human", mode: "training", done: [] };
+  const open = stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:open" } })!;
+  assert.match(open, /page did not load in the run tab/);
+  assert.match(open, /No safety rule stopped it/);
+  assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:key" } })!, /AI key/);
+  assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:cap" } })!, /use limit/);
+  assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP", step: "~setup:rule" } })!, /gate waits/, "a site rule stays the rule line");
+  assert.match(stopFact({ ...w, waitingFor: { kind: "gate", gate: "SETUP" } })!, /gate waits/, "no marker: as before");
+});
+
 test("CORE3 A3b: null fields, an unknown task_action, extra steps and a full-length reply pass at once (no retry)", () => {
   const r = zBrainOut.parse({
     reply: "x".repeat(600), intent: { intent: "steer", hint: "h" }, tools: [{ name: "none", value_name: null, label: null, options: null, input: null }],

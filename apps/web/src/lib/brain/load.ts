@@ -19,6 +19,7 @@ import { siteKey } from "../memory/memory";
 import { valueCheck } from "../memory/server";
 import { connectorToolList } from "../connections/server";
 import { parkedRunOf } from "./park";
+import { isSetupStep } from "../engine/wait-kind";
 import { BRAIN_TURNS, QUALITY_CHAT_ROWS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
 
 export type LoadedFacts = {
@@ -37,7 +38,7 @@ export const ruleWaits = (host: string, allowed: readonly string[]): boolean => 
 async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
   const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r) return null;
-  const [g] = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  const [g] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
   const tr = r.ls.training;
   // CORE3-VALS: the owner-facing name of a step is code's label (op + value label + element label) when it has one;
   // the explorer's intent is its own claim and may be wrong ("type chinnu in search" for a run id).
@@ -46,7 +47,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
     ? tr.steps.map((s) => info[s.id]?.label || s.intent).filter((s): s is string => !!s)
     : Object.values(r.ls.stepInfo ?? {}).map((i) => i.intent).filter((s): s is string => !!s);
   let waitingFor: BrainRun["waitingFor"];
-  if (g && g.kind !== "MISSING_DATA") waitingFor = { kind: "gate", gate: g.kind };
+  if (g && g.kind !== "MISSING_DATA") waitingFor = { kind: "gate", gate: g.kind, ...(g.kind === "SETUP" && isSetupStep(g.stepId) ? { step: g.stepId! } : {}) };
   else if (tr?.phase === "ask" && tr.ask?.length) waitingFor = { kind: "value", items: tr.ask.map((n) => ({ name: n, label: labelOfName(n) })) };
   else if (g?.kind === "MISSING_DATA") waitingFor = { kind: "gate", gate: "MISSING_DATA" };
   else if (tr?.phase === "stuck" && tr.stuck) waitingFor = { kind: "stuck", intent: tr.stuck.intent };
