@@ -66,6 +66,7 @@ import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunVi
 import { actGate, controlRefusal, getHandBack, handBack, lookSent, setHandBack, userHasControl } from "./control.ts";
 import { clearBar, onPlanFrame, onTabCheck, updateBar } from "./progress.ts";
 import { waitTabReady } from "./tab-ready.ts";
+import { landedThenLeft } from "./act-reply.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
@@ -1013,10 +1014,13 @@ async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, de
   const req: ExecRequest = { type: "do", act: to.act, epoch: to.epoch, value: x.value, deadline, file };
   x.value = undefined;
   file = undefined;
+  const before = await chrome.tabs.get(tabId).catch(() => null);
   try {
     const r = zExecReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: to.frameId }));
     return !r.success ? "no_page" : r.data.ok ? undefined : (r.data.failure as ExecFailure);
-  } catch {
+  } catch (e) {
+    // Live run 12 (wiki-open-l3): a search Enter navigated before the reply got out. The act landed: the snapshot decides.
+    if (landedThenLeft(e, before, await chrome.tabs.get(tabId).catch(() => null))) return undefined;
     return "no_page"; // no content script in the tab (page loading, not injected)
   } finally {
     req.value = undefined;

@@ -31,6 +31,7 @@ import { fakeShot, realShot, type ShotMode } from "./shot";
 import { approvedClick, execAct, expectCheck, look, secretFill, type BenchFile, type Look } from "./exec";
 import type { Check } from "@orchesh/shared";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
+import { landedThenLeft } from "../../../../extension/src/act-reply";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
@@ -173,6 +174,14 @@ export class FakeExtension {
   failLook?: (look: { shot: boolean; n: number }) => boolean;
   /** Looks answered `snapshot_failed` by `failLook`. */
   failedLooks = 0;
+  /**
+   * Live run 12 (wiki-open-l3) bench hook: an act whose page navigated under it (a search Enter) loses its reply, as Chrome closes
+   * the message channel when the page unloads before the content script answers. The worker's answer is then the REAL
+   * `landedThenLeft` (apps/extension/src/act-reply.ts): landed when the tab's address moved, else `no_page`.
+   */
+  replyLostOnLeave = false;
+  /** Acts whose reply `replyLostOnLeave` dropped. */
+  lostReplies = 0;
   /** Never-stuck fault: an extension build that ignores `state_changed` phase (the pre-fix worker): its paused copy stays. */
   ignorePhase = false;
   /**
@@ -599,6 +608,11 @@ export class FakeExtension {
         if (act.op === "CLICK" && r.el) await this.afterClick?.(runId, r.el);
         acted = r.el;
         failure = r.reply.ok ? undefined : r.reply.failure;
+        if (this.replyLostOnLeave && tab!.url !== at.url) {
+          this.lostReplies++;
+          const closed = new Error("A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received");
+          failure = landedThenLeft(closed, { url: at.url }, { url: tab!.url, status: "complete" }) ? undefined : "no_page";
+        }
         this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: failure ?? "ok", at: started });
         if (failure === "gate") {
           // D-core3-a1-2 (background.ts): no matched kind = no local gate; the refusal is reported and the server decides.
