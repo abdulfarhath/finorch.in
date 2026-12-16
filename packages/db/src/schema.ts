@@ -171,6 +171,11 @@ export interface TrainingLoopState {
   searched?: string[];
   /** D-rev25 (3): this learning run re-learns that saved skill (subagent id): a save is its next version. */
   relearnOf?: string;
+  /**
+   * D-goal1 (two-part skills): this learning run learns a new site way of a saved goal: the goal id (its save carries it in
+   * goal.json), the skill it came from and the goal's site-free outline (the plan reads it). Names and words only, never a value.
+   */
+  goalFrom?: { id: string; subagentId: string; outline: string[] };
   /** EXT: this run first plays a saved skill's steps, then learns only the extra part (engine/extend-types.ts). */
   extend?: TrainingExtend;
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
