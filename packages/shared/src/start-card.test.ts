@@ -89,6 +89,9 @@ test("default live browser with too few credits for it: the cheaper place is off
   assert.equal(d.pick, "local");
   assert.equal(d.why, "low_balance");
   assert.equal(d.choices.find((c) => c.where === "server")!.fits, false);
+  // Chrome connected, the live browser off for credits: my Chrome is picked anyway, and the card still says why the other is off.
+  const e = decideStart(f({ credits: credits(160) }));
+  assert.equal(e.kind === "card" && e.why, "low_balance");
 });
 
 test("neither place fits: no card, my Chrome, so the meter's own NO_CREDITS words are what the user reads", () => {

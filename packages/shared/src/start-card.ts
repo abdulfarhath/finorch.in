@@ -49,9 +49,9 @@ const other = (w: RunWhere): RunWhere => (w === "local" ? "server" : "local");
 /** The card with both places; `want` is picked first unless it does not fit and the other one does. */
 function card(f: StartFacts, want: RunWhere, why: "no_extension" | null): StartDecision {
   const choices: StartChoice[] = (["local", "server"] as const).map((w) => ({ where: w, fits: placeFits(f, w), ...(f.credits ? { quote: f.credits[w] } : {}) }));
-  const fitsWant = placeFits(f, want);
-  const pick = fitsWant ? want : other(want);
-  return { kind: "card", choices, pick, why: fitsWant ? why : "low_balance", ...(f.credits ? { balance: f.credits.balance } : {}) };
+  const pick = placeFits(f, want) ? want : other(want);
+  // A place drawn off is always said (the other place is the one picked, and it fits: `card` is only made when one fits).
+  return { kind: "card", choices, pick, why: choices.some((c) => !c.fits) ? "low_balance" : why, ...(f.credits ? { balance: f.credits.balance } : {}) };
 }
 
 /** Where this task runs, and whether the user is asked (the card) or told (one line, or nothing). */
