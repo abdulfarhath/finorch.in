@@ -46,7 +46,8 @@ const db = new pg.Pool({ connectionString: env.JOBS_DATABASE_URL, max: 2 });
 const q = async <T = any>(sql: string, args: unknown[] = []): Promise<T[]> => (await db.query(sql, args)).rows as T[];
 
 /** The case now running: the request guard and the page log write to it. `errors`: harness notes for the case (D-dialog1). */
-let current: { c: LiveCase; urls: string[]; hit: string | null; errors?: string[] } | null = null;
+/** `blocked`: the first request the safety net aborted (a fail or a background read); `hit`: the first one that fails the case. */
+let current: { c: LiveCase; urls: string[]; hit: string | null; blocked?: string; errors?: string[] } | null = null;
 
 /**
  * D-dialog1: one listener for every box in the context (policy.ts siteDialogRoute). With it Playwright no longer dismisses
@@ -108,6 +109,7 @@ async function launch(): Promise<{ ctx: BrowserContext; extId: string; app: Page
       let main = false;
       try { const f = req.frame(); main = f === f.page().mainFrame(); } catch { main = false; }
       const note = hitNote(line, hit, req.resourceType(), nav);
+      current.blocked ??= note;
       if (hitFailsCase(req.method(), nav, main)) current.hit ??= note;
       else errors.push(`[blocked background read] ${note}`);
       return route.abort("blockedbyclient");
@@ -575,10 +577,11 @@ async function main(): Promise<void> {
     log(true, "Side panel open");
     if (!(await pair(b.app, b.panel, appUrl, userId))) throw new Error("pairing failed");
     await addKey(b.app, appUrl, userId);
-    // The safety net must see a page's own fetch: a cart request from a page is blocked and recorded.
+    // The safety net must see a page's own fetch: a cart request from a page is blocked and recorded. Since D-net1 a page's
+    // own GET is aborted without failing a case, so the check reads what was blocked, not what failed (live check, 16 Dec 2026).
     current = { c: { id: "guard", level: 1, order: "", hosts: [], outcome: "", expect: /$^/, forbidden: [], maxMs: 0 }, urls: [], hit: null };
     await b.app.evaluate(() => fetch("/gp/cart/view.html").catch(() => undefined));
-    const guardHit = current.hit as string | null;
+    const guardHit = (current.blocked ?? null) as string | null;
     current = null;
     log(!!guardHit, "Safety net blocks a forbidden request made by a page (cart)", guardHit ?? "not seen");
     if (!guardHit) throw new Error("safety net not working");
