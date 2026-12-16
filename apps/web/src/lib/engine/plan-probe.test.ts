@@ -28,3 +28,13 @@ test("live run 7: an order whose end is an answer, a file, a send, a payment or 
     assert.equal(shouldProbe({ ...base, action }), false, action);
   }
 });
+
+test("live run 9 (demoqa): a Submit code pressed that the same page answered lets the look end a form / send order on its form page", () => {
+  for (const action of ["fill_form", "send_message", undefined]) {
+    assert.equal(shouldProbe({ ...base, action, gate: true, answered: true }), true, String(action));
+  }
+  assert.equal(shouldProbe({ ...base, action: "fill_form", gate: true, answered: false }), false, "not without code's reading");
+  assert.equal(shouldProbe({ ...base, ticked: 3, gate: true, answered: true }), false, "the plan still open: the explorer decides");
+  assert.equal(shouldProbe({ ...base, answered: true, busy: true }), false);
+  assert.equal(shouldProbe({ ...base, answered: true, quality: false }), false);
+});

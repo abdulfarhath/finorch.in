@@ -6,6 +6,7 @@
  * after that note is sent back once before the human step.
  * PRIVACY: counts, intents and fixed words only; no page text, no value.
  */
+import { SUBMIT_ANSWERED_FACT } from "./submit-answer";
 import { scanGates, type Snapshot } from "@orchesh/snapshot";
 import type { TemplateCardValue } from "@/components/templates/parse";
 
@@ -86,11 +87,12 @@ export const showsGate = (s: Snapshot) => scanGates(s).gates.length > 0;
  * Submit) the table has no row and the screenshot hides every word, so the check had nothing to judge by. A code fact (no
  * page text, no value) says what the tab is.
  */
-export function finalIntent(goal: string, rawDoc?: boolean, dropped?: boolean): string {
+export function finalIntent(goal: string, rawDoc?: boolean, dropped?: boolean, answered?: boolean): string {
   const base = `The whole task is finished: ${goal.slice(0, 300)}`;
   const facts = [
     rawDoc ? "Code fact: the tab now shows a plain JSON / text document the site sent back, so its words are hidden from you; a page the site returns after a Submit is how such a site answers." : "",
     dropped ? DROP_FACT : "",
+    answered ? SUBMIT_ANSWERED_FACT : "", // live run 9 (demoqa): the same page answered the Submit with text hidden from the check
   ].filter(Boolean);
   return facts.length ? `${base} (${facts.join(" ")})` : base;
 }

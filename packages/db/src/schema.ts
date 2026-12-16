@@ -312,6 +312,8 @@ export interface TrainingLoopState {
     clicked?: true;
     /** D-stop5: SUBMIT pressed by code because the stop list lets it (no card): never asked, the same page after it is no re-ask. */
     auto?: true;
+    /** Live run 9 (demoqa): SUBMIT: the free text rows the page showed when the gate opened (a count, never a word): more after the press = its answer. */
+    texts?: number;
     /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
     filled?: "sent" | "ok" | "failed";
     /** D-rev35: what the page showed when a SUBMIT gate opened (flags and a count, no text): the hand-send proof. */
@@ -324,6 +326,11 @@ export interface TrainingLoopState {
      */
     login?: true;
   };
+  /**
+   * Live run 9 (demoqa): a Submit code pressed and the same page answered (new free text, no error): `at` = the saved-step count right
+   * after it, `sig` = that page. Code's fact for the plan-done look and the final check (submit-answer.ts). Never page text.
+   */
+  submitAnswered?: { at: number; sig: string };
   /** M12 J3: "No, do this instead" on this page: its SUBMIT gate is not opened again until the AI asks to click it. */
   declinedSig?: string;
   /** M12 J3: the fields were checked (field_review) once in this run: a re-asked SUBMIT gate does not review again. */

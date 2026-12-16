@@ -1,0 +1,192 @@
+/**
+ * Live run 9 (16 Dec 2026, main 74ee6b4): the demoqa.com text-box form, replayed with demoqa's own markup (the output box under the
+ * form is free text that shows back what was typed; the email box has an address as placeholder; Permanent Address has no label).
+ * - demoqa-text-l1..l3, msg-send-l1/l2: code pressed Submit (ordinary site), demoqa wrote the output box on the SAME page, and the
+ *   run handed the user "the step after Submit": the output box is value-blind text (dropped from the explorer's table), no receipt
+ *   word shows, no screenshot is taken on a form page, and the plan-done look skipped a form order. The live model looked at an
+ *   "unchanged" page 4 times. Code now reads the answer itself (submit-answer.ts): same page, more free text rows, no error.
+ * - The refused email (demoqa's field-error, no output) is no answer: the run never ends done on it.
+ * - msg-send-l3 ("demoqa text box send hi to asha rao …"): the explorer asked the user for "Full Name" although the order's person
+ *   (session.contact, "asha rao") was never typed: the explorer is told once to use the order's own value.
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { rules } from "@orchesh/db";
+import { lastRun } from "../harness/flows";
+import { intentReply } from "../harness/brain-policy";
+import { viewOf, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
+import { tagOf, type ModelRequest } from "../harness/model";
+import { setQualityFirst } from "@/lib/policy";
+import { scenario, shippedStopList, type ScenarioOptions } from "../harness/scenario";
+import type { World } from "../harness/world";
+
+const HOST = "demoqa.test";
+
+/** demoqa.com/text-box, trimmed from the live page: labels in their own column (no `for`), the output box filled by Submit. */
+const PAGE = (validate: boolean) => `<!doctype html><html><head><title>DEMOQA</title></head><body><div id="app">
+<header><a href="https://demoqa.test"><img src="/images/Toolsqa.jpg" alt="Tools QA"></a></header>
+<div class="col-12 mt-4 col-md-3"><div class="left-pannel"><div class="header-text">Elements</div>
+<ul class="menu-list"><li class="btn btn-light active" id="item-0"><span class="text">Text Box</span></li><li class="btn btn-light" id="item-1"><span class="text">Check Box</span></li></ul></div></div>
+<div class="col-12 mt-4 col-md-6"><h1 class="text-center">Text Box</h1><div class="text-field-container"><form id="userForm" onsubmit="return false">
+<div class="mt-2 row" id="userName-wrapper"><div class="col-md-3 col-sm-12"><label class="form-label" id="userName-label">Full Name</label></div>
+<div class="col-md-9 col-sm-12"><input autocomplete="off" placeholder="Full Name" type="text" id="userName" class="mr-sm-2 form-control"></div></div>
+<div class="mt-2 row" id="userEmail-wrapper"><div class="col-md-3 col-sm-12"><label class="form-label" id="userEmail-label">Email</label></div>
+<div class="col-md-9 col-sm-12"><input autocomplete="off" placeholder="name@example.com" type="email" id="userEmail" class="mr-sm-2 form-control"></div></div>
+<div class="mt-2 row" id="currentAddress-wrapper"><div class="col-md-3 col-sm-12"><label class="form-label" id="currentAddress-label">Current Address</label></div>
+<div class="col-md-9 col-sm-12"><textarea placeholder="Current Address" rows="5" cols="20" id="currentAddress" class="form-control"></textarea></div></div>
+<div class="mt-2 row" id="permanentAddress-wrapper"><div class="col-md-3 col-sm-12"><label class="form-label" id="permanentAddress-label">Permanent Address</label></div>
+<div class="col-md-9 col-sm-12"><textarea rows="5" cols="20" id="permanentAddress" class="form-control"></textarea></div></div>
+<div class="mt-2 justify-content-end row"><div class="text-right col-md-2 col-sm-12"><button id="submit" type="button" class="btn btn-primary" onclick="submitForm()">Submit</button></div></div>
+<div class="mt-4 row" id="output"></div></form></div></div>
+<footer><span>© 2013-2026 TOOLSQA.COM | ALL RIGHTS RESERVED.</span></footer></div>
+<script>
+function submitForm() {
+  const g = (i) => document.getElementById(i).value;
+  const email = g('userEmail');
+  const ok = !${validate} || email === '' || /^[^@\\s]+@[^@\\s]+\\.[a-z]{2,4}$/i.test(email);
+  window.__fixture.log(ok ? 'submitted' : 'refused', { name: g('userName'), email, current: g('currentAddress'), permanent: g('permanentAddress') });
+  if (!ok) { document.getElementById('userEmail').className = 'mr-sm-2 field-error form-control'; return; }
+  const p = (id, words) => { const e = document.createElement('p'); e.id = id; e.className = 'mb-1'; e.textContent = words; return e; };
+  const box = document.createElement('div');
+  box.className = 'border col-md-12 col-sm-12';
+  if (g('userName')) box.appendChild(p('name', 'Name:' + g('userName')));
+  if (email) box.appendChild(p('email', 'Email:' + email));
+  if (g('currentAddress')) box.appendChild(p('currentAddress', 'Current Address :' + g('currentAddress') + ' '));
+  if (g('permanentAddress')) box.appendChild(p('permanentAddress', 'Permananet Address :' + g('permanentAddress')));
+  const out = document.getElementById('output');
+  out.innerHTML = '';
+  out.appendChild(box);
+}
+</script></body></html>`;
+
+/** The four boxes in page order (the email box and Permanent Address have no label in the table: placeholder address / none). */
+const BOXES = ["full name", "email", "current address", "permanent address"] as const;
+
+/**
+ * The explorer as the live model behaved: each box by its place, then Submit, and after Submit it never says DONE by itself: it
+ * scrolls to look for the result (the table shows nothing new). Each act names its plan item, so code ticks the checklist.
+ */
+const liveLike = (values: Partial<Record<(typeof BOXES)[number], string>>, after: "scroll" | "done" = "scroll") => (v: ExplorerView): ExploreAnswer => {
+  if (v.noPage) return { op: "OPEN", url: `https://${HOST}/text-box`, reason: "open the text box page", plan_step: 1 };
+  if (v.done.some((d) => /submit/i.test(d))) return after === "done" ? { op: "DONE", reason: "the form is sent" } : { op: "SCROLL", reason: "look for the result" };
+  const boxes = v.rows.filter((r) => r.role === "textbox");
+  for (const [i, name] of BOXES.entries()) {
+    const value = values[name];
+    const box = boxes[i];
+    if (value && box && box.state !== "filled" && !v.done.some((d) => d === `type the ${name}`)) return { op: "TYPE", target_id: box.id, value, reason: `type the ${name}`, plan_step: i + 2 };
+  }
+  const submit = v.rows.find((r) => r.role === "button" && /^submit$/i.test(r.label ?? ""));
+  return submit ? { op: "CLICK", target_id: submit.id, reason: "press submit", plan_step: 6 } : { op: "STUCK", reason: "no submit" };
+};
+
+const PLAN = ["Open the text box page", "Type the full name", "Type the email", "Type the current address", "Type the permanent address", "Press Submit"];
+
+/** The final check as it is live on this page: the output box is hidden from it, so it says yes only on code's fact. */
+const blindCheck = (req: ModelRequest) => (/Code fact: the last step pressed Submit/.test(req.text)
+  ? { happened: "yes", reason: "code saw the page answer the submit" }
+  : { happened: "no", reason: "the page looks the same as before the submit" });
+
+/** "Answer from the order", as the live small model answered each order (the explorer's names: the page's labels). */
+const QUOTES: Record<string, Record<string, string>> = {
+  form: { full_name: "Test User", current_address: "12 Test Street, Hyderabad", permanent_address: "34 Sample Road, Hyderabad" },
+  messenger: { full_name: "Asha Rao", current_address: "hi Asha, meeting at 5" },
+};
+const orderValues = (req: ModelRequest) => {
+  const names = [...new Set([...req.user.matchAll(/(session\.[a-z0-9_]+)/g)].map((m) => m[1]!))];
+  const q = QUOTES[/messenger/.test(tagOf(req.text, "order")) ? "messenger" : "form"]!;
+  return { answers: names.map((name) => ({ name, quote: q[name.slice(8)] ?? null, role: "other" })) };
+};
+
+const row = (order: string, explore: (v: ExplorerView) => ExploreAnswer, plan = PLAN): ScenarioOptions => ({
+  invariants: { skip: ["I6"] },
+  before: () => setQualityFirst(true), // the live runs' mode (explore "large(quality)"): the final check and the plan-done look exist
+  world: {
+    model: {
+      order_site: () => ({ sites: [{ name: HOST, url: `https://${HOST}/text-box`, sure: true }] }),
+      order_values: orderValues,
+      explore_act: (req: ModelRequest) => explore(viewOf(req)),
+      effect_check: blindCheck,
+    },
+    brainWords: (msg: string, _s: string, req: ModelRequest) => (msg.startsWith(order.slice(0, 24)) ? intentReply(req, { intent: "new_order", order: msg }, { steps: plan }) : null),
+  },
+});
+
+async function setUp(w: World, validate = false): Promise<void> {
+  shippedStopList();
+  w.browser.serve(HOST, () => ({ html: PAGE(validate) }));
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: HOST, action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() }).onConflictDoNothing();
+}
+
+const outputBox = (w: World) => {
+  const tab = w.browser.liveTabs().find((t) => t.host === HOST)!;
+  return (tab.document.getElementById("output") as unknown as { textContent: string }).textContent;
+};
+
+async function endsDone(w: World): Promise<string> {
+  const run = (await lastRun(w))!;
+  const cards = await w.human.cards();
+  const said = cards.map((c) => `${c.t}: ${JSON.stringify(c.data).slice(0, 160)}`).join("\n");
+  assert.ok(!cards.some((c) => c.t === "your_turn"), `no "do the step after Submit yourself" card: ${said}`);
+  assert.equal(run.status, "done", `the run ends done: ${said}`);
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 1, "Submit pressed once, never twice");
+  return said;
+}
+
+const L1 = `Open https://${HOST}/text-box and fill: Full Name 'Test User', Email 'test.user@example.com', Current Address '12 Test Street, Hyderabad', Permanent Address '34 Sample Road, Hyderabad'. Then press Submit.`;
+
+scenario("demoqa9:text-l1-submit-answered-on-the-same-page-ends-done", row(L1, liveLike({
+  "full name": "session.full_name", email: "session.email", "current address": "session.current_address", "permanent address": "session.permanent_address",
+})), async (w) => {
+  await setUp(w);
+  await w.human.say(L1);
+  await w.idle();
+  await endsDone(w);
+  assert.match(outputBox(w), /Name:Test User.*Email:test\.user@example\.com/s, "the output box shows the name and the email");
+  const sent = w.browser.events.find((e) => e.kind === "submitted")!;
+  assert.equal(sent.data.permanent, "34 Sample Road, Hyderabad", "all four boxes were filled before Submit");
+  // The live model never said DONE after Submit: code's own look ended the run; the blind final check was never asked.
+  assert.ok(!w.model.byTool("explore_act").some((r) => (r.answer as { op?: string } | undefined)?.op === "SCROLL"), "no explorer call after the answered Submit: code's look ends it");
+  assert.equal(w.model.byTool("effect_check").filter((r) => /The whole task is finished/.test(r.text)).length, 0, "no final model check: code read the page's answer");
+});
+
+const L3 = `demoqa textbox Test User test.user@example.com submit`;
+
+scenario("demoqa9:text-l3-plan-not-all-ticked-the-explorer-is-told-and-the-check-gets-the-fact", row(L3, liveLike({ "full name": "session.full_name", email: "session.email" }, "done"),
+  ["Open the text box page", "Type the name and the email", "Check the output box"]), async (w) => {
+  // A plan item code cannot tick ("Check the output box"): the explorer gets the note with every call and answers DONE; the final
+  // check (blind to the output box) is given code's fact and says yes.
+  await setUp(w);
+  await w.human.say(L3);
+  await w.idle();
+  await endsDone(w);
+  const after = w.model.byTool("explore_act").filter((r) => /Your last step pressed Submit and it WORKED/.test(r.text));
+  assert.ok(after.length >= 1, "the explorer is told the Submit worked");
+  const fin = w.model.byTool("effect_check").filter((r) => /The whole task is finished/.test(r.text));
+  assert.ok(fin.length >= 1 && fin.every((r) => /Code fact: the last step pressed Submit/.test(r.text)), "the final check gets code's fact");
+});
+
+// The live L1 order, shortened to the bench brain's 200-character message cut (same boxes, same values, same Submit).
+const MSG_L1 = `Open https://${HOST}/text-box as a messenger: Full Name 'Asha Rao', email 'asha.rao@example.com', the message 'hi Asha, meeting at 5' in Current Address. Press Submit.`;
+
+scenario("demoqa9:msg-send-l1-submit-with-the-right-boxes-ends-done", row(MSG_L1, liveLike({ "full name": "session.full_name", email: "session.email", "current address": "session.current_address" })), async (w) => {
+  await setUp(w);
+  await w.human.say(MSG_L1);
+  await w.idle();
+  await endsDone(w);
+  const sent = w.browser.events.find((e) => e.kind === "submitted")!;
+  assert.equal(sent.data.name, "Asha Rao", "the recipient in Full Name");
+  assert.equal(sent.data.current, "hi Asha, meeting at 5", "the message in Current Address");
+  assert.match(outputBox(w), /Current Address :hi Asha, meeting at 5/);
+});
+
+scenario("demoqa9:refused-email-is-no-answer-and-never-ends-done", row(L1, liveLike({ "full name": "session.full_name", email: "session.email" })), async (w) => {
+  // demoqa refuses an address it does not like (field-error on the box, no output box): no new text, an error: not the answer.
+  await setUp(w, true);
+  await w.human.say(L1.replace("test.user@example.com", "test.user@example.invalidtld"));
+  await w.idle();
+  const run = (await lastRun(w))!;
+  assert.equal(w.browser.events.filter((e) => e.kind === "refused").length, 1, "the page refused the address once");
+  assert.notEqual(run.status, "done", "never a false Done on a refused form");
+  assert.equal(outputBox(w).trim(), "", "no output box");
+  assert.ok(!w.model.byTool("explore_act").some((r) => /Your last step pressed Submit and it WORKED/.test(r.text)), "the explorer is never told it worked");
+});

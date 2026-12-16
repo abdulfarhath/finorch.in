@@ -96,6 +96,7 @@ import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { endPageOf, noteEndPage } from "../brain/end-page";
+import { SUBMIT_ANSWERED_NOTE, answeredLast, answeredOnPage, textRows } from "./submit-answer";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
@@ -695,6 +696,7 @@ async function advance(l: Live): Promise<void> {
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
           dropped ? DROP_WORKED_NOTE : undefined,
+          answeredLast(tr.submitAnswered, tr.steps.length, snap) ? SUBMIT_ANSWERED_NOTE : undefined, // live run 9 (demoqa)
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
@@ -1114,7 +1116,13 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
       // Run 3: the last saved step read the asked fact and showed it to the owner on its card (code fact): the result is that
       // card, not the page, and the check could never see it (the snapshot and the screenshot mask the value). No check then.
-      if (qualityFirst() && !toldAnswer(cur.tr)) {
+      // Live run 9 (demoqa): the last step is a Submit code pressed and this page answered it (new free text, no error). The answer
+      // is value-blind page text (hidden from the check, and no screenshot is taken on a form page): with every plan item ticked (or
+      // no plan) code's own reading is the proof, no model check; else the check is told the fact.
+      const answered = answeredLast(cur.tr.submitAnswered, cur.tr.steps.length, snap);
+      const planOpen = (cur.ls.plan?.length ?? 0) > (cur.ls.planDone ?? 0);
+      if (answered && !planOpen) console.log(`training: run ${l.runId} DONE on a Submit the page answered (code's reading, no final check)`);
+      if (qualityFirst() && !toldAnswer(cur.tr) && !(answered && !planOpen)) {
         // Lean tab: the final check looks at a masked screenshot of the page too, taken now (once per page). The DONE is held
         // while the look is made, then decided on the same act (advance()), with no new explorer call.
         if (!l.shot && l.doneShotFor !== snap.page_sig && doneLookAllowed(l.doneLooks ?? 0) && !isGatePage(snap)) {
@@ -1124,7 +1132,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
           if (await wantShot(l, snap)) return "done";
           l.doneAct = undefined;
         }
-        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc, dropStands(l, cur.tr)), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: finalIntent(l.goal, l.rawDoc, dropStands(l, cur.tr), answered), snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot, ...(l.epoch !== undefined ? { epoch: l.epoch } : {}) }));
         if (fin.happened !== "yes") {
           // Live runs 5 and 6 (gh-file at every level: the blob page was open, the run asked the user 3 times): the verdict and
           // the check's own short reason (model words from the value-blind table and masked shot; scrubbed again) go to the
@@ -2330,6 +2338,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}), ...(free && target ? { auto: true as const } : {}),
+        // Live run 9 (demoqa): the free text rows before the press (a count): more after it, same page, no error = its answer.
+        ...(kind === "SUBMIT" && snap ? { texts: textRows(snap) } : {}),
         // D-integ-review2 (LOW-3): the live page host the gate opened on (approveCheck refuses a cover on a government host).
         ...(l.host ? { host: l.host } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
@@ -2848,15 +2858,19 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // D-rev35: unless the page proves a hand send, value-blind: the box was filled at the gate, is empty now, and the
   // count of outgoing items (geometry) grew.
   if (g0.kind === "SUBMIT" && !post && !g0.clicked && !handSent(cur.tr.steps, g0.seen, snap)) return notSent(l, "unknown", g0, snap);
+  let answered = false;
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
       : checkPost(post, await postPage(l, t, snap)));
+    // Live run 9 (demoqa): a Submit code pressed that the same page answered (new free text, no error): read by code, value-blind.
+    answered = !v.pass && post.kind === "submit" && auto && answeredOnPage(g0.texts, g0.sig, snap);
     const n = l.polls ?? 0;
-    if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
+    if (!v.pass && !answered && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
     l.polls = 0;
-    if (!v.pass && !auto) return notSent(l, post.kind, g0, snap);
-    unseen = !v.pass;
+    if (!v.pass && !answered && !auto) return notSent(l, post.kind, g0, snap);
+    unseen = !v.pass && !answered;
+    if (answered) console.log(`training: run ${l.runId} Submit answered on the same page (${textRows(snap) - (g0.texts ?? 0)} new text row(s), no error)`);
   }
   const still = after.t === "done" ? after.next : undefined;
   await db(l, async (t) => {
@@ -2864,12 +2878,14 @@ async function gateChecked(l: Live, snap: Snapshot) {
       if (isStepGate(g0.kind)) {
         const step = approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0);
         // D-stop5: a press the page did not prove keeps no postcondition (a replay must not wait for a result it never saw).
-        await saveStep(t, l, tr, ls, post && !unseen ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
+        // Live run 9: nor one the same page answered with text (a replay's receipt / page check would never pass there).
+        await saveStep(t, l, tr, ls, post && !unseen && !answered ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
       }
       tr.gate = undefined;
       tr.phase = "explore";
       tr.tries = 0;
       tr.lastError = unseen ? PRESSED_SAME_PAGE_NOTE(controlWords(g0.target ?? {})) : undefined;
+      tr.submitAnswered = answered ? { at: tr.steps.length, sig: snap.page_sig } : undefined;
     });
     // Panel spec 3 + 4: the card of this Send / Submit now reads "Submitted" / "Sent to X" (in place; the page check passed). Owner 15 Dec:
     // a PAYMENT / DSC / EVC card reads "Done. I checked it on the page." only here, after the fresh look showed the step gone.
@@ -3631,13 +3647,18 @@ function planDoneProbe(l: Live, ls: RunLoopState, tr: TrainingLoopState, snap: S
   return shouldProbe({
     quality: qualityFirst(), plan: ls.plan?.length ?? 0, ticked: ls.planDone ?? 0, steps: tr.steps.length, probedAt: l.probedAt,
     action: ls.orderAction, told: toldAnswer(tr), busy: !!tr.batch || !!tr.ladder?.go || !!tr.extend || !!l.prefix || !!tr.inFlight, gate: isGatePage(snap),
+    answered: answeredLast(tr.submitAnswered, tr.steps.length, snap),
   });
 }
 
-/** The pure rule of planDoneProbe (tested). */
-export function shouldProbe(f: { quality: boolean; plan: number; ticked: number; steps: number; probedAt?: number; action?: string | null; told: boolean; busy: boolean; gate: boolean }): boolean {
-  return f.quality && f.plan > 0 && f.ticked >= f.plan && f.steps > 0 && f.probedAt !== f.steps
-    && !(f.action && NO_PROBE_ACTIONS.has(f.action)) && !f.told && !f.busy && !f.gate;
+/**
+ * The pure rule of planDoneProbe (tested). Live run 9 (demoqa): `answered` = the last step is a Submit code pressed and this same page
+ * answered (submit-answer.ts): the form's end happened and code saw it, so the Submit button still on the page (a gate page) and a
+ * form / send order are no reason to wait for the explorer.
+ */
+export function shouldProbe(f: { quality: boolean; plan: number; ticked: number; steps: number; probedAt?: number; action?: string | null; told: boolean; busy: boolean; gate: boolean; answered?: boolean }): boolean {
+  return f.quality && f.plan > 0 && f.ticked >= f.plan && f.steps > 0 && f.probedAt !== f.steps && !f.told && !f.busy
+    && (f.answered === true || (!(f.action && NO_PROBE_ACTIONS.has(f.action)) && !f.gate));
 }
 
 /** Live run 7: an order that itself asks for a list (a playlist, a Mix, an album): a playlist link is what it wants. */
