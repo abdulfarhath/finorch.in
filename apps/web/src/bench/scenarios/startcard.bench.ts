@@ -1,0 +1,170 @@
+/**
+ * D-startcard1: the chat-start card, end to end on the real engine with the mocked AI (bench model). The brain has the task;
+ * before its run is made the user is asked where it runs ("How should I do this?": my Chrome / the live browser), or told in one
+ * line when the answer is already known. The press makes the run with runs.where set and the run goes on; "Remember my choice"
+ * writes users.settings.defaultWhere, so the next order gets the line, not the card.
+ *
+ * The live browser counts as set up here when BROWSER_LAUNCHER is local (only read, nothing is launched: the bench's fake
+ * extension runs the task either way). The user's Chrome counts as connected with a paired device of their own seen lately.
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { withUser } from "@orchesh/db";
+import { START_CARD_TERMS } from "@orchesh/shared";
+import { appDb } from "@/lib/db";
+import { holdQuote } from "@/lib/credits/meter";
+import { q } from "../harness/checks";
+import { approveSend, lastRun } from "../harness/flows";
+import { scenario } from "../harness/scenario";
+import type { World } from "../harness/world";
+
+const ORDER = "message chinnu saying hi on whatsapp";
+
+/** The live browser set up (per-run mode), for the row only. */
+async function liveOn<T>(fn: () => Promise<T>): Promise<T> {
+  const was = process.env.BROWSER_LAUNCHER;
+  process.env.BROWSER_LAUNCHER = "local";
+  try { return await fn(); } finally {
+    if (was === undefined) delete process.env.BROWSER_LAUNCHER; else process.env.BROWSER_LAUNCHER = was;
+  }
+}
+
+/** Credits on, FINORCH's own key "set" (a bench-only stand-in: only whether it is set is ever read). */
+async function metered<T>(fn: () => Promise<T>): Promise<T> {
+  process.env.FINORCH_CREDITS = "on";
+  process.env.FINORCH_PLATFORM_KEY = "bench-only-not-a-key";
+  try { return await fn(); } finally {
+    delete process.env.FINORCH_CREDITS;
+    delete process.env.FINORCH_PLATFORM_KEY;
+  }
+}
+
+/** The user's own Chrome, paired and seen just now (not a live browser's run-bound device). */
+const chromeConnected = (w: World) => q(w, `insert into extension_sessions (id, user_id, device_label, ext_version, last_seen, status, token_hash)
+  values (gen_random_uuid(), '${w.user.id}', 'Bench Chrome', '0.0.0', now(), 'active', md5(random()::text) || md5(random()::text))`);
+const setWhere = (w: World, where: string) => q(w, `update users set settings = settings || '{"defaultWhere": "${where}"}'::jsonb where id = '${w.user.id}'`);
+const defaultWhere = async (w: World) =>
+  (await q<{ d: string | null }>(w, `select settings->>'defaultWhere' as d from users where id = '${w.user.id}'`))[0]!.d;
+const runWhere = async (w: World, id: string) =>
+  (await q<{ where: string | null; reserved: number }>(w, `select "where", credits_reserved as reserved from runs where id = '${id}'`))[0]!;
+const grantOnly = (w: World, credits: number) => q(w,
+  `insert into credit_ledger (id, user_id, kind, amount, idempotency_key, note) values (gen_random_uuid(), '${w.user.id}', 'grant', ${credits}, 'grant:${w.user.id}:${new Date().toISOString().slice(0, 7)}', 'bench grant')`);
+
+type WhereCard = { messageId: string; markdown: string; labels: string[]; where: { pick: string; off?: string[]; picked?: string; remembered?: true } };
+/** The open chat's start card (the newest one), with its message id for a real press. */
+async function startCard(w: World): Promise<WhereCard | undefined> {
+  const msgs = await w.chatMessages(w.human.chatId!);
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const d = msgs[i]!.card.data as { markdown?: string; buttons?: { label: string }[]; where?: WhereCard["where"] };
+    if (msgs[i]!.card.t === "text" && d.where) return { messageId: msgs[i]!.id, markdown: d.markdown ?? "", labels: (d.buttons ?? []).map((b) => b.label), where: d.where };
+  }
+  return undefined;
+}
+const texts = async (w: World) => JSON.stringify(await w.human.cards());
+
+scenario("startcard:ask-then-my-chrome-run-proceeds", {}, (w) => liveOn(async () => {
+  await chromeConnected(w);
+  const r = await w.human.say(ORDER);
+  assert.equal(await lastRun(w), undefined, "nothing starts before the choice");
+  assert.equal(r.start, undefined);
+  const card = (await startCard(w))!;
+  assert.ok(card, "the card is posted");
+  assert.equal(card.markdown, START_CARD_TERMS.question, "credits off: the question alone, no numbers");
+  assert.deepEqual(card.labels, ["Use my Chrome", "Use the live browser"], "Chrome connected: my Chrome first");
+  assert.equal(card.where.pick, "local");
+
+  const p = await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
+  assert.equal(p.error, undefined);
+  const run = (await lastRun(w))!;
+  assert.ok(run, "the press starts the task");
+  assert.equal((await runWhere(w, run.id)).where, "local", "runs.where is the choice");
+  assert.equal((await startCard(w))!.where.picked, "local", "the card now says where it runs");
+  assert.equal(await defaultWhere(w), null, "no tick: the setting is not written");
+  const again = await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
+  assert.ok(again.error, "a second press starts nothing");
+  assert.equal((await w.allRuns()).length, 1);
+
+  await approveSend(w);
+  assert.equal((await lastRun(w))!.status, "done", "the run goes on to the end");
+}));
+
+scenario("startcard:no-chrome-live-browser-first-remember-writes-the-setting", {}, (w) => liveOn(async () => {
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  assert.equal(card.where.pick, "server", "Chrome not connected: the live browser is picked");
+  assert.deepEqual(card.labels, ["Use the live browser", "Use my Chrome"]);
+  assert.match(card.markdown, new RegExp(START_CARD_TERMS.noExtension.replace(/\./g, "\\.")), "and the card says why in one line");
+
+  await w.human.action({ type: "where_pick", where: "server", remember: true }, w.human.chatId, card.messageId);
+  const run = (await lastRun(w))!;
+  assert.equal((await runWhere(w, run.id)).where, "server", "runs.where is the choice");
+  assert.equal(await defaultWhere(w), "server", "Remember my choice writes the setting");
+  assert.deepEqual([(await startCard(w))!.where.picked, (await startCard(w))!.where.remembered], ["server", true]);
+  await approveSend(w);
+  assert.equal((await lastRun(w))!.status, "done");
+
+  // The next order: no card, one line, the run made in the live browser.
+  await w.human.newChat();
+  const r2 = await w.human.say(ORDER);
+  assert.equal(await startCard(w), undefined, "a set default asks nothing");
+  const run2 = (await lastRun(w))!;
+  assert.notEqual(run2.id, run.id);
+  assert.ok(r2.start, "the run starts at once");
+  assert.equal((await runWhere(w, run2.id)).where, "server");
+  assert.ok((await texts(w)).includes(START_CARD_TERMS.lineDefault("server")), "the line says where it runs and how to change it");
+}));
+
+scenario("startcard:credits-numbers-balance-and-the-hold-prices-the-chosen-place", {}, (w) => metered(() => liveOn(async () => {
+  await chromeConnected(w);
+  const holds = await withUser(appDb(), w.user.id, async (tx) => ({
+    local: (await holdQuote(tx, { userId: w.user.id, where: "local" })).hold,
+    server: (await holdQuote(tx, { userId: w.user.id, where: "server" })).hold,
+  }));
+  assert.ok(holds.server > holds.local, "the live browser costs more to hold");
+  await w.human.say(ORDER);
+  const card = (await startCard(w))!;
+  assert.match(card.labels[0]!, /^Use my Chrome ~[\d,–-]+ credits$/, "each choice says what it costs");
+  assert.match(card.labels[1]!, /^Use the live browser ~[\d,–-]+ credits$/);
+  assert.match(card.markdown, /You have 500 credits\./, "and the balance");
+
+  await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
+  const run = (await lastRun(w))!;
+  const row = await runWhere(w, run.id);
+  assert.equal(row.where, "server");
+  assert.equal(row.reserved, holds.server, "the hold at start prices the live browser");
+})));
+
+scenario("startcard:too-few-credits-for-the-live-browser-offers-my-chrome-and-never-starts-without-its-hold", {}, (w) => metered(() => liveOn(async () => {
+  await chromeConnected(w);
+  await setWhere(w, "server");
+  const holds = await withUser(appDb(), w.user.id, async (tx) => ({
+    local: (await holdQuote(tx, { userId: w.user.id, where: "local" })).hold,
+    server: (await holdQuote(tx, { userId: w.user.id, where: "server" })).hold,
+  }));
+  await grantOnly(w, holds.local); // enough for my Chrome, not for the live browser
+  await w.human.say(ORDER);
+  assert.equal(await lastRun(w), undefined, "the default place cannot get its hold: nothing starts");
+  const card = (await startCard(w))!;
+  assert.ok(card, "the cheaper place is offered");
+  assert.equal(card.where.pick, "local");
+  assert.deepEqual(card.where.off, ["server"]);
+  assert.match(card.markdown, /You do not have enough credits for the live browser\./);
+
+  const refused = await w.human.action({ type: "where_pick", where: "server" }, w.human.chatId, card.messageId);
+  assert.ok(refused.error, "the place without its hold cannot be pressed");
+  assert.equal(await lastRun(w), undefined);
+  await w.human.action({ type: "where_pick", where: "local" }, w.human.chatId, card.messageId);
+  const run = (await lastRun(w))!;
+  assert.deepEqual(await runWhere(w, run.id), { where: "local", reserved: holds.local });
+  assert.equal(await defaultWhere(w), "server", "no tick: the setting stays");
+})));
+
+scenario("startcard:live-browser-not-set-up-runs-in-my-chrome-with-one-line", {}, async (w) => {
+  await setWhere(w, "server");
+  const r = await w.human.say(ORDER);
+  assert.equal(await startCard(w), undefined, "only my Chrome: no card");
+  const run = (await lastRun(w))!;
+  assert.ok(r.start);
+  assert.equal((await runWhere(w, run.id)).where, "local");
+  assert.ok((await texts(w)).includes(START_CARD_TERMS.lineNoLive), "one line says why");
+});
