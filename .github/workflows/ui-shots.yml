@@ -4,11 +4,6 @@ name: ui-shots
 
 on:
   workflow_dispatch:
-  # TEMPORARY (feat/fetchflow only): a workflow can be dispatched only once it is on the default branch; this push
-  # trigger lets the branch film itself and is removed before merge.
-  push:
-    branches: [feat/fetchflow]
-    paths: [".github/workflows/ui-shots.yml", "apps/simulator/ui-shots/**", "apps/web/src/components/chat/FetchFlow.tsx", "apps/web/src/app/screens.css", "apps/web/src/app/dev/fetch-flow/**", "apps/web/src/lib/fetch-flow/**"]
 
 permissions:
   contents: read
