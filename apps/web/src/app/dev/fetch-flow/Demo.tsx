@@ -23,7 +23,7 @@ export function FetchFlowDemo({ state, play, theme }: { state: string; play: boo
   }, [play]);
   return (
     <main id="main" style={{ display: "flex", flex: 1, justifyContent: "flex-end", padding: 24, background: "var(--color-paper)", minHeight: "100dvh" }}>
-      <aside className="live-panel" data-shot="panel" style={{ display: "flex" }} aria-label="Live run">
+      <aside className="live-panel" data-shot="panel" style={{ display: "flex", alignSelf: "flex-start" }} aria-label="Live run">
         <FetchFlow state={flow} now={now} motion={!reduce} onRetry={async () => null} />
       </aside>
     </main>

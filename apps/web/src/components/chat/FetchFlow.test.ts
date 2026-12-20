@@ -87,4 +87,6 @@ test("reduced motion: no moving dots and no pulse; the state shows as a mark", (
   assert.doesNotMatch(h, /is-reading/);
   assert.match(h, /class="ff-mark">●/);
   assert.match(h, /lp-sec ff is-still/);
+  // with motion the ● is there too (CSS shows it only with prefers-reduced-motion, also before the script runs)
+  assert.match(html(s), /class="ff-dot"[\s\S]*class="ff-mark">●/);
 });

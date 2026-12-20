@@ -34,12 +34,16 @@ export function SourceLogo({ source, name }: { source: FetchSource; name: string
   return <span className="ff-logo is-tile" aria-hidden="true">{letters}</span>;
 }
 
+/**
+ * One wire. A moving wire carries its dots AND its static ● mark: CSS shows the mark (and hides the dots) with
+ * prefers-reduced-motion, so it is right before the page's script runs too.
+ */
 function Wire({ line, motion }: { line: FlowLine; motion: boolean }) {
   const m = lineMarks(line.phase, motion);
   return (
     <span className={`ff-wire is-${m.style}`} aria-hidden="true">
       {Array.from({ length: m.dots }, (_, i) => <span key={i} className="ff-dot" style={{ animationDelay: `${i * 0.33}s` }} />)}
-      {!m.dots && m.style !== "dashed" && <span className="ff-mark">{m.mark}</span>}
+      {m.style !== "dashed" && <span className="ff-mark">{m.mark}</span>}
       <span className="ff-arrow" />
     </span>
   );
@@ -102,7 +106,6 @@ export function FetchFlow({ state, now, chatId, motion, onRetry }: {
   return (
     <section className={`lp-sec ff${motion ? "" : " is-still"}`} aria-label={T.aria}>
       <h2 className="lp-h">{T.title}</h2>
-      <div className="ff-heads" aria-hidden="true"><span>{T.sources}</span><span>{T.finorch}</span></div>
       <div className="ff-grid" style={{ gridTemplateRows: `repeat(${lines.length}, auto)` }}>
         {lines.map((l, i) => (
           <div key={l.key} className={`ff-row is-${l.phase}`} style={{ gridRow: i + 1 }}>

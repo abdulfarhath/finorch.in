@@ -359,9 +359,8 @@
    (grey dashed = connecting, moving dots = data coming, green = done, red + ✕ = failed) into the FINORCH box, then one
    wire to you. Reduced motion: no moving dots or pulse; the marks and words say the same. ---- */
 .ff{--ff-wire:var(--pulse)}
-.ff-heads{display:flex;justify-content:space-between;font-size:var(--text-xs);line-height:14px;color:var(--color-muted);padding-right:22px}
-.ff-grid{display:grid;grid-template-columns:minmax(0,1fr) 4px 104px;column-gap:0;row-gap:var(--space-xs);align-items:center}
-.ff-row{grid-column:1;display:grid;grid-template-columns:minmax(0,118px) minmax(16px,1fr);align-items:center;min-width:0}
+.ff-grid{display:grid;grid-template-columns:minmax(0,1fr) 4px 116px;column-gap:0;row-gap:var(--space-xs);align-items:center}
+.ff-row{grid-column:1;display:grid;grid-template-columns:minmax(0,max-content) minmax(20px,1fr);align-items:center;min-width:0}
 .ff-src{display:flex;align-items:center;gap:var(--space-xs);min-width:0;padding:var(--space-3xs);margin:0;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ff-src:hover{background:var(--color-paper-3)}
 .ff-src:focus-visible{outline:2px solid var(--color-accent);outline-offset:1px}
@@ -387,6 +386,9 @@
 .ff-dot{position:absolute;top:2px;left:0;width:8px;height:8px;border-radius:50%;background:var(--ff-wire);animation:ff-move 1s linear infinite;opacity:0}
 .ff-mark{position:absolute;left:50%;top:-2px;transform:translateX(-50%);padding:0 3px;font-size:11px;line-height:16px;background:var(--color-paper-2);color:var(--ff-wire)}
 .ff-wire.is-done .ff-mark{color:var(--color-live)}
+.ff-wire.is-moving .ff-mark{display:none}
+.ff.is-still .ff-wire.is-moving .ff-mark{display:block}
+.ff.is-still .ff-dot{display:none}
 .ff-wire.is-error .ff-mark{color:var(--color-error);font-weight:700}
 .ff-bus{grid-column:2;align-self:stretch;width:2px;margin:12px 0;border-radius:1px;background:var(--color-rule-2)}
 .ff-hub{grid-column:3;align-self:center;display:flex;flex-direction:column;gap:var(--space-3xs);margin-left:6px;padding:var(--space-xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:10px;background:var(--color-paper);min-width:0}
@@ -399,7 +401,7 @@
 .ff-fields li.is-done svg{color:var(--color-live)}
 .ff-field-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-spin{animation:lp-spin 1.2s linear infinite}
-.ff-out{display:grid;grid-template-columns:minmax(16px,1fr) auto;align-items:center;margin-left:auto;width:calc(104px + 70px)}
+.ff-out{display:grid;grid-template-columns:minmax(20px,1fr) auto;align-items:center;margin-left:auto;width:calc(116px + 64px)}
 .ff-out .ff-wire{margin-left:0}
 .ff-you{display:inline-flex;align-items:center;gap:var(--space-2xs);padding:3px var(--space-xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:var(--radius-pill);font-size:var(--text-xs);line-height:16px;color:var(--color-ink-2);background:var(--color-paper)}
 .ff-you svg{width:13px;height:13px}
@@ -425,5 +427,5 @@
 .chat-panel-toggle.has-fetch::after{content:"";position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--color-accent);animation:lp-blink 1.6s ease-in-out infinite}
 @keyframes ff-move{0%{left:0;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:calc(100% - 14px);opacity:0}}
 @keyframes ff-pulse{50%{box-shadow:0 0 0 4px color-mix(in oklch,var(--ff-wire) 18%,transparent)}}
-@media (prefers-reduced-motion:reduce){.ff-dot,.ff-hub.is-reading,.ff-spin,.chat-panel-toggle.has-fetch::after{animation:none}.ff-dot{display:none}}
+@media (prefers-reduced-motion:reduce){.ff-dot,.ff-hub.is-reading,.ff-spin,.chat-panel-toggle.has-fetch::after{animation:none}.ff-dot{display:none}.ff-wire.is-moving .ff-mark{display:block}}
 .ff.is-still .ff-spin{animation:none}

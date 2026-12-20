@@ -35,14 +35,14 @@ jobs:
         run: |
           nohup npx next dev -p 3200 > /tmp/next-dev.log 2>&1 &
           for i in $(seq 1 120); do
-            if curl -sf -o /dev/null "http://127.0.0.1:3200/dev/fetch-flow?state=done"; then echo "up after $i tries"; exit 0; fi
+            if curl -sf -o /dev/null "http://localhost:3200/dev/fetch-flow?state=done"; then echo "up after $i tries"; exit 0; fi
             sleep 2
           done
           tail -50 /tmp/next-dev.log
           exit 1
       - name: Screenshots and video
         env:
-          BASE: http://127.0.0.1:3200
+          BASE: http://localhost:3200
           OUT: ui-shots
         run: node apps/simulator/ui-shots/fetch-flow.mjs
       # The same files in the log, for readers whose network cannot reach the artifact store (like live-test.yml).
