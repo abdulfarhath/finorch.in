@@ -2035,9 +2035,7 @@ export const REACTION_TERMS = {
 export const FETCH_FLOW_TERMS = {
   title: "Getting your data",
   aria: "Data FINORCH reads now",
-  sources: "From",
   finorch: "FINORCH",
-  you: "You",
   reads: "reads the data",
   sourceName: {
     outlook: "Outlook", sharepoint: "SharePoint", onedrive: "OneDrive", gmail: "Gmail", gdrive: "Google Drive", upload: "Your files", other: "Other app",

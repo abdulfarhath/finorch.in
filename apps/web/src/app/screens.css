@@ -360,7 +360,7 @@
    wire to you. Reduced motion: no moving dots or pulse; the marks and words say the same. ---- */
 .ff{--ff-wire:var(--pulse)}
 .ff-grid{display:grid;grid-template-columns:minmax(0,1fr) 4px 116px;column-gap:0;row-gap:var(--space-xs);align-items:center}
-.ff-row{grid-column:1;display:grid;grid-template-columns:minmax(0,max-content) minmax(20px,1fr);align-items:center;min-width:0}
+.ff-row{grid-column:1;display:grid;grid-template-columns:minmax(0,7.5rem) minmax(20px,1fr);align-items:center;min-width:0}
 .ff-src{display:flex;align-items:center;gap:var(--space-xs);min-width:0;padding:var(--space-3xs);margin:0;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ff-src:hover{background:var(--color-paper-3)}
 .ff-src:focus-visible{outline:2px solid var(--color-accent);outline-offset:1px}

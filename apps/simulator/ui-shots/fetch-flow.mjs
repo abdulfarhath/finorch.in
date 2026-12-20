@@ -22,6 +22,8 @@ async function shot(page, file, theme) {
   const panel = page.locator("[data-shot=panel]");
   await panel.waitFor({ timeout: 120_000 });
   await page.waitForFunction((t) => document.documentElement.getAttribute("data-theme") === t, theme, { timeout: 60_000 });
+  // next dev's own badge is not part of the app
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
   await page.waitForTimeout(700); // fonts and the first animation frame
   await panel.screenshot({ path: join(OUT, file), animations: "allow" });
   console.log("saved", file);
@@ -56,6 +58,7 @@ for (const theme of THEMES) {
   const page = await ctx.newPage();
   // Compile first (not filmed twice): the page is warm from the stills.
   await page.goto(url({ play: "1", theme }), { waitUntil: "networkidle", timeout: 180_000 });
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
   await page.waitForTimeout(16_000);
   await ctx.close();
   const f = readdirSync(dir).find((n) => n.endsWith(".webm"));

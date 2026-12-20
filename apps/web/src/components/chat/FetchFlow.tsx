@@ -143,7 +143,7 @@ export function FetchFlow({ state, now, chatId, motion, onRetry }: {
         <Wire line={{ key: "out", source: "other", name: "", phase: result === "ready" ? "done" : result === "none" ? "connect" : reading ? "read" : "connect", counts: [], items: [], fields: [] }} motion={motion} />
         <span className="ff-you">
           {result === "ready" ? <Check aria-hidden="true" /> : result === "none" ? <X aria-hidden="true" /> : <LoaderCircle className="ff-spin" aria-hidden="true" />}
-          <span><b>{T.you}</b> · {result === "ready" ? T.ready : result === "none" ? T.failed : T.working}</span>
+          <span>{result === "ready" ? T.ready : result === "none" ? T.failed : T.working}</span>
         </span>
       </div>
       {shown && (
