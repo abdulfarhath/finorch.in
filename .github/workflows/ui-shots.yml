@@ -45,6 +45,14 @@ jobs:
           BASE: http://127.0.0.1:3200
           OUT: ui-shots
         run: node apps/simulator/ui-shots/fetch-flow.mjs
+      # The same files in the log, for readers whose network cannot reach the artifact store (like live-test.yml).
+      - name: Files in the log
+        if: always()
+        run: |
+          tar -czf /tmp/ui-shots.tgz -C ui-shots $(cd ui-shots && ls *.png *.webm 2>/dev/null) || exit 0
+          echo "UI_SHOTS_TGZ_BEGIN"
+          base64 -w 4000 /tmp/ui-shots.tgz
+          echo "UI_SHOTS_TGZ_END"
       - name: Server log
         if: always()
         run: tail -80 /tmp/next-dev.log || true
