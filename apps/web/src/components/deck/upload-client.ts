@@ -17,6 +17,7 @@ export async function uploadToSession(
   body.set("flowId", flowId);
   if (retryOf) body.set("retryOf", retryOf);
   sent.set(flowId, { route, sessionId, name, file, scope });
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(FETCH_BEGIN));
   while (sent.size > SENT_MAX) sent.delete(sent.keys().next().value!);
   if (scope.runId) body.set("runId", scope.runId);
   else if (scope.chatId) body.set("chatId", scope.chatId);
@@ -63,6 +64,9 @@ export function fileNameOf(f: File): string {
   const base = f.name.replace(/\.[^.]*$/, "").toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
   return `file.${base || "upload"}`;
 }
+
+/** D-fetchflow1: a page event that tells the panel to listen for fetch events now (an upload began). */
+export const FETCH_BEGIN = "finorch:fetch-begin";
 
 /** D-fetchflow1: the uploads of this page by flow id, for the panel's retry chip (the newest few only). */
 const SENT_MAX = 20;

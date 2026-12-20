@@ -11,6 +11,9 @@ import { Check, CircleX, Hand, Loader, MousePointerClick, Type, Circle, ShieldCh
 import type { AgentPalette, AvatarState } from "@orchesh/shared";
 import { Avatar, SubagentCircle, type HelperName } from "@/components/Avatar";
 import type { RunView } from "@/lib/run-view";
+import type { FetchSource } from "@orchesh/shared";
+import type { FlowState } from "@/lib/fetch-flow/state";
+import { FetchFlow } from "@/components/chat/FetchFlow";
 import {
   HELPER_KEYS, acronymOf, elapsedText, flowNodes, helperStates, jobState, label as stepLabel, progressOf, pulsesBetween, recording,
   type EdgeId, type FlowNode, type HelperKey, type NodeState,
@@ -75,13 +78,16 @@ function useRunView(runId: string | null, routedKey: number) {
   return { view, pulses, gone };
 }
 
-export function LivePanel({ runId, title, skills, routedKey, open, id }: {
+export function LivePanel({ runId, title, skills, routedKey, open, id, flow }: {
   runId: string | null; title?: string; skills: PanelSkill[]; routedKey: number; open: boolean; id: string;
+  /** D-fetchflow1: the real data fetches of this chat (top of the panel while they run, then one line). */
+  flow?: { state: FlowState; now: number; chatId?: string | null; motion: boolean; onRetry: (fetchId: string, source: FetchSource) => Promise<string | null> };
 }) {
   const { view, pulses, gone } = useRunView(runId, routedKey);
   const pal: AgentPalette = (runId && view?.who) || skills.find((x) => x.agentName === title)?.palette || "gst";
   return (
     <aside id={id} tabIndex={-1} className={`live-panel${open ? " is-open" : ""}`} aria-label="Live run" style={{ "--pulse": `var(--agent-${pal})` } as React.CSSProperties}>
+      {flow && <FetchFlow state={flow.state} now={flow.now} chatId={flow.chatId ?? null} motion={flow.motion} onRetry={flow.onRetry} />}
       <RunFlow view={runId ? view : null} loading={!!runId && !view && !gone} gone={!!runId && gone} skills={skills} title={title} />
       <AgentGraph view={runId ? view : null} title={title} skills={skills} pulses={pulses} />
     </aside>

@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
+import { DECK_TERMS as T, FETCH_FLOW_TERMS, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
 import { LivePanel, type PanelSkill } from "@/components/chat/LivePanel";
 import { Reactions } from "@/components/chat/Reactions";
@@ -27,9 +27,12 @@ import { streamRun } from "@/lib/run-stream";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { getWhere, startServerRun } from "@/lib/browser/where";
 import { startRun } from "@/lib/browser/start-run";
-import { uploadToSession } from "@/components/deck/upload-client";
+import { FETCH_BEGIN, retryUpload, uploadToSession } from "@/components/deck/upload-client";
+import { useFetchFlow, useReducedMotion } from "@/components/chat/fetch-flow-client";
+import { flowRunning } from "@/lib/fetch-flow/state";
+import type { FetchSource } from "@orchesh/shared";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
-import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
+import { endUnstartedRun, retryFetch, runAction, uploadSession, type ChatResult } from "./actions";
 import { WAITING_LINE, groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine, shownLiveLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
@@ -117,6 +120,22 @@ export function Chat({
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
+  // D-fetchflow1: real data fetches (connector reads, uploads) go to the panel while the page waits for an answer.
+  const flow = useFetchFlow(pending || sending || uploads.some((u) => u.status === "sending"));
+  const reduceMotion = useReducedMotion();
+  const fetching = flowRunning(flow.state, chatId ?? null);
+  /** The panel's retry chip: an upload is sent again from this page, a connector read through the server (retryFetch). */
+  async function retryFlow(fetchId: string, source: FetchSource): Promise<string | null> {
+    if (source === "upload") {
+      const again = retryUpload(fetchId);
+      return again ? await again : FETCH_FLOW_TERMS.retryGone;
+    }
+    window.dispatchEvent(new Event(FETCH_BEGIN)); // the panel listens while the read runs again
+    const r = await retryFetch({ fetchId });
+    if (r.error) return r.error;
+    router.refresh();
+    return null;
+  }
   const where = sessionId || chatId ? { ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) } : undefined;
   // M6 E1: an empty chat (a new one) puts the cursor in the order box.
   const empty = thread.length === 0 && !outgoing;
@@ -302,7 +321,7 @@ export function Chat({
         <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
         {/* D-165 / U4: new chat + previous chats, icons only, top right (like Claude Code in VS Code). */}
         {/* Under 1280 px the live panel hides; this icon opens it over the chat. */}
-        <button type="button" id="live-panel-toggle" className="chat-head-icon chat-panel-toggle" aria-label="Live run" title="Live run" aria-expanded={panelOpen} aria-controls="live-panel" onClick={() => setPanelOpen((o) => !o)}>
+        <button type="button" id="live-panel-toggle" className={`chat-head-icon chat-panel-toggle${fetching ? " has-fetch" : ""}`} aria-label="Live run" title="Live run" aria-expanded={panelOpen} aria-controls="live-panel" onClick={() => setPanelOpen((o) => !o)}>
           <PanelRight aria-hidden="true" />
         </button>
         <ChatHeaderIcons chatId={chatId} />
@@ -409,7 +428,8 @@ export function Chat({
         {pending ? T.working : status}
       </p>
     </div>
-    <LivePanel id="live-panel" runId={panelRunId} title={title} skills={skills} routedKey={dispatch?.key ?? 0} open={panelOpen} />
+    <LivePanel id="live-panel" runId={panelRunId} title={title} skills={skills} routedKey={dispatch?.key ?? 0} open={panelOpen}
+      flow={{ state: flow.state, now: flow.now, chatId: chatId ?? null, motion: !reduceMotion, onRetry: retryFlow }} />
     </div>
   );
 }
