@@ -29,6 +29,9 @@ jobs:
         run: pnpm --filter @orchesh/simulator exec playwright install --with-deps chromium
       - name: Dev server (the dev-only page /dev/fetch-flow)
         working-directory: apps/web
+        # The dev-only login bypass (lib/dev-auth.ts) lets the page proxy pass without a database; the page reads no user.
+        env:
+          ORCHESH_DEV_AUTH_BYPASS: "1"
         run: |
           nohup npx next dev -p 3200 > /tmp/next-dev.log 2>&1 &
           for i in $(seq 1 120); do
