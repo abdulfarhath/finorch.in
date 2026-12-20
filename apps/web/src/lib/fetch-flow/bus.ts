@@ -90,3 +90,13 @@ export const newFetchId = (): string => `f_${randomBytes(12).toString("base64url
 
 /** The emitter one fetch hands to code (run-tool, the upload route): bound to the user. */
 export const emitterFor = (userId: string, bus: FetchBus = fetchBus()) => (e: FetchEvent) => bus.emit(userId, e);
+
+/** The sink run-tool gets for one user (connections/run-tool.ts `FetchFlowSink`). `retryOf`: the failed fetch it replaces. */
+export const fetchSinkFor = (userId: string, o: { retryOf?: string; bus?: FetchBus } = {}) => {
+  const bus = o.bus ?? fetchBus();
+  return {
+    emit: (e: FetchEvent) => bus.emit(userId, e),
+    keepRetry: (id: string, r: RetryRecord) => bus.keepRetry(userId, id, r),
+    ...(o.retryOf ? { retryOf: o.retryOf } : {}),
+  };
+};

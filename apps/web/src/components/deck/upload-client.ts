@@ -7,11 +7,17 @@ import type { UploadScope } from "@/lib/session-upload";
  * Returns an error text or null.
  */
 export async function uploadToSession(
-  route: string, sessionId: string, name: string, file: File, onProgress?: (loaded: number) => void, scope: UploadScope = {},
+  route: string, sessionId: string, name: string, file: File, onProgress?: (loaded: number) => void, scope: UploadScope = {}, retryOf?: string,
 ): Promise<string | null> {
   const body = new FormData();
   body.set("name", name);
   body.set("file", file);
+  // D-fetchflow1: a flow id puts the upload on the panel's "Your files" line; the page keeps the file to try it again.
+  const flowId = newFlowId();
+  body.set("flowId", flowId);
+  if (retryOf) body.set("retryOf", retryOf);
+  sent.set(flowId, { route, sessionId, name, file, scope });
+  while (sent.size > SENT_MAX) sent.delete(sent.keys().next().value!);
   if (scope.runId) body.set("runId", scope.runId);
   else if (scope.chatId) body.set("chatId", scope.chatId);
   if (onProgress) return postWithProgress(route.replace(":id", encodeURIComponent(sessionId)), body, onProgress);
@@ -56,4 +62,23 @@ export function fileNameOf(f: File): string {
   // shortcut: the order box names the file after its base name, not by asking the user — upgrade: ask for the name (Session.html "name it")
   const base = f.name.replace(/\.[^.]*$/, "").toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
   return `file.${base || "upload"}`;
+}
+
+/** D-fetchflow1: the uploads of this page by flow id, for the panel's retry chip (the newest few only). */
+const SENT_MAX = 20;
+const sent = new Map<string, { route: string; sessionId: string; name: string; file: File; scope: UploadScope }>();
+
+/** "f_" + 16 random url-safe characters (the server's FLOW_ID_RE). */
+export function newFlowId(): string {
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  return `f_${btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
+/** Sends a failed upload of this page again (its line on the panel is replaced). null when the page does not have it. */
+export function retryUpload(flowId: string): Promise<string | null> | null {
+  const u = sent.get(flowId);
+  if (!u) return null;
+  sent.delete(flowId);
+  return uploadToSession(u.route, u.sessionId, u.name, u.file, undefined, u.scope, flowId);
 }

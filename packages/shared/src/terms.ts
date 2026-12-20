@@ -2052,6 +2052,7 @@ export const FETCH_FLOW_TERMS = {
   working: "Working",
   retry: "Try again",
   retrying: "Trying again…",
+  retryGone: "This cannot run again now. Ask FINORCH again in the chat.",
   why: {
     connect: "Connect this app again, then try again.",
     failed: "FINORCH could not read this. Try again.",

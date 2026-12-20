@@ -20,7 +20,7 @@ import {
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, SEND_TERMS, DECK_TERMS, EMAIL_HTTP_TERMS, GOV_SUBMIT_TERMS, EXTEND_TERMS, FIND_TERMS, LIST_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS, CHOICE_TERMS, START_CARD_TERMS, cleanChips, typedPlace,
+  SKILL_MSG_TERMS, CHOICE_TERMS, START_CARD_TERMS, FETCH_FLOW_TERMS, cleanChips, typedPlace,
 } from "@orchesh/shared";
 import { zTemplateAction, type TemplateAction } from "@/components/templates/actions";
 import { gateCardOf, setGateCard, settleGateCards } from "@/lib/cards/gate-card-state";
@@ -44,6 +44,7 @@ import { checkWaitPostcondition } from "@/lib/engine/wait-post";
 import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
+import { fetchBus, fetchSinkFor } from "@/lib/fetch-flow/bus";
 import { answerOwnerAskLocked } from "@/lib/workflows/owner-ask";
 import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
@@ -450,7 +451,9 @@ function cardHands(tx: Tx, user: { id: string }, chatId: string, o: { sessionOf:
     },
     // C1 (D-conn1): a tool of a connected app. Its card (value-blind result, or "Send …?" for a send tool, D-cc2).
     useConnector: async (tool, input) => {
-      const r = await useConnector(connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), { tool, input });
+      // D-fetchflow1: a read tool shows its fetch in the user's own panel (fetch events; never to the AI).
+      const deps = { ...connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), fetchFlow: fetchSinkFor(user.id) };
+      const r = await useConnector(deps, { tool, input });
       if (!r.ok) return { ok: false, note: r.note };
       await appendCard(tx, user.id, "assistant", r.card, { chatId, by: "code" });
       await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
@@ -1968,6 +1971,26 @@ export async function endUnstartedRun(input: unknown): Promise<ChatResult> {
  * session, the session named by the client, or the user's default session (loop 11.2). The client then posts the file
  * to POST /api/sessions/:id/files.
  */
+/**
+ * D-fetchflow1: the panel's retry chip on a failed connector read. Runs the same read again through the same path as
+ * the brain's call (useConnector: connected app, input checked again, value names only), in the same chat and work
+ * session, and posts its card there like the first try. Only the user's own failed fetch, within 15 minutes.
+ */
+export async function retryFetch(input: unknown): Promise<ChatResult> {
+  const p = z.strictObject({ fetchId: z.string().regex(/^[A-Za-z0-9_-]{6,64}$/) }).safeParse(input ?? {});
+  if (!p.success) return { error: "Invalid action." };
+  return withRequestUser(async (tx, user) => {
+    const rec = fetchBus().retryOf(user.id, p.data.fetchId);
+    if (!rec) return { error: FETCH_FLOW_TERMS.retryGone };
+    const deps = { ...connectorDeps(tx, user.id, { chatId: rec.chatId, sessionId: rec.sessionId, runId: rec.runId ?? null }), fetchFlow: fetchSinkFor(user.id, { retryOf: p.data.fetchId }) };
+    const r = await useConnector(deps, { tool: rec.tool, input: rec.input });
+    if (!r.ok) return { error: r.note.replace(/^\(|\)$/g, "") };
+    await appendCard(tx, user.id, "assistant", r.card, { chatId: rec.chatId, by: "code" });
+    await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", rec.tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
+    return paths({ status: FETCH_FLOW_TERMS.done });
+  });
+}
+
 export async function uploadSession(input: unknown): Promise<{ sessionId?: string; chatId?: string; error?: string }> {
   const p = z.strictObject({ sessionId: zId.optional(), runId: zId.optional(), chatId: zId.optional() }).safeParse(input ?? {});
   if (!p.success) return { error: "Invalid upload." };

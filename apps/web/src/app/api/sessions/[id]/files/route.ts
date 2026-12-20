@@ -20,7 +20,9 @@ import { extractPdfText } from "@/lib/pdf-text";
 import { SessionActionError, saveExtractedValues } from "@/lib/sessions";
 import { FILE_MAX_BYTES, UploadError, XLSX_MIME, cleanFileName, formOpt, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
 import { findValues } from "@/lib/value-extract";
-import { withRequestUser } from "@/lib/session";
+import { sessionUser, withRequestUser } from "@/lib/session";
+import { fetchBus } from "@/lib/fetch-flow/bus";
+import { FLOW_ID_RE, uploadFlow } from "@/lib/fetch-flow/upload";
 
 const noStore = { "cache-control": "no-store" };
 const fail = (error: string, status = 400) => Response.json({ ok: false, error }, { status, headers: noStore });
@@ -34,11 +36,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   });
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Invalid upload.");
   const { sessionId, name, file, runId, chatId } = p.data;
+  // D-fetchflow1: the page's flow id (and the failed upload it tries again) puts this upload on the panel's "Your files" line.
+  const flowId = formOpt(form?.get("flowId"));
+  const retryOf = formOpt(form?.get("retryOf"));
+  const me = flowId && FLOW_ID_RE.test(flowId) ? await sessionUser() : null;
+  const flow = me && flowId ? uploadFlow((e) => fetchBus().emit(me.id, e), {
+    id: flowId, chatId: chatId ?? null, fileName: cleanFileName(file.name), ...(retryOf && FLOW_ID_RE.test(retryOf) ? { retryOf } : {}),
+  }) : null;
+  flow?.start();
 
   let body: Buffer, mime: Awaited<ReturnType<typeof readUpload>>["mime"];
   try {
     ({ body, mime } = await readUpload(file));
   } catch (e) {
+    flow?.error(e instanceof UploadError ? "file" : "failed");
     if (e instanceof UploadError) return fail(e.message);
     throw e;
   }
@@ -46,6 +57,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const text = mime === "application/pdf" ? extractPdfText(body) : null;
   const found = text ? findValues(text) : [];
   const store = blobStoreFromEnv();
+  const labels = found.map((f, i) => ({ key: `${f.base}#${i}`, label: f.label }));
+  flow?.fields(labels, "reading");
 
   try {
     const out = await withRequestUser(async (tx, user) => {
@@ -68,9 +81,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // After the commit, so the old blob is never gone while its row still exists.
     if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
     revalidate("/");
+    flow?.fields(labels, "done");
+    flow?.done();
     const extract = mime === "text/csv" || mime === XLSX_MIME ? "none" : mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
     return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
   } catch (e) {
+    flow?.error("failed");
     if (e instanceof SessionError) return fail(e.code === "not_found" ? "Session not found." : e.message, e.code === "not_found" ? 404 : 400);
     if (e instanceof SessionActionError) return fail(e.message);
     throw e;
