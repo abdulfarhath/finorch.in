@@ -88,6 +88,12 @@ export interface ToolCtx {
    * file download). https only. The tool checks the link's host first (graph-http.ts fetchHandOff).
    */
   fetchNoToken?(url: string, init?: RequestInit): Promise<Response>;
+  /**
+   * Optional (D-fetchflow1): tells the user's panel that one mail / file / event came in, with the title the user may
+   * see (a subject, a file name; code masks one that looks personal and cuts it to 80 characters). `place`: the item's
+   * real place when it is not the tool's own app (a OneDrive tool that reads a SharePoint team site). Never to the AI.
+   */
+  progress?(item: { unit: "mail" | "file" | "event" | "contact" | "item"; title: string; place?: "sharepoint" | "onedrive" }): void;
 }
 
 export interface ConnectorTool<I = unknown> {

@@ -2026,3 +2026,45 @@ export const REACTION_TERMS = {
   failed: "That did not save. Try again.",
   notKeptMark: "(Note not kept: it looked like personal data.)",
 } as const;
+
+/**
+ * D-fetchflow1 (owner, 17 Dec 2026): the data-fetch flow in the chat's right panel. While a real fetch runs, each source
+ * (Outlook, SharePoint, OneDrive, Gmail, Google Drive, your uploads, another app) is one line to FINORCH and then to you;
+ * when all are done the flow folds into one line ("Read 3 mails, 2 files"). Plain short words (ASD-STE100).
+ */
+export const FETCH_FLOW_TERMS = {
+  title: "Getting your data",
+  aria: "Data FINORCH reads now",
+  sources: "From",
+  finorch: "FINORCH",
+  you: "You",
+  reads: "reads the data",
+  sourceName: {
+    outlook: "Outlook", sharepoint: "SharePoint", onedrive: "OneDrive", gmail: "Gmail", gdrive: "Google Drive", upload: "Your files", other: "Other app",
+  },
+  unit: (n: number, unit: "mail" | "file" | "event" | "contact" | "item") => `${n} ${unit === "item" ? "value" : unit}${n === 1 ? "" : "s"}`,
+  connecting: "connecting",
+  waiting: "waiting",
+  reading: "reading",
+  done: "done",
+  failed: "did not work",
+  ready: "Ready for you",
+  working: "Working",
+  retry: "Try again",
+  retrying: "Trying again…",
+  why: {
+    connect: "Connect this app again, then try again.",
+    failed: "FINORCH could not read this. Try again.",
+    file: "FINORCH could not keep this file.",
+  },
+  /** The folded line once every source is done: "Read 3 mails, 2 files." */
+  folded: (parts: readonly string[]) => (parts.length ? `Read ${parts.join(", ")}.` : "Read nothing new."),
+  failedCount: (n: number) => `${n} ${n === 1 ? "source" : "sources"} did not work.`,
+  showRead: (name: string) => `Show what FINORCH read from ${name}`,
+  readList: (name: string) => `Read from ${name}`,
+  noNames: "No names to show.",
+  more: (n: number) => `+${n} more`,
+  legendMoving: "data moving",
+  legendWaiting: "waiting",
+  legendFailed: "did not work",
+} as const;
