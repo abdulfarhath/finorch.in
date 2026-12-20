@@ -112,6 +112,7 @@ const list: ConnectorTool<{ name?: string; max?: number }> = {
     let n = 0;
     for (const f of files) {
       n++;
+      ctx.progress?.({ unit: "file", title: f.name || `Drive file ${n}` });
       const kind = KIND[f.mimeType ?? ""];
       await ctx.putValue(`drive_${n}`, `${f.name || `Drive file ${n}`}${kind ? ` (${kind})` : ""}`, f.id!);
     }
@@ -151,6 +152,7 @@ const download: ConnectorTool<{ file: string }> = {
     }
     const base = (meta.name || slug).trim();
     const fileName = exp && !base.toLowerCase().endsWith(`.${exp.ext}`) ? `${base}.${exp.ext}` : base;
+    ctx.progress?.({ unit: "file", title: fileName });
     try {
       await ctx.putFile(`file.${slug}`, fileName, exp?.mime ?? mime, bytes);
     } catch (e) {

@@ -90,6 +90,18 @@ export function placeOf(webUrl: string | null | undefined): string {
   return parts.join("/");
 }
 
+/**
+ * D-fetchflow1: where an item really is, for the user's panel: a SharePoint team site (`*.sharepoint.com`, not the
+ * personal `-my.sharepoint.com` or a `/personal/` path) or the user's OneDrive. Unknown = OneDrive.
+ */
+export function filePlace(webUrl: string | null | undefined): "sharepoint" | "onedrive" {
+  if (!webUrl || !URL.canParse(webUrl)) return "onedrive";
+  const u = new URL(webUrl);
+  const host = u.hostname.toLowerCase();
+  if (!host.endsWith(".sharepoint.com") || host.endsWith("-my.sharepoint.com") || u.pathname.startsWith("/personal/")) return "onedrive";
+  return "sharepoint";
+}
+
 const LIST_FIELDS = "id,name,size,folder,file,lastModifiedDateTime,lastModifiedBy,webUrl,parentReference";
 
 /**

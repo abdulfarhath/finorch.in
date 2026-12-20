@@ -46,6 +46,7 @@ async function saveMails(ctx: ToolCtx, mails: readonly Mail[], word: string): Pr
   for (const m of mails) {
     if (typeof m.id !== "string") continue;
     n++;
+    ctx.progress?.({ unit: "mail", title: m.subject ?? "" });
     await ctx.putValue(`outlook_mail_${n}`, `${word} ${n} (Outlook)`, JSON.stringify({
       k: "outlook_mail", id: m.id, from: who(m.from), subject: m.subject ?? "", received: m.receivedDateTime ?? "",
       preview: m.bodyPreview ?? "", attachments: !!m.hasAttachments,
@@ -95,6 +96,7 @@ const readMail: ConnectorTool<{ mail: string }> = {
       (m.body?.content ?? "").trim(),
     ].join("\n");
     const base = refBase(mail);
+    ctx.progress?.({ unit: "mail", title: m.subject ?? "" });
     await ctx.putValue(`${base}_text`, `Text of ${spaced(base)}`, text);
     return { stored: [], summary: "Read 1 mail and saved its text." };
   },
@@ -179,6 +181,7 @@ const saveAttachments: ConnectorTool<{ mail: string }> = {
       const one = await graphJson<Attachment>(ctx, `${base}/attachments/${seg(a.id)}`);
       const bytes = typeof one.contentBytes === "string" ? Buffer.from(one.contentBytes, "base64") : Buffer.alloc(0);
       if (!bytes.length || bytes.length > FILE_MAX_BYTES) { skipped++; continue; }
+      ctx.progress?.({ unit: "file", title: attachmentFileName(a.name ?? "attachment") });
       const refused = await putFileOr(ctx, `${refBase(mail)}_file_${kept + 1}`, attachmentFileName(a.name ?? "attachment"), attachmentContentType(a.contentType), bytes);
       if (refused) skipped++;
       else kept++;
@@ -207,6 +210,7 @@ const calendar: ConnectorTool<{ from: string; to: string; max: number }> = {
     for (const e of (j.value ?? []).slice(0, max)) {
       if (typeof e.id !== "string") continue;
       n++;
+      ctx.progress?.({ unit: "event", title: e.subject ?? "" });
       await ctx.putValue(`outlook_event_${n}`, `Calendar item ${n} (Outlook)`, JSON.stringify({
         k: "outlook_event", subject: e.subject ?? "", start: e.start?.dateTime ?? "", end: e.end?.dateTime ?? "",
         place: e.location?.displayName ?? "", organizer: who(e.organizer), allDay: !!e.isAllDay, cancelled: !!e.isCancelled, online: !!e.isOnlineMeeting,

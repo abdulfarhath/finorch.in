@@ -122,6 +122,7 @@ const listUnread: ConnectorTool<{ max?: number }> = {
       for (const h of ["From", "Subject", "Date"]) meta.append("metadataHeaders", h);
       const m = await okJson<Message>(await ctx.authFetch(`${GMAIL_API}/messages/${id}?${meta}`), "gmail message");
       n++;
+      ctx.progress?.({ unit: "mail", title: oneLine(header(m, "Subject")) });
       await ctx.putValue(`mail_${n}_id`, `mail ${n} id`, id);
       await putOrClear(ctx, `mail_${n}_from`, `mail ${n} sender`, oneLine(header(m, "From")));
       await putOrClear(ctx, `mail_${n}_subject`, `mail ${n} subject`, oneLine(header(m, "Subject")));
@@ -150,6 +151,7 @@ const readMail: ConnectorTool<{ mail: string }> = {
     const m = await okJson<Message>(await ctx.authFetch(`${GMAIL_API}/messages/${id}?format=full`), "gmail message");
     const text = mailText(m.payload);
     if (!text) return { stored: [], summary: `Mail ${n} has no text.` };
+    ctx.progress?.({ unit: "mail", title: oneLine(header(m, "Subject")) });
     await ctx.putValue(`mail_${n}_text`, `mail ${n} text`, text);
     const lines = text.split(/\n+/).filter((l) => l.trim()).length;
     return { stored: [], summary: `Read mail ${n}: ${plural(lines, "line")} saved as session.mail_${n}_text.` };

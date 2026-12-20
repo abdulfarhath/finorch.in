@@ -15,11 +15,13 @@
  */
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionFileNameOf, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
+  CONNECTOR_TERMS as T, fetchTitle, inputValueNames, isSecretName, sessionFileNameOf, sessionNameOf, sourceOfProvider,
+  type ConnectorTool, type FetchEvent, type FetchUnit, type ToolCtx, type ToolResult,
 } from "@orchesh/shared";
 import { checkFileBytes, cleanFileName } from "../session-upload";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
+import { newFetchId, type RetryRecord } from "../fetch-flow/bus";
 import { ConnectionError, accessTokenIn, type ConnStore } from "./tokens";
 
 /** One tool the user may use now, with the app it belongs to. */
@@ -69,6 +71,21 @@ export interface ConnectorDeps {
   token?(provider: string, failed?: string): Promise<string>;
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /**
+   * D-fetchflow1: the user's own panel. A READ tool's run emits start / item / field / done / error events (names,
+   * counts, labels and titles the user may see; never to the AI). Absent: no events.
+   */
+  fetchFlow?: FetchFlowSink;
+}
+
+/** Where one user's fetch events go (lib/fetch-flow/bus.ts binds it to the user). */
+export interface FetchFlowSink {
+  emit(e: FetchEvent): void;
+  /** Keeps what the retry chip needs to run this read again. */
+  keepRetry?(id: string, r: RetryRecord): void;
+  /** The failed fetch this run tries again (its line is replaced). */
+  retryOf?: string;
+  now?(): number;
 }
 
 export type ConnectorOutcome =
@@ -153,7 +170,46 @@ export function approveToolCard(
   };
 }
 
+const UNIT_WORD: Record<FetchUnit, string> = { mail: "Mail", file: "File", event: "Event", contact: "Contact", item: "Item" };
+
+/** D-fetchflow1: one read's events for the panel. Every call is safe: a sink that throws never stops the tool. */
+function fetchEvents(deps: ConnectorDeps, a: AvailableTool, input: unknown) {
+  const sink = a.tool.kind === "read" ? deps.fetchFlow : undefined;
+  if (!sink) return null;
+  const id = newFetchId();
+  const now = sink.now ?? Date.now;
+  const source = sourceOfProvider(a.provider);
+  const send = (e: FetchEvent) => { try { sink.emit(e); } catch { /* the panel never stops a fetch */ } };
+  let items = 0;
+  return {
+    start() {
+      sink.keepRetry?.(id, { tool: a.tool.name, input, chatId: deps.chatId, sessionId: deps.sessionId, ...(deps.runId ? { runId: deps.runId } : {}) });
+      send({ type: "start", id, chatId: deps.chatId || null, source, app: clip(clean(a.app), 60), at: now(), ...(sink.retryOf ? { retryOf: sink.retryOf } : {}) });
+    },
+    item(p: { unit: FetchUnit; title: string; place?: "sharepoint" | "onedrive" }) {
+      items++;
+      if (items === 1 && p.place && p.place !== source && source === "onedrive") send({ type: "source", id, source: p.place });
+      const t = fetchTitle(p.title);
+      // A title that looks like personal data or a secret shows as "Mail 2", like a card label (run-tool's rule).
+      send({ type: "item", id, unit: p.unit, title: !t || unsafe(t) ? `${UNIT_WORD[p.unit]} ${items}` : t });
+    },
+    field(key: string, label: string, state: "reading" | "done") {
+      send({ type: "field", id, key: clip(key, 80), label: clip(clean(label), 60) || clip(key, 60), state });
+    },
+    done() { send({ type: "done", id, at: now() }); },
+    error(why: "connect" | "failed" | "file") { send({ type: "error", id, why, retry: !!sink.keepRetry, at: now() }); },
+  };
+}
+
 async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): Promise<ConnectorOutcome> {
+  const flow = fetchEvents(deps, a, input);
+  flow?.start();
+  const out = await runToolInner(deps, a, input, flow);
+  if (out.ok) flow?.done();
+  return out;
+}
+
+async function runToolInner(deps: ConnectorDeps, a: AvailableTool, input: unknown, flow: ReturnType<typeof fetchEvents>): Promise<ConnectorOutcome> {
   const put: { name: string; label: string; value: string }[] = [];
   const fileTexts: string[] = []; // a text file's content: the summary must not hold it either
   const stored: { name: string; label: string }[] = []; // values and files, in the order the tool saved them
@@ -193,7 +249,9 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       if (!n || isSecretName(n)) throw new Error("bad value name");
       if (!value.trim()) return; // nothing to keep
       const l = clip(clean(label), LABEL_MAX) || n;
+      flow?.field(n, unsafe(l) ? n : l, "reading");
       const saved = await deps.putValue(n, unsafe(l) ? n : l, value);
+      flow?.field(n, unsafe(l) ? n : l, "done");
       const item = { name: saved, label: unsafe(l) ? saved : l, value };
       put.push(item);
       stored.push({ name: item.name, label: item.label });
@@ -205,9 +263,11 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const { body, mime: type } = checkFileBytes(bytes, fileName, mime); // throws UploadError: empty, > 10 MB, type
       const shown = cleanFileName(fileName);
       const l = clip(clean(shown), LABEL_MAX);
-      await deps.putFile(n, shown, type, body);
       // The AI may see the file name (not the content); a name that looks like personal data is shown as `file.x`.
       const item = { name: n, label: !l || unsafe(l) ? n : l };
+      flow?.field(n, item.label, "reading");
+      await deps.putFile(n, shown, type, body);
+      flow?.field(n, item.label, "done");
       if (type === "text/csv" || type === "text/plain") fileTexts.push(body.toString("utf8"));
       stored.push(item);
     },
@@ -239,14 +299,17 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
         return f;
       },
     } : {}),
+    ...(flow ? { progress: (p: Parameters<NonNullable<ToolCtx["progress"]>>[0]) => flow.item(p) } : {}),
   };
   let r: ToolResult;
   try {
     r = await a.tool.run(ctx, input);
   } catch (e) {
     if (e instanceof ConnectionError) {
+      flow?.error(e.why === "unavailable" ? "failed" : "connect");
       return { ok: false, note: note(e.why === "expired" ? `${a.app}: ${T.expired}` : e.why === "unavailable" ? T.toolFailed : T.notConnected) };
     }
+    flow?.error("failed");
     return { ok: false, note: note(T.toolFailed) };
   }
   await deps.store.touch(a.provider).catch(() => undefined);

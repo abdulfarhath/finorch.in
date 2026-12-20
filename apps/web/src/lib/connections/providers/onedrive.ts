@@ -19,7 +19,7 @@ import type { ConnectorTool, ToolCtx, ToolResult } from "@orchesh/shared";
 import { z } from "zod";
 import { cleanFileName, FILE_MAX_BYTES } from "../../session-upload";
 import { registerProvider, registerTools } from "../registry";
-import { cleanLink, cleanSearch, graphNextLink, itemAtLink, placeOf, searchQuery, sharedWithMe, type FoundItem } from "./graph-files";
+import { cleanLink, cleanSearch, filePlace, graphNextLink, itemAtLink, placeOf, searchQuery, sharedWithMe, type FoundItem } from "./graph-files";
 import { fetchHandOff, UpstreamError } from "./graph-http";
 import { GRAPH_ID_RE, graphJson, itemPath, msProvider, plural, putFileOr, readRef, refBase, zRef } from "./microsoft";
 
@@ -57,6 +57,7 @@ async function saveItems(ctx: ToolCtx, items: readonly (Item & Partial<FoundItem
     if (n >= max) break;
     if (typeof it.id !== "string" || !GRAPH_ID_RE.test(it.id)) continue;
     n++;
+    ctx.progress?.({ unit: "file", title: cleanFileName(it.name ?? ""), place: filePlace(it.webUrl) });
     await ctx.putValue(`onedrive_${n}`, itemLabel(it), itemValue(it));
   }
   return n;
@@ -117,6 +118,7 @@ const download: ConnectorTool<{ item: string }> = {
       if (e instanceof UpstreamError && e.code === "too_large") return { stored: [], summary: TOO_BIG };
       throw e;
     }
+    ctx.progress?.({ unit: "file", title: cleanFileName(it.name ?? ""), place: filePlace(it.webUrl) });
     const refused = await putFileOr(ctx, refBase(item), it.name ?? "file", it.file.mimeType ?? "", bytes);
     return { stored: [], summary: refused ?? "Downloaded 1 file from OneDrive." };
   },
